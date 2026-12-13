@@ -32,10 +32,25 @@ func (service ServiceTx) Endpoint(ID portainer.EndpointID) (*portainer.Endpoint,
 	return &endpoint, nil
 }
 
+func (service ServiceTx) HasLogCollector(id portainer.EndpointID) (bool, error) {
+	return service.tx.KeyExists(portainer.LogExportBucket, portainer.LogCollectorKey(id))
+}
+
 // UpdateEndpoint updates an environment(endpoint).
 func (service ServiceTx) UpdateEndpoint(ID portainer.EndpointID, endpoint *portainer.Endpoint) error {
 	identifier := service.service.connection.ConvertToKey(int(ID))
 
+	if registered, err := service.HasLogCollector(ID); err != nil {
+		return err
+	} else if registered {
+		current, err := service.Endpoint(ID)
+		if err != nil {
+			return err
+		}
+		if current.URL != endpoint.URL || current.Type != endpoint.Type {
+			return dataservices.ErrCollectorRegistered
+		}
+	}
 	if err := service.tx.UpdateObject(BucketName, identifier, endpoint); err != nil {
 		return err
 	}
@@ -57,6 +72,11 @@ func (service ServiceTx) UpdateEndpoint(ID portainer.EndpointID, endpoint *porta
 func (service ServiceTx) DeleteEndpoint(ID portainer.EndpointID) error {
 	identifier := service.service.connection.ConvertToKey(int(ID))
 
+	if registered, err := service.HasLogCollector(ID); err != nil {
+		return err
+	} else if registered {
+		return dataservices.ErrCollectorRegistered
+	}
 	if err := service.tx.DeleteObject(portainer.VaultConnectionBucket, identifier); err != nil {
 		return err
 	}

@@ -15,6 +15,7 @@ interface Target {
 }
 interface Catalog {
   Agent?: boolean;
+  Managed?: boolean;
   Version: number;
   Destinations: { ID: string; Name: string }[];
   Targets: Target[];
@@ -37,8 +38,7 @@ export function S3Panel({
   initial: string;
 }) {
   const [env, setEnv] = useState(initial || String(environments[0]?.ID || ''));
-  if (!environments.length)
-    return <p>No accessible Docker environments.</p>;
+  if (!environments.length) return <p>No accessible Docker environments.</p>;
   return (
     <section aria-label="S3 destinations" className={styles.retention}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -221,7 +221,7 @@ function BindingEditor({
             s3://{target.Bucket}/{target.Prefix}/env-{environmentId}/s3-{id}/
           </code>
           {target === current ? (
-            data.Agent ? (
+            data.Agent || data.Managed ? (
               <p>
                 Vector uses the Docker host IAM role. Check access and Lifecycle
                 in Amazon S3.

@@ -56,6 +56,9 @@ func (h *Handler) logRetentionAPI(w http.ResponseWriter, r *http.Request) *httpe
 	if err != nil || ep.Type != portainer.DockerEnvironment || !strings.HasPrefix(ep.URL, "unix://") || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Local Docker access required", nil)
 	}
+	if registered, err := logexport.HasCollector(h.DataStore, ep.ID); err != nil || registered {
+		return httperror.Conflict("Manage retention on the Docker collector host", nil)
+	}
 	var payload retentionRequest
 	if r.Method != http.MethodGet {
 		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
@@ -153,7 +156,9 @@ func (h *Handler) sweepRetention(ctx context.Context, now time.Time) {
 		if ep.Type != portainer.DockerEnvironment || !strings.HasPrefix(ep.URL, "unix://") {
 			continue
 		}
-		h.cleanEnvironment(ctx, ep.ID, now)
+		if registered, err := logexport.HasCollector(h.DataStore, ep.ID); err == nil && !registered {
+			h.cleanEnvironment(ctx, ep.ID, now)
+		}
 	}
 }
 

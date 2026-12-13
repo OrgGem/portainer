@@ -35,6 +35,9 @@ func NewService(connection portainer.Connection) (*Service, error) {
 		return nil, err
 	}
 
+	if err := connection.SetServiceName(portainer.LogExportBucket); err != nil {
+		return nil, err
+	}
 	s := &Service{
 		connection: connection,
 		idxEdgeID:  make(map[string]portainer.EndpointID),
@@ -79,6 +82,10 @@ func (service *Service) Endpoint(ID portainer.EndpointID) (*portainer.Endpoint, 
 	endpoint.LastCheckInDate, _ = service.Heartbeat(ID)
 
 	return endpoint, nil
+}
+
+func (service *Service) HasLogCollector(id portainer.EndpointID) (bool, error) {
+	return service.connection.KeyExists(portainer.LogExportBucket, portainer.LogCollectorKey(id))
 }
 
 // UpdateEndpoint updates an environment(endpoint).

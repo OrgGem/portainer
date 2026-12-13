@@ -51,15 +51,20 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 	if h.exports != nil {
 		catalog = h.exports.catalog
 	}
+	registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+	if err != nil {
+		return httperror.InternalServerError("Cannot verify collector", err)
+	}
 	if r.Method == http.MethodGet {
 		data := struct {
 			Agent        bool
+			Managed      bool
 			Version      int
 			Targets      []catalogItem
 			Destinations []logexport.Destination
 			Bindings     map[string]string
 			Active       map[string]bool
-		}{ep.Type == portainer.AgentOnDockerEnvironment, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
+		}{ep.Type == portainer.AgentOnDockerEnvironment, registered, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
 		for _, t := range catalog {
 			if t.EnvironmentID == ep.ID {
 				data.Targets = append(data.Targets, catalogItem{t, t.Fingerprint()})
@@ -77,7 +82,7 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		}
 		return response.JSON(w, data)
 	}
-	if ep.Type == portainer.AgentOnDockerEnvironment {
+	if ep.Type == portainer.AgentOnDockerEnvironment || registered {
 		return httperror.BadRequest("Inspect the bucket using the Docker host IAM role", nil)
 	}
 	dest := r.URL.Query().Get("destinationId")

@@ -17,7 +17,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices"
 )
 
-const Bucket = "logExportDrafts"
+const Bucket = portainer.LogExportBucket
 
 var ErrConflict = errors.New("configuration changed, reload and retry")
 var ErrInvalid = errors.New("invalid log export settings")
@@ -277,6 +277,15 @@ func read(tx portainer.Transaction, key []byte) (Config, error) {
 	return c, nil
 }
 
+func HasCollector(db dataservices.DataStore, id portainer.EndpointID) (registered bool, err error) {
+	err = db.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var e error
+		registered, e = tx.Endpoint().HasLogCollector(id)
+		return e
+	})
+	return
+}
+
 func Read(db dataservices.DataStore, id portainer.EndpointID) (c Config, err error) {
 	err = db.Connection().ViewTx(func(tx portainer.Transaction) error {
 		var e error
@@ -298,6 +307,36 @@ func Update(db dataservices.DataStore, id portainer.EndpointID, change Change, n
 		if err = c.apply(change, name, services, global); err != nil {
 			return err
 		}
+		// Commit the routing intent and rule atomically. A disconnected
+		// caller must never leave the old digest eligible for a fast path.
+		if change.Action == "start" || change.Action == "stop" || change.Action == "start-search" || change.Action == "save" || change.Action == "delete" {
+			var reg CollectorRegistration
+			k := portainer.LogCollectorKey(id)
+			if err := tx.GetObject(Bucket, k, &reg); err == nil {
+				if reg.PendingStop && change.Action != "stop" {
+					return ErrConflict
+				}
+				if change.Action == "save" || change.Action == "delete" {
+					return tx.UpdateObject(Bucket, key, &c)
+				}
+				if reg.Paused && change.Action != "stop" {
+					return ErrConflict
+				}
+				reg.DesiredRevision++
+				reg.SyncState = "Pending"
+				if change.Action == "stop" {
+					reg.PendingStop = true
+					if !slices.Contains(reg.StoppingRules, change.ID) {
+						reg.StoppingRules = append(reg.StoppingRules, change.ID)
+					}
+				}
+				if err := tx.UpdateObject(Bucket, k, &reg); err != nil {
+					return err
+				}
+			} else if !dataservices.IsErrObjectNotFound(err) {
+				return err
+			}
+		}
 		return tx.UpdateObject(Bucket, key, &c)
 	})
 	return c, err
@@ -305,4 +344,18 @@ func Update(db dataservices.DataStore, id portainer.EndpointID, change Change, n
 
 func (c Config) HostRule(rule Rule) bool {
 	return slices.ContainsFunc(c.Destinations, func(d Destination) bool { return d.Kind == "Host" && d.ID == rule.Definition.DestinationID })
+}
+
+// PreviewActivation applies the same guards as Update to an isolated DB snapshot.
+// No Docker operation runs in the transaction that persists a rule change.
+func PreviewActivation(db dataservices.DataStore, id portainer.EndpointID, change Change, name string, services []string) (Config, error) {
+	c, err := Read(db, id)
+	if err != nil {
+		return Config{}, err
+	}
+	if change.Action != "start" && change.Action != "start-search" {
+		return Config{}, ErrInvalid
+	}
+	err = c.apply(change, name, services, true)
+	return c, err
 }

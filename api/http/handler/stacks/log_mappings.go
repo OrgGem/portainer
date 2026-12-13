@@ -31,20 +31,25 @@ type logSource struct {
 	Containers []logReplica
 }
 type logEnvironment struct {
-	Agent bool `json:",omitempty"`
-	ID    portainer.EndpointID
-	Name  string
+	Agent             bool `json:",omitempty"`
+	CollectorEligible bool `json:",omitempty"`
+	Managed           bool `json:",omitempty"`
+	ID                portainer.EndpointID
+	Name              string
 }
 type logSearchSettings struct{ Name, Binding string }
 type logDetails struct {
-	Search  *logSearchSettings `json:",omitempty"`
-	catalog []logexport.S3Target
+	pendingStops []string
+	Search       *logSearchSettings `json:",omitempty"`
+	catalog      []logexport.S3Target
 	logEnvironment
 	Global, Offline bool
 	Sources         []logSource
 	Config          logexport.Config
 }
 type logRow struct {
+	Enabled                                                                         bool
+	ConfigVersion                                                                   int
 	FilterMode                                                                      string `json:",omitempty"`
 	ConditionCount                                                                  int    `json:",omitempty"`
 	Environment                                                                     logEnvironment
@@ -123,10 +128,15 @@ func (e logDetails) rows() []logRow {
 	}
 	type scope struct{ source, destination, service string }
 	overrides := map[scope]bool{}
+	active := map[scope]bool{}
 	for _, r := range e.Config.Rules {
 		d := r.Definition
 		if d.Service != "" {
-			overrides[scope{r.SourceID, d.DestinationID, d.Service}] = true
+			k := scope{r.SourceID, d.DestinationID, d.Service}
+			overrides[k] = true
+			if r.EnabledBy != 0 {
+				active[k] = true
+			}
 		}
 	}
 	rows := []logRow{}
@@ -135,7 +145,7 @@ func (e logDetails) rows() []logRow {
 		dest := destinations[d.DestinationID]
 		src, ok := sources[r.SourceID]
 		row := logRow{
-			ID: r.ID, Version: r.Version, Environment: e.logEnvironment,
+			ID: r.ID, Version: r.Version, Enabled: r.EnabledBy != 0, ConfigVersion: e.Config.Version, Environment: e.logEnvironment,
 			SourceID: r.SourceID, Name: r.SourceName, StackID: src.StackID, Service: d.Service,
 			Destination: dest.Name, Kind: dest.Kind, Path: d.Path,
 			Codec: d.Format.Codec, TemplateID: d.TemplateID, Status: "Draft", Containers: []logReplica{},
@@ -147,12 +157,18 @@ func (e logDetails) rows() []logRow {
 		if ok {
 			row.Name = src.Name
 		}
+		effective := overrides
+		if r.EnabledBy != 0 {
+			effective = active
+		}
 		for _, replica := range src.Containers {
-			if d.Service == replica.Service || d.Service == "" && !overrides[scope{r.SourceID, d.DestinationID, replica.Service}] {
+			if d.Service == replica.Service || d.Service == "" && !effective[scope{r.SourceID, d.DestinationID, replica.Service}] {
 				row.Containers = append(row.Containers, replica)
 			}
 		}
 		switch {
+		case slices.Contains(e.pendingStops, r.ID):
+			row.Status = "Pending stop"
 		case e.Offline:
 			row.Status = "Unverified"
 		case !ok:
@@ -218,6 +234,12 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			continue
 		}
 		env := logEnvironment{ID: ep.ID, Name: ep.Name, Agent: ep.Type == portainer.AgentOnDockerEnvironment}
+		registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+		if err != nil {
+			return httperror.InternalServerError("Cannot verify collector", err)
+		}
+		env.Managed = env.Agent || registered
+		env.CollectorEligible = ctx.IsAdmin && (env.Managed || pilotCollector(ep.ID))
 		result.Environments = append(result.Environments, env)
 		if envID != 0 && int(ep.ID) != envID {
 			continue
@@ -234,7 +256,7 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		e := logDetails{logEnvironment: env, Global: ctx.IsAdmin, Offline: offline, Config: config, Sources: logSources(ep.ID, stacks, containers, detail)}
 		if h.exports != nil {
 			e.catalog = h.exports.catalog
-			if t, ok := h.exports.search[ep.ID]; ok && (!e.Agent || t.AgentCompatible()) {
+			if t, ok := h.exports.search[ep.ID]; ok && (!e.Managed || t.AgentCompatible()) {
 				e.Search = &logSearchSettings{t.Name, t.Fingerprint()}
 				if detail {
 					for i, src := range e.Sources {
@@ -262,6 +284,13 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		}
 		if detail {
 			return response.JSON(w, e)
+		}
+		if registered {
+			reg, err := h.registration(ep.ID)
+			if err != nil {
+				return httperror.InternalServerError("Cannot verify pending stops", err)
+			}
+			e.pendingStops = reg.StoppingRules
 		}
 		templateNames := map[string]string{"postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
 		for _, t := range config.Templates {
@@ -332,20 +361,20 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			return httperror.Forbidden("Only global administrators may activate export", nil)
 		}
 		change.Actor = ctx.UserID
-		if e.Agent && change.Action != "stop" {
+		if e.Managed && change.Action != "stop" {
 			status := h.manageCollector(r.Context(), ep, "status", "")
 			if !status.Running || status.Paused || status.Problem != "" {
 				return httperror.Conflict("Install and start Vector in Log mappings > Collectors", nil)
 			}
 		}
 		if change.Action == "start-search" {
-			if e.Search == nil || e.Search.Binding != change.Binding || h.exports == nil || !e.Agent && h.exports.binary == "" || e.Offline {
+			if e.Search == nil || e.Search.Binding != change.Binding || h.exports == nil || !e.Managed && h.exports.binary == "" || e.Offline {
 				return httperror.Conflict("Check the approved Loki target, Docker and Vector", nil)
 			}
 			h.exports.archiveMu.Lock()
 			full := h.exports.writerCount(true) >= maxArchives
 			h.exports.archiveMu.Unlock()
-			if !e.Agent && full {
+			if !e.Managed && full {
 				return httperror.Conflict("Four active Loki writers already in use", nil)
 			}
 			change.Name = e.Search.Name
@@ -358,15 +387,15 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			if i < 0 {
 				return httperror.BadRequest("Select a saved and configured rule", nil)
 			}
-			if !e.Agent && h.exports != nil && h.exports.filters.Check(e.Config.Rules[i].Definition) != nil {
+			if !e.Managed && h.exports != nil && h.exports.filters.Check(e.Config.Rules[i].Definition) != nil {
 				return httperror.Conflict("Check the saved filter and Vector availability", nil)
 			}
-			if e.Agent && e.Config.ArchiveRule(e.Config.Rules[i]) {
+			if e.Managed && e.Config.ArchiveRule(e.Config.Rules[i]) {
 				if _, ok := e.Config.S3Target(e.catalog, e.ID, e.Config.Rules[i].Definition.DestinationID); !ok {
 					return httperror.Conflict("Check the approved S3 destination", nil)
 				}
 			}
-			if e.Offline || !e.Agent && (h.exports == nil || h.exports.startSink(r.Context(), e, e.Config.Rules[i]) != nil) {
+			if e.Offline || !e.Managed && (h.exports == nil || h.exports.startSink(r.Context(), e, e.Config.Rules[i]) != nil) {
 				return httperror.Conflict("Check Docker, storage, IAM role and Vector availability", nil)
 			}
 		}
@@ -382,7 +411,7 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 		if err := change.Definition.ValidateFilter(); err != nil {
 			return httperror.BadRequest(err.Error(), nil)
 		}
-		if !e.Agent && h.exports != nil && h.exports.binary != "" {
+		if !e.Managed && h.exports != nil && h.exports.binary != "" {
 			if err := h.exports.filters.Check(change.Definition); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
 					return httperror.BadRequest(err.Error(), nil)
@@ -391,7 +420,7 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			}
 		}
 	}
-	c, err := logexport.Update(h.DataStore, e.ID, change, src.Name, src.Services, e.Global)
+	c, err := h.commitLogChange(r.Context(), ep, e, change, src)
 	switch {
 	case errors.Is(err, logexport.ErrConflict):
 		return httperror.Conflict(err.Error(), nil)
@@ -400,9 +429,11 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 	case err != nil:
 		return httperror.InternalServerError("Unable to save log settings", err)
 	}
-	if e.Agent {
+	if e.Managed {
 		if change.Action == "start" || change.Action == "start-search" || change.Action == "stop" {
-			result := h.manageCollector(r.Context(), ep, "reconcile", "")
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
+			defer cancel()
+			result := h.manageCollector(ctx, ep, "reconcile", "")
 			log.Info().Int("environment", int(ep.ID)).Int("actor", int(change.Actor)).Str("action", change.Action).Bool("synced", result.Problem == "").Msg("Vector routing changed")
 			if result.Problem != "" {
 				return httperror.Conflict("Settings saved but Vector could not sync. The previous rules may still be running. Check Collectors and reload", nil)
@@ -437,4 +468,69 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 		h.exports.refresh()
 	}
 	return response.JSON(w, c)
+}
+
+// Serialize the final mode check and commit with install/remove. A request
+// prepared on the legacy path cannot activate a second writer after adoption.
+func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e logDetails, change logexport.Change, src logSource) (logexport.Config, error) {
+	lock := h.collectorLock(e.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	reg, err := h.registration(e.ID)
+	if err != nil {
+		return logexport.Config{}, err
+	}
+	if (e.Agent || reg.ContainerID != "") != e.Managed {
+		return logexport.Config{}, logexport.ErrConflict
+	}
+	if e.Managed && (change.Action == "start" || change.Action == "start-search") {
+		if !e.Global || reg.ContainerID == "" || reg.Paused || reg.PendingStop {
+			return logexport.Config{}, logexport.ErrConflict
+		}
+		c, err := logexport.PreviewActivation(h.DataStore, e.ID, change, src.Name, src.Services)
+		if err != nil {
+			return logexport.Config{}, err
+		}
+		d, err := h.DockerClientFactory.CreateClient(ep, "", nil)
+		if err != nil {
+			return logexport.Config{}, logexport.ErrConflict
+		}
+		defer func() { _ = d.Close() }()
+		info, err := d.Info(ctx)
+		if err != nil || info.ID != reg.HostID {
+			return logexport.Config{}, logexport.ErrConflict
+		}
+		routes, err := h.collectorRoutes(ctx, d, ep, c)
+		if err != nil {
+			return logexport.Config{}, logexport.ErrConflict
+		}
+		if len(routes) > 32 {
+			return logexport.Config{}, fmt.Errorf("%w: more than 32 replica routes", logexport.ErrInvalid)
+		}
+		candidate, err := logexport.CollectorConfig(routes)
+		if err == nil {
+			_, err = logexport.WithAcknowledgement(candidate, ^uint64(0), "00000000-0000-0000-0000-000000000000")
+		}
+		if err != nil {
+			return logexport.Config{}, fmt.Errorf("%w: cannot compile collector routes", logexport.ErrInvalid)
+		}
+		for _, r := range c.Rules {
+			if r.EnabledBy == 0 || r.SourceID != change.SourceID || r.Definition.Filter == nil {
+				continue
+			}
+			if change.Action == "start" && r.ID != change.ID || change.Action == "start-search" && !c.SearchRule(r) {
+				continue
+			}
+			if !slices.ContainsFunc(r.Definition.Filter.Conditions, func(c logexport.Condition) bool { return c.Operator == "regex" }) {
+				continue
+			}
+			if err := writeCollectorConfig(ctx, d, reg.Volume, nil, []logexport.Rule{r}); err != nil {
+				if errors.Is(err, logexport.ErrInvalid) {
+					return logexport.Config{}, err
+				}
+				return logexport.Config{}, logexport.ErrConflict
+			}
+		}
+	}
+	return logexport.Update(h.DataStore, e.ID, change, src.Name, src.Services, e.Global)
 }

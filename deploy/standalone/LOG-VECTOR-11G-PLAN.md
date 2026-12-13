@@ -2,7 +2,14 @@
 
 **Kế hoạch triển khai · 13/12/2026 · `codex/standalone-stack-controls`**
 
-Roadmap đã thống nhất. Sáu bước bên dưới đang chờ triển khai. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
+Đã triển khai phần lõi 11G.1–11G.3 để thử nghiệm và một phần giao diện 11G.5. Chưa chuyển các host đang hoạt động. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
+
+## Mốc review đầu tiên
+
+- **Phạm vi chạy thử** — Đăng ký theo daemon, khóa theo environment và daemon, bảo vệ thao tác xóa hoặc đổi host, lưu yêu cầu dừng. Kiểm tra regex bằng Vector, thay file nguyên tử, kiểm SHA-256, gửi SIGHUP, kiểm ACK và chỉ ghi nhận revision sau xác minh. Xem [cấu hình theo ID](LOG-AGENT.md).
+- **Bằng chứng** — [TestCollectorLive](../../api/http/handler/stacks/log_collector_live_test.go) dùng Vector 0.63.0, qua Local rồi Agent 2.45.3 trên cùng daemon. Chạy với tên và nhãn riêng qua Go overlay để giữ nguyên demo. Mỗi lượt có bốn lần reload với PID và thời điểm khởi động giữ nguyên. JSONL lần lượt chỉ chứa A, im lặng, chỉ chứa B, im lặng. Trước lệnh dừng cuối, bài thử mô phỏng mất lần ghi DB xác nhận B bằng cách phục hồi bản ghi đang xác minh. Đây là dữ liệu mô phỏng PostgreSQL, chưa đối soát Loki và Grafana.
+- **Kiểm tra độc lập** — [TestCollectorRecovery và TestCollectorFailClosed](../../api/http/handler/stacks/log_apply_test.go) thử lỗi DB, đổi tiến trình và sai SHA. [TestCollectorOfflineIntent](../../api/http/handler/stacks/log_collector_test.go) kiểm tra yêu cầu dừng khi offline và chặn xóa rule. CI đã thêm package logexport, Vector ghim theo digest và test giao diện log-mappings.
+- **Còn mở trước khi nhân rộng** — Kiểm chứng rollback về bản còn quyền khi Vector từ chối sau khi thay file, thử gián đoạn thực tế ở từng bước, xử lý xung đột với reader Local cũ, chuyển dữ liệu và retention theo 11G.4. Hoàn thiện hợp đồng API và SDK ở 11G.5. Nghiệm thu trên hai daemon độc lập và đối soát dữ liệu thực ở 11G.6. Checklist dưới đây mô tả tiêu chí nghiệm thu toàn bước.
 
 ## Mục tiêu và thứ tự thực hiện
 
@@ -38,8 +45,8 @@ Mỗi bước là một nhóm thay đổi có thể review riêng. Viết test h
 - [ ] Tách quản lý vòng đời, lưu trạng thái và thao tác Docker khỏi HTTP handler. Dùng một interface Docker nhỏ để thử lỗi ở từng lệnh. Giữ kiểm tra quyền theo environment và xác nhận Docker host ID khi cài.
 - [ ] Đọc được đăng ký cũ `collector/<environmentId>`. Bổ sung chỉ mục duy nhất theo daemon ID và khóa cùng đơn vị này cho cài, đồng bộ, dừng, gỡ và chuyển đổi. Xác minh ID container, nhãn chủ quản, volume, image đã cài và daemon trước khi thao tác. Tách phiên bản đã cài khỏi phiên bản mong muốn.
 - [ ] Nếu Local và Agent cùng trỏ một daemon, giữ environment đã đăng ký làm chủ. Chặn cài lần hai, kể cả hai yêu cầu đồng thời. Khi có hai luồng cũ đang chạy, báo xung đột để Global Admin chọn chủ và đối soát rule trước khi chuyển. Không tự gộp quyền, đích hoặc log giữa hai environment.
-- [ ] Trước khi xóa đơn lẻ, xóa hàng loạt hoặc đổi host, kiểm tra mọi đăng ký liên quan. Nếu còn collector, trả hướng dẫn dừng và gỡ trên host cũ. Host offline giữ đăng ký và cảnh báo khả năng vẫn gửi log. Kiểm tra lại trong giao dịch DB để ngăn cài đồng thời. Thao tác Docker chạy bên ngoài giao dịch.
-- [ ] Tách dừng một rule khỏi **Stop Vector** trên toàn host. Lưu trạng thái tạm dừng trước khi dừng container. Tác vụ nền phải tôn trọng trạng thái này cả sau khi Portainer khởi động lại. Gỡ collector giữ lại volume.
+- [x] Trước khi xóa đơn lẻ, xóa hàng loạt hoặc đổi host, kiểm tra mọi đăng ký liên quan. Nếu còn collector, trả hướng dẫn dừng và gỡ trên host cũ. Host offline giữ đăng ký và cảnh báo khả năng vẫn gửi log. Kiểm tra lại trong giao dịch DB để ngăn cài đồng thời. Thao tác Docker chạy bên ngoài giao dịch.
+- [x] Tách dừng một rule khỏi **Stop Vector** trên toàn host. Lưu trạng thái tạm dừng trước khi dừng container. Tác vụ nền phải tôn trọng trạng thái này cả sau khi Portainer khởi động lại. Gỡ collector giữ lại volume.
 
 **Nghiệm thu** — Thử đăng ký cũ, container lạ hoặc đổi tên, đổi digest, hai endpoint cùng host, hai host khác nhau, người thiếu quyền và xóa theo lô. Chỉ Global Admin quản lý collector và bật/tắt xuất. Quyền quản lý bản nháp theo environment giữ nguyên.
 
@@ -73,8 +80,8 @@ Mỗi bước là một nhóm thay đổi có thể review riêng. Viết test h
 ### Quy trình xử lý
 
 - [ ] Trong cùng giao dịch với thay đổi rule đang chạy, lưu yêu cầu đồng bộ. Ghi trạng thái đang áp dụng và mốc quan sát trước khi sửa host. Worker có vòng đời riêng với HTTP request, chạy ngay khi nhận yêu cầu, khi khởi động và đối chiếu lại theo chu kỳ hiện có 15 giây.
-- [ ] Thêm nhánh nội bộ vào cả cấu hình hoạt động và nhàn rỗi. Vector lấy `started_total` và `reloaded_total` từ `internal_metrics`, gắn revision và mã lần áp dụng qua VRL, loại trùng rồi ghi xác nhận (ACK) vào vùng riêng trong volume dữ liệu. Giới hạn lịch sử và lượng đọc. Không ghi nội dung log, điều kiện lọc hay thông tin xác thực vào ACK.
-- [ ] Khi reload, cần ACK mới mang đúng revision và mã lần áp dụng, **đồng thời** bộ đếm reload phải tăng so với mốc trước tín hiệu trên cùng tiến trình. Khi tiến trình đổi, kiểm tra lại lần khởi động với bằng chứng mới. Nếu mốc cũ mơ hồ, tạo lần xác minh mới có mã riêng. Không suy ra thành công từ `Running`, thời gian chờ, checksum hoặc bộ đếm riêng lẻ.
+- [x] Thêm nhánh nội bộ vào cả cấu hình hoạt động và nhàn rỗi. Vector lấy `started_total` và `reloaded_total` từ `internal_metrics`, gắn revision và mã lần áp dụng qua VRL, loại trùng rồi ghi xác nhận (ACK) vào vùng riêng trong volume dữ liệu. Giới hạn lịch sử và lượng đọc. Không ghi nội dung log, điều kiện lọc hay thông tin xác thực vào ACK.
+- [x] Khi reload, cần ACK mới mang đúng revision và mã lần áp dụng, **đồng thời** bộ đếm reload phải tăng so với mốc trước tín hiệu trên cùng tiến trình. Khi tiến trình đổi, kiểm tra lại lần khởi động với bằng chứng mới. Nếu mốc cũ mơ hồ, tạo lần xác minh mới có mã riêng. Không suy ra thành công từ `Running`, thời gian chờ, checksum hoặc bộ đếm riêng lẻ.
 - [ ] Đọc lại file và danh tính host trước khi xác nhận. Chỉ cập nhật `AppliedRevision`, số route và thời điểm nếu DB vẫn mong đúng revision và mã đang xử lý. Nếu có lệnh mới hơn, bỏ kết quả cũ và xử lý lệnh mới. Nếu ghi DB thất bại, tiếp tục xác minh. Trạng thái chưa rõ luôn buộc đối chiếu, kể cả khi digest đã lưu trùng bản mong muốn.
 
 **Ví dụ** — Ở lần thử chuyển từ bản 4 sang 5, bộ đếm trước khi gửi tín hiệu là 2. Bản ghi `5 reloaded_total 2` vẫn phải ở `Verifying`. Chỉ khi nhận `5 reloaded_total 3` với đúng mã thao tác và các kiểm tra còn lại đều đạt mới được ghi `Synced`.
@@ -116,7 +123,7 @@ Mỗi bước là một nhóm thay đổi có thể review riêng. Viết test h
 
 - [ ] Mở `/stacks/log-mappings/collector` cho Local đủ điều kiện. Tách loại kết nối khỏi chế độ xử lý. Dùng chung trạng thái trong `/runtime`, trang stack, container và danh sách environment. Giữ chức năng thủ công theo khả năng thực tế.
 - [ ] Giữ hợp đồng đọc cấu hình hiện hành. Đề xuất trả HTTP 202 cho yêu cầu đã lưu nhưng chờ áp dụng, kèm mã thao tác và revision để truy vấn. Lưu bản nháp không bật rule. Client cũ cần được kiểm tra khi thay đổi phản hồi. Cập nhật Swagger cho năm đường dẫn log mappings, chạy `make generate-api` và dùng SDK theo [CONTRIBUTING](../../CONTRIBUTING.md).
-- [ ] Thay **Sync and restart** bằng **Sync configuration**. Hiển thị phiên bản mong muốn/đã xác nhận, lần kiểm tra cuối, lỗi và thao tác phù hợp. Tách ba trạng thái hiển thị như bảng dưới. Không báo đã dừng chỉ vì `EnabledBy` về 0.
+- [x] Thay **Sync and restart** bằng **Sync configuration**. Hiển thị phiên bản mong muốn/đã xác nhận, lần kiểm tra cuối, lỗi và thao tác phù hợp. Tách ba trạng thái hiển thị như bảng dưới. Không báo đã dừng chỉ vì `EnabledBy` về 0.
 - [ ] Cho Global Admin dừng rule mất nguồn ngay từ danh sách theo ID. Sau khi xác nhận dừng mới cho dọn rule. Liệt kê rule đang chặn gỡ collector. Kiểm tra người dùng giới hạn theo environment không thấy thông tin host ngoài quyền.
 
 | Trạng thái | Ví dụ                                                      | Ý nghĩa khi có sự cố                                                           |

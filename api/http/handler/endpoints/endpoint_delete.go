@@ -149,6 +149,13 @@ func (handler *Handler) deleteEndpoint(tx dataservices.DataStoreTx, endpointID p
 		return httperror.InternalServerError("Unable to read the environment record from the database", err)
 	}
 
+	// Check inside the write transaction, before any filesystem or proxy cleanup.
+	if registered, err := tx.Endpoint().HasLogCollector(endpointID); err != nil {
+		return httperror.InternalServerError("Cannot verify collector registration", err)
+	} else if registered {
+		return httperror.Conflict(dataservices.ErrCollectorRegistered.Error(), nil)
+	}
+
 	if endpoint.TLSConfig.TLS {
 		folder := strconv.Itoa(int(endpointID))
 		if err := handler.FileService.DeleteTLSFiles(folder); err != nil {

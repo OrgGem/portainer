@@ -1,14 +1,11 @@
 package stacks
 
 import (
-	"archive/tar"
-	"bytes"
+	"cmp"
 	"context"
-	"crypto/sha256"
-	"errors"
-	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,7 +20,6 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
-	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -43,30 +39,13 @@ func logEnvironmentSupported(ep *portainer.Endpoint) bool {
 	return ep != nil && (ep.Type == portainer.AgentOnDockerEnvironment || ep.Type == portainer.DockerEnvironment && strings.HasPrefix(ep.URL, "unix://"))
 }
 
-type collectorRegistration struct {
-	HostID, ContainerID, Volume, Digest string
-	Paused                              bool
-	Applied                             int64
-	Readers                             map[string]int
-}
+type collectorRegistration = logexport.CollectorRegistration
 
 type collectorStatus struct {
 	collectorRegistration
 	Running bool
 	Missing bool
 	Problem string
-}
-
-func collectorKey(id portainer.EndpointID) []byte {
-	return []byte(fmt.Sprintf("collector/%d", id))
-}
-func (h *Handler) registration(id portainer.EndpointID) (collectorRegistration, error) {
-	var reg collectorRegistration
-	err := h.DataStore.Connection().GetObject(logexport.Bucket, collectorKey(id), &reg)
-	if dataservices.IsErrObjectNotFound(err) {
-		return collectorRegistration{}, nil
-	}
-	return reg, err
 }
 
 func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
@@ -81,8 +60,13 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		return httperror.BadRequest("Invalid environment", nil)
 	}
 	ep, err := h.DataStore.Endpoint().Endpoint(portainer.EndpointID(id))
-	if err != nil || ep.Type != portainer.AgentOnDockerEnvironment || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
-		return httperror.Forbidden("Docker Agent access required", nil)
+	if err != nil || !logEnvironmentSupported(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+		return httperror.Forbidden("Docker Standalone access required", nil)
+	}
+	if ep.Type == portainer.DockerEnvironment && !pilotCollector(ep.ID) {
+		if registered, err := logexport.HasCollector(h.DataStore, ep.ID); err != nil || !registered {
+			return httperror.Forbidden("Local collector pilot not enabled", nil)
+		}
 	}
 	action := "status"
 	if r.Method == http.MethodPost {
@@ -91,7 +75,11 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	ctx := r.Context()
+	if action != "status" {
+		ctx = context.WithoutCancel(ctx)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	status := h.manageCollector(ctx, ep, action, q.Get("hostId"))
 	if action != "status" {
@@ -115,7 +103,7 @@ func (h *Handler) runCollectors(ctx context.Context) {
 			var wg sync.WaitGroup
 			for i := range eps {
 				ep := &eps[i]
-				if ep.Type != portainer.AgentOnDockerEnvironment || ctx.Err() != nil {
+				if !logEnvironmentSupported(ep) || ctx.Err() != nil {
 					continue
 				}
 				reg, err := h.registration(ep.ID)
@@ -138,11 +126,6 @@ func (h *Handler) runCollectors(ctx context.Context) {
 		case <-timer.C:
 		}
 	}
-}
-
-func ownsCollector(v container.InspectResponse, reg collectorRegistration, id portainer.EndpointID) bool {
-	return v.ContainerJSONBase != nil && v.ID != "" && v.ID == reg.ContainerID && v.Config != nil && v.State != nil &&
-		v.Name == "/"+collectorName && v.Config.Image == collectorImage && v.Config.Labels[collectorLabel] == strconv.Itoa(int(id))
 }
 
 func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume string) (string, error) {
@@ -182,59 +165,18 @@ func createCollector(ctx context.Context, d *client.Client, env portainer.Endpoi
 	return created.ID, err
 }
 
-// Stage and validate without the Docker socket or access to exported logs.
-// The long-lived collector can only read this volume. This also works with
-// rootless Docker engines which cannot remount a stopped container's socket.
-func writeCollectorConfig(ctx context.Context, d *client.Client, volume string, config []byte) error {
-	validator, err := d.ContainerCreate(ctx, &container.Config{
-		Image: collectorImage, Cmd: []string{"validate", "--no-environment", "/config/managed.json"},
-		Labels: map[string]string{"io.portainer.log-export.exclude": "true"},
-	}, &container.HostConfig{
-		NetworkMode: "none", CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"},
-		Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config"}},
-	}, nil, nil, "")
-	if err != nil {
-		return err
+type sourceInspector interface {
+	ContainerInspect(context.Context, string) (container.InspectResponse, error)
+}
+
+// Confirm a disappearing replica. Do not interpret a transient inspection
+// failure as a successful revocation of just part of the route list.
+func inspectSource(ctx context.Context, d sourceInspector, id string) (container.InspectResponse, error) {
+	v, err := d.ContainerInspect(ctx, id)
+	if errdefs.IsNotFound(err) {
+		return d.ContainerInspect(ctx, id)
 	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		if err := d.ContainerRemove(cleanup, validator.ID, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-			log.Warn().Str("validator", validator.ID).Msg("Failed to remove temporary Vector validator")
-		}
-	}()
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := tw.WriteHeader(&tar.Header{Name: "managed.json", Mode: 0600, Size: int64(len(config))}); err != nil {
-		return err
-	}
-	if _, err := tw.Write(config); err != nil {
-		return err
-	}
-	if err := tw.Close(); err != nil {
-		return err
-	}
-	if err = d.CopyToContainer(ctx, validator.ID, "/config", &buf, container.CopyToContainerOptions{}); err != nil {
-		return err
-	}
-	if err = d.ContainerStart(ctx, validator.ID, container.StartOptions{}); err != nil {
-		return err
-	}
-	done, failed := d.ContainerWait(ctx, validator.ID, container.WaitConditionNotRunning)
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-failed:
-		if err == nil {
-			return logexport.ErrInvalid
-		}
-		return err
-	case result, ok := <-done:
-		if !ok || result.StatusCode != 0 || result.Error != nil {
-			return logexport.ErrInvalid
-		}
-		return nil
-	}
+	return v, err
 }
 
 func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config) ([]logexport.CollectorRoute, error) {
@@ -242,13 +184,17 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 	if err != nil {
 		return nil, err
 	}
-	if len(targets) > 32 {
-		return nil, logexport.ErrLimit
-	}
+
 	var routes []logexport.CollectorRoute
 	for _, t := range targets {
-		v, err := d.ContainerInspect(ctx, t.replica.ID)
-		if err != nil || !t.verify(v) || v.Config.Tty && t.rule.Definition.Stream != "both" || t.search != nil && !t.search.AgentCompatible() {
+		v, err := inspectSource(ctx, d, t.replica.ID)
+		if err != nil {
+			if errdefs.IsNotFound(err) {
+				continue
+			}
+			return nil, err
+		}
+		if !t.verify(v) || v.Config.Tty && t.rule.Definition.Stream != "both" || t.search != nil && !t.search.AgentCompatible() {
 			continue
 		}
 		m := logexport.Event{ContainerName: t.replica.Name, ContainerID: t.replica.ID, Service: t.replica.Service, Environment: ep.Name}
@@ -262,7 +208,13 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 		}
 		routes = append(routes, logexport.CollectorRoute{Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
 	}
+	slices.SortFunc(routes, func(a, b logexport.CollectorRoute) int { return cmp.Compare(routeKey(a), routeKey(b)) })
 	return routes, nil
+}
+
+func (h *Handler) collectorLock(id portainer.EndpointID) *collectorLock {
+	val, _ := h.collectors.LoadOrStore(id, &collectorLock{})
+	return val.(*collectorLock)
 }
 
 type collectorLock struct {
@@ -271,8 +223,7 @@ type collectorLock struct {
 }
 
 func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, action, hostID string) (status collectorStatus) {
-	val, _ := h.collectors.LoadOrStore(ep.ID, &collectorLock{})
-	lock := val.(*collectorLock)
+	lock := h.collectorLock(ep.ID)
 	lock.Lock()
 	defer lock.Unlock()
 	defer func() {
@@ -283,25 +234,46 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		} else if action == "reconcile" || status.Problem == "" {
 			lock.problem = status.Problem
 		}
+		if status.Problem != "" && (status.SyncState == "Synced" || status.SyncState == "Paused") {
+			status.SyncState = "Unverified"
+		}
 	}()
 	fail := func(problem string) collectorStatus {
 		status.Problem = problem
 		return status
 	}
 	reg, err := h.registration(ep.ID)
-	if err != nil || h.DockerClientFactory == nil {
+	if err != nil {
 		return fail("Cannot load collector registration")
 	}
 	status.collectorRegistration = reg
+	db := h.DataStore.Connection()
+	key := collectorKey(ep.ID)
+	save := func() error { return db.UpdateObject(logexport.Bucket, key, &status.collectorRegistration) }
+	// Persist the requested pause even when the host is temporarily offline.
+	// A Docker inspection is still required before reporting Paused.
+	if action == "stop" {
+		if reg.ContainerID == "" || hostID == "" || reg.HostID != hostID {
+			return fail("Confirm the registered Docker host before stopping Vector")
+		}
+		status.Paused = true
+		status.SyncState = "Pausing"
+		if save() != nil {
+			return fail("Cannot save requested pause")
+		}
+	}
+	if h.DockerClientFactory == nil {
+		return fail("Cannot load collector registration")
+	}
 	timeout := 90 * time.Second
 	d, err := h.DockerClientFactory.CreateClient(ep, "", &timeout)
 	if err != nil {
-		return fail("Cannot connect to Agent")
+		return fail("Cannot connect to Docker")
 	}
 	defer func() { _ = d.Close() }()
 	info, err := d.Info(ctx)
 	if err != nil || info.ID == "" {
-		return fail("Cannot verify Docker host through Agent")
+		return fail("Cannot verify Docker host")
 	}
 	if info.OSType != "linux" || info.Swarm.LocalNodeState != "inactive" {
 		return fail("Requires a Linux Docker Standalone host")
@@ -310,6 +282,10 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		return fail("Docker host changed. Check the original Agent registration")
 	}
 	status.HostID = info.ID
+	hostLock, _ := h.collectors.LoadOrStore(info.ID, &sync.Mutex{})
+	mu := hostLock.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
 	v, err := d.ContainerInspect(ctx, collectorName)
 	missing := errdefs.IsNotFound(err)
 	if err != nil && !missing {
@@ -320,6 +296,9 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			return fail("Name portainer-vector is already in use by another container or environment")
 		}
 		status.Running = v.State.Running && !v.State.Restarting && !v.State.Paused
+		if status.SyncState == "Synced" && (!status.Running || v.State.StartedAt != reg.StartedAt) {
+			status.SyncState = "Verifying"
+		}
 	}
 	if missing && (reg.ContainerID != "" || action == "install") {
 		// A renamed collector still has a socket and may still be exporting.
@@ -330,21 +309,27 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		}
 	}
 	if action == "status" {
+		if status.Paused && status.Running {
+			status.SyncState = "Pausing"
+		}
+		if status.LastError != "" {
+			status.Problem = status.LastError
+		}
 		if missing && reg.ContainerID != "" {
 			status.Missing = true
 			return fail("Registered container missing. Reinstall on this host")
 		}
 		return status
 	}
-	db := h.DataStore.Connection()
-	key := collectorKey(ep.ID)
-	save := func() error { return db.UpdateObject(logexport.Bucket, key, &status.collectorRegistration) }
 	if missing {
 		if action != "install" {
 			if reg.ContainerID == "" {
 				return fail("Install Vector first")
 			}
 			return fail("Registered container missing. Reinstall on this host")
+		}
+		if ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && (!pilotCollector(ep.ID) || os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "") {
+			return fail("Local pilot requires a new host without legacy log storage")
 		}
 		if status.Volume == "" {
 			status.Volume = "portainer-vector-" + uuid.NewString()
@@ -354,19 +339,18 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			return fail("Cannot install Vector. Check the image, Docker socket and name")
 		}
 		status.ContainerID = id
+		status.InstalledImage = collectorImage
+		status.HotReload = reg.HotReload || pilotCollector(ep.ID)
 		status.Digest = ""
 		status.Readers = nil
 		status.Applied = 0
-		status.Paused = false
-		if save() != nil {
-			_ = d.ContainerRemove(ctx, id, container.RemoveOptions{})
-			return fail("Cannot register collector")
+		status.Paused = reg.Paused
+		if status.Paused {
+			status.SyncState = "Paused"
 		}
-	}
-	if action == "stop" {
-		status.Paused = true
-		if save() != nil {
-			return fail("Cannot save stopped state")
+		if err := h.registerCollector(ep, status.collectorRegistration); err != nil {
+			_ = d.ContainerRemove(ctx, id, container.RemoveOptions{})
+			return fail("Cannot register collector. Check environment ownership and existing readers")
 		}
 	}
 	if action == "start" {
@@ -380,87 +364,34 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if err != nil || slices.ContainsFunc(c.Rules, func(rule logexport.Rule) bool { return rule.EnabledBy != 0 }) {
 			return fail("Stop enabled export rules before removing their collector")
 		}
-		if stopCollector(ctx, d, status.ContainerID) != nil || d.ContainerRemove(ctx, status.ContainerID, container.RemoveOptions{}) != nil || db.DeleteObject(logexport.Bucket, key) != nil {
+		if stopCollector(ctx, d, status.ContainerID) != nil || d.ContainerRemove(ctx, status.ContainerID, container.RemoveOptions{}) != nil || h.unregisterCollector(ep.ID, reg) != nil {
 			return fail("Could not remove registered collector")
 		}
 		return collectorStatus{collectorRegistration: collectorRegistration{HostID: info.ID}}
 	}
 	if status.Paused {
-		if !missing && (v.State.Running || v.State.Restarting) && stopCollector(ctx, d, status.ContainerID) != nil {
+		if !missing && (v.State.Running || v.State.Restarting) && (&dockerApply{d: d, ep: ep.ID, reg: status.collectorRegistration}).halt(ctx) != nil {
 			return fail("Cannot stop Vector")
 		}
 		status.Running = false
+		if status.PendingStop || status.SyncState != "Paused" || status.LastError != "" {
+			status.PendingStop = false
+			status.StoppingRules = nil
+			status.SyncState = "Paused"
+			status.LastError = ""
+			if save() != nil {
+				return fail("Cannot record collector pause")
+			}
+		}
 		return status
 	}
-	return h.applyCollector(ctx, ep, d, status, action, missing)
+	if action == "sync" && pilotCollector(ep.ID) {
+		status.HotReload = true
+	}
+	return h.applyCollector(ctx, ep, d, status, action, v)
 }
 
 func stopCollector(ctx context.Context, d *client.Client, id string) error {
 	secs := 8
 	return d.ContainerStop(ctx, id, container.StopOptions{Timeout: &secs})
-}
-
-func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d *client.Client, status collectorStatus, action string, missing bool) collectorStatus {
-	fail := func(problem string) collectorStatus { status.Problem = problem; return status }
-	stop := func() error {
-		if missing {
-			return nil
-		}
-		err := stopCollector(ctx, d, status.ContainerID)
-		if err == nil {
-			status.Running = false
-		}
-		return err
-	}
-	c, err := logexport.Read(h.DataStore, ep.ID)
-	if err != nil {
-		return fail("Cannot read approved rules")
-	}
-	routes, err := h.collectorRoutes(ctx, d, ep, c)
-	if err != nil && !errors.Is(err, logexport.ErrLimit) {
-		return fail("Cannot verify Docker sources")
-	}
-	config, buildErr := logexport.CollectorConfig(routes)
-	if err != nil || buildErr != nil {
-		if stop() != nil {
-			return fail("Cannot stop Vector after invalid configuration")
-		}
-		return fail("Invalid configuration or more than 32 replica routes. Vector stopped")
-	}
-	digest := fmt.Sprintf("%x", sha256.Sum256(config))
-	if status.Digest == digest && status.Running && action != "sync" && action != "start" {
-		return status
-	}
-	// Stop the old topology before replacing the file. A revoked route must
-	// never keep exporting because a new config could not be installed.
-	if !missing && stop() != nil {
-		return fail("Cannot stop previous Vector configuration")
-	}
-	if writeCollectorConfig(ctx, d, status.Volume, config) != nil {
-		return fail("Cannot stage or validate Vector configuration through Agent")
-	}
-	if d.ContainerStart(ctx, status.ContainerID, container.StartOptions{}) != nil {
-		return fail("Cannot start Vector")
-	}
-	select {
-	case <-ctx.Done():
-		return fail("Agent timed out while starting Vector")
-	case <-time.After(800 * time.Millisecond):
-	}
-	running, err := d.ContainerInspect(ctx, status.ContainerID)
-	if err != nil || !ownsCollector(running, status.collectorRegistration, ep.ID) || !running.State.Running || running.State.Restarting {
-		_ = stop()
-		return fail("Vector failed to start. Check collector logs on the host")
-	}
-	status.Running = true
-	status.Digest = digest
-	status.Applied = time.Now().Unix()
-	status.Readers = map[string]int{}
-	for _, route := range routes {
-		status.Readers[route.Rule.ID]++
-	}
-	if h.DataStore.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &status.collectorRegistration) != nil {
-		return fail("Unable to record applied configuration")
-	}
-	return status
 }

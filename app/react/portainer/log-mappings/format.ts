@@ -72,6 +72,8 @@ export interface Source {
 }
 export interface Environment {
   Agent?: boolean;
+  Managed?: boolean;
+  CollectorEligible?: boolean;
   ID: number;
   Name: string;
 }

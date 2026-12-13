@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentStateAndParams } from '@uirouter/react';
 
-import axios from '@/portainer/services/axios/axios';
+import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Link } from '@@/Link';
 import { PageHeader } from '@@/PageHeader';
@@ -29,6 +29,8 @@ interface Row {
   TemplateID: string;
   Version: number;
   Status: string;
+  Enabled: boolean;
+  ConfigVersion: number;
   ConditionCount?: number;
   FilterMode?: string;
   Containers: Replica[];
@@ -77,8 +79,11 @@ export function LogMappingsView() {
     setOffset(0);
   }
   const data = query.data;
-  const agents = data?.Environments.filter((e) => e.Agent) || [];
-  const local = data?.Environments.filter((e) => !e.Agent) || [];
+  const eligible =
+    data?.Environments.filter(
+      (e) => e.CollectorEligible || e.Agent || e.Managed
+    ) || [];
+  const local = data?.Environments.filter((e) => !e.Agent && !e.Managed) || [];
   const templates = [...presets, ...(data?.Templates || [])];
   return (
     <>
@@ -105,7 +110,7 @@ export function LogMappingsView() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {data?.Global && agents.length > 0 && (
+                {data?.Global && eligible.length > 0 && (
                   <button
                     type="button"
                     className="btn btn-default"
@@ -165,10 +170,10 @@ export function LogMappingsView() {
                 </button>
               </div>
             </div>
-            {collectors && data?.Global && agents.length > 0 && (
+            {collectors && data?.Global && eligible.length > 0 && (
               <CollectorPanel
                 key={applied.environmentId}
-                environments={agents}
+                environments={eligible}
                 initial={applied.environmentId}
               />
             )}
@@ -180,12 +185,15 @@ export function LogMappingsView() {
             )}
             {retention &&
               data?.Global &&
-              (agents.some((e) => String(e.ID) === applied.environmentId) ||
-              !local.length ? (
+              (eligible.some(
+                (e) =>
+                  (e.Agent || e.Managed) &&
+                  String(e.ID) === applied.environmentId
+              ) || !local.length ? (
                 <p role="status">
                   Automatic Host retention is available on local Docker
-                  environments only. Manage disk usage on the Agent host and use
-                  bucket Lifecycle for S3.
+                  environments using the built-in writer. Manage disk usage on
+                  the collector host and use bucket Lifecycle for S3.
                 </p>
               ) : (
                 <RetentionPanel
@@ -282,6 +290,7 @@ export function LogMappingsView() {
                       'Unverified',
                       'Unlinked',
                       'Stopped',
+                      'Pending stop',
                     ],
                   },
                 ] as const
@@ -434,6 +443,12 @@ export function LogMappingsView() {
                           </td>
                           <td>
                             <span className={styles.badge}>{row.Status}</span>
+                            {data.Global && row.Status === 'Missing source' && (
+                              <MissingSourceAction
+                                row={row}
+                                key={row.ConfigVersion}
+                              />
+                            )}
                             {!!row.ConditionCount && (
                               <div className="text-muted text-sm">
                                 {row.ConditionCount === 1
@@ -518,5 +533,69 @@ function SourceLink({ row }: { row: Row }) {
     >
       {row.Name}
     </Link>
+  );
+}
+
+function MissingSourceAction({ row }: { row: Row }) {
+  const client = useQueryClient();
+  const [confirm, setConfirm] = useState(false);
+  const action = row.Enabled ? 'stop' : 'delete';
+  const change = useMutation({
+    mutationFn: async () => {
+      try {
+        await axios.put(
+          api,
+          {
+            Action: action,
+            Version: row.ConfigVersion,
+            SourceID: row.SourceID,
+            ID: row.ID,
+          },
+          { params: { environmentId: row.Environment.ID } }
+        );
+      } catch (error) {
+        throw parseAxiosError(error, 'Unable to update rule');
+      }
+    },
+    onSettled: () => {
+      setConfirm(false);
+      client.invalidateQueries(['log-mappings']);
+    },
+  });
+  return (
+    <div>
+      {confirm ? (
+        <>
+          <span>
+            Confirm {action} for rule {row.ID}?
+          </span>
+          <button
+            className="btn btn-danger btn-xs"
+            type="button"
+            disabled={change.isLoading}
+            onClick={() => change.mutate()}
+          >
+            Confirm
+          </button>
+          <button
+            className="btn btn-link btn-xs"
+            type="button"
+            disabled={change.isLoading}
+            onClick={() => setConfirm(false)}
+          >
+            Cancel
+          </button>
+        </>
+      ) : (
+        <button
+          className="btn btn-default btn-xs"
+          type="button"
+          onClick={() => setConfirm(true)}
+        >
+          {row.Enabled ? 'Stop rule' : 'Delete rule'}
+        </button>
+      )}
+      {change.isError && <p role="alert">{(change.error as Error).message}</p>}
+    </div>
   );
 }

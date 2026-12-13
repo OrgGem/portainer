@@ -99,7 +99,9 @@
     }
   ],
   "extension": null,
+  "gitDeploymentRuns": null,
   "helm_user_repository": null,
+  "logExportDrafts": null,
   "pending_actions": null,
   "registries": [
     {
@@ -922,6 +924,7 @@
       "Username": "prabhat"
     }
   ],
+  "vault_connections": null,
   "version": {
     "VERSION": "{\"SchemaVersion\":\"2.45.3\",\"MigratorCount\":0,\"Edition\":1,\"InstanceID\":\"463d5c47-0ea5-4aca-85b1-405ceefee254\"}"
   },

@@ -1,11 +1,14 @@
 package dataservices
 
 import (
+	"errors"
 	"io"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/database/models"
 )
+
+var ErrCollectorRegistered = errors.New("stop exports and remove the registered Vector collector before deleting or changing this environment")
 
 type (
 	DataStoreTx interface {
@@ -129,6 +132,7 @@ type (
 		Create(endpoint *portainer.Endpoint) error
 		UpdateEndpoint(ID portainer.EndpointID, endpoint *portainer.Endpoint) error
 		DeleteEndpoint(ID portainer.EndpointID) error
+		HasLogCollector(ID portainer.EndpointID) (bool, error)
 		GetNextIdentifier() int
 		BucketName() string
 	}

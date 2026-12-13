@@ -225,7 +225,9 @@ export function SearchExport({
                 ? 'Unlinked'
                 : r.EnabledBy
                   ? 'Enabled'
-                  : 'Stopped'}
+                  : env.Managed
+                    ? 'Disabled in settings'
+                    : 'Stopped'}
             </span>
             {env.Global && (
               <button
@@ -261,7 +263,7 @@ export function SearchExport({
               </div>
             </div>
           )}
-          {env.Global && !!r.EnabledBy && (
+          {env.Global && (!!r.EnabledBy || env.Managed) && (
             <SearchStatus environmentId={env.ID} rule={r} />
           )}
         </div>
@@ -273,6 +275,9 @@ export function SearchExport({
 
 interface Status {
   Agent?: boolean;
+  Managed?: boolean;
+  SyncState?: string;
+  PendingStop?: boolean;
   Readers: number;
   Suspended: boolean;
   VectorRunning: boolean;
@@ -306,12 +311,17 @@ function SearchStatus({
   if (result.isError) return <div role="alert">Loki status unavailable</div>;
   const status = result.data;
   if (!status) return null;
-  if (status.Agent)
+  if (!rule.EnabledBy && !status.PendingStop) return null;
+  if (status.Agent || status.Managed)
     return (
       <div className="text-sm">
-        {status.Suspended
-          ? 'Waiting for a verified replica and the Agent collector'
-          : 'Vector running on Agent host'}{' '}
+        {status.PendingStop
+          ? 'Pending stop. Previous rules may still export logs.'
+          : status.SyncState && status.SyncState !== 'Synced'
+            ? status.SyncState
+            : status.Suspended
+              ? 'Waiting for a verified replica and the Docker collector'
+              : 'Vector running on Docker host'}{' '}
         · {status.Readers} active replica routes
         {status.Live.Problem && <div role="alert">{status.Live.Problem}</div>}
       </div>

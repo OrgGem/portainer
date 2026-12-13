@@ -51,3 +51,35 @@ test('installs Vector only on the confirmed Agent host and shows shared routes',
   expect(screen.getByRole('button', { name: 'Stop Vector' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Remove collector' })).toBeNull();
 });
+
+test('distinguishes a pending stop on Local from a confirmed revision', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'host',
+        ContainerID: 'vector',
+        Running: true,
+        HotReload: true,
+        PendingStop: true,
+        AppliedRevision: 2,
+        DesiredRevision: 3,
+        SyncState: 'Pending',
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'Local', Managed: true }]}
+      initial="1"
+    />
+  ));
+  render(<Panel />);
+  expect(
+    await screen.findByText(/Configuration Pending stop/)
+  ).toHaveTextContent('Applied revision 2 of 3');
+  expect(screen.getByRole('alert')).toHaveTextContent('may still export');
+  expect(screen.queryByText(/Synced/)).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Sync configuration' })
+  ).toBeEnabled();
+});

@@ -15,6 +15,9 @@ interface Counters {
 }
 interface Status {
   Agent?: boolean;
+  Managed?: boolean;
+  SyncState?: string;
+  PendingStop?: boolean;
   HostReady: boolean;
   S3Ready?: boolean;
   QueueLimit?: number;
@@ -40,7 +43,7 @@ export function HostExport({
   rule,
   source,
   config,
-  agent,
+  managed,
   dirty,
   toggle,
 }: {
@@ -48,7 +51,7 @@ export function HostExport({
   rule: Rule;
   source: Source;
   config: Config;
-  agent?: boolean;
+  managed?: boolean;
   dirty: boolean;
   toggle: (action: string) => void;
 }) {
@@ -127,9 +130,11 @@ export function HostExport({
             {storage} export · v{rule.Version}
           </strong>
           <div className="text-muted text-sm">
-            {running
-              ? 'Continuous export enabled. Stop before editing.'
-              : 'Continuous export is off.'}{' '}
+            {state?.PendingStop
+              ? 'Waiting for stop confirmation.'
+              : running
+                ? 'Continuous export enabled. Stop before editing.'
+                : 'Continuous export is off.'}{' '}
             {dirty && 'Save or reset changes before exporting.'}
           </div>
         </div>
@@ -137,7 +142,7 @@ export function HostExport({
           type="button"
           className={running ? 'btn btn-danger' : 'btn btn-primary'}
           onClick={() => toggle(running ? 'stop' : 'start')}
-          disabled={!running && (dirty || !ready)}
+          disabled={!running && (dirty || !ready || state?.PendingStop)}
         >
           {running ? 'Stop continuous export' : 'Start continuous export'}
         </button>
@@ -145,18 +150,22 @@ export function HostExport({
       {query.isError && (
         <div role="alert">Failed to load collector status.</div>
       )}
-      {state && !state.Agent && !ready && (
+      {state && !state.Agent && !state.Managed && !ready && (
         <div role="alert">
           {s3
             ? 'S3 target unavailable. Check the approved destination and stop the rule before relinking.'
             : 'Host storage is unavailable. Check the configured mount and quota.'}
         </div>
       )}
-      {state?.Agent && (
+      {state && (state.Managed || state.Agent) && (
         <div className="text-sm">
-          {state.VectorRunning
-            ? 'Vector running on Agent host'
-            : 'Install or start Vector in Log mappings → Collectors.'}
+          {state.PendingStop
+            ? 'Pending stop. Previous rules may still export logs.'
+            : state.SyncState && state.SyncState !== 'Synced'
+              ? state.SyncState
+              : state.VectorRunning
+                ? 'Vector running on Docker host'
+                : 'Install or start Vector in Log mappings → Collectors.'}
           {running && <> · {state.Readers} active replica routes</>}
           {state.Live.Problem && <div role="alert">{state.Live.Problem}</div>}
         </div>
@@ -195,11 +204,17 @@ export function HostExport({
           )}
         </div>
       )}
-      {running && state && !state.Agent && (
+      {running && state && !state.Agent && !state.Managed && (
         <div className="space-y-1">
           <strong>
-            {state.VectorRunning ? 'Vector running' : 'Vector unavailable'} ·{' '}
-            {state.Readers} active reader{state.Readers === 1 ? '' : 's'}
+            {state.PendingStop
+              ? 'Pending stop. Previous rules may still export logs.'
+              : state.SyncState && state.SyncState !== 'Synced'
+                ? state.SyncState
+                : state.VectorRunning
+                  ? 'Vector running'
+                  : 'Vector unavailable'}{' '}
+            · {state.Readers} active reader{state.Readers === 1 ? '' : 's'}
           </strong>
           <div>
             {state.Live.Rows} rows sent to Vector · {state.Live.Filtered ?? 0}{' '}
@@ -211,7 +226,7 @@ export function HostExport({
           )}
         </div>
       )}
-      {!agent && !state?.Agent && (
+      {!managed && !state?.Agent && !state?.Managed && (
         <details>
           <summary className="cursor-pointer underline">
             Export now · retained Docker logs

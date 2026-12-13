@@ -2,6 +2,7 @@ package endpoints
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -113,6 +114,16 @@ func (handler *Handler) endpointUpdate(w http.ResponseWriter, r *http.Request) *
 	}
 
 	if payload.URL != nil && *payload.URL != endpoint.URL {
+		var registered bool
+		if err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+			var err error
+			registered, err = tx.Endpoint().HasLogCollector(endpoint.ID)
+			return err
+		}); err != nil {
+			return httperror.InternalServerError("Cannot verify collector registration", err)
+		} else if registered {
+			return httperror.Conflict(dataservices.ErrCollectorRegistered.Error(), nil)
+		}
 		endpoint.URL = *payload.URL
 		updateEndpointProxy = true
 	}
@@ -283,6 +294,9 @@ func (handler *Handler) endpointUpdate(w http.ResponseWriter, r *http.Request) *
 	}
 
 	if err := handler.DataStore.Endpoint().UpdateEndpoint(endpoint.ID, endpoint); err != nil {
+		if errors.Is(err, dataservices.ErrCollectorRegistered) {
+			return httperror.Conflict(err.Error(), nil)
+		}
 		return httperror.InternalServerError("Unable to persist environment changes inside the database", err)
 	}
 

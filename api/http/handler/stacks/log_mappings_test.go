@@ -73,6 +73,10 @@ func TestReplicaOverridesAndLifecycle(t *testing.T) {
 	require.Equal(t, "first", rows[1].Containers[0].ID)
 	require.Len(t, rows[2].Containers, 2)
 	require.Equal(t, "solo", rows[3].Containers[0].ID)
+	env.Config.Rules[0].EnabledBy = 2
+	require.Len(t, env.rows()[0].Containers, 2, "a draft service rule cannot suppress an active stack rule")
+	env.Config.Rules[1].EnabledBy = 2
+	require.Len(t, env.rows()[0].Containers, 1)
 	items[2].ID = "replacement"
 	stack.CreationDate++
 	env.Sources = logSources(7, []portainer.Stack{stack}, items, false)

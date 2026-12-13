@@ -44,6 +44,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Extract the pinned Vector binary for log export tests
+        run: |
+          image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
+          id=$(docker create "$image" --version)
+          trap 'docker rm "$id"' EXIT
+          docker cp "$id:/usr/local/bin/vector" "$RUNNER_TEMP/vector"
+          "$RUNNER_TEMP/vector" --version
+          echo "TEST_VECTOR_BINARY=$RUNNER_TEMP/vector" >> "$GITHUB_ENV"
       - name: Test standalone controls, appearance, and logs
         env:
           CGO_ENABLED: '0'
@@ -52,7 +60,7 @@ jobs:
             ./api ./api/authlog ./api/oauth ./api/exec \
             ./pkg/authorization ./pkg/libstack/compose \
             ./api/docker/resourcemetrics ./api/stacks/stackconfig \
-            ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
+            ./api/stacks/logexport ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/http/handler/auth ./api/http/handler/useractivity \
             ./api/http/handler/docker/... ./api/http/handler/roles \
             ./api/http/handler/users ./api/http/handler/stacks \
@@ -87,7 +95,7 @@ jobs:
             app/react/docker/volumes/BrowseView/VolumeTextEditor.test.tsx \
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
-            app/react/portainer/logs \
+            app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \
             app/react/portainer/users/RolesView \

@@ -41,6 +41,8 @@ type exportJob struct {
 	ID, State string
 }
 type runtimeStatus struct {
+	Managed, PendingStop     bool
+	SyncState                string
 	Agent                    bool `json:",omitempty"`
 	BufferLimit, BufferBytes int64
 	Suspended                bool
@@ -287,6 +289,10 @@ func (h *Handler) desiredReaders(rt *logRuntime) map[string]exportTarget {
 	for i := range endpoints {
 		ep := &endpoints[i]
 		if ep.Type != portainer.DockerEnvironment || !strings.HasPrefix(ep.URL, "unix://") {
+			continue
+		}
+		registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+		if err != nil || registered {
 			continue
 		}
 		c, err := logexport.Read(h.DataStore, ep.ID)

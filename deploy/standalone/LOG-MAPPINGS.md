@@ -2,7 +2,7 @@
 
 Hỗ trợ xuất liên tục bằng Vector và xuất một lần vào Host hoặc [Amazon S3](LOG-S3.md). Tìm kiếm trực tiếp và xem log quanh một lần triển khai bằng [Loki và Grafana](observability/README.md). Download logs vẫn hoạt động như trước.
 
-Nếu môi trường kết nối qua Portainer Agent, hãy [cài Vector trên host](LOG-AGENT.md) trước khi bật xuất liên tục. Các phần về binary trên server, Export now và retention Host bên dưới dành cho Docker Local.
+Nếu môi trường kết nối qua Portainer Agent, hãy [cài Vector trên host](LOG-AGENT.md) trước khi bật xuất liên tục. Các phần về binary trên server, Export now và retention Host bên dưới dành cho Docker Local dùng luồng mặc định. Máy Local mới tham gia [thử nghiệm hot reload](LOG-AGENT.md) dùng volume và cách vận hành giống collector qua Agent.
 
 ## Tạo quy tắc đầu tiên
 

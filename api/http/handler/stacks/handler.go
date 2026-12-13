@@ -31,7 +31,7 @@ import (
 
 // Handler is the HTTP handler used to handle stack operations.
 type Handler struct {
-	collectors         sync.Map // environment ID → *collectorLock
+	collectors         sync.Map // environment ID → *collectorLock, daemon ID string → *sync.Mutex
 	exports            *logRuntime
 	retention          retentionManager
 	stackCreationMutex *sync.Mutex

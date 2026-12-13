@@ -1,0 +1,116 @@
+package logexport
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/segmentio/encoding/json"
+)
+
+const AckFile = "/var/lib/vector/portainer-ack"
+
+// The stamp is emitted by the active topology even when applications are silent.
+// It is excluded from the logical digest, which must be stable across retries.
+func WithAcknowledgement(config []byte, revision uint64, operation string) ([]byte, error) {
+	if revision == 0 || uuid.Validate(operation) != nil {
+		return nil, ErrInvalid
+	}
+	var graph map[string]any
+	if err := json.Unmarshal(config, &graph); err != nil {
+		return nil, err
+	}
+	sources, ok1 := graph["sources"].(map[string]any)
+	transforms, ok2 := graph["transforms"].(map[string]any)
+	sinks, ok3 := graph["sinks"].(map[string]any)
+	if !ok1 || !ok2 || !ok3 {
+		return nil, ErrInvalid
+	}
+	sources["acksrc"] = map[string]any{"type": "internal_metrics", "scrape_interval_secs": 1}
+	transforms["ackfiltered"] = map[string]any{"type": "filter", "inputs": []string{"acksrc"}, "condition": `.name == "started_total" || .name == "reloaded_total"`}
+	transforms["ackmetric"] = map[string]any{"type": "metric_to_log", "inputs": []string{"ackfiltered"}}
+	transforms["acktag"] = map[string]any{"type": "remap", "inputs": []string{"ackmetric"}, "drop_on_error": true,
+		"source": fmt.Sprintf(`. = {"message": "%d %s " + string!(.name) + " " + to_string!(.counter.value)}`, revision, operation)}
+	transforms["ackonce"] = map[string]any{"type": "dedupe", "inputs": []string{"acktag"}, "fields": map[string]any{"match": []string{"message"}}}
+	sinks["ackfile"] = map[string]any{"type": "file", "inputs": []string{"ackonce"}, "path": AckFile, "idle_timeout_secs": 1, "encoding": map[string]string{"codec": "text"}}
+	out, err := json.Marshal(graph)
+	if len(out) > 2<<20 {
+		return nil, ErrLimit
+	}
+	return out, err
+}
+
+// Vector validate does not exercise to_regex. Feed user values only as data.
+// The VRL CLI can exit zero even for a failed evaluation. Require a literal 0.
+const RegexProbe = `bad = 0; for_each(array!(.patterns)) -> |i, value| { _, err = to_regex(string!(value)); if err != null { bad = i + 1 } }; bad`
+
+func RegexInputs(rules []Rule) ([]byte, []string, error) {
+	patterns := []string{}
+	var locations []string
+	for _, r := range rules {
+		if r.Definition.Filter == nil {
+			continue
+		}
+		for i, c := range r.Definition.Filter.Conditions {
+			if c.Operator == "regex" {
+				patterns = append(patterns, c.Value)
+				locations = append(locations, fmt.Sprintf("rule %s, condition %d", r.ID, i+1))
+			}
+		}
+	}
+	payload, err := json.Marshal(map[string][]string{"patterns": patterns})
+	return append(payload, '\n'), locations, err
+}
+
+// AckCounter ignores incomplete records and stale operations in the volume.
+// On a reload, started_total from the prior process is not evidence.
+func AckCounter(data []byte, revision uint64, operation string, reload bool, baseline uint64) (uint64, bool) {
+	marker := fmt.Sprintf("%d %s ", revision, operation)
+
+	var found bool
+	for line := range strings.SplitAfterSeq(string(data), "\n") {
+		if !strings.HasSuffix(line, "\n") || !strings.HasPrefix(line, marker) {
+			continue
+		}
+		name, n, ok := strings.Cut(strings.TrimSuffix(line[len(marker):], "\n"), " ")
+		if !ok {
+			continue
+		}
+		value, err := strconv.ParseUint(n, 10, 64)
+		if err != nil {
+			continue
+		}
+		if !reload && name == "started_total" && value == 1 {
+			return 0, true
+		}
+		if reload && name == "reloaded_total" && value > baseline {
+			baseline, found = value, true
+		}
+	}
+	return baseline, found
+}
+
+// CollectorRegistration extends the existing on-disk record in place.
+type CollectorRegistration struct {
+	DesiredDigest, AttemptStart, AttemptSHA               string
+	AttemptReload                                         bool
+	Baseline                                              uint64
+	RetryAfter                                            int64
+	Failures                                              uint8
+	LastVerified                                          int64
+	DesiredRevision, AppliedRevision, AttemptRevision     uint64
+	OperationID, SyncState, LastError, FileSHA, StartedAt string
+	ReloadCount                                           uint64
+	PendingStop                                           bool
+	StoppingRules                                         []string
+	ActiveRoutes                                          []string
+	PendingRoutes                                         []string
+	PendingCapacity                                       int
+	HostID, ContainerID, Volume, Digest                   string
+	InstalledImage                                        string
+	HotReload                                             bool
+	Paused                                                bool
+	Applied                                               int64
+	Readers                                               map[string]int
+}

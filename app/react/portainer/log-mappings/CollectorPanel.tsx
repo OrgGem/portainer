@@ -11,6 +11,13 @@ interface Status {
   ContainerID: string;
   Volume: string;
   Running: boolean;
+  SyncState?: string;
+  AppliedRevision: number;
+  DesiredRevision: number;
+  HotReload: boolean;
+  PendingStop: boolean;
+  PendingCapacity: number;
+  LastVerified: number;
   Missing?: boolean;
   Paused: boolean;
   Applied: number;
@@ -23,7 +30,7 @@ const actions = {
   install: 'Install Vector',
   start: 'Start Vector',
   stop: 'Stop Vector',
-  sync: 'Sync and restart',
+  sync: 'Sync configuration',
   remove: 'Remove collector',
 };
 type Action = keyof typeof actions;
@@ -49,7 +56,7 @@ export function CollectorPanel({
           </p>
         </div>
         <label>
-          Agent environment
+          Docker environment
           <select
             className="form-control"
             value={environment.ID}
@@ -57,18 +64,18 @@ export function CollectorPanel({
           >
             {environments.map((env) => (
               <option key={env.ID} value={env.ID}>
-                {env.Name}
+                {env.Name} · {env.Agent ? 'Agent' : 'Local'}
               </option>
             ))}
           </select>
         </label>
       </div>
-      <AgentCollector key={environment.ID} environmentId={environment.ID} />
+      <DockerCollector key={environment.ID} environmentId={environment.ID} />
     </section>
   );
 }
 
-function AgentCollector({ environmentId }: { environmentId: number }) {
+function DockerCollector({ environmentId }: { environmentId: number }) {
   const client = useQueryClient();
   const [pending, confirm] = useState<Action>();
   const key = ['vector-collector', environmentId];
@@ -98,6 +105,7 @@ function AgentCollector({ environmentId }: { environmentId: number }) {
     onSuccess: (state) => {
       client.setQueryData(key, state);
       client.invalidateQueries(['log-runtime', environmentId]);
+      client.invalidateQueries(['log-mappings']);
     },
     onSettled: () => {
       confirm(undefined);
@@ -107,7 +115,7 @@ function AgentCollector({ environmentId }: { environmentId: number }) {
   if (!data)
     return (
       <p role="status">
-        {query.isLoading ? 'Checking Agent…' : 'Cannot contact Agent.'}
+        {query.isLoading ? 'Checking Docker…' : 'Cannot contact Docker.'}
       </p>
     );
   const readers = Object.values(data.Readers || {}).reduce(
@@ -126,13 +134,17 @@ function AgentCollector({ environmentId }: { environmentId: number }) {
     <>
       <div className="flex flex-wrap items-center gap-3">
         <span className={styles.badge}>
-          {data.Problem
-            ? 'Check collector'
-            : data.Running
-              ? 'Running'
-              : data.ContainerID
-                ? 'Stopped'
-                : 'Not installed'}
+          {data.Missing
+            ? 'Missing'
+            : data.Problem && !data.Running
+              ? 'Check collector'
+              : data.Running
+                ? 'Running'
+                : data.Paused
+                  ? 'Paused'
+                  : data.ContainerID
+                    ? 'Stopped'
+                    : 'Not installed'}
         </span>
         <strong>Vector 0.63.0</strong>
         {data.Running && <span>{readers} configured replica routes</span>}
@@ -142,6 +154,30 @@ function AgentCollector({ environmentId }: { environmentId: number }) {
           </span>
         )}
       </div>
+      {data.ContainerID && (
+        <div className="text-sm" role="status">
+          {data.HotReload ? 'Hot reload' : 'Restart on change'} · Configuration{' '}
+          {data.PendingStop ? 'Pending stop' : data.SyncState || 'Unverified'} ·
+          Applied revision {data.AppliedRevision || 0} of{' '}
+          {data.DesiredRevision || 0} · Delivery unknown
+          {data.LastVerified > 0 && (
+            <div>
+              Last verified ·{' '}
+              {new Date(data.LastVerified * 1000).toLocaleString()}
+            </div>
+          )}
+        </div>
+      )}
+      {data.PendingStop && (
+        <p role="alert">
+          A stop is awaiting confirmation. Previous rules may still export logs.
+        </p>
+      )}
+      {data.PendingCapacity > 0 && (
+        <p role="alert">
+          {data.PendingCapacity} replica routes waiting for capacity
+        </p>
+      )}
       {data.HostID && (
         <div className="break-all text-sm">
           Docker host · <code>{data.HostID}</code>
@@ -195,7 +231,7 @@ function AgentCollector({ environmentId }: { environmentId: number }) {
                 : pending === 'stop'
                   ? 'Pause log delivery for every stack on this host. Missed events will not be replayed.'
                   : pending === 'sync'
-                    ? 'Restart Vector with the latest rules. Some events may be missed during restart.'
+                    ? 'Apply the latest rules and wait for Vector to confirm. Collectors without hot reload will restart and may miss events.'
                     : 'Resume continuous delivery for all enabled rules on this host.'}
           </p>
           <button

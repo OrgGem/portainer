@@ -6,7 +6,7 @@ Nhánh `codex/standalone-stack-controls` bắt đầu từ tag `2.45.3`, commit
 Custom release: `2.45.3-custom.3`. See [container releases](RELEASE.md) for
 GitHub Actions, version tags, GHCR images and the release process.
 
-**Kế hoạch 11G** — [Dùng chung Vector và hot reload cho Docker Local và Agent](LOG-VECTOR-11G-PLAN.md). Tài liệu này mô tả các thay đổi dự kiến và điều kiện chuyển đổi từng host.
+**Thử nghiệm 11G** — [Dùng chung Vector và hot reload cho Docker Local và Agent](LOG-VECTOR-11G-PLAN.md). Xem [cách bật cho từng môi trường thử nghiệm](LOG-AGENT.md). Docker Local hiện có giữ nguyên luồng xuất mặc định.
 
 ## Phạm vi
 

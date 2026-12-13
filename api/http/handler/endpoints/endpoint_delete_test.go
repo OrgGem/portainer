@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -126,4 +127,28 @@ func TestEndpointDeleteRemovesStaleWorkflowReference(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, updatedWorkflow.Artifacts, 1)
 	require.Equal(t, []portainer.EndpointID{2}, updatedWorkflow.Artifacts[0].EnvIDs)
+}
+
+func TestCollectorProtectsEnvironment(t *testing.T) {
+	_, db := datastore.MustNewTestStore(t, true, false)
+	h := NewHandler(testhelpers.NewTestRequestBouncer())
+	h.DataStore = db
+	ep := &portainer.Endpoint{ID: 1, Name: "managed", Type: portainer.AgentOnDockerEnvironment, URL: "tcp://old:9001"}
+	require.NoError(t, db.Endpoint().Create(ep))
+	require.NoError(t, db.Connection().UpdateObject(portainer.LogExportBucket, portainer.LogCollectorKey(1), map[string]string{"ContainerID": "test"}))
+	for _, tc := range []struct {
+		verb, path, body string
+		want             int
+	}{
+		{"DELETE", "/endpoints/1", "", 409},
+		{"PUT", "/endpoints/1", `{"URL":"tcp://other:9001"}`, 409},
+		{"POST", "/endpoints/delete", `{"Endpoints":[{"ID":1}]}`, 206},
+	} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(tc.verb, tc.path, strings.NewReader(tc.body)))
+		require.Equal(t, tc.want, w.Code, w.Body.String())
+		stored, err := db.Endpoint().Endpoint(1)
+		require.NoError(t, err)
+		require.Equal(t, ep.URL, stored.URL)
+	}
 }

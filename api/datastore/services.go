@@ -39,7 +39,6 @@ import (
 	"github.com/portainer/portainer/api/dataservices/webhook"
 	"github.com/portainer/portainer/api/dataservices/workflow"
 	"github.com/portainer/portainer/api/gitops/runs"
-	"github.com/portainer/portainer/api/stacks/logexport"
 
 	"github.com/rs/zerolog/log"
 	"github.com/segmentio/encoding/json"
@@ -259,9 +258,6 @@ func (store *Store) initServices() error {
 	}
 	store.WebhookService = webhookService
 
-	if err := store.connection.SetServiceName(logexport.Bucket); err != nil {
-		return err
-	}
 	if err := store.connection.SetServiceName(runs.Bucket); err != nil {
 		return err
 	}

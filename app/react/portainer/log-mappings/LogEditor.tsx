@@ -244,9 +244,9 @@ function Editor({
           All log mappings
         </Link>
       </div>
-      {env.Agent && (
+      {(env.Managed || env.Agent) && (
         <p className={styles.estimate}>
-          Continuous delivery runs on the Agent host. Manage Vector in Log
+          Continuous delivery runs on the Docker host. Manage Vector in Log
           mappings → Collectors. Local replay and automatic Host cleanup are
           unavailable for this environment.
         </p>
@@ -267,7 +267,7 @@ function Editor({
       {env.Search && <h4>Archive export</h4>}
       {current && savedRule && env.Global && (
         <HostExport
-          agent={env.Agent}
+          managed={env.Managed || env.Agent}
           key={current.ID}
           rule={current}
           environmentId={env.ID}
@@ -277,7 +277,7 @@ function Editor({
           toggle={(action) => mutation.mutate(action)}
         />
       )}
-      {target?.Kind === 'Host' && !env.Agent && (
+      {target?.Kind === 'Host' && !env.Agent && !env.Managed && (
         <div className="text-muted text-sm">
           Retention for {target.Name} ·{' '}
           {retention ? (

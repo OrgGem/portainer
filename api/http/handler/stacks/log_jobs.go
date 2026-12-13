@@ -59,13 +59,18 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 	if rt != nil {
 		_, ready = c.S3Target(rt.catalog, ep.ID, c.Rules[i].Definition.DestinationID)
 	}
-	if ep.Type == portainer.AgentOnDockerEnvironment {
+	registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+	if err != nil {
+		return httperror.InternalServerError("Cannot verify collector", err)
+	}
+	agent := ep.Type == portainer.AgentOnDockerEnvironment
+	if agent || registered && r.Method == http.MethodGet {
 		if r.Method != http.MethodGet {
 			return httperror.BadRequest("Agent exports support continuous mode only", nil)
 		}
 		st := h.manageCollector(r.Context(), ep, "status", "")
-		running := st.Running && !st.Paused && st.Problem == ""
-		status := runtimeStatus{Agent: true, VectorRunning: running, HostReady: running, S3Ready: running && ready, QueueLimit: logexport.ArchiveQueueEvents, Live: exportStats{Problem: st.Problem}}
+		running := st.Running && !st.Paused && st.Problem == "" && (st.SyncState == "Synced" || !st.HotReload && st.SyncState == "")
+		status := runtimeStatus{Agent: agent, Managed: true, SyncState: st.SyncState, PendingStop: slices.Contains(st.StoppingRules, ruleID), VectorRunning: running, HostReady: running, S3Ready: running && ready, QueueLimit: logexport.ArchiveQueueEvents, Live: exportStats{Problem: st.Problem}}
 		if running {
 			status.Readers = st.Readers[ruleID]
 		}
