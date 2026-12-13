@@ -55,11 +55,11 @@ Chỉ cài trên host tin cậy. Docker socket được mount chỉ đọc nhưn
 
 ## Đích xuất
 
-| Đích | Cấu hình và giới hạn |
-| --- | --- |
+| Đích | Cấu hình và giới hạn                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Host | Xem tên Docker volume tại **Collectors → Host exports**. Trong container, file nằm dưới `/exports/env-<id>/host-<destination>/.../rule-<id>/v<version>/YYYY/MM/DD/HH.<codec>` theo UTC. Local chuyển từ luồng mặc định dùng bind mount cũ và giữ retention của server. Với volume riêng của collector, server không quản lý quota hoặc retention. Theo dõi dung lượng và đặt chính sách lưu trữ riêng trên host. |
-| S3 | Dùng [catalog S3](LOG-S3.md) với `EnvironmentID` của Agent. Vector nhận quyền từ IAM role khả dụng trên host. Server không chuyển AWS key. Kiểm tra quyền ghi, Lifecycle và kết nối từ host. Không dùng thao tác kiểm tra IAM của server để xác nhận role của host. |
-| Loki | Dùng [catalog Loki](observability/README.md) với `EnvironmentID` của Agent, endpoint HTTPS truy cập được từ host, tenant và datasource riêng. Chỉ hiện đích không yêu cầu `TokenFile`. File token trên server không được chuyển qua Agent. Giới hạn quyền truy cập dịch vụ thu log ở mạng và gateway. |
+| S3   | Dùng [catalog S3](LOG-S3.md) với `EnvironmentID` của Agent. Vector nhận quyền từ IAM role khả dụng trên host. Server không chuyển AWS key. Kiểm tra quyền ghi, Lifecycle và kết nối từ host. Không dùng thao tác kiểm tra IAM của server để xác nhận role của host.                                                                                                                                              |
+| Loki | Dùng [catalog Loki](observability/README.md) với `EnvironmentID` của Agent, endpoint HTTPS truy cập được từ host, tenant và datasource riêng. Chỉ hiện đích không yêu cầu `TokenFile`. File token trên server không được chuyển qua Agent. Giới hạn quyền truy cập dịch vụ thu log ở mạng và gateway.                                                                                                            |
 
 S3 và Loki hiện dùng hàng đợi trong bộ nhớ. Restart hoặc sự cố có thể làm mất dữ liệu chưa gửi. Volume `-data` dành cho dữ liệu nội bộ của Vector.
 
@@ -83,7 +83,7 @@ Giao diện dùng SDK sinh từ [OpenAPI](../../api/docs/openapi.yaml). Các ví
 2. Gửi `PUT /api/stacks/log-mappings?environmentId=7&track=true`. Ví dụ dừng một rule trong stack.
 
    ```json
-   {"Version":4,"Action":"stop","SourceID":"stack/18/1700000000","ID":"6ba7b810-9dad-41d1-80b4-00c04fd430c8"}
+   { "Version": 4, "Action": "stop", "SourceID": "stack/18/1700000000", "ID": "6ba7b810-9dad-41d1-80b4-00c04fd430c8" }
    ```
 
 3. Với collector đã đăng ký, các lệnh `start`, `start-search` và `stop` trả cấu hình cùng `Operation.ID` và `Operation.Revision`. HTTP 202 cho biết yêu cầu đã lưu và chưa xác nhận được. Đợi theo `Retry-After` rồi đọc `GET /api/stacks/log-mappings/collector?environmentId=7&requestId=<Operation.ID>`. Không gửi lại lệnh PUT để thăm dò.
@@ -109,3 +109,22 @@ bash deploy/standalone/tests/vector_recovery.sh
 Script dùng tên và nhãn tách riêng qua Go overlay. Bài thử đóng và mở lại BoltDB, tạo handler mới, ngắt Agent tạm khi dừng rule, khôi phục kết nối và restart Vector. Bài thử không khởi động lại toàn bộ Portainer Server.
 
 Để đo khoảng trống khi chuyển Local và quay lại, chạy `bash deploy/standalone/tests/vector_handoff.sh` từ gốc repo trên Linux với Docker thử nghiệm riêng, có sẵn Alpine và Vector như trên. Bài thử dùng volume tạm và hai container phát ID tăng dần trên stdout và stderr ở tốc độ khác nhau. Bài thử đọc cả các file bù, kiểm tra từng khoảng ID với bản xuất thủ công và báo lỗi khi thiếu hoặc trùng trong khoảng đã quan sát.
+
+### Diễn tập 11G.6 với hai Docker daemon
+
+Chỉ chạy trên **máy Linux thử nghiệm** có Docker socket mặc định, Go theo repo, Python 3.10+, quyền chạy Docker lồng nhau và đủ dung lượng tạm. Script tạo một daemon thứ hai trong container `--privileged` chạy Docker rootless. Portainer thử nghiệm quản lý socket Local và Agent của daemon thứ hai. Cổng HTTP Portainer chỉ được xuất trên loopback. Loki, Grafana và bộ nhận PUT dùng chung mạng với Vector thử nghiệm, không xuất cổng ra host. Chỉ đưa dữ liệu giả vào bài thử.
+
+Cache sẵn `docker:29-dind-rootless`, `portainer/portainer-ce:2.45.3`, `portainer/agent:2.45.3`, `alpine:latest`, `postgres:17-alpine`, `python:3.13-alpine`, `grafana/loki:3.6.7`, `grafana/grafana:12.4.2` và `timberio/vector:0.63.0-alpine`. Image Vector phải khớp digest ghim trong repo. Chạy từng lệnh từ gốc repo.
+
+```sh
+bash deploy/standalone/tests/vector_acceptance.sh
+bash deploy/standalone/tests/vector_recovery.sh
+bash deploy/standalone/tests/vector_handoff.sh
+```
+
+- [Hai daemon](tests/vector_acceptance.sh) dùng Go overlay đổi tên, nhãn và tham chiếu image sang ID đã kiểm vì Docker save/load không giữ digest. Bản build tạm chuyển sink Loki sang loopback và chuyển sink S3 sang [bộ nhận PUT](tests/fixtures/vector_objects.py), dùng thông tin xác thực giả, giảm thời gian gom lô từ 300 xuống 2 giây. Không phát hành binary này. Bài thử không cần tài khoản AWS.
+- [Kịch bản](tests/vector_acceptance.py) dùng API Portainer tạo stack PostgreSQL, gửi SQL từ hai client, đọc JSONL, giải nén từng object và so sánh danh sách ID cùng loại lệnh. Truy vấn Loki dùng selector nguồn không lọc theo user để phát hiện cả log App B bị gửi nhầm. Sau đó chạy chính biểu thức panel App A qua datasource Grafana. Bản dashboard tạm dùng ID stack mới.
+- Khi Portainer hoặc Agent offline, **Vector tiếp tục chạy cấu hình đã được xác nhận**. Nhật ký kiểm thử ghi lại revision, bộ đếm reload và SHA trước/sau lệnh dừng chờ. Nếu môi trường đã mất kết nối, chỉ coi thao tác dừng có hiệu lực khi xác nhận được trên host. Hãy tính tới độ trễ này khi thu hồi quyền.
+- [Phục hồi](tests/vector_recovery.sh) kiểm tra riêng rollback, tín hiệu, ACK, thu hồi quyền và restart Vector trên cả hai đường kết nối. [Chuyển đổi Local](tests/vector_handoff.sh) còn tạo tmpfs riêng 4 MiB để kiểm tra việc tạm ngừng và cho phép lại route khi dung lượng đi qua ngưỡng dự trữ. Quota của môi trường đang chạy không thay đổi.
+
+Kết quả thử nghiệm và phạm vi còn lại được ghi trong [kế hoạch 11G](LOG-VECTOR-11G-PLAN.md).

@@ -3,6 +3,7 @@ package logexport
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,5 +115,56 @@ func TestVectorCollector(t *testing.T) {
 			require.Contains(t, string(out), "2026-12-03T12:20:20.233Z")
 			require.NotContains(t, string(out), "omit")
 		})
+	}
+}
+
+// Run the generated file sink with deterministic Docker event timestamps.
+// The late event belongs in the old file, even after crossing midnight.
+func TestVectorCollectorUTCRotation(t *testing.T) {
+	bin := os.Getenv("TEST_VECTOR_BINARY")
+	if bin == "" {
+		t.Skip("set TEST_VECTOR_BINARY to Vector 0.63")
+	}
+	route := testCollectorRoute()
+	cfg, err := CollectorConfig([]CollectorRoute{route})
+	require.NoError(t, err)
+	var graph map[string]any
+	require.NoError(t, json.Unmarshal(cfg, &graph))
+	root := t.TempDir()
+	graph["data_dir"] = root
+	graph["sources"] = map[string]any{"docker": map[string]any{"type": "stdin", "decoding": map[string]string{"codec": "json"}}}
+	for _, raw := range graph["transforms"].(map[string]any) {
+		transform := raw.(map[string]any)
+		transform["source"] = ".timestamp = parse_timestamp!(.at, format: \"%+\")\n" + transform["source"].(string)
+	}
+	for _, raw := range graph["sinks"].(map[string]any) {
+		sink := raw.(map[string]any)
+		sink["path"] = strings.Replace(sink["path"].(string), "/exports/", root+"/", 1)
+		sink["base_dir"] = root
+	}
+	file := root + "/vector.json"
+	data, err := json.Marshal(graph)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, data, 0600))
+	var input strings.Builder
+	for i, at := range []string{"2026-12-31T23:59:59.999999999Z", "2027-01-01T07:00:00+07:00", "2026-12-31T23:59:59Z"} {
+		line := `{"timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","user":"app_a","message":"duration: 0.4 ms  statement: SELECT ` + strconv.Itoa(i) + `"}`
+		require.NoError(t, json.NewEncoder(&input).Encode(map[string]string{"container_id": route.Meta.ContainerID, "at": at, "message": line, "stream": "stdout"}))
+	}
+	cmd := exec.Command(bin, "--config", file, "--threads", "1")
+	cmd.Env = []string{"VECTOR_LOG=error", "TZ=Asia/Bangkok"}
+	cmd.Stdin = strings.NewReader(input.String())
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+	for name, expected := range map[string][]string{"2026/12/31/23": {"SELECT 0", "SELECT 2"}, "2027/01/01/00": {"SELECT 1"}} {
+		rows, err := os.ReadFile(root + "/" + route.Directory + "/" + name + ".jsonl")
+		require.NoError(t, err)
+		var got []string
+		for line := range strings.Lines(string(rows)) {
+			var row map[string]string
+			require.NoError(t, json.Unmarshal([]byte(line), &row))
+			got = append(got, row["query"])
+		}
+		require.ElementsMatch(t, expected, got)
 	}
 }

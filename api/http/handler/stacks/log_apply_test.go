@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
+	"slices"
 	"testing"
 
 	"github.com/portainer/portainer/api/stacks/logexport"
@@ -113,15 +113,48 @@ func TestCollectorFailClosed(t *testing.T) {
 }
 
 func TestCollectorCapacityKeepsActiveRoutes(t *testing.T) {
+	// A new replica sorts ahead of all live replicas. Keep it waiting until
+	// a previously authorized replica disappears, then fill exactly one slot.
+	const ruleID = "6ba7b810-9dad-41d1-80b4-00c04fd430c8"
 	routes := make([]logexport.CollectorRoute, 33)
 	for i := range routes {
-		routes[i].Rule.ID = strconv.Itoa(i)
+		routes[i] = logexport.CollectorRoute{
+			EnvironmentID: 1, StackID: 1, Directory: "queries",
+			Meta: logexport.Event{ContainerID: fmt.Sprintf("%064x", i), Service: "db"},
+			Rule: logexport.Rule{ID: ruleID, EnabledAt: 1, EnabledBy: 1, Definition: logexport.Definition{
+				DestinationID: "12345678-1234-4321-8432-000000000000", Stream: "both", Parser: "text",
+				Format: logexport.Format{Codec: "JSONL", Separator: ",", Fields: []logexport.Field{
+					{Source: "message", Name: "msg", Type: "string", Enabled: true},
+				}},
+			}},
+		}
 	}
-	active := routeKey(routes[32])
-	kept, pending := limitRoutes(routes, []string{active})
-	require.Len(t, kept, 32)
-	require.Equal(t, 1, pending)
-	require.Equal(t, active, routeKey(kept[0]))
+	f := &simulatedCollector{stored: collectorRegistration{HotReload: true, StartedAt: "original"}}
+	apply := func(input []logexport.CollectorRoute, waiting int) collectorStatus {
+		t.Helper()
+		kept, pending := limitRoutes(slices.Clone(input), f.stored.ActiveRoutes)
+		require.Len(t, kept, 32)
+		require.Equal(t, waiting, pending)
+		cfg, err := logexport.CollectorConfig(kept)
+		require.NoError(t, err)
+		s := collectorStatus{collectorRegistration: f.stored, Running: true}
+		s.PendingCapacity = pending
+		next := applyRevision(t.Context(), f, s, cfg, kept, f.save)
+		require.Equal(t, "Synced", next.SyncState, next.Problem)
+		require.Equal(t, map[string]int{ruleID: 32}, next.Readers)
+		require.Equal(t, waiting, f.stored.PendingCapacity)
+		return next
+	}
+	initial := apply(routes[1:], 0)
+	full := apply(routes, 1)
+	require.Equal(t, initial.Digest, full.Digest)
+	require.ElementsMatch(t, initial.ActiveRoutes, full.ActiveRoutes)
+	require.NotContains(t, full.ActiveRoutes, routeKey(routes[0]))
+	replaced := apply(routes[:32], 0)
+	require.NotEqual(t, full.Digest, replaced.Digest)
+	require.Contains(t, replaced.ActiveRoutes, routeKey(routes[0]))
+	require.NotContains(t, replaced.ActiveRoutes, routeKey(routes[32]))
+	require.Zero(t, f.stops)
 }
 
 func TestCollectorRollback(t *testing.T) {

@@ -45,9 +45,10 @@ other=$(docker run --rm --pull=never -d --network=none --cap-drop=ALL alpine:lat
 # Only this disposable test volume uses the filesystem capacity as its quota.
 # Never increase an actual environment's quota to pass a migration check.
 runner=$(docker run --rm --pull=never -d --network=none --cap-drop=ALL \
+    --tmpfs /quota:size=4m,mode=0700 -e TEST_HANDOFF_QUOTA=1 \
     -v "$tmp:/fixtures:ro" -v /var/run/docker.sock:/var/run/docker.sock:ro \
     -v "$volume:/exports" -e TEST_HANDOFF_SOURCE="$writer" -e TEST_HANDOFF_PEER="$other" \
     -e PORTAINER_LOG_EXPORT_ROOT=/exports -e PORTAINER_LOG_EXPORT_HOST_ROOT="$path" \
     -e PORTAINER_LOG_EXPORT_MAX_MIB="$quota" -e PORTAINER_VECTOR_BINARY=/usr/local/bin/vector \
     --entrypoint /bin/sleep "$image" 300)
-docker exec "$runner" /fixtures/handoff.test -test.v -test.run '^TestCollectorLocalHandoffLive$'
+docker exec "$runner" /fixtures/handoff.test -test.v -test.run '^TestCollectorLocal(Handoff|Quota)Live$'

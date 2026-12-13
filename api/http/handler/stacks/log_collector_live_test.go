@@ -266,6 +266,46 @@ func TestCollectorLive(t *testing.T) {
 			require.NotEqual(t, s.StartedAt, resumed.StartedAt)
 			require.Zero(t, resumed.ReloadCount)
 			require.False(t, resumed.Paused)
+
+			// Activate A again with a busy source, then revoke the approving
+			// user's role. No traffic after the verified revocation may escape.
+			rule.Definition.Filter.Conditions[0].Value = "^app_a$"
+			c, err = logexport.Update(db, ep.ID, logexport.Change{Action: "save", SourceID: rule.SourceID, ID: rule.ID, Version: c.Version, Definition: rule.Definition}, "test", nil, true)
+			require.NoError(t, err)
+			line := func(user, marker string) string {
+				return fmt.Sprintf(`{"user":"%s","timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","message":"duration: 0.4 ms  statement: SELECT %s"}`, user, marker)
+			}
+			run(t, "exec", "-d", source, "sh", "-c", `i=0; while [ $i -lt 200 ]; do echo "$1" >/proc/1/fd/1; echo "$2" >/proc/1/fd/1; i=$((i+1)); sleep 0.1; done`, "sh", line("app_a", "busy_a"), line("app_b", "busy_b"))
+			c, err = logexport.Update(db, ep.ID, logexport.Change{Action: "start", SourceID: rule.SourceID, ID: rule.ID, Version: c.Version, Actor: u.ID}, "test", nil, true)
+			require.NoError(t, err)
+			active := restarted.manageCollector(ctx, ep, "reconcile", "")
+			require.Empty(t, active.Problem)
+			require.Equal(t, 1, active.Readers[rule.ID])
+			read := func() string {
+				return run(t, "exec", s.ContainerID, "find", "/exports", "-name", "*.jsonl", "-exec", "cat", "{}", ";")
+			}
+			for deadline := time.Now().Add(6 * time.Second); !strings.Contains(read(), "busy_a"); {
+				require.True(t, time.Now().Before(deadline), "waiting for busy source")
+				time.Sleep(500 * time.Millisecond)
+			}
+			require.False(t, restarted.approvalRevoked(c))
+			u.Role = portainer.StandardUserRole
+			require.NoError(t, db.User().Update(u.ID, u))
+			require.True(t, restarted.approvalRevoked(c))
+			revoked := restarted.manageCollector(ctx, ep, "reconcile", "")
+			require.Equal(t, "Synced", revoked.SyncState, revoked.Problem)
+			require.Empty(t, revoked.Readers)
+			require.Equal(t, resumed.StartedAt, revoked.StartedAt)
+			require.Greater(t, revoked.ReloadCount, active.ReloadCount)
+			run(t, "exec", source, "sh", "-c", `echo "$1" >/proc/1/fd/1`, "sh", line("app_a", "after_revoke"))
+			time.Sleep(2 * time.Second)
+			rows := read()
+			require.NotContains(t, rows, "busy_b")
+			require.NotContains(t, rows, "after_revoke")
+			cold := reopen().manageCollector(ctx, ep, "reconcile", "")
+			require.Empty(t, cold.Problem)
+			require.Empty(t, cold.Readers)
+			t.Log("revoked administrator, removed active reader under load without restart")
 		})
 	}
 }

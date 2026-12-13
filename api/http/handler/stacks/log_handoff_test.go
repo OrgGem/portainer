@@ -251,3 +251,32 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	require.Zero(t, missing)
 	t.Logf("planned return duration=%s missing=%d total rows=%d total missing=%d duplicates=%d. Export now verified all IDs", time.Since(started), returning, len(ids), missing, len(ids)-len(seen))
 }
+
+// The test runner supplies a dedicated 4 MiB tmpfs. Exercise the real
+// filesystem measurement without consuming storage on the Docker host.
+func TestCollectorLocalQuotaLive(t *testing.T) {
+	if os.Getenv("TEST_HANDOFF_QUOTA") != "1" {
+		t.Skip("run vector_handoff.sh with a private tmpfs")
+	}
+	t.Setenv("TMPDIR", "/quota")
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	t.Setenv("PORTAINER_LOG_EXPORT_MAX_MIB", "4")
+	t.Setenv("PORTAINER_LOG_EXPORT_HOST_ROOT", root)
+	host, err := logexport.OpenHost(t.Context(), root, "")
+	require.NoError(t, err)
+	h := &Handler{exports: &logRuntime{host: host}}
+	s := collectorStatus{collectorRegistration: collectorRegistration{LocalExportRoot: root, LocalLimit: host.LimitBytes(), CutoverAt: 1}}
+	routes := []logexport.CollectorRoute{{}}
+	require.Len(t, h.localRoutes(&s, routes), 1)
+	file := filesystem.JoinPaths(root, "fill")
+	require.NoError(t, os.WriteFile(file, make([]byte, (4<<20)-(128<<10)), 0600))
+	free, err := host.CollectorRoom()
+	require.NoError(t, err)
+	require.LessOrEqual(t, free, reserveBytes(s.LocalLimit))
+	require.Empty(t, h.localRoutes(&s, routes))
+	require.True(t, s.QuotaSuspended)
+	require.NoError(t, os.Remove(file))
+	require.Len(t, h.localRoutes(&s, routes), 1)
+	require.False(t, s.QuotaSuspended)
+}
