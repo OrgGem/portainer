@@ -1,6 +1,7 @@
 package stacks
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -113,6 +114,35 @@ func TestCollectorLive(t *testing.T) {
 					require.Equal(t, s.OperationID, same.OperationID)
 					require.Equal(t, s.ReloadCount, same.ReloadCount)
 					run(t, "exec", s.ContainerID, "sh", "-ec", `test "$(wc -c < /var/lib/vector/portainer-ack)" -lt 65536`)
+					// A global data_dir change passes validation but Vector
+					// rejects it during hot reload. Prove the old App A rule
+					// remains usable after the rollback, with a new ACK.
+					fresh := func() ([]logexport.CollectorRoute, error) { return h.collectorRoutes(ctx, d, ep, c) }
+					routes, err := fresh()
+					require.NoError(t, err)
+					config, err := logexport.CollectorConfig(routes)
+					require.NoError(t, err)
+					require.Equal(t, s.Digest, digestOf(config))
+					rejected := bytes.Replace(config, []byte(`"data_dir":"/var/lib/vector"`), []byte(`"data_dir":"/var/lib/vector/other"`), 1)
+					require.NotEqual(t, s.Digest, digestOf(rejected))
+					save := func(next collectorRegistration) error {
+						return db.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &next)
+					}
+					target := &dockerApply{d: d, ep: ep.ID, reg: s.collectorRegistration}
+					defer target.close()
+					pending := applyRevision(ctx, target, s, rejected, routes, save)
+					require.Equal(t, rollbackPending, pending.SyncState, pending.Problem)
+					require.Contains(t, run(t, "logs", "--tail", "20", s.ContainerID), "global_options_changed")
+					restored := restoreCollector(ctx, target, pending, save, fresh)
+					require.Equal(t, rolledBack, restored.SyncState, restored.Problem)
+					require.Equal(t, s.AppliedRevision, restored.AppliedRevision)
+					require.Greater(t, restored.DesiredRevision, restored.AppliedRevision)
+					require.NotEqual(t, pending.OperationID, restored.OperationID)
+					require.Greater(t, restored.ReloadCount, s.ReloadCount)
+					require.Equal(t, restored.FileSHA, digestOf([]byte(run(t, "exec", s.ContainerID, "cat", "/config/managed.json"))))
+					t.Logf("rollback confirmed at revision=%d requested=%d", restored.AppliedRevision, restored.DesiredRevision)
+					s = restored
+
 				}
 				require.Equal(t, pid, run(t, "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", s.ContainerID))
 				for _, user := range []string{"app_a", "app_b"} {

@@ -71,6 +71,22 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 		st := h.manageCollector(r.Context(), ep, "status", "")
 		running := st.Running && !st.Paused && st.Problem == "" && (st.SyncState == "Synced" || !st.HotReload && st.SyncState == "")
 		status := runtimeStatus{Agent: agent, Managed: true, SyncState: st.SyncState, PendingStop: slices.Contains(st.StoppingRules, ruleID), VectorRunning: running, HostReady: running, S3Ready: running && ready, QueueLimit: logexport.ArchiveQueueEvents, Live: exportStats{Problem: st.Problem}}
+		if st.LocalExportRoot != "" {
+			status.HostReady = running && !st.QuotaSuspended && h.localReady(st.collectorRegistration)
+			status.S3Ready = false
+			if st.Migration == localReview && st.CutoverAt > 0 && st.Applied >= time.Unix(0, st.CutoverAt).Unix() {
+				status.ReviewFrom = time.Unix(0, st.CutoverAt).Unix() - 5
+				status.ReviewUntil = st.Applied + 1
+			}
+			if st.QuotaSuspended {
+				status.Live.Problem = "Host routes suspended. Check the shared mount, quota and free space"
+			}
+			if rt != nil {
+				rt.mu.Lock()
+				status.Job = rt.status[ruleID].Job
+				rt.mu.Unlock()
+			}
+		}
 		if running {
 			status.Readers = st.Readers[ruleID]
 		}
@@ -112,6 +128,16 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 			}
 		}
 		return response.JSON(w, status)
+	}
+	if registered {
+		reg, err := h.registration(ep.ID)
+		if err != nil || !h.localReady(reg) || archive {
+			return httperror.Conflict("Manual export requires a verified Local Host directory", nil)
+		}
+		room, err := rt.host.CollectorRoom()
+		if err != nil || room <= reserveBytes(reg.LocalLimit) {
+			return httperror.Conflict("Host quota or free space is insufficient", nil)
+		}
 	}
 	if rt == nil || archive && !ready || !archive && !rt.host.Available() {
 		return httperror.Conflict("Storage unavailable or S3 binding has changed", nil)

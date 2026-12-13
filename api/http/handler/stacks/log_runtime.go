@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -41,6 +42,7 @@ type exportJob struct {
 	ID, State string
 }
 type runtimeStatus struct {
+	ReviewFrom, ReviewUntil  int64 `json:",omitempty"`
 	Managed, PendingStop     bool
 	SyncState                string
 	Agent                    bool `json:",omitempty"`
@@ -54,18 +56,23 @@ type runtimeStatus struct {
 	Job                      exportJob
 }
 type logRuntime struct {
-	filters   *logexport.FilterEngine
-	search    map[portainer.EndpointID]logexport.LokiTarget
-	binary    string
-	catalog   []logexport.S3Target
-	archiveMu sync.Mutex
-	archives  map[string]archiveWorker
-	ctx       context.Context
-	host      *logexport.Host
-	wake      chan struct{}
-	slots     chan struct{}
-	mu        sync.Mutex
-	status    map[string]runtimeStatus
+	supervisor    sync.Mutex
+	active        map[string]*logFeed
+	workers       atomic.Int64
+	resumeAfter   time.Time
+	lastHostEvent atomic.Int64
+	filters       *logexport.FilterEngine
+	search        map[portainer.EndpointID]logexport.LokiTarget
+	binary        string
+	catalog       []logexport.S3Target
+	archiveMu     sync.Mutex
+	archives      map[string]archiveWorker
+	ctx           context.Context
+	host          *logexport.Host
+	wake          chan struct{}
+	slots         chan struct{}
+	mu            sync.Mutex
+	status        map[string]runtimeStatus
 }
 
 func (rt *logRuntime) refresh() {

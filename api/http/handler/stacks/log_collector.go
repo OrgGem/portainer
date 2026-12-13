@@ -42,6 +42,8 @@ func logEnvironmentSupported(ep *portainer.Endpoint) bool {
 type collectorRegistration = logexport.CollectorRegistration
 
 type collectorStatus struct {
+	LocalPilot bool         `json:",omitempty"`
+	Preflight  *localReport `json:",omitempty"`
 	collectorRegistration
 	Running bool
 	Missing bool
@@ -71,7 +73,7 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	action := "status"
 	if r.Method == http.MethodPost {
 		action = q.Get("action")
-		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove"}, action) || q.Get("hostId") == "" {
+		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
 	}
@@ -128,20 +130,30 @@ func (h *Handler) runCollectors(ctx context.Context) {
 	}
 }
 
-func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume string) (string, error) {
+func ensureCollectorImage(ctx context.Context, d *client.Client) error {
 	if _, err := d.ImageInspect(ctx, collectorImage); err != nil {
 		rd, err := d.ImagePull(ctx, collectorImage, image.PullOptions{})
 		if err != nil {
-			return "", err
+			return err
 		}
 		_, err = io.Copy(io.Discard, rd)
 		_ = rd.Close()
 		if err != nil {
-			return "", err
+			return err
 		}
 		if _, err = d.ImageInspect(ctx, collectorImage); err != nil {
-			return "", err
+			return err
 		}
+	}
+	return nil
+}
+func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume, root string) (string, error) {
+	if err := ensureCollectorImage(ctx, d); err != nil {
+		return "", err
+	}
+	export := mount.Mount{Type: mount.TypeVolume, Source: volume, Target: "/exports"}
+	if root != "" {
+		export = mount.Mount{Type: mount.TypeBind, Source: root, Target: "/exports"}
 	}
 	config := &container.Config{
 		Image:  collectorImage,
@@ -156,7 +168,7 @@ func createCollector(ctx context.Context, d *client.Client, env portainer.Endpoi
 		LogConfig: container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "5m", "max-file": "2"}},
 		Mounts: []mount.Mount{
 			{Type: mount.TypeBind, Source: "/var/run/docker.sock", Target: "/var/run/docker.sock", ReadOnly: true},
-			{Type: mount.TypeVolume, Source: volume, Target: "/exports"},
+			export,
 			{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config", ReadOnly: true},
 			{Type: mount.TypeVolume, Source: volume + "-data", Target: "/var/lib/vector"},
 		},
@@ -300,13 +312,48 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			status.SyncState = "Verifying"
 		}
 	}
-	if missing && (reg.ContainerID != "" || action == "install") {
+	if missing && (reg.ContainerID != "" || action == "install" || action == "migrate" || action == "preflight") {
 		// A renamed collector still has a socket and may still be exporting.
 		// Check the management label before creating any replacement.
 		existing, err := d.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", collectorLabel))})
 		if err != nil || len(existing) > 0 {
 			return fail("Check for an existing or renamed Vector collector on this Docker host")
 		}
+	}
+	status.LocalPilot = ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && pilotCollector(ep.ID) && (os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "")
+	if action == "preflight" || action == "migrate" {
+		if !status.LocalPilot || !missing {
+			return fail("Select an eligible Local environment")
+		}
+		if action == "preflight" {
+			status.Preflight = h.migrationReport(ctx, d, ep)
+			return status
+		}
+		status = h.beginLocal(ctx, d, ep, status)
+		if status.Problem != "" {
+			return status
+		}
+		v, err = d.ContainerInspect(ctx, status.ContainerID)
+		if err != nil || !ownsCollector(v, status.collectorRegistration, ep.ID) {
+			return fail("Cannot verify the prepared collector")
+		}
+		return h.applyCollector(ctx, ep, d, status, action, v)
+	}
+	if action == "revert" {
+		if missing || reg.LocalExportRoot == "" {
+			return fail("Verify the registered Local collector first")
+		}
+		return h.revertLocal(ctx, d, ep, status)
+	}
+	if action == "accept" {
+		if !h.canAcceptLocal(ctx, d, ep, status) {
+			return fail("Verify the Local configuration and output before finishing the transfer")
+		}
+		status.Migration = localManaged
+		if err := save(); err != nil {
+			return fail("Cannot save the operator confirmation")
+		}
+		return status
 	}
 	if action == "status" {
 		if status.Paused && status.Running {
@@ -331,10 +378,16 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && (!pilotCollector(ep.ID) || os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "") {
 			return fail("Local pilot requires a new host without legacy log storage")
 		}
+		if status.LocalExportRoot != "" && (!h.localReady(reg) || checkLocalMount(ctx, d, h.exports.host, reg.LocalExportRoot) != nil) {
+			return fail("Cannot verify the Local export mount")
+		}
+		if reg.ContainerID == "" && ep.Type == portainer.AgentOnDockerEnvironment && h.hasLocalWriter(ctx, info.ID) {
+			return fail("Verify and stop the existing Local exports before installing Vector through an Agent")
+		}
 		if status.Volume == "" {
 			status.Volume = "portainer-vector-" + uuid.NewString()
 		}
-		id, err := createCollector(ctx, d, ep.ID, status.Volume)
+		id, err := createCollector(ctx, d, ep.ID, status.Volume, status.LocalExportRoot)
 		if err != nil {
 			return fail("Cannot install Vector. Check the image, Docker socket and name")
 		}
@@ -353,8 +406,13 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			return fail("Cannot register collector. Check environment ownership and existing readers")
 		}
 	}
-	if action == "start" {
+	if action == "start" && status.Paused {
 		status.Paused = false
+		status.SyncState = "Pending"
+		status.DesiredRevision++
+		if save() != nil {
+			return fail("Cannot save requested start")
+		}
 	}
 	if action == "remove" {
 		if !reg.Paused {
@@ -384,6 +442,17 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			}
 		}
 		return status
+	}
+	if status.Migration == localDraining {
+		if h.exports == nil {
+			return fail("Restore the Local writer configuration to continue")
+		}
+		h.exports.supervisor.Lock()
+		status = h.completeDrain(ctx, ep, status)
+		h.exports.supervisor.Unlock()
+		if status.Problem != "" {
+			return status
+		}
 	}
 	if action == "sync" && pilotCollector(ep.ID) {
 		status.HotReload = true

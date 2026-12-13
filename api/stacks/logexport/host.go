@@ -34,6 +34,7 @@ type Host struct {
 	ctx          context.Context
 	mu           sync.Mutex
 	input        io.WriteCloser
+	writerDone   chan struct{}
 	failed       atomic.Bool
 	budget       atomic.Int64
 	limit        int64
@@ -179,8 +180,13 @@ func (h *Host) Start() error {
 		return ErrCollector
 	}
 	h.input = pipe
+	done := make(chan struct{})
+	h.writerDone = done
 	go func() {
-		_ = cmd.Wait()
+		defer close(done)
+		if err := cmd.Wait(); err != nil {
+			h.failed.Store(true)
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.input = nil

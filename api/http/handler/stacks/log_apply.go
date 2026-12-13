@@ -80,6 +80,8 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 		}
 		return status
 	}
+	oldQuota := status.QuotaSuspended
+	routes = h.localRoutes(&status, routes)
 	oldCapacity := status.PendingCapacity
 	routes, status.PendingCapacity = limitRoutes(routes, status.ActiveRoutes)
 	cfg, err := logexport.CollectorConfig(routes)
@@ -91,13 +93,13 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 		return status
 	}
 	logical := digestOf(cfg)
-	if action == "reconcile" && status.SyncState != "Pending" && status.DesiredDigest == logical && status.RetryAfter > time.Now().Unix() && !hasRevocation(status, routes) {
+	if action == "reconcile" && status.SyncState != "Pending" && !rollbackNeeded(status) && status.DesiredDigest == logical && status.RetryAfter > time.Now().Unix() && !hasRevocation(status, routes) {
 		status.Problem = status.LastError
 		return status
 	}
 	target := &dockerApply{d: d, ep: ep.ID, reg: status.collectorRegistration}
 	defer target.close()
-	if oldCapacity == status.PendingCapacity && status.Running && status.SyncState == "Synced" && status.AppliedRevision == status.DesiredRevision &&
+	if oldQuota == status.QuotaSuspended && oldCapacity == status.PendingCapacity && status.Running && status.SyncState == "Synced" && status.AppliedRevision == status.DesiredRevision &&
 		status.Digest == logical && !status.PendingStop && action == "reconcile" && v.State.StartedAt == status.StartedAt {
 		if time.Since(time.Unix(status.LastVerified, 0)) < 5*time.Minute {
 			return status
@@ -128,7 +130,7 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 			if err := tx.GetObject(logexport.Bucket, collectorKey(ep.ID), &current); err != nil {
 				return err
 			}
-			if current.ContainerID != previous.ContainerID || current.DesiredRevision != previous.DesiredRevision || current.OperationID != previous.OperationID {
+			if current.HostID != previous.HostID || current.Paused != previous.Paused || current.ContainerID != previous.ContainerID || current.DesiredRevision != previous.DesiredRevision || current.OperationID != previous.OperationID {
 				return logexport.ErrConflict
 			}
 			return tx.UpdateObject(logexport.Bucket, collectorKey(ep.ID), &next)
@@ -138,7 +140,24 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 		}
 		return err
 	}
-	return applyRevision(ctx, target, status, cfg, routes, save)
+	if !rollbackNeeded(status) || hasRevocation(status, routes) || status.DesiredDigest != logical || !status.Running {
+		status = applyRevision(ctx, target, status, cfg, routes, save)
+	}
+	if !rollbackNeeded(status) {
+		return status
+	}
+	// The verification deadline may already have consumed the request
+	// budget. Recovery is bounded independently of the HTTP connection.
+	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 22*time.Second)
+	defer cancel()
+	return restoreCollector(recovery, target, status, save, func() ([]logexport.CollectorRoute, error) {
+		latest, err := logexport.Read(h.DataStore, ep.ID)
+		if err != nil {
+			return nil, err
+		}
+		fresh, err := h.collectorRoutes(recovery, d, ep, latest)
+		return h.localRoutes(&status, fresh), err
+	})
 }
 
 // A failed Docker listing must not mask an independently known loss of
@@ -187,10 +206,17 @@ type revisionTarget interface {
 // Each attempt has a new UUID, including retries of A -> B -> A. A previous
 // ACK or a successful Docker API response cannot complete the operation.
 func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus, cfg []byte, routes []logexport.CollectorRoute, save func(collectorRegistration) error) collectorStatus {
-	revoke := hasRevocation(s, routes)
+	return runRevision(ctx, target, s, cfg, routes, save, false)
+}
+
+func runRevision(ctx context.Context, target revisionTarget, s collectorStatus, cfg []byte, routes []logexport.CollectorRoute, save func(collectorRegistration) error, rollback bool) collectorStatus {
+	revoke := !rollback && hasRevocation(s, routes)
 	fail := func(reason string) collectorStatus {
 		// An ambiguous Docker response may arrive after activation. Keep
 		// the attempt for ACK recovery unless a revocation requires a halt.
+		if rollback {
+			return haltAfterRollback(ctx, target, s, save, reason)
+		}
 		if s.SyncState != "Verifying" || revoke {
 			s.SyncState = "Failed"
 		}
@@ -236,11 +262,13 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 			if ok && s.AttemptReload && count > baseline {
 				baseline = count
 			}
-			if ok && s.AttemptRevision == s.DesiredRevision && s.SyncState == "Verifying" && s.DesiredDigest == logical {
+			recoverDesired := !rollback && s.AttemptRevision == s.DesiredRevision && s.SyncState == "Verifying" && s.DesiredDigest == logical
+			recoverPrevious := rollback && s.SyncState == rollingBack && s.AttemptRevision == s.AppliedRevision && s.Digest == logical
+			if ok && (recoverDesired || recoverPrevious) {
 				file, fileErr := target.read(ctx, "/config/managed.json")
 				current, processErr := target.process(ctx)
 				if fileErr == nil && digestOf(file) == s.AttemptSHA && processErr == nil && current == generation {
-					confirmed := confirmRevision(s, logical, generation, count, routes)
+					confirmed := confirmRevision(s, logical, generation, count, routes, rollback)
 					if save(confirmed.collectorRegistration) != nil {
 						s.Problem = "Database confirmation pending"
 						return s
@@ -250,29 +278,36 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 			}
 		}
 	}
-	if s.DesiredRevision == 0 || s.SyncState != "Pending" && (s.DesiredDigest != logical || s.DesiredRevision == s.AppliedRevision) {
-		s.DesiredRevision++
+	if rollback {
+		s.SyncState = rollingBack
+		s.AttemptRevision = s.AppliedRevision
+	} else {
+		if s.DesiredRevision == 0 || s.SyncState != "Pending" && (s.DesiredDigest != logical || s.DesiredRevision == s.AppliedRevision) {
+			s.DesiredRevision++
+		}
+		if s.DesiredDigest != logical {
+			s.Failures = 0
+		}
+		s.RetryAfter = 0
+		s.DesiredDigest = logical
+		s.SyncState = "Applying"
+		s.LastError = ""
+		s.PendingStop = revoke
+		s.PendingRoutes = nil
+		s.AttemptRevision = s.DesiredRevision
 	}
-	if s.DesiredDigest != logical {
-		s.Failures = 0
-	}
-	s.RetryAfter = 0
-	s.DesiredDigest = logical
-	s.SyncState = "Applying"
 	s.OperationID = uuid.NewString()
-	s.LastError = ""
-	s.PendingStop = revoke
-	s.PendingRoutes = nil
-	s.AttemptRevision = s.DesiredRevision
 	s.AttemptStart = generation
 	s.AttemptReload = reload
 	s.Baseline = baseline
 	rules := make([]logexport.Rule, 0, len(routes))
 	for _, r := range routes {
-		s.PendingRoutes = append(s.PendingRoutes, routeKey(r))
+		if !rollback {
+			s.PendingRoutes = append(s.PendingRoutes, routeKey(r))
+		}
 		rules = append(rules, r.Rule)
 	}
-	body, err := logexport.WithAcknowledgement(cfg, s.DesiredRevision, s.OperationID)
+	body, err := logexport.WithAcknowledgement(cfg, s.AttemptRevision, s.OperationID)
 	if err != nil {
 		return fail("Cannot build managed configuration")
 	}
@@ -294,7 +329,9 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 	if !matches() {
 		return fail("Configuration file checksum mismatch")
 	}
-	s.SyncState = "Verifying"
+	if !rollback {
+		s.SyncState = "Verifying"
+	}
 	if save(s.collectorRegistration) != nil {
 		return fail("Cannot record verification state")
 	}
@@ -318,6 +355,16 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 	for {
 		select {
 		case <-verify.Done():
+			if !rollback && reload && !revoke && s.AppliedRevision != 0 && generation == s.StartedAt {
+				s.SyncState = rollbackPending
+				s.LastError = "Vector did not acknowledge the new configuration"
+				s.Problem = s.LastError
+				if save(s.collectorRegistration) != nil {
+					s.SyncState = "Verifying"
+					s.Problem += ". Could not record rollback intent"
+				}
+				return s
+			}
 			return fail("Vector acknowledgement timed out")
 		case <-tick.C:
 		}
@@ -325,7 +372,7 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 		if err != nil {
 			continue
 		}
-		counter, ok := logexport.AckCounter(ack, s.DesiredRevision, s.OperationID, reload, s.Baseline)
+		counter, ok := logexport.AckCounter(ack, s.AttemptRevision, s.OperationID, reload, s.Baseline)
 		if !ok {
 			continue
 		}
@@ -333,7 +380,7 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 		if err != nil || current == "" || current != generation || !matches() {
 			return fail("Collector or file changed during verification")
 		}
-		confirmed := confirmRevision(s, logical, generation, counter, routes)
+		confirmed := confirmRevision(s, logical, generation, counter, routes, rollback)
 		if err := save(confirmed.collectorRegistration); err != nil {
 			s.Problem = "Vector acknowledged the configuration. Database confirmation pending"
 			return s
@@ -342,15 +389,27 @@ func applyRevision(ctx context.Context, target revisionTarget, s collectorStatus
 	}
 }
 
-func confirmRevision(s collectorStatus, logical, generation string, counter uint64, routes []logexport.CollectorRoute) collectorStatus {
+func confirmRevision(s collectorStatus, logical, generation string, counter uint64, routes []logexport.CollectorRoute, rollback bool) collectorStatus {
 	s.StartedAt = generation
 	s.ReloadCount = counter
+	s.LastVerified = time.Now().Unix()
+	s.FileSHA = s.AttemptSHA
+	s.Running = true
+	if rollback {
+		// Only the previous revision was verified. Leave the desired
+		// version outstanding, including when the two logical digests match.
+		s.PendingRoutes = nil
+		s.SyncState = rolledBack
+		s.Problem = "Vector did not confirm the requested configuration. Restored the last verified revision"
+		s.LastError = s.Problem
+		s.Failures = min(s.Failures, 4) + 1
+		s.RetryAfter = time.Now().Add(collectorInterval << (s.Failures - 1)).Unix()
+		return s
+	}
 	s.AppliedRevision = s.DesiredRevision
 	s.Failures = 0
 	s.RetryAfter = 0
-	s.Applied = time.Now().Unix()
-	s.LastVerified = s.Applied
-	s.FileSHA = s.AttemptSHA
+	s.Applied = s.LastVerified
 	s.Digest = logical
 	s.ActiveRoutes = s.PendingRoutes
 	s.PendingRoutes = nil
@@ -362,7 +421,7 @@ func confirmRevision(s collectorStatus, logical, generation string, counter uint
 	s.StoppingRules = nil
 	s.SyncState = "Synced"
 	s.LastError = ""
-	s.Running = true
+	s.Problem = ""
 	return s
 }
 

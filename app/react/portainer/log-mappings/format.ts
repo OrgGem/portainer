@@ -73,6 +73,7 @@ export interface Source {
 export interface Environment {
   Agent?: boolean;
   Managed?: boolean;
+  SharedHost?: boolean;
   CollectorEligible?: boolean;
   ID: number;
   Name: string;

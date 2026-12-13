@@ -8,7 +8,7 @@ msg = string(meta.message) ?? ""
 if cfg.parser == "postgres" {
   for_each(["datetime", "event_action", "query_string", "status", "user", "application_name", "dbname"]) -> |_idx, key| {
     v = get!(app, [key])
-    if is_string(v) { record = set!(record, [key], replace!(v, redact, "[REDACTED]")) }
+    if is_string(v) { record = set!(record, [key], replace!(v, redact, "$1=[REDACTED]")) }
   }
   msg = string!(app.query_string)
   record.level = if app.status == "error" { "error" } else { "info" }
@@ -21,7 +21,7 @@ if cfg.parser == "postgres" {
   lvl = downcase(string(app.level) ?? "")
   if includes(["trace", "debug", "info", "warn", "warning", "error", "fatal", "panic"], lvl) { record.level = lvl }
 }
-record.message = replace(msg, redact, "[REDACTED]")
+record.message = replace(msg, redact, "$1=[REDACTED]")
 line = encode_json(record)
 if length(line) > 245760 { abort }
 . = {"message": line, "timestamp": event_time, "stack_id": to_string!(cfg.stack_id), "service": cfg.service, "stream": stream}

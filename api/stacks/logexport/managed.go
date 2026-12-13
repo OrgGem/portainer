@@ -93,6 +93,13 @@ func AckCounter(data []byte, revision uint64, operation string, reload bool, bas
 
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
+	LocalVersion                                          int    `json:",omitempty"`
+	LocalExportRoot                                       string `json:",omitempty"`
+	Migration                                             string `json:",omitempty"`
+	LocalLimit                                            int64  `json:",omitempty"`
+	CutoverAt                                             int64  `json:",omitempty"`
+	LastLegacyEvent                                       int64  `json:",omitempty"`
+	QuotaSuspended                                        bool   `json:",omitempty"`
 	DesiredDigest, AttemptStart, AttemptSHA               string
 	AttemptReload                                         bool
 	Baseline                                              uint64

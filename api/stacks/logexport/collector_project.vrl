@@ -10,7 +10,7 @@ for_each(array!(cfg.fields)) -> |_idx, field| {
       s = to_string(candidate) ?? null
       if is_string(s) {
         if field.Type == "string" {
-          value = replace!(s, redact, "[REDACTED]")
+          value = replace!(s, redact, "$1=[REDACTED]")
         } else if field.Type == "timestamp" {
           date = parse_timestamp(s, format: "%+") ?? null
           if is_timestamp(date) { value = format_timestamp!(date, format: "%Y-%m-%dT%H:%M:%S%.3fZ", timezone: "UTC") }

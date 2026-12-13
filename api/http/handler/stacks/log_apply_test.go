@@ -49,7 +49,7 @@ func (f *simulatedCollector) activate(_ context.Context, reload bool) error {
 		return errors.New("unexpected restart")
 	}
 	f.signals++
-	f.ack = fmt.Appendf(f.ack, "%d %s reloaded_total %d\n", f.stored.DesiredRevision, f.stored.OperationID, f.signals)
+	f.ack = fmt.Appendf(f.ack, "%d %s reloaded_total %d\n", f.stored.AttemptRevision, f.stored.OperationID, f.signals)
 	return nil
 }
 func (f *simulatedCollector) halt(context.Context) error { f.stops++; return nil }
@@ -122,4 +122,60 @@ func TestCollectorCapacityKeepsActiveRoutes(t *testing.T) {
 	require.Len(t, kept, 32)
 	require.Equal(t, 1, pending)
 	require.Equal(t, active, routeKey(kept[0]))
+}
+
+func TestCollectorRollback(t *testing.T) {
+	cfg, err := logexport.CollectorConfig(nil)
+	require.NoError(t, err)
+	reg := collectorRegistration{HotReload: true, AppliedRevision: 3, DesiredRevision: 4,
+		DesiredDigest: "rejected", Digest: digestOf(cfg), StartedAt: "original", AttemptStart: "original", SyncState: rollbackPending,
+		OperationID: "rejected", AttemptRevision: 4, AttemptReload: true, PendingRoutes: []string{"new-source"}}
+	restore := func(f *simulatedCollector, save func(collectorRegistration) error) collectorStatus {
+		return restoreCollector(t.Context(), f, collectorStatus{collectorRegistration: f.stored, Running: true}, save, func() ([]logexport.CollectorRoute, error) { return nil, nil })
+	}
+	t.Run("preserves request and recovers interrupted rollback", func(t *testing.T) {
+		f := &simulatedCollector{stored: reg}
+		missed := restore(f, func(next collectorRegistration) error {
+			if next.SyncState == rolledBack {
+				return errors.New("interrupted")
+			}
+			return f.save(next)
+		})
+		require.NotEmpty(t, missed.Problem)
+		require.Equal(t, rollingBack, f.stored.SyncState)
+		require.NotEqual(t, reg.OperationID, f.stored.OperationID)
+		got := restore(f, f.save)
+		require.Equal(t, rolledBack, got.SyncState)
+		require.Equal(t, reg.DesiredDigest, got.DesiredDigest)
+		require.Equal(t, reg.AppliedRevision, got.AppliedRevision)
+		require.Equal(t, reg.DesiredRevision, got.DesiredRevision)
+		require.Empty(t, got.PendingRoutes)
+		require.NotEmpty(t, got.Problem)
+		require.Equal(t, digestOf(f.file), got.FileSHA)
+		require.Equal(t, 1, f.signals)
+		require.Zero(t, f.stops)
+	})
+	for _, test := range []string{"source removed", "content changed", "stop requested", "new process", "bad file"} {
+		t.Run(test, func(t *testing.T) {
+			f := &simulatedCollector{stored: reg}
+			switch test {
+			case "source removed":
+				f.stored.ActiveRoutes = []string{"revoked"}
+			case "content changed":
+				f.stored.Digest = "other"
+			case "stop requested":
+				f.stored.PendingStop = true
+			case "new process":
+				f.stored.StartedAt = "previous"
+			case "bad file":
+				f.corrupt = true
+			}
+			got := restore(f, f.save)
+			require.False(t, got.Running)
+			require.Equal(t, "Failed", got.SyncState)
+			require.Equal(t, 1, f.stops)
+			require.Zero(t, f.signals)
+			require.Equal(t, reg.AppliedRevision, got.AppliedRevision)
+		})
+	}
 }

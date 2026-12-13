@@ -83,7 +83,10 @@ export function LogMappingsView() {
     data?.Environments.filter(
       (e) => e.CollectorEligible || e.Agent || e.Managed
     ) || [];
-  const local = data?.Environments.filter((e) => !e.Agent && !e.Managed) || [];
+  const local =
+    data?.Environments.filter(
+      (e) => !e.Agent && (!e.Managed || e.SharedHost)
+    ) || [];
   const templates = [...presets, ...(data?.Templates || [])];
   return (
     <>
@@ -187,13 +190,13 @@ export function LogMappingsView() {
               data?.Global &&
               (eligible.some(
                 (e) =>
-                  (e.Agent || e.Managed) &&
+                  (e.Agent || (e.Managed && !e.SharedHost)) &&
                   String(e.ID) === applied.environmentId
               ) || !local.length ? (
                 <p role="status">
                   Automatic Host retention is available on local Docker
-                  environments using the built-in writer. Manage disk usage on
-                  the collector host and use bucket Lifecycle for S3.
+                  environments using the original Host directory. Manage disk
+                  usage on the collector host and use bucket Lifecycle for S3.
                 </p>
               ) : (
                 <RetentionPanel

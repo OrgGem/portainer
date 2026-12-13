@@ -83,3 +83,81 @@ test('distinguishes a pending stop on Local from a confirmed revision', async ()
     screen.getByRole('button', { name: 'Sync configuration' })
   ).toBeEnabled();
 });
+
+test('Local migration checks do not switch the writer and explain blocked storage', async () => {
+  const url = '/api/stacks/log-mappings/collector';
+  const status = { HostID: 'docker-local', LocalPilot: true };
+  const actions: string[] = [];
+  server.use(
+    http.get(url, () => HttpResponse.json(status)),
+    http.post(url, ({ request }) => {
+      actions.push(String(new URL(request.url).searchParams.get('action')));
+      return HttpResponse.json({
+        ...status,
+        Preflight: {
+          Rules: 3,
+          Enabled: 1,
+          Routes: 2,
+          Destinations: 1,
+          Policies: 1,
+          Archives: 0,
+          LimitBytes: 104857600,
+          RemainingBytes: 2097152,
+          Blockers: actions.length === 1 ? ['Check the shared directory'] : [],
+        },
+      });
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'Local', CollectorEligible: true }]}
+      initial="1"
+    />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole('button', { name: 'Check migration' })
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Check the shared directory'
+  );
+  expect(screen.queryByRole('button', { name: 'Switch to Vector' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Install Vector' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Check migration' }));
+  await user.click(
+    await screen.findByRole('button', { name: 'Switch to Vector' })
+  );
+  expect(screen.getByText(/Events during the switch/)).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(actions).toEqual(['preflight', 'preflight']);
+});
+
+test('a rolled back revision cannot be confirmed as a successful transfer', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'local',
+        ContainerID: 'collector',
+        Migration: 'Review',
+        Running: true,
+        HotReload: true,
+        AppliedRevision: 2,
+        DesiredRevision: 3,
+        SyncState: 'Rolled back',
+        Problem: 'The previous revision is active',
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'Local', Managed: true }]}
+      initial="1"
+    />
+  ));
+  render(<Panel />);
+  expect(
+    await screen.findByText(/Configuration Rolled back/)
+  ).toHaveTextContent('Applied revision 2 of 3');
+  expect(screen.queryByRole('button', { name: 'Confirm output' })).toBeNull();
+});

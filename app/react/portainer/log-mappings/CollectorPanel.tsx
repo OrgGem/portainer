@@ -6,7 +6,26 @@ import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 import { Environment } from './format';
 import styles from './Logs.module.css';
 
+interface Preflight {
+  Rules: number;
+  Enabled: number;
+  Routes: number;
+  Destinations: number;
+  Policies: number;
+  Archives: number;
+  LimitBytes: number;
+  RemainingBytes: number;
+  Blockers: string[];
+}
+
 interface Status {
+  LocalPilot?: boolean;
+  LocalExportRoot?: string;
+  Migration?: string;
+  CutoverAt?: number;
+  LastLegacyEvent?: number;
+  Preflight?: Preflight;
+  QuotaSuspended?: boolean;
   HostID: string;
   ContainerID: string;
   Volume: string;
@@ -27,6 +46,10 @@ interface Status {
 
 const url = '/stacks/log-mappings/collector';
 const actions = {
+  preflight: 'Check migration',
+  migrate: 'Switch to Vector',
+  accept: 'Confirm output',
+  revert: 'Return to built-in writer',
   install: 'Install Vector',
   start: 'Start Vector',
   stop: 'Stop Vector',
@@ -34,6 +57,23 @@ const actions = {
   remove: 'Remove collector',
 };
 type Action = keyof typeof actions;
+
+const confirmation: Record<Action, string> = {
+  preflight: 'Check storage and active rules.',
+  migrate:
+    'Grant Vector Docker socket access. Recheck the Host directory, drain the built-in writer and start collecting on the same path. Events during the switch can be missed.',
+  accept:
+    'Confirm that you verified the output files, permissions and event IDs on this host.',
+  revert:
+    'Remove the stopped collector and resume approved rules with the built-in writer. Events during the pause are not replayed.',
+  install:
+    'Vector will have privileged access to the Docker API through the socket and will restart with Docker. Only approved rules collect logs.',
+  remove:
+    'Remove the stopped container and keep its volumes. A new installation will use new volumes.',
+  stop: 'Pause log delivery for every stack on this host. Missed events will not be replayed.',
+  sync: 'Apply the latest rules and wait for Vector to confirm. Collectors without hot reload will restart and may miss events.',
+  start: 'Resume continuous delivery for all enabled rules on this host.',
+};
 
 export function CollectorPanel({
   environments,
@@ -77,6 +117,7 @@ export function CollectorPanel({
 
 function DockerCollector({ environmentId }: { environmentId: number }) {
   const client = useQueryClient();
+  const [check, setCheck] = useState<Status>();
   const [pending, confirm] = useState<Action>();
   const key = ['vector-collector', environmentId];
   const query = useQuery({
@@ -102,7 +143,9 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         throw parseAxiosError(e, 'Collector operation failed');
       }
     },
-    onSuccess: (state) => {
+    onSuccess: (state, action) => {
+      setCheck(action === 'preflight' ? state : undefined);
+      if (action === 'preflight') return;
       client.setQueryData(key, state);
       client.invalidateQueries(['log-runtime', environmentId]);
       client.invalidateQueries(['log-mappings']);
@@ -122,13 +165,34 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     (total, n) => total + n,
     0
   );
+  const report =
+    data.LocalPilot && check?.HostID === data.HostID
+      ? check?.Preflight
+      : undefined;
   const available: Action[] = [];
-  if (data.HostID && !data.ContainerID && !data.Problem)
-    available.push('install');
+  if (data.HostID && !data.ContainerID && !data.Problem) {
+    if (data.LocalPilot) {
+      available.push('preflight');
+      if (report && !report.Blockers.length) available.push('migrate');
+    } else available.push('install');
+  }
   if (data.ContainerID && data.Missing) available.push('install');
   else if (data.ContainerID) {
-    if (data.Paused && !data.Running) available.push('start', 'remove');
-    else available.push('sync', 'stop');
+    if (data.Paused && !data.Running && data.SyncState === 'Paused') {
+      available.push('start', data.LocalExportRoot ? 'revert' : 'remove');
+    } else {
+      if (
+        data.Migration === 'Review' &&
+        data.SyncState === 'Synced' &&
+        data.Running &&
+        !data.QuotaSuspended &&
+        !data.PendingCapacity &&
+        !data.PendingStop &&
+        !data.Problem
+      )
+        available.push('accept');
+      available.push('sync', 'stop');
+    }
   }
   return (
     <>
@@ -189,10 +253,69 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           )}
         </div>
       )}
+      {data.LocalPilot && (
+        <p>
+          Check the shared export directory, available space and enabled rules
+          before switching the Local writer.
+        </p>
+      )}
+      {report && (
+        <div className={styles.estimate}>
+          <strong>Local migration checks</strong>
+          <div>
+            {report.Enabled} of {report.Rules} rules enabled · {report.Routes}{' '}
+            replica routes · {report.Destinations} destinations ·{' '}
+            {report.Policies} retention policies · {report.Archives} archive
+            writers
+          </div>
+          <div>
+            {Math.floor(report.RemainingBytes / 1048576)} MiB available ·{' '}
+            {Math.floor(report.LimitBytes / 1048576)} MiB quota
+          </div>
+          {report.Blockers.map((reason) => (
+            <p role="alert" key={reason}>
+              {reason}
+            </p>
+          ))}
+          {!report.Blockers.length && (
+            <div role="status">
+              Checks passed. The built-in writer is still active.
+            </div>
+          )}
+        </div>
+      )}
+      {data.Migration && (
+        <div>
+          Local migration · {data.Migration}
+          {!!data.CutoverAt && (
+            <div className="text-sm">
+              Switch started · {new Date(data.CutoverAt / 1e6).toISOString()}{' '}
+              {data.LastLegacyEvent ? (
+                <>
+                  · Last event from the built-in writer ·{' '}
+                  {new Date(data.LastLegacyEvent / 1e6).toISOString()}
+                </>
+              ) : null}
+            </div>
+          )}
+          {data.Migration === 'Review' && (
+            <p>
+              Compare the latest event IDs and timestamps in the Host files
+              before confirming. To go back, stop Vector first.
+            </p>
+          )}
+        </div>
+      )}
+      {data.QuotaSuspended && (
+        <p role="alert">
+          Host routes are suspended. Check the shared export directory, quota
+          and free space.
+        </p>
+      )}
       {data.Volume && (
         <div className="break-all text-sm">
-          Host exports · <code>{data.Volume}</code> mounted at{' '}
-          <code>/exports</code>. Monitor free space on this host.
+          Host exports · <code>{data.LocalExportRoot || data.Volume}</code>{' '}
+          mounted at <code>/exports</code>. Monitor free space on this host.
         </div>
       )}
       {data.Problem && <p role="alert">{data.Problem}</p>}
@@ -207,7 +330,12 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
                 ? 'btn btn-primary'
                 : 'btn btn-default'
             }
-            onClick={() => confirm(a)}
+            onClick={() => {
+              if (a === 'preflight') {
+                setCheck(undefined);
+                change.mutate(a);
+              } else confirm(a);
+            }}
           >
             {actions[a]}
           </button>
@@ -223,17 +351,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       </div>
       {pending && (
         <div className={styles.estimate}>
-          <p>
-            {pending === 'install'
-              ? 'Vector will have privileged access to the Docker API through the socket and will restart with Docker. Only approved rules collect logs.'
-              : pending === 'remove'
-                ? 'Remove the stopped container and keep its volumes. A new installation will use new volumes.'
-                : pending === 'stop'
-                  ? 'Pause log delivery for every stack on this host. Missed events will not be replayed.'
-                  : pending === 'sync'
-                    ? 'Apply the latest rules and wait for Vector to confirm. Collectors without hot reload will restart and may miss events.'
-                    : 'Resume continuous delivery for all enabled rules on this host.'}
-          </p>
+          <p>{confirmation[pending]}</p>
           <button
             type="button"
             className="btn btn-primary"

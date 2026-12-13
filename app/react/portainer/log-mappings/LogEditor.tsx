@@ -247,8 +247,10 @@ function Editor({
       {(env.Managed || env.Agent) && (
         <p className={styles.estimate}>
           Continuous delivery runs on the Docker host. Manage Vector in Log
-          mappings → Collectors. Local replay and automatic Host cleanup are
-          unavailable for this environment.
+          mappings → Collectors.{' '}
+          {env.SharedHost
+            ? 'Host retention and Export now use the original local directory.'
+            : 'Local replay and automatic Host cleanup are unavailable for this environment.'}
         </p>
       )}
       <SearchExport
@@ -268,6 +270,7 @@ function Editor({
       {current && savedRule && env.Global && (
         <HostExport
           managed={env.Managed || env.Agent}
+          sharedHost={env.SharedHost}
           key={current.ID}
           rule={current}
           environmentId={env.ID}
@@ -277,26 +280,28 @@ function Editor({
           toggle={(action) => mutation.mutate(action)}
         />
       )}
-      {target?.Kind === 'Host' && !env.Agent && !env.Managed && (
-        <div className="text-muted text-sm">
-          Retention for {target.Name} ·{' '}
-          {retention ? (
-            <>
-              Continuous{' '}
-              {retention.ContinuousDays
-                ? retention.ContinuousDays + ' days'
-                : 'indefinitely'}{' '}
-              · Export now{' '}
-              {retention.ManualDays
-                ? retention.ManualDays + ' days'
-                : 'indefinitely'}
-            </>
-          ) : (
-            'Automatic cleanup off'
-          )}{' '}
-          · Managed in Log mappings
-        </div>
-      )}
+      {target?.Kind === 'Host' &&
+        !env.Agent &&
+        (!env.Managed || env.SharedHost) && (
+          <div className="text-muted text-sm">
+            Retention for {target.Name} ·{' '}
+            {retention ? (
+              <>
+                Continuous{' '}
+                {retention.ContinuousDays
+                  ? retention.ContinuousDays + ' days'
+                  : 'indefinitely'}{' '}
+                · Export now{' '}
+                {retention.ManualDays
+                  ? retention.ManualDays + ' days'
+                  : 'indefinitely'}
+              </>
+            ) : (
+              'Automatic cleanup off'
+            )}{' '}
+            · Managed in Log mappings
+          </div>
+        )}
       {target?.Kind === 'S3' && (
         <p>
           {config.S3Bindings?.[target.ID]

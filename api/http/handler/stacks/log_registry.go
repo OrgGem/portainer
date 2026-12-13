@@ -1,12 +1,14 @@
 package stacks
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
@@ -67,7 +69,11 @@ func (h *Handler) registerCollector(ep *portainer.Endpoint, reg collectorRegistr
 			if err := tx.GetObject(logexport.Bucket, []byte(fmt.Sprint(ep.ID)), &c); err != nil && !dataservices.IsErrObjectNotFound(err) {
 				return err
 			}
-			if slices.ContainsFunc(c.Rules, func(r logexport.Rule) bool { return r.EnabledBy != 0 }) {
+			if reg.LocalExportRoot != "" {
+				if reg.Migration != localDraining || reg.LocalVersion != c.Version || reg.LocalExportRoot != os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT") {
+					return logexport.ErrConflict
+				}
+			} else if slices.ContainsFunc(c.Rules, func(r logexport.Rule) bool { return r.EnabledBy != 0 }) {
 				return errors.New("stop legacy readers before installing a Local collector")
 			}
 		}
@@ -131,9 +137,95 @@ func ownsCollector(v container.InspectResponse, reg collectorRegistration, id po
 	}
 	expected := map[string]string{"/config": reg.Volume + "-config", "/exports": reg.Volume, "/var/lib/vector": reg.Volume + "-data"}
 	for _, m := range v.Mounts {
+		if reg.LocalExportRoot != "" && m.Destination == "/exports" {
+			if m.Type != "bind" || m.Source != reg.LocalExportRoot || !m.RW {
+				return false
+			}
+			delete(expected, m.Destination)
+			continue
+		}
 		if name, ok := expected[m.Destination]; ok && m.Name == name && m.RW == (m.Destination != "/config") {
 			delete(expected, m.Destination)
 		}
 	}
 	return len(expected) == 0
+}
+
+// Serialize legacy activation with an Agent claiming the same daemon. Only
+// call Docker outside DB transactions. Old registrations can lack a host index.
+func (h *Handler) legacyStartLock(ctx context.Context, ep *portainer.Endpoint) (func(), error) {
+	host, err := h.localDaemon(ctx, ep)
+	if err != nil {
+		return nil, logexport.ErrConflict
+	}
+	v, _ := h.collectors.LoadOrStore(host, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	conflict := false
+	err = h.DataStore.Connection().ViewTx(func(tx portainer.Transaction) error {
+		return tx.GetAllWithKeyPrefix(logexport.Bucket, []byte("collector/"), &collectorRegistration{}, func(o any) (any, error) {
+			if o.(*collectorRegistration).HostID == host {
+				conflict = true
+			}
+			return &collectorRegistration{}, nil
+		})
+	})
+	if err != nil || conflict {
+		mu.Unlock()
+		return nil, fmt.Errorf("%w: check for a collector on another environment on this host", logexport.ErrConflict)
+	}
+	return mu.Unlock, nil
+}
+
+func (h *Handler) localDaemon(ctx context.Context, ep *portainer.Endpoint) (string, error) {
+	if h.DockerClientFactory == nil {
+		return "", errCollectorOwner
+	}
+	d, err := h.DockerClientFactory.CreateClient(ep, "", nil)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = d.Close() }()
+	info, err := d.Info(ctx)
+	if err != nil || info.ID == "" {
+		return "", errCollectorOwner
+	}
+	return info.ID, nil
+}
+
+func (h *Handler) hasLocalWriter(ctx context.Context, host string) bool {
+	var eps []portainer.Endpoint
+	if err := h.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var err error
+		eps, err = tx.Endpoint().Endpoints()
+		return err
+	}); err != nil {
+		return true
+	}
+	for i := range eps {
+		ep := &eps[i]
+		if ep.Type != portainer.DockerEnvironment || !logEnvironmentSupported(ep) {
+			continue
+		}
+		c, err := logexport.Read(h.DataStore, ep.ID)
+		if err != nil {
+			return true
+		}
+		if !slices.ContainsFunc(c.Rules, func(r logexport.Rule) bool { return r.EnabledBy != 0 }) {
+			continue
+		}
+		// A registered environment already has its own daemon guard.
+		reg, err := h.registration(ep.ID)
+		if err != nil {
+			return true
+		}
+		if reg.ContainerID != "" {
+			continue
+		}
+		id, err := h.localDaemon(ctx, ep)
+		if err != nil || id == host {
+			return true
+		}
+	}
+	return false
 }

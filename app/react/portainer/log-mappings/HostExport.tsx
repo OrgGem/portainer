@@ -14,6 +14,8 @@ interface Counters {
   Problem: string;
 }
 interface Status {
+  ReviewFrom?: number;
+  ReviewUntil?: number;
   Agent?: boolean;
   Managed?: boolean;
   SyncState?: string;
@@ -30,8 +32,8 @@ interface Status {
   Job: Counters & { ID: string; State: string };
 }
 const url = '/stacks/log-mappings/runtime';
-function localTime(minutesAgo: number) {
-  const now = new Date();
+function localTime(minutesAgo: number, base = Date.now()) {
+  const now = new Date(base);
   return new Date(
     now.getTime() - (now.getTimezoneOffset() + minutesAgo) * 60000
   )
@@ -44,6 +46,7 @@ export function HostExport({
   source,
   config,
   managed,
+  sharedHost,
   dirty,
   toggle,
 }: {
@@ -52,6 +55,7 @@ export function HostExport({
   source: Source;
   config: Config;
   managed?: boolean;
+  sharedHost?: boolean;
   dirty: boolean;
   toggle: (action: string) => void;
 }) {
@@ -226,7 +230,8 @@ export function HostExport({
           )}
         </div>
       )}
-      {!managed && !state?.Agent && !state?.Managed && (
+      {((!managed && !state?.Agent && !state?.Managed) ||
+        (sharedHost && !s3)) && (
         <details>
           <summary className="cursor-pointer underline">
             Export now · retained Docker logs
@@ -235,6 +240,24 @@ export function HostExport({
             Local time, up to 24 hours and 64 MiB. Leave the end time empty to
             export through now. Docker may have rotated older logs.
           </p>
+          {sharedHost && !!state?.ReviewFrom && !!state.ReviewUntil && (
+            <p>
+              <button
+                className="btn btn-default btn-sm"
+                type="button"
+                onClick={() => {
+                  if (state.ReviewFrom && state.ReviewUntil) {
+                    setFrom(localTime(0, state.ReviewFrom * 1000));
+                    setUntil(localTime(0, state.ReviewUntil * 1000));
+                  }
+                }}
+              >
+                Use migration time range
+              </button>{' '}
+              Compare the separate export with continuous files. The time ranges
+              overlap.
+            </p>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <label>
               Container

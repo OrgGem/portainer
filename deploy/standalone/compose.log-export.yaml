@@ -2,6 +2,8 @@
 services:
   portainer:
     environment:
+      PORTAINER_LOG_EXPORT_HOST_ROOT: ${LOG_EXPORT_HOST_ROOT:?Set an absolute directory with mode 0700}
+      PORTAINER_VECTOR_HOT_RELOAD: ${PORTAINER_VECTOR_HOT_RELOAD:-}
       PORTAINER_LOG_EXPORT_ROOT: /var/lib/portainer-logs
       PORTAINER_LOG_EXPORT_MAX_MIB: ${LOG_EXPORT_MAX_MIB:-1024}
       PORTAINER_LOG_EXPORT_S3_TARGETS: ${LOG_EXPORT_S3_TARGETS:-}

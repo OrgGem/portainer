@@ -20,11 +20,14 @@ type logRoute struct {
 }
 
 type logFeed struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	done   chan struct{}
-	mu     sync.RWMutex
-	routes map[string]*logRoute
+	stopRead    context.CancelFunc
+	readCtx     context.Context
+	environment portainer.EndpointID
+	ctx         context.Context
+	cancel      context.CancelFunc
+	done        chan struct{}
+	mu          sync.RWMutex
+	routes      map[string]*logRoute
 }
 
 func groupFeeds(wanted map[string]exportTarget) map[string]map[string]exportTarget {
@@ -93,41 +96,23 @@ func (f *logFeed) reconcile(rt *logRuntime, targets map[string]exportTarget) {
 		ctx, cancel := context.WithCancel(f.ctx)
 		route := &logRoute{t, make(chan logexport.Event, 32), cancel, make(chan struct{})}
 		f.routes[key] = route
-		go route.deliver(ctx, rt)
+		rt.workers.Add(1)
+		go func() { defer rt.workers.Add(-1); route.deliver(ctx, rt) }()
 	}
 }
 
 func (h *Handler) runLogExports(rt *logRuntime) {
-	active := map[string]*logFeed{}
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	since := time.Now()
 	for rt.ctx.Err() == nil {
-		wanted := h.desiredReaders(rt)
-		groups := groupFeeds(wanted)
-		for key, f := range active {
-			if groups[key] == nil || ended(f.done) {
-				f.cancel()
-				delete(active, key)
-			}
+		rt.supervisor.Lock()
+		if since.Before(rt.resumeAfter) {
+			since = rt.resumeAfter
 		}
-		h.pruneArchives(rt, wanted)
-		for key, targets := range groups {
-			if f := active[key]; f != nil {
-				f.reconcile(rt, targets)
-				continue
-			}
-			ctx, cancel := context.WithCancel(rt.ctx)
-			f := &logFeed{ctx: ctx, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
-			active[key] = f
-			f.reconcile(rt, targets)
-			for _, t := range targets {
-				t.rule.Definition.Stream = "both"
-				go h.readFeed(f, rt, t, since)
-				break
-			}
-		}
+		h.reconcileFeeds(rt, since)
 		since = time.Now()
+		rt.supervisor.Unlock()
 		select {
 		case <-rt.ctx.Done():
 			return
@@ -137,13 +122,49 @@ func (h *Handler) runLogExports(rt *logRuntime) {
 	}
 }
 
+// The supervisor lock serializes the last legacy reader decision with a
+// Local handoff. Delivery goroutines never acquire it.
+func (h *Handler) reconcileFeeds(rt *logRuntime, since time.Time) {
+	if rt.active == nil {
+		rt.active = map[string]*logFeed{}
+	}
+	active := rt.active
+	wanted := h.desiredReaders(rt)
+	groups := groupFeeds(wanted)
+	for key, f := range active {
+		if groups[key] == nil || ended(f.done) {
+			f.cancel()
+			delete(active, key)
+		}
+	}
+	h.pruneArchives(rt, wanted)
+	for key, targets := range groups {
+		if f := active[key]; f != nil {
+			f.reconcile(rt, targets)
+			continue
+		}
+		ctx, cancel := context.WithCancel(rt.ctx)
+		readCtx, stopRead := context.WithCancel(ctx)
+		f := &logFeed{ctx: ctx, readCtx: readCtx, stopRead: stopRead, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
+		active[key] = f
+		f.reconcile(rt, targets)
+		for _, t := range targets {
+			t.rule.Definition.Stream = "both"
+			f.environment = t.endpoint.ID
+			rt.workers.Add(1)
+			go func() { defer rt.workers.Add(-1); h.readFeed(f, rt, t, since) }()
+			break
+		}
+	}
+}
+
 func (h *Handler) readFeed(f *logFeed, rt *logRuntime, t exportTarget, start time.Time) {
 	defer close(f.done)
-	err := h.streamLogs(f.ctx, t, start, time.Time{}, func(e logexport.Event) error { return f.distribute(rt, e) })
+	err := h.streamLogs(f.readCtx, t, start, time.Time{}, func(e logexport.Event) error { return f.distribute(rt, e) })
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, r := range f.routes {
-		if err != nil && f.ctx.Err() == nil {
+		if err != nil && f.readCtx.Err() == nil {
 			rt.update(r.target.rule.ID, func(s *runtimeStatus) { s.Live.Problem = "Reader stopped. Check Docker access and Compose ownership." })
 		}
 		close(r.queue)
@@ -222,6 +243,14 @@ func (t exportTarget) emit(ctx context.Context, rt *logRuntime, e logexport.Even
 	} else {
 		path += "." + strings.ToLower(t.rule.Definition.Format.Codec)
 		err = rt.host.Send(path, line)
+		if err == nil {
+			stamp := e.Time.UnixNano()
+			for last := rt.lastHostEvent.Load(); last < stamp; last = rt.lastHostEvent.Load() {
+				if rt.lastHostEvent.CompareAndSwap(last, stamp) {
+					break
+				}
+			}
+		}
 	}
 	return path, len(line), err
 }

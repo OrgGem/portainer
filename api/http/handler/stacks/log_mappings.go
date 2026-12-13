@@ -31,6 +31,7 @@ type logSource struct {
 	Containers []logReplica
 }
 type logEnvironment struct {
+	SharedHost        bool `json:",omitempty"`
 	Agent             bool `json:",omitempty"`
 	CollectorEligible bool `json:",omitempty"`
 	Managed           bool `json:",omitempty"`
@@ -234,11 +235,13 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			continue
 		}
 		env := logEnvironment{ID: ep.ID, Name: ep.Name, Agent: ep.Type == portainer.AgentOnDockerEnvironment}
-		registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+		reg, err := h.registration(ep.ID)
 		if err != nil {
 			return httperror.InternalServerError("Cannot verify collector", err)
 		}
+		registered := reg.ContainerID != ""
 		env.Managed = env.Agent || registered
+		env.SharedHost = h.localReady(reg)
 		env.CollectorEligible = ctx.IsAdmin && (env.Managed || pilotCollector(ep.ID))
 		result.Environments = append(result.Environments, env)
 		if envID != 0 && int(ep.ID) != envID {
@@ -256,7 +259,7 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		e := logDetails{logEnvironment: env, Global: ctx.IsAdmin, Offline: offline, Config: config, Sources: logSources(ep.ID, stacks, containers, detail)}
 		if h.exports != nil {
 			e.catalog = h.exports.catalog
-			if t, ok := h.exports.search[ep.ID]; ok && (!e.Managed || t.AgentCompatible()) {
+			if t, ok := h.exports.search[ep.ID]; ok && reg.LocalExportRoot == "" && (!e.Managed || t.AgentCompatible()) {
 				e.Search = &logSearchSettings{t.Name, t.Fingerprint()}
 				if detail {
 					for i, src := range e.Sources {
@@ -483,7 +486,19 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 	if (e.Agent || reg.ContainerID != "") != e.Managed {
 		return logexport.Config{}, logexport.ErrConflict
 	}
+	if !e.Managed && (change.Action == "start" || change.Action == "start-search") {
+		unlock, err := h.legacyStartLock(ctx, ep)
+		if err != nil {
+			return logexport.Config{}, err
+		}
+		defer unlock()
+	}
 	if e.Managed && (change.Action == "start" || change.Action == "start-search") {
+		if reg.LocalExportRoot != "" {
+			if !h.localReady(reg) || reg.QuotaSuspended || reg.Migration == localDraining || change.Action == "start-search" || !slices.ContainsFunc(e.Config.Rules, func(r logexport.Rule) bool { return r.ID == change.ID && e.Config.HostRule(r) }) {
+				return logexport.Config{}, fmt.Errorf("%w: migrated collectors require available Host storage and Host rules", logexport.ErrInvalid)
+			}
+		}
 		if !e.Global || reg.ContainerID == "" || reg.Paused || reg.PendingStop {
 			return logexport.Config{}, logexport.ErrConflict
 		}

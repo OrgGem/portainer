@@ -2,14 +2,19 @@
 
 **Kế hoạch triển khai · 13/12/2026 · `codex/standalone-stack-controls`**
 
-Đã triển khai phần lõi 11G.1–11G.3 để thử nghiệm và một phần giao diện 11G.5. Chưa chuyển các host đang hoạt động. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
+Đã có bản thử nghiệm 11G.1–11G.3, chuyển Local dùng Host trong 11G.4 và một phần giao diện 11G.5. Chưa chuyển các host đang hoạt động. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
 
 ## Mốc review đầu tiên
 
 - **Phạm vi chạy thử** — Đăng ký theo daemon, khóa theo environment và daemon, bảo vệ thao tác xóa hoặc đổi host, lưu yêu cầu dừng. Kiểm tra regex bằng Vector, thay file nguyên tử, kiểm SHA-256, gửi SIGHUP, kiểm ACK và chỉ ghi nhận revision sau xác minh. Xem [cấu hình theo ID](LOG-AGENT.md).
 - **Bằng chứng** — [TestCollectorLive](../../api/http/handler/stacks/log_collector_live_test.go) dùng Vector 0.63.0, qua Local rồi Agent 2.45.3 trên cùng daemon. Chạy với tên và nhãn riêng qua Go overlay để giữ nguyên demo. Mỗi lượt có bốn lần reload với PID và thời điểm khởi động giữ nguyên. JSONL lần lượt chỉ chứa A, im lặng, chỉ chứa B, im lặng. Trước lệnh dừng cuối, bài thử mô phỏng mất lần ghi DB xác nhận B bằng cách phục hồi bản ghi đang xác minh. Đây là dữ liệu mô phỏng PostgreSQL, chưa đối soát Loki và Grafana.
 - **Kiểm tra độc lập** — [TestCollectorRecovery và TestCollectorFailClosed](../../api/http/handler/stacks/log_apply_test.go) thử lỗi DB, đổi tiến trình và sai SHA. [TestCollectorOfflineIntent](../../api/http/handler/stacks/log_collector_test.go) kiểm tra yêu cầu dừng khi offline và chặn xóa rule. CI đã thêm package logexport, Vector ghim theo digest và test giao diện log-mappings.
-- **Còn mở trước khi nhân rộng** — Kiểm chứng rollback về bản còn quyền khi Vector từ chối sau khi thay file, thử gián đoạn thực tế ở từng bước, xử lý xung đột với reader Local cũ, chuyển dữ liệu và retention theo 11G.4. Hoàn thiện hợp đồng API và SDK ở 11G.5. Nghiệm thu trên hai daemon độc lập và đối soát dữ liệu thực ở 11G.6. Checklist dưới đây mô tả tiêu chí nghiệm thu toàn bước.
+## Mốc review thứ hai
+
+- **Rollback có xác minh** — [TestCollectorLive](../../api/http/handler/stacks/log_collector_live_test.go) đổi `data_dir` để tạo cấu hình qua được bước validate nhưng bị từ chối khi reload. Cả hai kết nối đều phục hồi revision 2 sau khi yêu cầu revision 3. Vector xác nhận bằng ACK mới, giữ PID và tiếp tục lọc A. Mỗi kết nối có năm lần reload thành công tính cả rollback. [Mã phục hồi](../../api/http/handler/stacks/log_rollback.go) từ chối bản cũ khi quyền, nguồn hoặc digest không còn hợp lệ.
+- **Local có dữ liệu** — [Quy trình thử nghiệm](LOG-AGENT.md#chuyển-local-đang-xuất-host-sang-vector) dùng bind mount hiện tại, giữ quy tắc, retention và xuất thủ công. [Bài so sánh](../../api/stacks/logexport/handoff_test.go) kiểm tra JSONL, PostgreSQL, CSV và TSV ở mức giá trị trường, kể cả lọc, múi giờ và che dữ liệu. VRL đã sửa việc mất tên trường khi che dữ liệu. Thay đổi VRL có thể làm Agent ngoài nhóm thử nghiệm restart khi đồng bộ, cần chọn thời điểm nâng cấp phù hợp.
+- **Độ liên tục chưa đạt** — [Bài thử chuyển Local](tests/vector_handoff.sh) phát 4 dòng/giây. Hai lượt cuối thiếu lần lượt 7 và 12 dòng lúc chuyển, mỗi lượt thiếu thêm 3 dòng lúc dừng và quay lại. Không phát hiện trùng ID. Ở lượt cuối có 51 dòng trong khoảng 66 ID. Bài thử dùng Export now trên lịch sử Docker còn đủ để xác minh toàn bộ ID, không ghi bù vào file liên tục. Retention chỉ chạy preview.
+- **Trước khi mở rộng** — Ưu tiên đối soát và bù phần thiếu theo từng nguồn với kiểm soát trùng, kiểm thử mất kết nối và khởi động lại trong lúc chuyển. Giữ Local có S3, Loki hoặc disk buffer ở luồng mặc định. Hoàn thiện API và SDK ở 11G.5, nghiệm thu hai daemon độc lập và đối soát đích thực ở 11G.6.
 
 ## Mục tiêu và thứ tự thực hiện
 

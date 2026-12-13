@@ -7,9 +7,22 @@
 Trên **Portainer Server**, khai báo `PORTAINER_VECTOR_HOT_RELOAD=2,7` với các ID environment thử nghiệm, sau đó khởi động lại server. ID trong ví dụ cần thay bằng ID thực tế. Không đặt biến này trên Agent.
 
 - **Agent mới** — Chọn **Install Vector**. Với Agent đã đăng ký và đang chạy, chọn **Sync configuration** để chuyển sang hot reload. Kiểm tra nhãn **Hot reload** sau khi đồng bộ. Agent ngoài danh sách tiếp tục restart khi đổi cấu hình.
-- **Local mới** — Chỉ cài trên máy thử Linux dùng socket mặc định, chưa bật rule và không có `PORTAINER_LOG_EXPORT_ROOT` hoặc `PORTAINER_LOG_EXPORT_BUFFER_ROOT` trên server. Giữ nguyên các mount và cấu hình trên máy đang xuất log. Việc chuyển dữ liệu, quyền, quota và retention hiện có thuộc 11G.4. Tránh cấu hình một host qua cả Local và Agent khi còn reader cũ.
+- **Local mới** — Chỉ cài trên máy thử Linux dùng socket mặc định, chưa bật rule và không có `PORTAINER_LOG_EXPORT_ROOT` hoặc `PORTAINER_LOG_EXPORT_BUFFER_ROOT` trên server. Máy đã có thư mục xuất Host dùng quy trình riêng bên dưới. Tránh cấu hình một host qua cả Local và Agent khi còn reader cũ.
 - **Phạm vi** — Chế độ đã đăng ký được lưu trong DB. Bỏ ID khỏi danh sách không đổi ngược collector đang hoạt động. Muốn ngừng thử, dừng từng rule, kiểm tra kết quả rồi dừng và gỡ collector theo hướng dẫn bên dưới. Đối soát volume trước khi bật lại luồng cũ.
 - **Trạng thái** — `Running` cho biết tiến trình đang chạy. `Synced` xác nhận bản đã ghi vào DB sau khi đối chiếu host, container, lần khởi động, SHA-256 của file và ACK mang đúng revision, mã thao tác, bộ đếm. `Delivery unknown` yêu cầu kiểm tra tại đích. `Pending stop` nghĩa là yêu cầu dừng đã lưu và có thể vẫn có log được gửi. Chưa được xóa hoặc chỉnh sửa rule trong thời gian này.
+
+Khi reload không được xác nhận, Portainer có thể chuyển qua `Rollback pending`, `Rolling back` và `Rolled back`. Server dựng lại bản đã xác nhận từ các nguồn còn quyền, kiểm tra digest rồi yêu cầu ACK mới. `Rolled back` có nghĩa bản mới chưa áp dụng. Đọc lỗi, sửa nguyên nhân và đồng bộ lại. Khi không xác minh được bản cũ, server yêu cầu dừng collector. Nếu trạng thái dừng chưa được xác nhận, kiểm tra trực tiếp trên host.
+
+## Chuyển Local đang xuất Host sang Vector
+
+**Chỉ thử trên dữ liệu có thể đối soát.** Khi chuyển luồng hoặc quay lại, một số sự kiện có thể thiếu trong file liên tục. Giữ lịch sử log Docker đủ lâu cho toàn bộ thời gian chuyển đổi và kiểm tra. Nếu ứng dụng cần ghi liên tục không mất dòng, giữ luồng mặc định.
+
+1. Dùng một environment Local qua Unix socket trên server Linux. Chỉ bật quy tắc Host, tối đa 32 cặp quy tắc–replica. Chưa chuyển môi trường có liên kết S3 hoặc Loki, thư mục buffer riêng hay tác vụ ghi archive đang chạy.
+2. Giữ nguyên `PORTAINER_LOG_EXPORT_ROOT`, `PORTAINER_VECTOR_BINARY`, quyền thư mục 0700 và quota. Đặt `PORTAINER_LOG_EXPORT_HOST_ROOT` bằng đường dẫn tuyệt đối trên Docker host tới **cùng thư mục**. [Overlay Compose](compose.log-export.yaml) lấy giá trị này từ `LOG_EXPORT_HOST_ROOT`. Thêm ID vào `PORTAINER_VECTOR_HOT_RELOAD` trên server.
+3. Vector có thể tiếp tục ghi khi server offline. Dùng filesystem riêng có tổng dung lượng không vượt `PORTAINER_LOG_EXPORT_MAX_MIB`. Không tăng quota để bỏ qua kiểm tra. Khi dung lượng còn lại xuống tới ngưỡng nhỏ hơn giữa 5% quota và 64 MiB, server tạm ngưng các route Host ở lần đối chiếu kế tiếp.
+4. Trong **Log mappings → Collectors**, chọn **Check migration**. Kiểm tra số rule, replica, quota và các mục bị chặn. Bước này kiểm tra mount bằng file tạm và xác thực cấu hình với Vector. Chọn **Switch to Vector** khi đã sẵn sàng. Portainer xác minh collector nhàn rỗi, dừng reader cũ và chờ writer ghi hết hàng đợi trước khi bật nguồn.
+5. Khi thấy **Review**, kiểm tra quyền file, đường dẫn UTC, trường dữ liệu và ID sự kiện theo từng replica. Trước khi xác nhận, mở **Export now → Use migration time range** trên từng rule. Điều chỉnh thời gian cho đủ khoảng cần so sánh. File xuất riêng có thể trùng các dòng đã có. Chỉ ghép phần thiếu sau khi đối chiếu ID. Portainer chưa tự bù dòng.
+6. Chọn **Confirm output** sau khi đối soát. Server kiểm tra lại quyền, nguồn, file và tiến trình. Để quay lại, chọn **Stop Vector**, đợi **Paused**, rồi chọn **Return to built-in writer**. Đối soát cả khoảng dừng này. Giữ mount, binary và quota ban đầu để dùng retention, xuất thủ công và quay lại.
 
 ## Cài đặt lần đầu
 
@@ -29,13 +42,13 @@ Chỉ cài trên host tin cậy. Docker socket được mount chỉ đọc nhưn
 - Khi bật hoặc dừng rule, Portainer lưu yêu cầu vào DB và đối chiếu ngay. Tác vụ nền kiểm tra lại mỗi 15 giây. Helper tạm kiểm tra biểu thức động và chạy `vector validate --no-environment`, sau đó thay file bằng thao tác đổi tên trên cùng volume. Helper không có mạng hoặc socket Docker. Server đọc lại file để kiểm SHA-256 rồi gửi `SIGHUP` cho collector đang chạy ở chế độ hot reload.
 - Vector ghi ACK nội bộ ngay cả khi ứng dụng không có log. Khi reload, bộ đếm phải tăng so với lần trước trên cùng tiến trình. Khi khởi động, Portainer kiểm tra ACK khởi động mới. Lịch sử ACK vượt 64 KiB được dọn trước lần áp dụng tiếp theo. Nếu không xác nhận được việc thu hồi, Portainer cố dừng cả collector trên host và cảnh báo. Điều này có thể ảnh hưởng tới những stack khác.
 - Collector dùng `restart: unless-stopped`. Nếu mất kết nối đến server hoặc Agent, Vector tiếp tục dùng cấu hình gần nhất. Thay đổi quy tắc, thay thế replica hoặc thu hồi quyền chỉ có hiệu lực sau khi kết nối lại và đồng bộ thành công. Nếu cần ngừng khẩn cấp trong khi mất kết nối, quản trị viên host có thể dừng `portainer-vector` trên host. Khi kết nối trở lại, dùng **Stop Vector** trong Portainer để lưu trạng thái dừng.
-- Mỗi host hỗ trợ tối đa 32 cặp quy tắc–replica. Yêu cầu bật mới vượt ngưỡng sẽ bị từ chối. Khi tăng số replica, ưu tiên giữ các route đang chạy còn quyền. Các replica vượt giới hạn chờ đến khi có chỗ. Log phát sinh trong thời gian restart có thể bị bỏ lỡ. Collector trên host chỉ hỗ trợ xuất liên tục. **Export now** vẫn có trên luồng Local mặc định.
+- Mỗi host hỗ trợ tối đa 32 cặp quy tắc–replica. Yêu cầu bật mới vượt ngưỡng sẽ bị từ chối. Khi tăng số replica, ưu tiên giữ các route đang chạy còn quyền. Các replica vượt giới hạn chờ đến khi có chỗ. Log phát sinh trong thời gian restart có thể bị bỏ lỡ. **Export now** dùng được với Local mặc định và Local đã chuyển có giữ thư mục Host. Collector dùng volume riêng chỉ hỗ trợ xuất liên tục.
 
 ## Đích xuất
 
 | Đích | Cấu hình và giới hạn |
 | --- | --- |
-| Host | Xem tên Docker volume tại **Collectors → Host exports**. Trong container, file nằm dưới `/exports/env-<id>/host-<destination>/.../rule-<id>/v<version>/YYYY/MM/DD/HH.<codec>` theo UTC. Quota và retention của Portainer Server chỉ áp dụng cho luồng Local mặc định. Theo dõi dung lượng và đặt chính sách lưu trữ riêng trên host. |
+| Host | Xem tên Docker volume tại **Collectors → Host exports**. Trong container, file nằm dưới `/exports/env-<id>/host-<destination>/.../rule-<id>/v<version>/YYYY/MM/DD/HH.<codec>` theo UTC. Local chuyển từ luồng mặc định dùng bind mount cũ và giữ retention của server. Với volume riêng của collector, server không quản lý quota hoặc retention. Theo dõi dung lượng và đặt chính sách lưu trữ riêng trên host. |
 | S3 | Dùng [catalog S3](LOG-S3.md) với `EnvironmentID` của Agent. Vector nhận quyền từ IAM role khả dụng trên host. Server không chuyển AWS key. Kiểm tra quyền ghi, Lifecycle và kết nối từ host. Không dùng thao tác kiểm tra IAM của server để xác nhận role của host. |
 | Loki | Dùng [catalog Loki](observability/README.md) với `EnvironmentID` của Agent, endpoint HTTPS truy cập được từ host, tenant và datasource riêng. Chỉ hiện đích không yêu cầu `TokenFile`. File token trên server không được chuyển qua Agent. Giới hạn quyền truy cập dịch vụ thu log ở mạng và gateway. |
 
@@ -67,3 +80,5 @@ Bài tích hợp sau tạo container, volume và một Agent tạm. Chỉ chạy
 ```sh
 TEST_VECTOR_DOCKER=1 CGO_ENABLED=0 go test -trimpath -mod=readonly -count=1 -v ./api/http/handler/stacks -run '^TestCollectorLive$'
 ```
+
+Để đo khoảng trống khi chuyển Local và quay lại, chạy `bash deploy/standalone/tests/vector_handoff.sh` từ gốc repo trên Linux với Docker thử nghiệm riêng, có sẵn Alpine và Vector như trên. Bài thử dùng volume tạm và chuỗi ID tăng dần, kiểm tra cả file liên tục lẫn file xuất thủ công. Đọc số `missing` trong kết quả ngay cả khi bài thử đạt.

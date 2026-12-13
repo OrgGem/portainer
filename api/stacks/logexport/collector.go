@@ -25,6 +25,7 @@ var collectorLoki string
 // CollectorRoute is built from a verified Docker inspection and an approved
 // rule. Never accept a program, filesystem root or sink from the request.
 type CollectorRoute struct {
+	Since         int64
 	Rule          Rule
 	Meta          Event
 	EnvironmentID portainer.EndpointID
@@ -52,7 +53,7 @@ func (r CollectorRoute) program() (string, error) {
 	}
 	params := map[string]any{
 		"meta": meta, "stream": d.Stream, "parser": d.Parser, "id": m.ContainerID, "filter": d.Filter,
-		"since": r.Rule.EnabledAt, "env_id": r.EnvironmentID, "stack_id": r.StackID, "stack_name": m.Stack, "service": svc,
+		"since": max(r.Rule.EnabledAt, r.Since), "env_id": r.EnvironmentID, "stack_id": r.StackID, "stack_name": m.Stack, "service": svc,
 	}
 	suffix := collectorLoki
 	if r.Loki == nil {

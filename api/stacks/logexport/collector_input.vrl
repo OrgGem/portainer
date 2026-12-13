@@ -45,8 +45,7 @@ if is_object(cfg.filter) {
     value = null
     if operand != null {
       value = to_string(operand) ?? null
-      if is_string(value) { value = replace!(value, redact, "[REDACTED]") }
+      if is_string(value) { value = replace!(value, redact, "$1=[REDACTED]") }
     }
     .tests = push(.tests, {"op": c.Operator, "value": c.Value, "input": value})
   }
-
