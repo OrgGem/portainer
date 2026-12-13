@@ -25,7 +25,7 @@ chmod 644 "$LOGSTORE_DIR/storage.json"
 id=$(docker run -d --pull never --network none --label io.portainer.log-export.storage-worker=1 \
   --mount "type=volume,source=$volume,target=/exports,readonly" --entrypoint /bin/sleep "$image" 240)
 "$run" "$id" init
-"$run" "$id" &
+"$run" "$id" -manage-retention &
 runner=$!
 base=http://127.0.0.1:18686
 check() {
@@ -43,10 +43,21 @@ docker exec "$id" wget -Y off -qO- --post-data=probe \
   "$base/write/env-1/host-$dest/stack-1/logs/db/rule-6ba7b810-9dad-41d1-80b4-00c04fd430c8/v1/2025/01/01/00.jsonl"
 check 1048570
 if "$run" "$id" init; then echo "Reinitialization should have failed" >&2; exit 1; fi
+# The saved override must survive a replacement worker process. Include the
+# policy metadata in the same private volume's byte budget.
+request='{"EnvironmentID":1,"Days":7,"DestinationID":"'"$dest"'"}'
+preview=$(docker exec "$id" wget -Y off -qO- --post-data="$request" "$base/retention")
+confirm=$(python3 -c 'import json,sys
+print(json.dumps(dict(json.loads(sys.argv[1]), Confirm=True, PreviewID=json.loads(sys.argv[2])["PreviewID"])))' "$request" "$preview")
+docker exec "$id" wget -Y off -qO- --post-data="$confirm" "$base/retention" | grep -q '"Applied":true'
+remaining=$(docker exec "$id" wget -Y off -qO- "$base/status" | python3 -c 'import json,sys
+print(json.load(sys.stdin)["RemainingBytes"])')
+test "$remaining" -lt 1048570
 docker stop -t 1 "$id" >/dev/null
 sleep 8
 docker start "$id" >/dev/null
-check 1048570
+check "$remaining"
 docker restart -t 1 "$id" >/dev/null
-check 1048570
+check "$remaining"
+docker exec "$id" wget -Y off -qO- "$base/status" | grep -q "\"$dest\":7"
 echo 'Worker reconnected and preserved quota after manual start and restart'

@@ -10604,6 +10604,86 @@ paths:
       summary: Manage the Vector collector
       tags:
         - stacks
+  /stacks/log-mappings/collector/delivery:
+    get:
+      description: Global administrator. Counters reset on process restarts.
+      operationId: LogCollectorDelivery
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+        - description: Registered Vector container ID
+          in: query
+          name: containerId
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Live sample
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/logexport.Delivery"
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Collector changed or unavailable
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Read current Vector queue metrics and host storage
+      tags:
+        - stacks
+  /stacks/log-mappings/collector/retention:
+    post:
+      description: Global administrator. Changes retention days for an approved Host
+        destination.
+      operationId: LogCollectorRetention
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+        - description: Registered Vector container ID
+          in: query
+          name: containerId
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/logexport.WorkerChange"
+        description: Preview first, then confirm the returned preview ID
+        required: true
+      responses:
+        "200":
+          description: Worker confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/logexport.WorkerResult"
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Worker unavailable or preview expired
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Preview or confirm a host worker retention policy
+      tags:
+        - stacks
   /stacks/log-mappings/retention:
     get:
       description: Global administrator.
@@ -16099,6 +16179,66 @@ components:
         TemplateID:
           type: string
       type: object
+    logexport.Delivery:
+      properties:
+        CheckedAt:
+          format: int64
+          type: integer
+        Destinations:
+          additionalProperties:
+            type: string
+          type: object
+        MetricsAvailable:
+          type: boolean
+        Rows:
+          items:
+            $ref: "#/components/schemas/logexport.DeliveryRow"
+          type: array
+        Worker:
+          $ref: "#/components/schemas/logexport.WorkerStatus"
+      type: object
+    logexport.DeliveryRow:
+      properties:
+        Buffered:
+          format: int64
+          type: integer
+        Bytes:
+          format: int64
+          type: integer
+        Destination:
+          type: string
+        Discarded:
+          format: int64
+          type: integer
+        Errors:
+          format: int64
+          type: integer
+        HTTPFailures:
+          format: int64
+          type: integer
+        Kind:
+          type: string
+        MaxBytes:
+          format: int64
+          type: integer
+        MaxEvents:
+          format: int64
+          type: integer
+        Observed:
+          type: boolean
+        Overflow:
+          format: int64
+          type: integer
+        RuleID:
+          type: string
+        Sent:
+          format: int64
+          type: integer
+        Service:
+          type: string
+        Source:
+          type: string
+      type: object
     logexport.Destination:
       properties:
         ID:
@@ -16257,6 +16397,57 @@ components:
           type: string
         SourceID:
           type: string
+      type: object
+    logexport.WorkerChange:
+      properties:
+        Confirm:
+          type: boolean
+        Days:
+          type: integer
+        DestinationID:
+          type: string
+        EnvironmentID:
+          type: integer
+        PreviewID:
+          type: string
+      type: object
+    logexport.WorkerResult:
+      properties:
+        Applied:
+          type: boolean
+        PreviewID:
+          type: string
+        Report:
+          $ref: "#/components/schemas/logexport.RetentionReport"
+      type: object
+    logexport.WorkerStatus:
+      properties:
+        Days:
+          additionalProperties:
+            type: integer
+          type: object
+        Deferred:
+          format: int64
+          type: integer
+        DeleteExpired:
+          type: boolean
+        EnvironmentID:
+          type: integer
+        LimitBytes:
+          format: int64
+          type: integer
+        ManageRetention:
+          type: boolean
+        RemainingBytes:
+          format: int64
+          type: integer
+        Retention:
+          additionalProperties:
+            $ref: "#/components/schemas/logexport.RetentionReport"
+          type: object
+        Written:
+          format: int64
+          type: integer
       type: object
     motd.Motd:
       properties:

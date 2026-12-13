@@ -75,6 +75,8 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	h.Handle("/stacks/log-mappings", bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.logMappingUpdate))).Methods(http.MethodPut)
 	h.Handle("/stacks/log-mappings/collector", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/collector", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorAction))).Methods(http.MethodPost)
+	h.Handle("/stacks/log-mappings/collector/delivery", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorDelivery))).Methods(http.MethodGet)
+	h.Handle("/stacks/log-mappings/collector/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorRetention))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logRuntimeAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logExportNow))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionAPI))).Methods(http.MethodGet)

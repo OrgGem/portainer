@@ -88,3 +88,77 @@ func TestStorageWorkerScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, files)
 }
+
+func TestStorageWorkerManagedRetention(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	open := func() *StorageWorker {
+		w, err := OpenStorageWorker(root, []byte(workerPolicy), true)
+		require.NoError(t, err)
+		return w
+	}
+	w := open()
+	change := WorkerChange{EnvironmentID: 1, DestinationID: testHost, Days: 2}
+	post := func(expected int) WorkerResult {
+		body, err := json.Marshal(change)
+		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		w.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/retention", strings.NewReader(string(body))))
+		require.Equal(t, expected, rec.Code)
+		var result WorkerResult
+		if expected == 200 {
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		}
+		return result
+	}
+	post(403)
+	w.EnableRetentionManagement()
+	require.Equal(t, 204, workerWrite(w, workerFile, "line"))
+	file := filesystem.JoinPaths(root, workerFile)
+	now := time.Now()
+	old := now.AddDate(0, 0, -4)
+	require.NoError(t, os.Chtimes(file, old, old))
+	change.EnvironmentID = 2
+	post(400)
+	change.EnvironmentID = 1
+	change.Days = 3651
+	post(400)
+	change.Days = 2
+	preview := post(200)
+	require.Equal(t, 1, preview.Report.Continuous.Files)
+	require.FileExists(t, file)
+	change.PreviewID = preview.PreviewID
+	change.Confirm = true
+	change.Days = 3
+	post(409)
+	change.Days = 2
+	require.True(t, post(200).Applied)
+	post(409)
+	require.FileExists(t, file)
+	w.Close()
+	w = open()
+	require.False(t, w.status.ManageRetention)
+	require.Equal(t, 2, w.policy.Destinations[testHost])
+	w.EnableRetentionManagement()
+	defer w.Close()
+	require.Equal(t, 2, w.policy.Destinations[testHost])
+	w.Sweep(t.Context(), now)
+	require.NoFileExists(t, file)
+	change = WorkerChange{EnvironmentID: 1, DestinationID: testHost, Days: 0}
+	preview = post(200)
+	change.PreviewID = preview.PreviewID
+	change.Confirm = true
+	expired := w.previews[testHost]
+	expired.until = now.Add(-time.Minute)
+	w.previews[testHost] = expired
+	post(409)
+	change.PreviewID = ""
+	change.Confirm = false
+	preview = post(200)
+	change.PreviewID = preview.PreviewID
+	change.Confirm = true
+	require.True(t, post(200).Applied)
+	require.Equal(t, 204, workerWrite(w, workerFile, "line"))
+	w.Sweep(t.Context(), now.AddDate(0, 0, 20))
+	require.FileExists(t, file)
+}

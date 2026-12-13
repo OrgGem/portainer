@@ -815,6 +815,96 @@ export const zLogexportCondition = z.object({
   Value: z.string().optional(),
 });
 
+export const zLogexportDeliveryRow = z.object({
+  Buffered: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Bytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Destination: z.string().optional(),
+  Discarded: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Errors: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  HTTPFailures: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Kind: z.string().optional(),
+  MaxBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  MaxEvents: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Observed: z.boolean().optional(),
+  Overflow: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  RuleID: z.string().optional(),
+  Sent: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Service: z.string().optional(),
+  Source: z.string().optional(),
+});
+
 export const zLogexportDestination = z.object({
   ID: z.string().optional(),
   Kind: z.string().optional(),
@@ -1019,6 +1109,80 @@ export const zLogexportConfig = z.object({
   SearchBindings: z.record(z.string(), z.string()).optional(),
   Templates: z.array(zLogexportTemplate).optional(),
   Version: z.int().optional(),
+});
+
+export const zLogexportWorkerChange = z.object({
+  Confirm: z.boolean().optional(),
+  Days: z.int().optional(),
+  DestinationID: z.string().optional(),
+  EnvironmentID: z.int().optional(),
+  PreviewID: z.string().optional(),
+});
+
+export const zLogexportWorkerResult = z.object({
+  Applied: z.boolean().optional(),
+  PreviewID: z.string().optional(),
+  Report: zLogexportRetentionReport.optional(),
+});
+
+export const zLogexportWorkerStatus = z.object({
+  Days: z.record(z.string(), z.int()).optional(),
+  Deferred: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  DeleteExpired: z.boolean().optional(),
+  EnvironmentID: z.int().optional(),
+  LimitBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ManageRetention: z.boolean().optional(),
+  RemainingBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Retention: z.record(z.string(), zLogexportRetentionReport).optional(),
+  Written: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+});
+
+export const zLogexportDelivery = z.object({
+  CheckedAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Destinations: z.record(z.string(), z.string()).optional(),
+  MetricsAvailable: z.boolean().optional(),
+  Rows: z.array(zLogexportDeliveryRow).optional(),
+  Worker: zLogexportWorkerStatus.optional(),
 });
 
 export const zMotdMotd = z.object({
@@ -8419,6 +8583,31 @@ export const zLogCollectorActionQuery = z.object({
  * Success
  */
 export const zLogCollectorActionResponse = zStacksCollectorStatus;
+
+export const zLogCollectorDeliveryQuery = z.object({
+  environmentId: z.int(),
+  containerId: z.string(),
+});
+
+/**
+ * Live sample
+ */
+export const zLogCollectorDeliveryResponse = zLogexportDelivery;
+
+/**
+ * Preview first, then confirm the returned preview ID
+ */
+export const zLogCollectorRetentionBody = zLogexportWorkerChange;
+
+export const zLogCollectorRetentionQuery = z.object({
+  environmentId: z.int(),
+  containerId: z.string(),
+});
+
+/**
+ * Worker confirmation
+ */
+export const zLogCollectorRetentionResponse = zLogexportWorkerResult;
 
 export const zLogRetentionQuery = z.object({
   environmentId: z.int(),

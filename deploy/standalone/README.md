@@ -10,6 +10,8 @@ GitHub Actions, version tags, GHCR images and the release process.
 
 **Thử nghiệm 11H** — [Quota, retention tại host và hàng đợi cho Host, S3, Loki](LOG-VECTOR-11H.md).
 
+**Thử nghiệm 11I** — [Theo dõi giao nhận, cảnh báo và chỉnh retention trong Collectors](LOG-VECTOR-11I.md).
+
 ## Phạm vi
 
 - [Vector trên từng host chạy Portainer Agent](LOG-AGENT.md) thu log ngay trên Docker host và dùng chung một collector cho các stack.

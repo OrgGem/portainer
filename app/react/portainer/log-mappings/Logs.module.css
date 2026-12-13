@@ -65,3 +65,45 @@ details[open] > .toggle::before {
   background-color: rgba(64, 135, 206, 0.08);
   overflow-wrap: anywhere;
 }
+.delivery {
+  display: grid;
+  gap: 12px;
+  padding-top: 16px;
+}
+.delivery progress {
+  display: block;
+  max-width: 100%;
+  accent-color: #357bd3;
+}
+.delivery [role='alert'] {
+  border-left: 3px solid #da8616;
+  padding: 4px 8px;
+  font-weight: 600;
+}
+.counters {
+  width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.counters th,
+.counters td {
+  padding: 10px;
+  border-bottom: 1px solid rgba(128, 143, 160, 0.35);
+  text-align: left;
+  vertical-align: top;
+}
+.counters progress {
+  width: 120px;
+}
+.usage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 14px;
+  padding: 16px;
+  border-radius: 8px;
+  background: rgba(64, 135, 206, 0.08);
+}
+.usage strong {
+  display: block;
+  font-size: 16px;
+}

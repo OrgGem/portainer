@@ -275,6 +275,7 @@ func (h *Handler) collectorLock(id portainer.EndpointID) *collectorLock {
 
 type collectorLock struct {
 	sync.Mutex
+	sample  sync.Mutex
 	problem string
 }
 

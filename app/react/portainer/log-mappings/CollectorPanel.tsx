@@ -10,6 +10,7 @@ import { logCollector, logCollectorAction } from '@api/sdk.gen';
 
 import { parseAxiosError } from '@/portainer/services/axios/axios';
 
+import { DeliveryPanel } from './DeliveryPanel';
 import { Environment } from './format';
 import styles from './Logs.module.css';
 
@@ -204,7 +205,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           {data.HotReload ? 'Hot reload' : 'Restart on change'} · Configuration{' '}
           {data.PendingStop ? 'Pending stop' : data.SyncState || 'Unverified'} ·
           Applied revision {data.AppliedRevision || 0} of{' '}
-          {data.DesiredRevision || 0} · Delivery unknown
+          {data.DesiredRevision || 0}
           {!!data.LastVerified && (
             <div>
               Last verified ·{' '}
@@ -323,6 +324,18 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           )}
         </div>
       )}
+      {data.ContainerID &&
+        data.Running &&
+        !data.Offline &&
+        !data.PendingStop &&
+        data.SyncState === 'Synced' && (
+          <DeliveryPanel
+            key={data.ContainerID}
+            environmentId={environmentId}
+            containerId={data.ContainerID}
+            hostWorker={!!data.Storage?.HostWorker}
+          />
+        )}
       {data.Storage && <StoragePolicy policy={data.Storage} />}
       {data.QuotaSuspended && (
         <p role="alert">

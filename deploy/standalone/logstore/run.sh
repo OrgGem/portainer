@@ -1,12 +1,19 @@
 #!/usr/bin/env bash
 # Run on the collector host. Pin the full container ID across stop/start.
 set -euo pipefail
-if [[ ! ${1:-} =~ ^[0-9a-f]{64}$ || $# -gt 2 || ! ${2:-} =~ ^(init|-apply-retention)?$ ]]; then
-  echo "Usage: $0 VECTOR_CONTAINER_ID [init|-apply-retention]" >&2
+if [[ ! ${1:-} =~ ^[0-9a-f]{64}$ || $# -gt 3 ]]; then
+  echo "Usage: $0 VECTOR_CONTAINER_ID [init | -manage-retention [-apply-retention]]" >&2
   exit 2
 fi
 vector=$1
 shift
+for option in "$@"; do
+  case "$option" in
+    init) [[ $# == 1 ]] || exit 2 ;;
+    -manage-retention|-apply-retention) ;;
+    *) echo "Unknown worker option" >&2; exit 2 ;;
+  esac
+done
 dir=${LOGSTORE_DIR:-/etc/portainer-logstore}
 image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
 inspect() { docker container inspect --format "$1" "$vector"; }

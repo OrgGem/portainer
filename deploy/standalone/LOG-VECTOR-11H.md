@@ -2,6 +2,8 @@
 
 Bản thử nghiệm cho Docker Standalone Linux. Vector tiếp tục xử lý cấu hình đã áp dụng khi Server hoặc Agent ngừng chạy. Nếu bật `HostWorker`, một worker tại host nhận log qua loopback, ghi file, kiểm tra quota và quét retention độc lập với Portainer. S3 và Loki vẫn nhận dữ liệu trực tiếp từ Vector.
 
+Xem [dashboard 11I và cách cho phép quản trị viên chỉnh số ngày lưu](LOG-VECTOR-11I.md). Các giá trị đã lưu trong UI được ưu tiên cho từng UUID còn được host cho phép.
+
 ## 1. Chọn host trước khi cài collector
 
 Áp dụng cho **đăng ký mới** trên Local hoặc Agent. Giữ nguyên collector đang chạy, kể cả Local đã chuyển từ thư mục cũ. Không gỡ một collector đang có dữ liệu chờ để thử tính năng này. Xem [điều kiện cài Vector](LOG-AGENT.md).

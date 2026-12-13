@@ -2091,6 +2091,34 @@ export type LogexportDefinition = {
   TemplateID?: string;
 };
 
+export type LogexportDelivery = {
+  CheckedAt?: number;
+  Destinations?: {
+    [key: string]: string;
+  };
+  MetricsAvailable?: boolean;
+  Rows?: Array<LogexportDeliveryRow>;
+  Worker?: LogexportWorkerStatus;
+};
+
+export type LogexportDeliveryRow = {
+  Buffered?: number;
+  Bytes?: number;
+  Destination?: string;
+  Discarded?: number;
+  Errors?: number;
+  HTTPFailures?: number;
+  Kind?: string;
+  MaxBytes?: number;
+  MaxEvents?: number;
+  Observed?: boolean;
+  Overflow?: number;
+  RuleID?: string;
+  Sent?: number;
+  Service?: string;
+  Source?: string;
+};
+
 export type LogexportDestination = {
   ID?: string;
   Kind?: string;
@@ -2181,6 +2209,36 @@ export type LogexportTemplate = {
   ID?: string;
   Name?: string;
   SourceID?: string;
+};
+
+export type LogexportWorkerChange = {
+  Confirm?: boolean;
+  Days?: number;
+  DestinationID?: string;
+  EnvironmentID?: number;
+  PreviewID?: string;
+};
+
+export type LogexportWorkerResult = {
+  Applied?: boolean;
+  PreviewID?: string;
+  Report?: LogexportRetentionReport;
+};
+
+export type LogexportWorkerStatus = {
+  Days?: {
+    [key: string]: number;
+  };
+  Deferred?: number;
+  DeleteExpired?: boolean;
+  EnvironmentID?: number;
+  LimitBytes?: number;
+  ManageRetention?: boolean;
+  RemainingBytes?: number;
+  Retention?: {
+    [key: string]: LogexportRetentionReport;
+  };
+  Written?: number;
 };
 
 export type MotdMotd = {
@@ -24624,6 +24682,91 @@ export type LogCollectorActionResponses = {
 
 export type LogCollectorActionResponse =
   LogCollectorActionResponses[keyof LogCollectorActionResponses];
+
+export type LogCollectorDeliveryData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Registered Vector container ID
+     */
+    containerId: string;
+  };
+  url: '/stacks/log-mappings/collector/delivery';
+};
+
+export type LogCollectorDeliveryErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Collector changed or unavailable
+   */
+  409: unknown;
+};
+
+export type LogCollectorDeliveryResponses = {
+  /**
+   * Live sample
+   */
+  200: LogexportDelivery;
+};
+
+export type LogCollectorDeliveryResponse =
+  LogCollectorDeliveryResponses[keyof LogCollectorDeliveryResponses];
+
+export type LogCollectorRetentionData = {
+  /**
+   * Preview first, then confirm the returned preview ID
+   */
+  body: LogexportWorkerChange;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Registered Vector container ID
+     */
+    containerId: string;
+  };
+  url: '/stacks/log-mappings/collector/retention';
+};
+
+export type LogCollectorRetentionErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Worker unavailable or preview expired
+   */
+  409: unknown;
+};
+
+export type LogCollectorRetentionResponses = {
+  /**
+   * Worker confirmation
+   */
+  200: LogexportWorkerResult;
+};
+
+export type LogCollectorRetentionResponse =
+  LogCollectorRetentionResponses[keyof LogCollectorRetentionResponses];
 
 export type LogRetentionData = {
   body?: never;

@@ -580,8 +580,14 @@ import type {
   LogCollectorActionErrors,
   LogCollectorActionResponses,
   LogCollectorData,
+  LogCollectorDeliveryData,
+  LogCollectorDeliveryErrors,
+  LogCollectorDeliveryResponses,
   LogCollectorErrors,
   LogCollectorResponses,
+  LogCollectorRetentionData,
+  LogCollectorRetentionErrors,
+  LogCollectorRetentionResponses,
   LogExportNowData,
   LogExportNowErrors,
   LogExportNowResponses,
@@ -1335,8 +1341,13 @@ import {
   zLdapCheckResponse,
   zLogCollectorActionQuery,
   zLogCollectorActionResponse,
+  zLogCollectorDeliveryQuery,
+  zLogCollectorDeliveryResponse,
   zLogCollectorQuery,
   zLogCollectorResponse,
+  zLogCollectorRetentionBody,
+  zLogCollectorRetentionQuery,
+  zLogCollectorRetentionResponse,
   zLogExportNowBody,
   zLogExportNowQuery,
   zLogExportNowResponse,
@@ -10689,6 +10700,82 @@ export const logCollectorAction = <ThrowOnError extends boolean = true>(
     ],
     url: '/stacks/log-mappings/collector',
     ...options,
+  });
+
+/**
+ * Read current Vector queue metrics and host storage
+ *
+ * Global administrator. Counters reset on process restarts.
+ */
+export const logCollectorDelivery = <ThrowOnError extends boolean = true>(
+  options: Options<LogCollectorDeliveryData, ThrowOnError>
+): RequestResult<
+  LogCollectorDeliveryResponses,
+  LogCollectorDeliveryErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    LogCollectorDeliveryResponses,
+    LogCollectorDeliveryErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogCollectorDeliveryQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogCollectorDeliveryResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/collector/delivery',
+    ...options,
+  });
+
+/**
+ * Preview or confirm a host worker retention policy
+ *
+ * Global administrator. Changes retention days for an approved Host destination.
+ */
+export const logCollectorRetention = <ThrowOnError extends boolean = true>(
+  options: Options<LogCollectorRetentionData, ThrowOnError>
+): RequestResult<
+  LogCollectorRetentionResponses,
+  LogCollectorRetentionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    LogCollectorRetentionResponses,
+    LogCollectorRetentionErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogCollectorRetentionBody,
+          path: z.never().optional(),
+          query: zLogCollectorRetentionQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogCollectorRetentionResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/collector/retention',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**

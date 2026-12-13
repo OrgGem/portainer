@@ -18,6 +18,7 @@ import (
 
 func main() {
 	environment := flag.Int("environment", 0, "required environment ID from the collector")
+	manage := flag.Bool("manage-retention", false, "allow the collector to preview and save retention days")
 	remove := flag.Bool("apply-retention", false, "delete expired continuous export files after each scan")
 	flag.Parse()
 	raw, err := os.ReadFile("/etc/portainer/storage.json")
@@ -31,6 +32,9 @@ func main() {
 	defer worker.Close()
 	if *environment != int(worker.EnvironmentID()) {
 		log.Fatal("Storage policy must match collector environment")
+	}
+	if *manage {
+		worker.EnableRetentionManagement()
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

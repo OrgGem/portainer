@@ -26,22 +26,16 @@ type WorkerPolicy struct {
 	Destinations  map[string]int
 }
 
-type WorkerStatus struct {
-	EnvironmentID              portainer.EndpointID
-	LimitBytes, RemainingBytes int64
-	Written, Deferred          uint64
-	DeleteExpired              bool
-	Retention                  map[string]RetentionReport
-}
-
 // StorageWorker is the sole writer on this volume. The lock covers both
 // admission and retention. Nothing in this process requires the Docker API.
 type StorageWorker struct {
-	mu     sync.Mutex
-	host   *Host
-	lock   *os.File
-	policy WorkerPolicy
-	status WorkerStatus
+	mu        sync.Mutex
+	host      *Host
+	lock      *os.File
+	policy    WorkerPolicy
+	status    WorkerStatus
+	previews  map[string]retentionPreview
+	overrides map[string]int
 }
 
 func OpenStorageWorker(dir string, raw []byte, remove bool) (*StorageWorker, error) {
@@ -77,8 +71,13 @@ func OpenStorageWorker(dir string, raw []byte, remove bool) (*StorageWorker, err
 	}
 	h := &Host{root: root, limit: policy.QuotaMiB << 20}
 	h.measure()
-	return &StorageWorker{host: h, lock: lock, policy: policy, status: WorkerStatus{EnvironmentID: policy.EnvironmentID,
-		LimitBytes: h.limit, DeleteExpired: remove, Retention: map[string]RetentionReport{}}}, nil
+	w := &StorageWorker{overrides: map[string]int{}, host: h, lock: lock, policy: policy, status: WorkerStatus{EnvironmentID: policy.EnvironmentID,
+		LimitBytes: h.limit, DeleteExpired: remove, Retention: map[string]RetentionReport{}}}
+	if err := w.loadOverrides(); err != nil {
+		w.Close()
+		return nil, err
+	}
+	return w, nil
 }
 
 func (w *StorageWorker) EnvironmentID() portainer.EndpointID {
@@ -196,8 +195,13 @@ func (w *StorageWorker) appendLine(name string, line []byte) error {
 }
 
 func (w *StorageWorker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost && r.URL.Path == "/retention" {
+		w.retentionChange(out, r)
+		return
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/status" {
 		w.mu.Lock()
+		w.status.Days = w.policy.Destinations
 		w.status.RemainingBytes = w.host.RemainingBytes()
 		body, err := json.Marshal(w.status)
 		w.mu.Unlock()

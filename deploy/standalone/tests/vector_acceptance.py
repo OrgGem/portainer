@@ -139,13 +139,39 @@ def start_worker(env, dest):
     cli("run", "--rm", "--network=none", "-v", volume + ":/exports", "alpine:latest", "sh", "-ec", "chmod 0700 /exports && chown 65532:65532 /exports")
     cid = cli("run", "-d", "--network=container:" + vector, "--pid=container:" + vector, "--user=65532:65532", "--read-only", "--cap-drop=ALL",
               "-v", volume + ":/exports", "-v", worker + ":/logstore:ro",
-              "-v", config + ":/etc/portainer/storage.json:ro", "alpine:latest", "/logstore", "-environment", str(env))
+              "-v", config + ":/etc/portainer/storage.json:ro", "alpine:latest", "/logstore", "-environment", str(env), "-manage-retention")
     if env == 1:
         owned.append(cid)
     status = json.loads(cli("exec", cid, "wget", "-Y", "off", "-qO-", "http://127.0.0.1:18686/status"))
     assert status["EnvironmentID"] == env and status["LimitBytes"] == 4 << 20
     workers[cli] = cid
     print("storage worker", env, status["RemainingBytes"], "bytes free")
+
+
+def delivery(env, dest, written):
+    cid = collector(env)["ContainerID"]
+    query = f"?environmentId={env}&containerId={cid}"
+    path = maps + "/collector/delivery" + query
+    api(path + "x", expected=(409,))
+    sample = api(path)
+    print("delivery", env, sample)
+    status = sample["Worker"]
+    assert sample["MetricsAvailable"] and status["Written"] == written
+    assert status["ManageRetention"] and not status["DeleteExpired"] and status["Days"][dest] == 7
+    assert sample["Destinations"][dest] == "Lab Host"
+    if written:
+        assert len(sample["Rows"]) == 3
+        assert next(row for row in sample["Rows"] if row["Kind"] == "S3")["Buffered"] == written
+        assert next(row for row in sample["Rows"] if row["Kind"] == "Host")["Sent"] == written
+    retention = maps + "/collector/retention" + query
+    change = dict(EnvironmentID=env, DestinationID=dest, Days=10, Confirm=False, PreviewID="")
+    preview = api(retention, change)
+    assert not preview["Applied"] and preview["Report"]["Removed"]["Files"] == 0
+    change.update(PreviewID=preview["PreviewID"], Confirm=True)
+    assert api(retention, change)["Applied"]
+    api(retention, change, expected=(409,))
+    assert api(path)["Worker"]["Days"][dest] == 10
+    print("confirmed retention", env, "old preview rejected")
 
 
 def start_archive(env, source, kind):
@@ -348,6 +374,18 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
     print("query", expression)
     print("Grafana", dashboard["uid"], len(panel), "events via provisioned datasource")
 
+    if storage:
+        for env in (1, 2):
+            cid = collector(env)["ContainerID"]
+            path = f"{maps}/collector/delivery?environmentId={env}&containerId={cid}"
+            sample = api(path)
+            print("after recovery", env, [(r["Kind"], r["Sent"], r["Buffered"]) for r in sample["Rows"]])
+            assert list(sample["Worker"]["Days"].values()) == [10]
+            if env == 2:
+                assert not sample["Rows"] and sample["Worker"]["Written"] == 2
+            else:
+                assert sample["Worker"]["Written"] == len(expected) * 2
+
     # Changing the operator's tenant requires renewed approval. A new server
     # uses the same database and collector registration.
     previous = details(1)
@@ -384,6 +422,8 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
         return src["Containers"] if len(src["Containers"]) == 2 else None
     replaced = wait(scaled)
     status = collector(1, "sync", collector(1)["HostID"])
+    print("scaled", {k: status.get(k) for k in ("SyncState", "Readers", "LastError", "ActiveRoutes", "PendingStop")})
+    assert status["SyncState"] == "Synced"
     assert len(status["Readers"]) == 3 and set(status["Readers"].values()) == {2}
     assert {r.rsplit("/", 1)[1] for r in status["ActiveRoutes"]} == {c["ID"] for c in replaced}
     print("two replacement replicas, six verified routes")
@@ -408,7 +448,9 @@ def state():
 
 def outage(pg, loki, expected):
     source = remote("run", "-d", "--network=none", "alpine:latest", "sleep", "500")
-    start_archive(2, "container/" + source, "Host")
+    host_dest = start_archive(2, "container/" + source, "Host")
+    if storage:
+        delivery(2, host_dest, 0)
     conf = details(2)["Config"]
     rule = conf["Rules"][0]
 
@@ -473,13 +515,15 @@ def exercise():
     pg, stack, source = postgres()
     sink, loki = sinks(stack)
     print("PostgreSQL", stack, source)
-    start_archive(1, source, "Host")
+    host_dest = start_archive(1, source, "Host")
     dest = start_archive(1, source, "S3")
     update(1, "start-search", SourceID=source, Definition=mapping, Binding=details(1)["Search"]["Binding"])
     expected = workload(pg, "warm")
     time.sleep(4)
     check(host(docker), expected, "Host")
     print("sample", json.dumps(host(docker)[0]))
+    if storage:
+        delivery(1, host_dest, len(expected) * 2)
     wait(lambda: docker("exec", sink, "sh", "-c", "test -s /tmp/events && echo ready || true"))
     docker("exec", sink, "rm", "/tmp/block")
     outage(pg, loki, expected)

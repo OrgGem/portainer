@@ -28,6 +28,8 @@ func WithAcknowledgement(config []byte, revision uint64, operation string) ([]by
 		return nil, ErrInvalid
 	}
 	sources["acksrc"] = map[string]any{"type": "internal_metrics", "scrape_interval_secs": 1}
+	transforms["deliverymetrics"] = map[string]any{"type": "filter", "inputs": []string{"acksrc"}, "condition": deliveryFilter}
+	sinks["deliveryexport"] = map[string]any{"type": "prometheus_exporter", "inputs": []string{"deliverymetrics"}, "address": MetricsAddress}
 	transforms["ackfiltered"] = map[string]any{"type": "filter", "inputs": []string{"acksrc"}, "condition": `.name == "started_total" || .name == "reloaded_total"`}
 	transforms["ackmetric"] = map[string]any{"type": "metric_to_log", "inputs": []string{"ackfiltered"}}
 	transforms["acktag"] = map[string]any{"type": "remap", "inputs": []string{"ackmetric"}, "drop_on_error": true,
