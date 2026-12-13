@@ -520,7 +520,7 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 	if err != nil {
 		return logexport.ChangeResult{}, err
 	}
-	if (e.Agent || reg.ContainerID != "") != e.Managed {
+	if reg.ImageChange != nil || (e.Agent || reg.ContainerID != "") != e.Managed {
 		return logexport.ChangeResult{}, logexport.ErrConflict
 	}
 	if !e.Managed && (change.Action == "start" || change.Action == "start-search") {
@@ -576,7 +576,7 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 			if !slices.ContainsFunc(r.Definition.Filter.Conditions, func(c logexport.Condition) bool { return c.Operator == "regex" }) {
 				continue
 			}
-			if err := writeCollectorConfig(ctx, d, reg.Volume, nil, []logexport.Rule{r}); err != nil {
+			if err := writeImageConfig(ctx, d, reg.Volume, reg.InstalledImage, nil, []logexport.Rule{r}); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
 					return logexport.ChangeResult{}, err
 				}

@@ -33,7 +33,7 @@ func TestCollectorLive(t *testing.T) {
 		require.NoError(t, err, string(result))
 		return strings.TrimSpace(string(result))
 	}
-	source := run(t, "run", "--pull=never", "--network=none", "-d", "alpine:latest", "sleep", "300")
+	source := run(t, "run", "--pull=never", "--network=none", "--log-driver=json-file", "--log-opt=max-size=10k", "-d", "alpine:latest", "sleep", "600")
 	t.Cleanup(func() { run(t, "rm", "-f", source) })
 	for _, mode := range []string{"local", "agent"} {
 		t.Run(mode, func(t *testing.T) {
@@ -77,15 +77,46 @@ func TestCollectorLive(t *testing.T) {
 			ctx := t.Context()
 			s := h.manageCollector(ctx, ep, "install", host)
 			if s.ContainerID != "" && strings.HasPrefix(s.Volume, "portainer-vector-") {
-				id, vol := s.ContainerID, s.Volume
+				vol := s.Volume
 				t.Cleanup(func() {
-					run(t, "rm", "-f", id)
+					// Version changes replace the ID but retain the same private volume.
+					for id := range strings.FieldsSeq(run(t, "ps", "-aq", "--filter", "volume="+vol, "--filter", "label="+collectorLabel)) {
+						run(t, "rm", "-f", id)
+					}
 					run(t, "volume", "rm", vol, vol+"-config", vol+"-data")
 				})
 			}
 			require.Empty(t, s.Problem)
 			require.Equal(t, "Synced", s.SyncState)
 			require.True(t, s.HotReload)
+			if os.Getenv("TEST_VECTOR_IMAGES") == "1" {
+				for _, action := range []string{"downgrade", "upgrade"} {
+					previous := s
+					require.NotEmpty(t, h.manageCollectorForID(ctx, ep, action, host, s.ContainerID).Problem)
+					s = h.manageCollector(ctx, ep, "stop", host)
+					require.Empty(t, s.Problem)
+					require.NotEmpty(t, h.manageCollectorForID(ctx, ep, action, host, "stale").Problem)
+					s = h.manageCollectorForID(ctx, ep, action, host, s.ContainerID)
+					require.Empty(t, s.Problem)
+					require.Nil(t, s.ImageChange)
+					require.NotEqual(t, previous.ContainerID, s.ContainerID)
+					require.Equal(t, previous.Volume, s.Volume)
+					require.Equal(t, "Paused", s.SyncState)
+					require.Equal(t, previous.AppliedRevision+1, s.AppliedRevision)
+					require.NotEqual(t, previous.FileSHA, s.FileSHA)
+					require.Equal(t, "false", run(t, "inspect", "-f", "{{.State.Running}}", s.ContainerID))
+					want := collectorImage
+					if action == "downgrade" {
+						want = previousImage
+					}
+					require.Equal(t, want, run(t, "inspect", "-f", "{{.Config.Image}}", s.ContainerID))
+					s = h.manageCollector(ctx, ep, "start", host)
+					require.Empty(t, s.Problem)
+					require.Equal(t, "Synced", s.SyncState)
+					require.Contains(t, run(t, "exec", s.ContainerID, "vector", "--version"), imageVersion(want))
+					t.Logf("%s verified %s, revision %d, unchanged volume", action, imageVersion(want), s.AppliedRevision)
+				}
+			}
 			pid := run(t, "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", s.ContainerID)
 			u := &portainer.User{Username: "review", Role: portainer.AdministratorRole}
 			require.NoError(t, db.User().Create(u))
@@ -281,6 +312,7 @@ func TestCollectorLive(t *testing.T) {
 			active := restarted.manageCollector(ctx, ep, "reconcile", "")
 			require.Empty(t, active.Problem)
 			require.Equal(t, 1, active.Readers[rule.ID])
+			require.EqualValues(t, 10*1024, active.JSONFileSegments[rule.ID])
 			read := func() string {
 				return run(t, "exec", s.ContainerID, "find", "/exports", "-name", "*.jsonl", "-exec", "cat", "{}", ";")
 			}

@@ -420,8 +420,12 @@ func confirmRevision(s collectorStatus, logical, generation string, counter uint
 	s.ActiveRoutes = s.PendingRoutes
 	s.PendingRoutes = nil
 	s.Readers = map[string]int{}
+	s.JSONFileSegments = map[string]int64{}
 	for _, r := range routes {
 		s.Readers[r.Rule.ID]++
+		if size := r.JSONFileSegmentBytes; size > 0 && (s.JSONFileSegments[r.Rule.ID] == 0 || size < s.JSONFileSegments[r.Rule.ID]) {
+			s.JSONFileSegments[r.Rule.ID] = size
+		}
 	}
 	s.PendingStop = false
 	s.StoppingRules = nil
@@ -451,7 +455,7 @@ func (t *dockerApply) stage(ctx context.Context, body []byte, rules []logexport.
 		}
 		t.reader.trim = false
 	}
-	return writeCollectorConfig(ctx, t.d, t.reg.Volume, body, rules)
+	return writeImageConfig(ctx, t.d, t.reg.Volume, t.reg.InstalledImage, body, rules)
 }
 func (t *dockerApply) read(ctx context.Context, path string) ([]byte, error) {
 	if t.cleanup == nil {

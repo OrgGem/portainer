@@ -16,7 +16,9 @@ for option in "$@"; do
 done
 dir=${LOGSTORE_DIR:-/etc/portainer-logstore}
 image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
+previous=timberio/vector@sha256:149c77c09aabf16a3aa543abf9cea2e2152c1d9a7d4a45669fe7ad05f4ed8b27
 inspect() { docker container inspect --format "$1" "$vector"; }
+if [[ $(inspect '{{.Config.Image}}') == "$previous" ]]; then image=$previous; fi
 environment=$(inspect '{{index .Config.Labels "io.portainer.log-export.storage-worker"}}')
 volume=$(inspect '{{range .Mounts}}{{if and (eq .Destination "/exports") (eq .Type "volume") (not .RW)}}{{.Name}}{{end}}{{end}}')
 if [[ ! $environment =~ ^[1-9][0-9]*$ || ! $volume =~ ^portainer-vector-[0-9a-f-]{36}$ ||

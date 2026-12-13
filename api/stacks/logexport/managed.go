@@ -102,7 +102,9 @@ type ReplayCursor struct {
 
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
-	Storage *CollectorStorage `json:",omitempty"`
+	JSONFileSegments map[string]int64  `json:",omitempty"`
+	ImageChange      *ImageChange      `json:",omitempty"`
+	Storage          *CollectorStorage `json:",omitempty"`
 	// Request survives retries and rollback. OperationID identifies a single
 	// Vector attempt, which can change while fulfilling this request.
 	Request                                               *RoutingRequest         `json:",omitempty"`
@@ -139,4 +141,10 @@ type CollectorRegistration struct {
 	Paused                                                bool
 	Applied                                               int64
 	Readers                                               map[string]int `extensions:"x-nullable"`
+}
+
+// ImageChange is the maintenance journal. ContainerID in the registration
+// points to the last committed collector, including after a server restart.
+type ImageChange struct {
+	Token, FromID, FromImage, TargetImage string
 }

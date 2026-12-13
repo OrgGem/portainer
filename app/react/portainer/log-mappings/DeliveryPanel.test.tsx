@@ -56,6 +56,7 @@ test('shows per-rule pressure and saves a policy only after a matching preview a
             Buffered: 8,
             Bytes: 90,
             MaxBytes: 100,
+            JSONFileSegmentBytes: 10 * 1024,
             Overflow: 5,
             Errors: 1,
             HTTPFailures: 0,
@@ -96,6 +97,10 @@ test('shows per-rule pressure and saves a policy only after a matching preview a
   );
   const user = await openPanel();
   expect(await screen.findByText('Buffer at 90%')).toBeVisible();
+  expect(
+    screen.getByText(/Smallest Docker log segment · 10.0 KiB/)
+  ).toBeVisible();
+  expect(screen.getByText(/Rapid rotation/)).toBeVisible();
   expect(screen.getByText('Waiting for metrics')).toBeVisible();
   expect(screen.getByText(/10% or less/)).toBeVisible();
   const input = screen.getByRole('spinbutton');

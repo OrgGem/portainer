@@ -127,4 +127,6 @@ bash deploy/standalone/tests/vector_handoff.sh
 - Khi Portainer hoặc Agent offline, **Vector tiếp tục chạy cấu hình đã được xác nhận**. Nhật ký kiểm thử ghi lại revision, bộ đếm reload và SHA trước/sau lệnh dừng chờ. Nếu môi trường đã mất kết nối, chỉ coi thao tác dừng có hiệu lực khi xác nhận được trên host. Hãy tính tới độ trễ này khi thu hồi quyền.
 - [Phục hồi](tests/vector_recovery.sh) kiểm tra riêng rollback, tín hiệu, ACK, thu hồi quyền và restart Vector trên cả hai đường kết nối. [Chuyển đổi Local](tests/vector_handoff.sh) còn tạo tmpfs riêng 4 MiB để kiểm tra việc tạm ngừng và cho phép lại route khi dung lượng đi qua ngưỡng dự trữ. Quota của môi trường đang chạy không thay đổi.
 
+Để đổi phiên bản Vector, gắn lại worker sau khi đổi ID, kiểm tra kích thước file log Docker và chạy thử mất kết nối kéo dài, xem [quy trình 11J](LOG-VECTOR-11J.md).
+
 Kết quả thử nghiệm và phạm vi còn lại được ghi trong [kế hoạch 11G](LOG-VECTOR-11G-PLAN.md).

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -19,13 +20,27 @@ if not __debug__ or not re.fullmatch(r"pt11g-[a-f0-9]{10}", lab):
     raise SystemExit("Use vector_acceptance.sh with Python assertions enabled")
 server, vector = lab + "-server", lab + "-vector"
 project = lab + "-pg"
-obs = Path(__file__).resolve().parents[1] / "observability"
+# A private checkout may have umask 077. Give the unprivileged fixture
+# containers readable test files without changing permissions in the repo.
+obs = Path(binary).parent / "observability"
+shutil.copytree(Path(__file__).resolve().parents[1] / "observability", obs)
+for path in obs.rglob("*"):
+    path.chmod(0o755 if path.is_dir() else 0o644)
 maps = "/stacks/log-mappings"
 setup = secrets.token_hex(32)
 login = {"Username": "admin", "Password": secrets.token_urlsafe(24)}
 admin = ""
 base = ""
 storage = os.getenv("TEST_VECTOR_STORAGE") == "1"
+stress = os.getenv("TEST_VECTOR_STRESS") == "1"
+# Keep the regression fixture's rapid rotation separate from the burst
+# test. A 10 KiB segment can rotate before Docker streams a burst to Vector.
+segment_size = os.getenv("VECTOR_STRESS_LOG_SIZE", "8m") if stress else "10k"
+if segment_size not in ("10k", "8m"):
+    raise SystemExit("Use VECTOR_STRESS_LOG_SIZE=10k or 8m")
+outage_seconds = int(os.getenv("VECTOR_OUTAGE_SECONDS", "180"))
+if stress and (not storage or not 60 <= outage_seconds <= 900):
+    raise SystemExit("Use TEST_VECTOR_STORAGE=1 and 60–900 seconds of downtime")
 owned = []
 pg_volumes = []
 workers = {}
@@ -161,6 +176,8 @@ def delivery(env, dest, written):
     assert sample["Destinations"][dest] == "Lab Host"
     if written:
         assert len(sample["Rows"]) == 3
+        size = 10 * 1024 if segment_size == "10k" else 8 << 20
+        assert all(row["JSONFileSegmentBytes"] == size for row in sample["Rows"])
         assert next(row for row in sample["Rows"] if row["Kind"] == "S3")["Buffered"] == written
         assert next(row for row in sample["Rows"] if row["Kind"] == "Host")["Sent"] == written
     retention = maps + "/collector/retention" + query
@@ -250,7 +267,7 @@ def postgres():
     spec = dict(image="postgres:17-alpine", container_name=pg, network_mode="none",
                 pull_policy="never", entrypoint=["sh", "-ec", command],
                 environment=dict(POSTGRES_HOST_AUTH_METHOD="trust", POSTGRES_DB="review"),
-                logging=dict(driver="json-file", options={"max-size": "10k", "max-file": "3"}))
+                logging=dict(driver="json-file", options={"max-size": segment_size, "max-file": "3"}))
     stack = api("/stacks/create/standalone/string?endpointId=1",
                 dict(Name=project, StackFileContent=json.dumps(dict(services=dict(postgres=spec))), Env=[]))
     wait(lambda: pg in docker("ps", "--format", "{{.Names}}").splitlines())
@@ -360,7 +377,7 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
 
     def query(selector, grafana=False, tenant="portainer-review"):
         base = "3000/api/datasources/proxy/uid/pt-loki" if grafana else "3100"
-        params = urllib.parse.urlencode({"query": selector, "limit": 1000, "since": "10m"})
+        params = urllib.parse.urlencode({"query": selector, "limit": 5000, "since": "30m"})
         data = fetch(sink, base + "/loki/api/v1/query_range?" + params, tenant)
         return [v[1] for stream in data["data"]["result"] for v in stream["values"]]
 
@@ -382,7 +399,7 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
             print("after recovery", env, [(r["Kind"], r["Sent"], r["Buffered"]) for r in sample["Rows"]])
             assert list(sample["Worker"]["Days"].values()) == [10]
             if env == 2:
-                assert not sample["Rows"] and sample["Worker"]["Written"] == 2
+                assert not sample["Rows"] and sample["Worker"]["Written"] == (2002 if stress else 2)
             else:
                 assert sample["Worker"]["Written"] == len(expected) * 2
 
@@ -409,24 +426,48 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
     assert state() == baseline
     check(host(docker), expected + more, "Host after tenant switch")
 
-    # Replace the PostgreSQL service with two quiet replicas to test discovery
-    # independently of the previous SQL dataset and of log traffic.
+    # Repeat full replacements, including cardinality changes. A successful
+    # reload alone cannot establish that the new replicas were selected.
     stack_path = f"/stacks/{stack}?endpointId=1"
-    replicas = dict(image="alpine:latest", command=["sleep", "300"], network_mode="none",
-                    pull_policy="never", deploy=dict(replicas=2))
-    spec = json.dumps(dict(services=dict(postgres=replicas)))
     track_pg_volume(pg)
-    api(stack_path, dict(StackFileContent=spec, Env=[], Prune=True), "PUT")
-    def scaled():
-        src = next(s for s in details(1)["Sources"] if s["ID"] == source)
-        return src["Containers"] if len(src["Containers"]) == 2 else None
-    replaced = wait(scaled)
-    status = collector(1, "sync", collector(1)["HostID"])
-    print("scaled", {k: status.get(k) for k in ("SyncState", "Readers", "LastError", "ActiveRoutes", "PendingStop")})
-    assert status["SyncState"] == "Synced"
-    assert len(status["Readers"]) == 3 and set(status["Readers"].values()) == {2}
-    assert {r.rsplit("/", 1)[1] for r in status["ActiveRoutes"]} == {c["ID"] for c in replaced}
-    print("two replacement replicas, six verified routes")
+    previous_ids = set()
+    for cycle, count in enumerate([2, 3, 1, 2, 1, 2] if stress else [2]):
+        replicas = dict(image="alpine:latest", command=["sleep", str(600 + cycle)], network_mode="none",
+                        pull_policy="never", deploy=dict(replicas=count))
+        spec = json.dumps(dict(services=dict(postgres=replicas)))
+        started = time.monotonic()
+        api(stack_path, dict(StackFileContent=spec, Env=[], Prune=True), "PUT")
+
+        def scaled():
+            src = next(s for s in details(1)["Sources"] if s["ID"] == source)
+            current = {c["ID"] for c in src["Containers"]}
+            return current if len(current) == count and not current.intersection(previous_ids) else None
+
+        replaced = wait(scaled)
+        status = collector(1, "sync", collector(1)["HostID"])
+        print("scaled", cycle, round(time.monotonic()-started, 2), "seconds",
+              {k: status.get(k) for k in ("SyncState", "Readers", "LastError", "PendingStop")})
+        assert status["SyncState"] == "Synced" and status["AppliedRevision"] == status["DesiredRevision"]
+        assert len(status["Readers"]) == 3 and set(status["Readers"].values()) == {count}
+        assert len(status["ActiveRoutes"]) == count * 3
+        for rule in status["Readers"]:
+            assert {r.split("/")[-1] for r in status["ActiveRoutes"] if r.startswith(rule + "/")} == replaced
+        assert state() == baseline
+        if stress:
+            probes = []
+            for index, cid in enumerate(sorted(replaced)):
+                key = f"cycle{cycle}-a-{index}"
+                probes.append(key)
+                for app in ("app_a", "app_b"):
+                    for verb in ("UPDATE", "SELECT"):
+                        line = json.dumps(dict(user=app, timestamp="2026-12-03 12:20:20.233 UTC",
+                                          error_severity="LOG", message=f"duration: 1 ms  statement: {verb} calls /* {key} */"))
+                        docker("exec", cid, "sh", "-c", 'echo "$1" >/proc/1/fd/1', "sh", line)
+            more += probes
+            wait(lambda: len(host(docker)) >= 2 * (len(expected) + len(more)))
+            check(host(docker), expected + more, f"Host cycle {cycle}")
+        previous_ids = replaced
+    print("replacement cycles verified", cycle + 1)
     api(stack_path, method="DELETE", expected=(204,))
     wait(lambda: all(s["ID"] != source for s in details(1)["Sources"]))
     status = collector(1, "sync", status["HostID"])
@@ -446,8 +487,44 @@ def state():
             for cli in (docker, remote)]
 
 
+def burst(pg, source, wave, expected, agent_queries):
+    # Send statement IDs on two independent daemons while both control
+    # connections are down. No calls to Portainer until recovery.
+    start = time.monotonic()
+    for app in "ab":
+        commands = "".join(
+            f"UPDATE calls SET n=n+1 WHERE who=current_user /* load{wave}-{app}-{i} */;\n"
+            f"SELECT n FROM calls WHERE who=current_user /* load{wave}-{app}-{i} */;\n"
+            for i in range(100))
+        docker("exec", "-i", "-e", "PGAPPNAME=app-" + app, pg,
+               "psql", "-q", "-U", "app_" + app, "-d", "review", "-v", "ON_ERROR_STOP=1", stdin=commands)
+    expected.extend(f"load{wave}-a-{i}" for i in range(100))
+    first = 10000 + wave*500
+    template = json.dumps(dict(user="app_a", timestamp="2026-12-03 12:20:20.233 UTC",
+                               error_severity="LOG", message="duration: 1 ms  statement: SELECT %s"))
+    remote("exec", source, "sh", "-ec",
+           'for i in $(seq "$1" "$2"); do printf "$3\\n" "$i"; printf "$4\\n" "$i"; done > /proc/1/fd/1',
+           "sh", str(first), str(first+499), template, template.replace("app_a", "app_b"))
+    agent_queries.extend(f"SELECT {i}" for i in range(first, first+500))
+    try:
+        wait(lambda: len(host(docker)) >= 2*len(expected) and len(host(remote)) >= len(agent_queries))
+    except AssertionError:
+        marker = f"load{wave}-a-"
+        upstream = docker("exec", pg, "cat", "/var/lib/postgresql/data/lab.json")
+        print("Incomplete burst", wave, "segment", segment_size, "PostgreSQL", upstream.count(marker),
+              "Docker retained", docker("logs", pg).count(marker),
+              "Host", sum(marker in r["query_string"] for r in host(docker)),
+              "Agent cumulative", len(host(remote)))
+        raise
+    check(host(docker), expected, f"Host load {wave}")
+    assert collections.Counter(r["query_string"] for r in host(remote) if r["user"] == "app_a") == collections.Counter(agent_queries)
+    assert len(host(remote)) == len(agent_queries)
+    print("wave", wave, "1400 inputs; 700 selected; cumulative Agent", len(agent_queries),
+          "seconds through verification", round(time.monotonic()-start, 2))
+
+
 def outage(pg, loki, expected):
-    source = remote("run", "-d", "--network=none", "alpine:latest", "sleep", "500")
+    source = remote("run", "-d", "--network=none", "alpine:latest", "sleep", "1600")
     host_dest = start_archive(2, "container/" + source, "Host")
     if storage:
         delivery(2, host_dest, 0)
@@ -463,6 +540,8 @@ def outage(pg, loki, expected):
     old = [collector(i) for i in (1, 2)]
     docker("kill", "-s", "KILL", server)
     remote("stop", "-t", "3", "transport")
+    offline_at = time.monotonic()
+    agent_queries = ["SELECT 1"]
     emit(1)
     docker("kill", "-s", "STOP", loki)
     try:
@@ -473,6 +552,14 @@ def outage(pg, loki, expected):
         assert state() == before
     finally:
         docker("kill", "-s", "CONT", loki)
+    if stress:
+        for wave in range(4):
+            time.sleep(max(0, offline_at + outage_seconds * wave / 4 - time.monotonic()))
+            burst(pg, source, wave, expected, agent_queries)
+            assert state() == before
+        time.sleep(max(0, offline_at + outage_seconds - time.monotonic()))
+        assert state() == before
+        print("Server and Agent down", round(time.monotonic()-offline_at, 2), "seconds, stable PIDs")
     docker("start", server)
     connect(False)
     change = dict(Version=conf["Version"], Action="stop", ID=rule["ID"], SourceID=rule["SourceID"])
@@ -480,8 +567,9 @@ def outage(pg, loki, expected):
     assert collector(2)["PendingStop"]
     docker("kill", "-s", "KILL", server)
     emit(2)
+    agent_queries.append("SELECT 2")
     remote("start", "transport")
-    wait(lambda: len(host(remote)) == 2)
+    wait(lambda: len(host(remote)) == len(agent_queries))
     docker("start", server)
     connect(False)
     token = saved["Operation"]["ID"]
@@ -502,13 +590,19 @@ def outage(pg, loki, expected):
     expected += workload(pg, "recovered")
     wait(lambda: len(host(docker)) >= 2 * len(expected))
     observed = [r["query_string"] for r in host(remote)]
-    assert observed == ["SELECT 1", "SELECT 2"], observed
+    assert collections.Counter(observed) == collections.Counter(agent_queries)
     check(host(docker), expected, "Host after recovery")
-    # The json-file driver has discarded the earliest workload. The independent
-    # collector must already have delivered it, without replaying it on recovery.
     logs = docker("logs", pg)
-    assert "warm-a-1 */" not in logs and "recovered-a-10 */" in logs
-    print("two SIGKILLs, Agent offline, stop reconciled once, unchanged PIDs, Docker logs rotated")
+    if segment_size == "10k":
+        assert "warm-a-1 */" not in logs and "recovered-a-10 */" in logs
+        print("Docker json-file rotation verified")
+    else:
+        # Check the source independently of Vector and all downstream sinks.
+        assert logs.count("load") >= 1600
+        for wave in range(4):
+            for app in "ab":
+                assert logs.count(f"load{wave}-{app}-") == 200
+    print("two SIGKILLs, Agent offline, stop reconciled once, unchanged PIDs, segment", segment_size)
 
 
 def exercise():
@@ -519,7 +613,9 @@ def exercise():
     dest = start_archive(1, source, "S3")
     update(1, "start-search", SourceID=source, Definition=mapping, Binding=details(1)["Search"]["Binding"])
     expected = workload(pg, "warm")
-    time.sleep(4)
+    wait(lambda: len(host(docker)) >= 2 * len(expected))
+    # Allow one more sample after the worker has acknowledged the last write.
+    time.sleep(2)
     check(host(docker), expected, "Host")
     print("sample", json.dumps(host(docker)[0]))
     if storage:

@@ -255,3 +255,50 @@ test('shows operator queue limits, overflow and the Host worker requirement', as
   ).toBeInTheDocument();
   expect(screen.getByText(/Run the storage worker/)).toBeInTheDocument();
 });
+
+test('binds a confirmed image change to the paused collector and refreshes the installed version', async () => {
+  const url = '/api/stacks/log-mappings/collector';
+  let changed = false;
+  function status() {
+    return HttpResponse.json({
+      HostID: 'remote',
+      ContainerID: changed ? 'new' : 'old',
+      ImageVersion: changed ? '0.63.0' : '0.62.0',
+      Paused: true,
+      Running: false,
+      SyncState: 'Paused',
+      AppliedRevision: 2,
+      DesiredRevision: 2,
+      Storage: { HostWorker: true },
+    });
+  }
+  server.use(
+    http.get(url, status),
+    http.post(url, ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      expect(query.get('containerId')).toBe('old');
+      expect(query.get('hostId')).toBe('remote');
+      expect(query.get('action')).toBe('upgrade');
+      changed = true;
+      return status();
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole('button', { name: 'Upgrade to 0.63.0' })
+  );
+  expect(screen.getByText(/Bind it to the new container/)).toBeVisible();
+  expect(changed).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('Vector 0.63.0')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Downgrade to 0.62.0' })
+  ).toBeVisible();
+});

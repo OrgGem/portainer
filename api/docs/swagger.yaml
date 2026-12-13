@@ -3192,6 +3192,8 @@ definitions:
       HTTPFailures:
         format: int64
         type: integer
+      JSONFileSegmentBytes:
+        type: integer
       Kind:
         type: string
       MaxBytes:
@@ -3275,6 +3277,17 @@ definitions:
         type: array
         x-nullable: true
       Separator:
+        type: string
+    type: object
+  logexport.ImageChange:
+    properties:
+      FromID:
+        type: string
+      FromImage:
+        type: string
+      TargetImage:
+        type: string
+      Token:
         type: string
     type: object
   logexport.LifecycleStatus:
@@ -7200,8 +7213,17 @@ definitions:
         type: string
       HotReload:
         type: boolean
+      ImageChange:
+        $ref: '#/definitions/logexport.ImageChange'
+      ImageVersion:
+        type: string
       InstalledImage:
         type: string
+      JSONFileSegments:
+        additionalProperties:
+          format: int64
+          type: integer
+        type: object
       LastError:
         type: string
       LastLegacyEvent:
@@ -26275,6 +26297,10 @@ paths:
         name: hostId
         required: true
         type: string
+      - description: Required for upgrade and downgrade. Full ID of the paused collector.
+        in: query
+        name: containerId
+        type: string
       - description: Collector action
         enum:
         - install
@@ -26287,6 +26313,8 @@ paths:
         - accept
         - return
         - revert
+        - upgrade
+        - downgrade
         in: query
         name: action
         required: true

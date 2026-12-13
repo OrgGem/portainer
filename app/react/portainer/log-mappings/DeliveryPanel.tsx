@@ -163,6 +163,18 @@ function Queues({ sample }: { sample: LogexportDelivery }) {
                     <small className="text-muted">
                       Rule {row.RuleID?.slice(0, 8)}
                     </small>
+                    {!!row.JSONFileSegmentBytes && (
+                      <div className="text-sm">
+                        Smallest Docker log segment ·{' '}
+                        {bytes(row.JSONFileSegmentBytes)}
+                        {row.JSONFileSegmentBytes < 1024 * 1024 && (
+                          <div role="alert">
+                            Rapid rotation can lose logs before Vector reads
+                            them. Check Docker max-size and max-file.
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {level !== undefined && level >= 0.8 && (
                       <div role="alert">
                         Buffer at {Math.floor(level * 100)}%

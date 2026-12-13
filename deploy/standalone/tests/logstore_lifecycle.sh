@@ -61,3 +61,21 @@ docker restart -t 1 "$id" >/dev/null
 check "$remaining"
 docker exec "$id" wget -Y off -qO- "$base/status" | grep -q "\"$dest\":7"
 echo 'Worker reconnected and preserved quota after manual start and restart'
+# A version change replaces the namespace owner. Rebind explicitly to the new
+# full ID, keeping the same volume and never initializing it a second time.
+if [[ ${TEST_VECTOR_IMAGES:-0} == 1 ]]; then
+  previous=$(sed -n 's/^previous=//p' "$run")
+  for ref in "$previous" "$image"; do
+    kill "$runner"
+    wait "$runner"
+    runner=
+    docker rm -fv "$id" >/dev/null
+    id=$(docker run -d --pull never --network none --label io.portainer.log-export.storage-worker=1 \
+      --mount "type=volume,source=$volume,target=/exports,readonly" --entrypoint /bin/sleep "$ref" 240)
+    "$run" "$id" -manage-retention &
+    runner=$!
+    check "$remaining"
+    docker exec "$id" wget -Y off -qO- "$base/status" | grep -q "\"$dest\":7"
+    echo "Rebound worker with unchanged quota and retention on $ref"
+  done
+fi

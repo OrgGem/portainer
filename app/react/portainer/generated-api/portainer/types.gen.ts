@@ -2108,6 +2108,7 @@ export type LogexportDeliveryRow = {
   Discarded?: number;
   Errors?: number;
   HTTPFailures?: number;
+  JSONFileSegmentBytes?: number;
   Kind?: string;
   MaxBytes?: number;
   MaxEvents?: number;
@@ -2153,6 +2154,13 @@ export type LogexportFormat = {
   Codec?: string;
   Fields?: Array<LogexportField> | null;
   Separator?: string;
+};
+
+export type LogexportImageChange = {
+  FromID?: string;
+  FromImage?: string;
+  TargetImage?: string;
+  Token?: string;
 };
 
 export type LogexportLifecycleStatus = {
@@ -5370,7 +5378,12 @@ export type StacksCollectorStatus = {
   FileSHA?: string;
   HostID?: string;
   HotReload?: boolean;
+  ImageChange?: LogexportImageChange;
+  ImageVersion?: string;
   InstalledImage?: string;
+  JSONFileSegments?: {
+    [key: string]: number;
+  };
   LastError?: string;
   LastLegacyEvent?: number;
   LastVerified?: number;
@@ -24637,6 +24650,10 @@ export type LogCollectorActionData = {
      */
     hostId: string;
     /**
+     * Required for upgrade and downgrade. Full ID of the paused collector.
+     */
+    containerId?: string;
+    /**
      * Collector action
      */
     action:
@@ -24649,7 +24666,9 @@ export type LogCollectorActionData = {
       | 'migrate'
       | 'accept'
       | 'return'
-      | 'revert';
+      | 'revert'
+      | 'upgrade'
+      | 'downgrade';
   };
   url: '/stacks/log-mappings/collector';
 };

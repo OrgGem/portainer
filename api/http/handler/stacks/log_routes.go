@@ -47,7 +47,8 @@ func (h *Handler) logMappingUpdate(w http.ResponseWriter, r *http.Request) *http
 // @produce json
 // @param environmentId query int true "Docker environment ID"
 // @param hostId query string true "Confirmed Docker daemon ID"
-// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert)
+// @param containerId query string false "Required for upgrade and downgrade. Full ID of the paused collector."
+// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert,upgrade,downgrade)
 // @success 200 {object} collectorStatus "Success"
 // @failure 400 "Invalid request"
 // @failure 403 "Access denied"

@@ -862,6 +862,7 @@ export const zLogexportDeliveryRow = z.object({
       error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
     })
     .optional(),
+  JSONFileSegmentBytes: z.int().optional(),
   Kind: z.string().optional(),
   MaxBytes: z.coerce
     .bigint()
@@ -985,6 +986,13 @@ export const zLogexportChange = z.object({
   Name: z.string().optional(),
   SourceID: z.string().optional(),
   Version: z.int().optional(),
+});
+
+export const zLogexportImageChange = z.object({
+  FromID: z.string().optional(),
+  FromImage: z.string().optional(),
+  TargetImage: z.string().optional(),
+  Token: z.string().optional(),
 });
 
 export const zLogexportLifecycleStatus = z.object({
@@ -3076,7 +3084,22 @@ export const zStacksCollectorStatus = z.object({
   FileSHA: z.string().optional(),
   HostID: z.string().optional(),
   HotReload: z.boolean().optional(),
+  ImageChange: zLogexportImageChange.optional(),
+  ImageVersion: z.string().optional(),
   InstalledImage: z.string().optional(),
+  JSONFileSegments: z
+    .record(
+      z.string(),
+      z.coerce
+        .bigint()
+        .min(BigInt('-9223372036854775808'), {
+          error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+        })
+        .max(BigInt('9223372036854775807'), {
+          error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+        })
+    )
+    .optional(),
   LastError: z.string().optional(),
   LastLegacyEvent: z.int().optional(),
   LastVerified: z.coerce
@@ -8565,6 +8588,7 @@ export const zLogCollectorResponse = zStacksCollectorStatus;
 export const zLogCollectorActionQuery = z.object({
   environmentId: z.int(),
   hostId: z.string(),
+  containerId: z.string().optional(),
   action: z.enum([
     'install',
     'sync',
@@ -8576,6 +8600,8 @@ export const zLogCollectorActionQuery = z.object({
     'accept',
     'return',
     'revert',
+    'upgrade',
+    'downgrade',
   ]),
 });
 

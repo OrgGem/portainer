@@ -41,6 +41,7 @@ type WorkerResult struct {
 }
 
 type DeliveryRow struct {
+	JSONFileSegmentBytes                       int64 `json:",omitempty"`
 	RuleID, Source, Service, Destination, Kind string
 	Observed                                   bool
 	Sent, Buffered, Bytes, MaxBytes, MaxEvents uint64

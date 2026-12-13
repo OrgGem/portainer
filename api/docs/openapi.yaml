@@ -10566,6 +10566,11 @@ paths:
           required: true
           schema:
             type: string
+        - description: Required for upgrade and downgrade. Full ID of the paused collector.
+          in: query
+          name: containerId
+          schema:
+            type: string
         - description: Collector action
           in: query
           name: action
@@ -10583,6 +10588,8 @@ paths:
               - accept
               - return
               - revert
+              - upgrade
+              - downgrade
       responses:
         "200":
           description: Success
@@ -16216,6 +16223,8 @@ components:
         HTTPFailures:
           format: int64
           type: integer
+        JSONFileSegmentBytes:
+          type: integer
         Kind:
           type: string
         MaxBytes:
@@ -16299,6 +16308,17 @@ components:
           type: array
           nullable: true
         Separator:
+          type: string
+      type: object
+    logexport.ImageChange:
+      properties:
+        FromID:
+          type: string
+        FromImage:
+          type: string
+        TargetImage:
+          type: string
+        Token:
           type: string
       type: object
     logexport.LifecycleStatus:
@@ -20274,8 +20294,17 @@ components:
           type: string
         HotReload:
           type: boolean
+        ImageChange:
+          $ref: "#/components/schemas/logexport.ImageChange"
+        ImageVersion:
+          type: string
         InstalledImage:
           type: string
+        JSONFileSegments:
+          additionalProperties:
+            format: int64
+            type: integer
+          type: object
         LastError:
           type: string
         LastLegacyEvent:

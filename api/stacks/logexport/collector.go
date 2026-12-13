@@ -25,15 +25,16 @@ var collectorLoki string
 // CollectorRoute is built from a verified Docker inspection and an approved
 // rule. Never accept a program, filesystem root or sink from the request.
 type CollectorRoute struct {
-	Storage       *CollectorStorage
-	Since, Until  int64
-	Rule          Rule
-	Meta          Event
-	EnvironmentID portainer.EndpointID
-	StackID       portainer.StackID
-	Directory     string
-	Loki          *LokiTarget
-	S3            *S3Target
+	JSONFileSegmentBytes int64 // Source diagnostic only, never part of the Vector graph.
+	Storage              *CollectorStorage
+	Since, Until         int64
+	Rule                 Rule
+	Meta                 Event
+	EnvironmentID        portainer.EndpointID
+	StackID              portainer.StackID
+	Directory            string
+	Loki                 *LokiTarget
+	S3                   *S3Target
 }
 
 func (r CollectorRoute) program() (string, error) {

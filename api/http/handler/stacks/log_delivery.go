@@ -166,6 +166,9 @@ func (h *Handler) collectorProbe(w http.ResponseWriter, r *http.Request, edit bo
 	}
 	sample := logexport.Delivery{CheckedAt: time.Now().Unix(), Destinations: map[string]string{}}
 	sample.Rows, sample.MetricsAvailable = logexport.DeliveryRows(metrics, cfg, reg.Readers)
+	for i := range sample.Rows {
+		sample.Rows[i].JSONFileSegmentBytes = reg.JSONFileSegments[sample.Rows[i].RuleID]
+	}
 	// Workers from 11H omit Days. Preserve read-only counters during upgrades.
 	status := logexport.WorkerStatus{Days: map[string]int{}, Retention: map[string]logexport.RetentionReport{}}
 	if worker && json.Unmarshal(line, &status) == nil && status.EnvironmentID == ep.ID && status.LimitBytes > 0 {

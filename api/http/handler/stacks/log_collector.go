@@ -18,6 +18,7 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/client"
+	"github.com/docker/go-units"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/http/security"
@@ -30,7 +31,9 @@ import (
 const (
 	collectorName = "portainer-vector"
 	// timberio/vector:0.63.0-alpine, pinned by manifest digest
-	collectorImage    = "timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
+	collectorImage = "timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
+	// 0.62.0-alpine is retained for an explicit maintenance rollback only.
+	previousImage     = "timberio/vector@sha256:149c77c09aabf16a3aa543abf9cea2e2152c1d9a7d4a45669fe7ad05f4ed8b27"
 	workerLabel       = "io.portainer.log-export.storage-worker"
 	collectorLabel    = "io.portainer.log-export.environment"
 	collectorInterval = 15 * time.Second
@@ -43,6 +46,7 @@ func logEnvironmentSupported(ep *portainer.Endpoint) bool {
 type collectorRegistration = logexport.CollectorRegistration
 
 type collectorStatus struct {
+	ImageVersion  string       `json:",omitempty"`
 	Offline       bool         `json:",omitempty"`
 	BlockingRules []string     `json:",omitempty"`
 	LocalPilot    bool         `json:",omitempty"`
@@ -91,7 +95,7 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	action := "status"
 	if r.Method == http.MethodPost {
 		action = q.Get("action")
-		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return"}, action) || q.Get("hostId") == "" {
+		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
 	}
@@ -101,7 +105,10 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	status := h.manageCollector(ctx, ep, action, q.Get("hostId"))
+	status := h.manageCollectorForID(ctx, ep, action, q.Get("hostId"), q.Get("containerId"))
+	if status.ContainerID != "" {
+		status.ImageVersion = imageVersion(status.InstalledImage)
+	}
 	if action == "status" {
 		if token := q.Get("requestId"); token != "" && (status.Request == nil || token != status.Request.ID) {
 			return httperror.Conflict("Routing request superseded or no longer available. Refresh the environment", nil)
@@ -167,8 +174,11 @@ func (h *Handler) runCollectors(ctx context.Context) {
 }
 
 func ensureCollectorImage(ctx context.Context, d *client.Client) error {
-	if _, err := d.ImageInspect(ctx, collectorImage); err != nil {
-		rd, err := d.ImagePull(ctx, collectorImage, image.PullOptions{})
+	return ensureImage(ctx, d, collectorImage)
+}
+func ensureImage(ctx context.Context, d *client.Client, ref string) error {
+	if _, err := d.ImageInspect(ctx, ref); err != nil {
+		rd, err := d.ImagePull(ctx, ref, image.PullOptions{})
 		if err != nil {
 			return err
 		}
@@ -177,14 +187,21 @@ func ensureCollectorImage(ctx context.Context, d *client.Client) error {
 		if err != nil {
 			return err
 		}
-		if _, err = d.ImageInspect(ctx, collectorImage); err != nil {
+		if _, err = d.ImageInspect(ctx, ref); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume, root string, storage *logexport.CollectorStorage) (string, error) {
-	if err := ensureCollectorImage(ctx, d); err != nil {
+	return createCollectorImage(ctx, d, env, collectorRegistration{Volume: volume, LocalExportRoot: root, Storage: storage, InstalledImage: collectorImage})
+}
+func createCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, reg collectorRegistration) (string, error) {
+	volume, root, storage := reg.Volume, reg.LocalExportRoot, reg.Storage
+	if imageVersion(reg.InstalledImage) == "" {
+		return "", logexport.ErrInvalid
+	}
+	if err := ensureImage(ctx, d, reg.InstalledImage); err != nil {
 		return "", err
 	}
 	export := mount.Mount{Type: mount.TypeVolume, Source: volume, Target: "/exports"}
@@ -192,10 +209,13 @@ func createCollector(ctx context.Context, d *client.Client, env portainer.Endpoi
 		export = mount.Mount{Type: mount.TypeBind, Source: root, Target: "/exports"}
 	}
 	config := &container.Config{
-		Image:  collectorImage,
+		Image:  reg.InstalledImage,
 		Cmd:    []string{"--config", "/config/managed.json", "--threads", "1"},
 		Labels: map[string]string{collectorLabel: strconv.Itoa(int(env)), "io.portainer.log-export.exclude": "true"},
 		Env:    []string{"VECTOR_LOG=warn"},
+	}
+	if reg.ImageChange != nil {
+		config.Labels[changeLabel] = reg.ImageChange.Token
 	}
 	if storage != nil && storage.HostWorker {
 		config.Labels[workerLabel] = strconv.Itoa(int(env))
@@ -231,6 +251,17 @@ func inspectSource(ctx context.Context, d sourceInspector, id string) (container
 	return v, err
 }
 
+// Inspect the same effective logging configuration Docker uses. An unset
+// or unlimited segment is not evidence of a particular retention window.
+func jsonFileSegment(cfg container.LogConfig) int64 {
+	if cfg.Type == "json-file" {
+		if n, err := units.RAMInBytes(cfg.Config["max-size"]); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
 func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config) ([]logexport.CollectorRoute, error) {
 	targets, err := h.exportTargets(ctx, ep, c, "")
 	if err != nil {
@@ -262,7 +293,7 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 				m.Commit = t.stack.CurrentDeploymentInfo.ConfigHash
 			}
 		}
-		routes = append(routes, logexport.CollectorRoute{Storage: reg.Storage, Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
+		routes = append(routes, logexport.CollectorRoute{JSONFileSegmentBytes: jsonFileSegment(v.HostConfig.LogConfig), Storage: reg.Storage, Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
 	}
 	slices.SortFunc(routes, func(a, b logexport.CollectorRoute) int { return cmp.Compare(routeKey(a), routeKey(b)) })
 	return routes, nil
@@ -280,6 +311,9 @@ type collectorLock struct {
 }
 
 func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, action, hostID string) (status collectorStatus) {
+	return h.manageCollectorForID(ctx, ep, action, hostID, "")
+}
+func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoint, action, hostID, expectedID string) (status collectorStatus) {
 	lock := h.collectorLock(ep.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -309,7 +343,7 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 	save := func() error { return db.UpdateObject(logexport.Bucket, key, &status.collectorRegistration) }
 	// Persist the requested pause even when the host is temporarily offline.
 	// A Docker inspection is still required before reporting Paused.
-	if action == "stop" {
+	if action == "stop" && reg.ImageChange == nil {
 		if reg.ContainerID == "" || hostID == "" || reg.HostID != hostID {
 			return fail("Confirm the registered Docker host before stopping Vector")
 		}
@@ -347,6 +381,16 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 	mu := hostLock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	if reg.ImageChange != nil {
+		if action != "reconcile" {
+			return fail("Image maintenance is pending. Wait for host reconciliation")
+		}
+		if err := h.finishImageChange(ctx, d, ep.ID, reg); err != nil {
+			return fail("Cannot recover image maintenance. Verify collector names and ownership")
+		}
+		status.ImageChange = nil
+		return status
+	}
 	v, err := d.ContainerInspect(ctx, collectorName)
 	missing := errdefs.IsNotFound(err)
 	if err != nil && !missing {
@@ -369,6 +413,12 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if err != nil || len(existing) > 0 {
 			return fail("Check for an existing or renamed Vector collector on this Docker host")
 		}
+	}
+	if action == "upgrade" || action == "downgrade" {
+		if missing || expectedID == "" || expectedID != reg.ContainerID || v.State.Running || v.State.Restarting || v.State.Paused {
+			return fail("Confirm the exact stopped collector before changing images")
+		}
+		return h.replaceCollectorImage(ctx, d, ep.ID, status, action)
 	}
 	status.LocalPilot = ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && pilotCollector(ep.ID) && (os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "")
 	if action == "preflight" || action == "migrate" {
@@ -458,12 +508,14 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if status.Volume == "" {
 			status.Volume = "portainer-vector-" + uuid.NewString()
 		}
-		id, err := createCollector(ctx, d, ep.ID, status.Volume, status.LocalExportRoot, status.Storage)
+		if status.InstalledImage == "" {
+			status.InstalledImage = collectorImage
+		}
+		id, err := createCollectorImage(ctx, d, ep.ID, status.collectorRegistration)
 		if err != nil {
 			return fail("Cannot install Vector. Check the image, Docker socket and name")
 		}
 		status.ContainerID = id
-		status.InstalledImage = collectorImage
 		status.HotReload = reg.HotReload || pilotCollector(ep.ID)
 		status.Digest = ""
 		status.Readers = nil

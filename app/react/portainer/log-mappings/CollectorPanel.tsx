@@ -15,6 +15,8 @@ import { Environment } from './format';
 import styles from './Logs.module.css';
 
 const actions = {
+  upgrade: 'Upgrade to 0.63.0',
+  downgrade: 'Downgrade to 0.62.0',
   preflight: 'Check migration',
   migrate: 'Switch to Vector',
   accept: 'Confirm output',
@@ -29,6 +31,10 @@ const actions = {
 type Action = LogCollectorActionData['query']['action'];
 
 const confirmation: Record<Action, string> = {
+  upgrade:
+    'Replace the paused collector with Vector 0.63.0. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
+  downgrade:
+    'Replace the paused collector with Vector 0.62.0. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
   preflight: 'Check storage and active rules.',
   migrate:
     'Grant Vector Docker socket access. Recheck the Host directory, drain the built-in writer and start collecting on the same path. Missing rows are recovered from retained Docker history into hourly replay files. Verify both live and replay files before confirming.',
@@ -108,7 +114,15 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         if (!data?.HostID) throw new Error('Select a Docker host');
         return (
           await logCollectorAction({
-            query: { environmentId, action, hostId: data.HostID },
+            query: {
+              environmentId,
+              action,
+              hostId: data.HostID,
+              containerId:
+                action === 'upgrade' || action === 'downgrade'
+                  ? data.ContainerID
+                  : undefined,
+            },
             timeout: 95000,
           })
         ).data;
@@ -149,12 +163,29 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       if (report && report.Blockers?.length === 0) available.push('migrate');
     } else available.push('install');
   }
-  if (data.ContainerID && data.Missing) available.push('install');
+  if (data.ImageChange) {
+    // The server resolves interrupted image maintenance on reconciliation.
+  } else if (data.ContainerID && data.Missing) available.push('install');
   else if (data.ContainerID) {
     if (data.Paused && !data.Running && data.SyncState === 'Paused') {
       available.push('start');
       if (data.LocalExportRoot) available.push('revert');
-      else if (!data.BlockingRules?.length) available.push('remove');
+      else if (!data.BlockingRules?.length) {
+        if (
+          !data.Offline &&
+          !data.PendingStop &&
+          !data.Migration &&
+          !readers &&
+          !data.ActiveRoutes?.length &&
+          !data.PendingRoutes?.length &&
+          data.AppliedRevision &&
+          data.AppliedRevision === data.DesiredRevision
+        ) {
+          if (data.ImageVersion === '0.62.0') available.push('upgrade');
+          if (data.ImageVersion === '0.63.0') available.push('downgrade');
+        }
+        available.push('remove');
+      }
     } else {
       if (
         data.LocalExportRoot &&
@@ -192,7 +223,9 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
                       ? 'Stopped'
                       : 'Not installed'}
         </span>
-        <strong>Vector 0.63.0</strong>
+        <strong>
+          Vector {data.ImageVersion || (data.ContainerID ? '' : '0.63.0')}
+        </strong>
         {data.Running && <span>{readers} configured replica routes</span>}
         {!!data.Applied && (
           <span className="text-muted text-sm">
@@ -349,6 +382,12 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           mounted at <code>/exports</code>. Monitor free space on this host.
         </div>
       )}
+      {data.ImageChange && (
+        <p role="status">
+          Reconciling image maintenance. Keep both containers until Portainer
+          verifies ownership.
+        </p>
+      )}
       {data.Problem && <p role="alert">{data.Problem}</p>}
       <div className="flex flex-wrap gap-2">
         {available.map((a) => (
@@ -383,6 +422,13 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       {pending && (
         <div className={styles.estimate}>
           <p>{confirmation[pending]}</p>
+          {(pending === 'upgrade' || pending === 'downgrade') &&
+            data.Storage?.HostWorker && (
+              <p role="alert">
+                Stop the storage worker service first. Bind it to the new
+                container ID after replacement, before enabling exports.
+              </p>
+            )}
           <button
             type="button"
             className="btn btn-primary"
