@@ -42,18 +42,21 @@ type exportJob struct {
 	ID, State string
 }
 type runtimeStatus struct {
-	ReviewFrom, ReviewUntil  int64 `json:",omitempty"`
-	Managed, PendingStop     bool
-	SyncState                string
-	Agent                    bool `json:",omitempty"`
-	BufferLimit, BufferBytes int64
-	Suspended                bool
-	S3Ready                  bool
-	QueueLimit               int
-	HostReady, VectorRunning bool
-	Readers                  int
-	Live                     exportStats
-	Job                      exportJob
+	Request                          *logexport.RoutingRequest `json:",omitempty"`
+	DesiredRevision, AppliedRevision uint64
+	Delivery                         string `json:",omitempty"`
+	ReviewFrom, ReviewUntil          int64  `json:",omitempty"`
+	Managed, PendingStop             bool
+	SyncState                        string
+	Agent                            bool `json:",omitempty"`
+	BufferLimit, BufferBytes         int64
+	Suspended                        bool
+	S3Ready                          bool
+	QueueLimit                       int
+	HostReady, VectorRunning         bool
+	Readers                          int
+	Live                             exportStats
+	Job                              exportJob
 }
 type logRuntime struct {
 	supervisor    sync.Mutex

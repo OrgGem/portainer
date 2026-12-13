@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ExternalLink, Search } from 'lucide-react';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { logRuntime } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { FilterEditor } from './FilterEditor';
 import {
@@ -14,19 +16,20 @@ import {
   validateFilter,
 } from './format';
 import styles from './Logs.module.css';
-
-const url = '/stacks/log-mappings';
+import { changeMapping, RoutingProgress } from './routing';
 
 export function SearchExport({
   env,
   source,
   config,
   saved,
+  editLocked,
 }: {
   env: Details;
   source: Source;
   config: Config;
   saved: (c: Config) => void;
+  editLocked?: boolean;
 }) {
   const rules = config.Rules.filter(
     (r) =>
@@ -63,28 +66,22 @@ export function SearchExport({
   const update = useMutation({
     mutationFn: async ({ action, id }: { action: string; id?: string }) => {
       try {
-        return (
-          await axios.put<Config>(
-            url,
-            {
-              Version: config.Version,
-              SourceID: source.ID,
-              Action: action,
-              ID: id,
-              Binding: env.Search?.Binding,
-              Definition:
-                action === 'start-search'
-                  ? { Service: service, Parser: parser, Filter: filter }
-                  : undefined,
-            },
-            { params: { environmentId: env.ID } }
-          )
-        ).data;
+        return await changeMapping(env.ID, {
+          Version: config.Version,
+          SourceID: source.ID,
+          Action: action,
+          ID: id,
+          Binding: env.Search?.Binding,
+          Definition:
+            action === 'start-search'
+              ? { Service: service, Parser: parser, Filter: filter }
+              : undefined,
+        });
       } catch (e) {
         throw parseAxiosError(e, 'Cannot update Loki export');
       }
     },
-    onSuccess: (next) => {
+    onSuccess: ({ config: next }) => {
       setDraft(undefined);
       saved(next);
     },
@@ -199,7 +196,12 @@ export function SearchExport({
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={env.Offline || !!validateFilter(filter) || conflict}
+                disabled={
+                  editLocked ||
+                  env.Offline ||
+                  !!validateFilter(filter) ||
+                  conflict
+                }
                 onClick={() => update.mutate({ action: 'start-search' })}
               >
                 Start sending to Loki
@@ -233,7 +235,7 @@ export function SearchExport({
               <button
                 type="button"
                 className="btn btn-default btn-sm"
-                disabled={update.isLoading}
+                disabled={update.isLoading || (!r.EnabledBy && editLocked)}
                 onClick={() =>
                   update.mutate({
                     action: r.EnabledBy ? 'stop' : 'delete',
@@ -268,6 +270,9 @@ export function SearchExport({
           )}
         </div>
       ))}
+      {update.data?.pending && (
+        <RoutingProgress environmentId={env.ID} request={update.data.pending} />
+      )}
       {update.isError && <p role="alert">{(update.error as Error).message}</p>}
     </section>
   );
@@ -299,11 +304,8 @@ function SearchStatus({
   const result = useQuery({
     queryKey: ['log-runtime', environmentId, rule.ID, 'loki'],
     queryFn: async () =>
-      (
-        await axios.get<Status>(url + '/runtime', {
-          params: { environmentId, ruleId: rule.ID },
-        })
-      ).data,
+      (await logRuntime({ query: { environmentId, ruleId: rule.ID } }))
+        .data as Status,
     refetchInterval: 4000,
     retry: false,
     cacheTime: 0,
@@ -322,7 +324,7 @@ function SearchStatus({
             : status.Suspended
               ? 'Waiting for a verified replica and the Docker collector'
               : 'Vector running on Docker host'}{' '}
-        · {status.Readers} active replica routes
+        · {status.Readers} active replica routes · Delivery unknown
         {status.Live.Problem && <div role="alert">{status.Live.Problem}</div>}
       </div>
     );

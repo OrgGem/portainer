@@ -75,6 +75,22 @@ docker logs --tail 50 portainer-vector
 
 **Sync configuration** buộc áp dụng lại cấu hình. **Stop Vector** tạm ngừng toàn bộ luồng trên host. **Start Vector** tiếp tục các quy tắc đã bật. Khi gỡ môi trường, hãy tắt các quy tắc, chọn **Stop Vector → Remove collector**, rồi mới ngắt Agent. Docker volume vẫn còn sau khi gỡ. Cài mới tạo các volume mới. Nếu container bị xóa ngoài Portainer và đăng ký cũ vẫn còn, **Install Vector** trên cùng host sẽ dùng lại tên volume cũ.
 
+## Theo dõi yêu cầu áp dụng qua API
+
+Giao diện dùng SDK sinh từ [OpenAPI](../../api/docs/openapi.yaml). Các ví dụ sau dùng ID giả. Thay ID và phiên bản bằng dữ liệu vừa đọc. Chỉ Global Admin có quyền bật, dừng hoặc truy vấn collector.
+
+1. Đọc `GET /api/stacks/log-mappings?environmentId=7&detail=1`. Để dừng một nguồn đã biến mất, lấy ID rule và `SourceID` trong `Config.Rules`. Dùng `Config.Version` khi gửi thay đổi.
+2. Gửi `PUT /api/stacks/log-mappings?environmentId=7&track=true`. Ví dụ dừng một rule trong stack.
+
+   ```json
+   {"Version":4,"Action":"stop","SourceID":"stack/18/1700000000","ID":"6ba7b810-9dad-41d1-80b4-00c04fd430c8"}
+   ```
+
+3. Với collector đã đăng ký, các lệnh `start`, `start-search` và `stop` trả cấu hình cùng `Operation.ID` và `Operation.Revision`. HTTP 202 cho biết yêu cầu đã lưu và chưa xác nhận được. Đợi theo `Retry-After` rồi đọc `GET /api/stacks/log-mappings/collector?environmentId=7&requestId=<Operation.ID>`. Không gửi lại lệnh PUT để thăm dò.
+4. Đối chiếu `Request.ID` và `Request.Revision`. Chỉ coi cấu hình đã áp dụng khi `Running`, `SyncState=Synced`, `AppliedRevision=DesiredRevision` đạt ít nhất revision yêu cầu, không còn `PendingStop`, lỗi hoặc mất kết nối. Một lệnh dừng cũng có thể hoàn tất khi toàn bộ collector đã được xác minh ở trạng thái `Paused`. ID của lần reload nội bộ `OperationID` có thể thay đổi khi retry hoặc rollback.
+5. HTTP 409 khi truy vấn mã cũ nghĩa là đã có yêu cầu thay thế hoặc collector không còn đăng ký. Đọc lại trạng thái hiện tại. Với PUT không truyền `track=true`, client cũ vẫn nhận 409 nếu đã lưu nhưng chưa đồng bộ. Đọc lại cấu hình trước khi thử lại. Lưu bản nháp không khởi động luồng.
+6. Kiểm tra `GET /api/stacks/log-mappings/runtime?environmentId=7&ruleId=<ID>` cho từng rule. Khi mất kết nối, Vector có thể tiếp tục xuất theo bản trước. Đợi hết **Pending stop** trước khi chỉnh sửa hoặc xóa. Mục **Collectors** liệt kê ID trong `BlockingRules` đang giữ collector. **Delivery unknown** yêu cầu kiểm tra file hoặc đích nhận riêng.
+
 ## Kiểm thử trong repo
 
 Chạy với Vector 0.63.0 để kiểm tra cả cấu hình và thực thi VRL.
@@ -87,7 +103,9 @@ pnpm exec vitest run app/react/portainer/log-mappings/CollectorPanel.test.tsx
 Bài tích hợp sau tạo container, volume và một Agent tạm. Chỉ chạy trên Docker Standalone thử nghiệm riêng với socket mặc định, chưa cài collector. Cần có image `alpine:latest`, `portainer/agent:2.45.3` và image Vector theo digest trong [log_collector.go](../../api/http/handler/stacks/log_collector.go). Bài thử chạy Local và Agent lần lượt trên cùng daemon, phát bản ghi mô phỏng PostgreSQL và đọc file JSONL thực tế.
 
 ```sh
-TEST_VECTOR_DOCKER=1 CGO_ENABLED=0 go test -trimpath -mod=readonly -count=1 -v ./api/http/handler/stacks -run '^TestCollectorLive$'
+bash deploy/standalone/tests/vector_recovery.sh
 ```
+
+Script dùng tên và nhãn tách riêng qua Go overlay. Bài thử đóng và mở lại BoltDB, tạo handler mới, ngắt Agent tạm khi dừng rule, khôi phục kết nối và restart Vector. Bài thử không khởi động lại toàn bộ Portainer Server.
 
 Để đo khoảng trống khi chuyển Local và quay lại, chạy `bash deploy/standalone/tests/vector_handoff.sh` từ gốc repo trên Linux với Docker thử nghiệm riêng, có sẵn Alpine và Vector như trên. Bài thử dùng volume tạm và hai container phát ID tăng dần trên stdout và stderr ở tốc độ khác nhau. Bài thử đọc cả các file bù, kiểm tra từng khoảng ID với bản xuất thủ công và báo lỗi khi thiếu hoặc trùng trong khoảng đã quan sát.

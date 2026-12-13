@@ -100,6 +100,9 @@ type ReplayCursor struct {
 
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
+	// Request survives retries and rollback. OperationID identifies a single
+	// Vector attempt, which can change while fulfilling this request.
+	Request                                               *RoutingRequest         `json:",omitempty"`
 	ReplayCursors                                         map[string]ReplayCursor `json:",omitempty"`
 	ReplayState                                           string                  `json:",omitempty"`
 	ReplayRows                                            int                     `json:",omitempty"`
@@ -123,14 +126,14 @@ type CollectorRegistration struct {
 	OperationID, SyncState, LastError, FileSHA, StartedAt string
 	ReloadCount                                           uint64
 	PendingStop                                           bool
-	StoppingRules                                         []string
-	ActiveRoutes                                          []string
-	PendingRoutes                                         []string
+	StoppingRules                                         []string `extensions:"x-nullable"`
+	ActiveRoutes                                          []string `extensions:"x-nullable"`
+	PendingRoutes                                         []string `extensions:"x-nullable"`
 	PendingCapacity                                       int
 	HostID, ContainerID, Volume, Digest                   string
 	InstalledImage                                        string
 	HotReload                                             bool
 	Paused                                                bool
 	Applied                                               int64
-	Readers                                               map[string]int
+	Readers                                               map[string]int `extensions:"x-nullable"`
 }

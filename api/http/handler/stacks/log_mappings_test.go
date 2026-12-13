@@ -85,3 +85,63 @@ func TestReplicaOverridesAndLifecycle(t *testing.T) {
 		require.Empty(t, row.Containers)
 	}
 }
+
+func TestCollectorTrackedStop(t *testing.T) {
+	h, db, _, ep := managedFixture(t)
+	h.DockerClientFactory = nil
+	reg := collectorRegistration{HostID: "private-host", ContainerID: "collector", HotReload: true, DesiredRevision: 5, AppliedRevision: 5, SyncState: "Synced", OperationID: "old-vector-attempt"}
+	require.NoError(t, h.registerCollector(ep, reg))
+	c := logexport.Config{Rules: []logexport.Rule{
+		{ID: "gone", SourceID: "container/gone", EnabledBy: 2, Definition: logexport.Definition{DestinationID: "host"}},
+		{ID: "second", SourceID: "container/second", EnabledBy: 2, Definition: logexport.Definition{DestinationID: "host"}},
+	}, Destinations: []logexport.Destination{{ID: "host", Kind: "Host"}}}
+	require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, []byte("1"), &c))
+	call := func(method, path, body string, admin bool, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, operatorRequest(method, "/stacks/log-mappings"+path, body, admin))
+		require.Equal(t, code, w.Code, w.Body.String())
+		return w
+	}
+	const update = "?environmentId=1&track=true"
+	const stop = `{"Version":0,"Action":"stop","SourceID":"container/gone","ID":"gone"}`
+	call("PUT", update, stop, false, 403)
+	first := call("PUT", update, stop, true, 202)
+	require.Equal(t, "4", first.Header().Get("Retry-After"))
+	var saved logexport.ChangeResult
+	require.NoError(t, json.Unmarshal(first.Body.Bytes(), &saved))
+	require.Equal(t, 1, saved.Version)
+	require.NotNil(t, saved.Operation)
+	require.NotEmpty(t, saved.Operation.ID)
+	require.NotEqual(t, reg.OperationID, saved.Operation.ID)
+	require.EqualValues(t, 6, saved.Operation.Revision)
+	require.NotContains(t, first.Body.String(), reg.HostID)
+	call("PUT", update, stop, true, 409)
+	path := "/collector?environmentId=1&requestId=" + saved.Operation.ID
+	denied := call("GET", path, "", false, 403)
+	require.NotContains(t, denied.Body.String(), reg.HostID)
+	var st collectorStatus
+	require.NoError(t, json.Unmarshal(call("GET", path, "", true, 200).Body.Bytes(), &st))
+	require.True(t, st.Offline)
+	require.True(t, st.PendingStop)
+	require.Equal(t, []string{"gone", "second"}, st.BlockingRules)
+	require.Equal(t, saved.Operation, st.Request)
+	require.False(t, routingConfirmed(st, *saved.Operation, "stop"))
+	var rt runtimeStatus
+	require.NoError(t, json.Unmarshal(call("GET", "/runtime?environmentId=1&ruleId=gone", "", true, 200).Body.Bytes(), &rt))
+	require.True(t, rt.PendingStop)
+	require.Equal(t, "Offline", rt.SyncState)
+	require.Equal(t, "Unknown", rt.Delivery)
+	require.EqualValues(t, 5, rt.AppliedRevision)
+	require.EqualValues(t, 6, rt.DesiredRevision)
+	require.Equal(t, st.Request, rt.Request)
+	call("PUT", update, `{"Version":1,"Action":"stop","SourceID":"container/second","ID":"second"}`, true, 202)
+	call("GET", path, "", true, 409)
+	call("PUT", update, `{"Version":2,"Action":"delete","SourceID":"container/gone","ID":"gone"}`, true, 409)
+	current, err := h.registration(ep.ID)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"gone", "second"}, current.StoppingRules)
+	require.NotEqual(t, saved.Operation.ID, current.Request.ID)
+	require.EqualValues(t, 7, current.Request.Revision)
+	require.NotContains(t, call("GET", "?environmentId=1&detail=1", "", true, 200).Body.String(), current.Request.ID)
+}

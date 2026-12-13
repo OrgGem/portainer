@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { logRuntime, logExportNow } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Rule, Source, Config } from './format';
 
@@ -31,7 +33,6 @@ interface Status {
   Live: Counters;
   Job: Counters & { ID: string; State: string };
 }
-const url = '/stacks/log-mappings/runtime';
 function localTime(minutesAgo: number, base = Date.now()) {
   const now = new Date(base);
   return new Date(
@@ -46,6 +47,7 @@ export function HostExport({
   source,
   config,
   managed,
+  editLocked,
   sharedHost,
   dirty,
   toggle,
@@ -55,6 +57,7 @@ export function HostExport({
   source: Source;
   config: Config;
   managed?: boolean;
+  editLocked?: boolean;
   sharedHost?: boolean;
   dirty: boolean;
   toggle: (action: string) => void;
@@ -63,7 +66,7 @@ export function HostExport({
   const running = !!rule.EnabledBy;
   const query = useQuery({
     queryKey: ['log-runtime', environmentId, rule.ID, config.Version],
-    queryFn: async () => (await axios.get<Status>(url, { params })).data,
+    queryFn: async () => (await logRuntime({ query: params })).data as Status,
     retry: false,
     cacheTime: 0,
     refetchInterval: 4000,
@@ -90,9 +93,9 @@ export function HostExport({
     mutationFn: async () => {
       try {
         return (
-          await axios.post(
-            url,
-            {
+          await logExportNow({
+            query: params,
+            body: {
               Version: config.Version,
               ContainerID: replica,
               From: new Date(from).toISOString(),
@@ -100,8 +103,7 @@ export function HostExport({
               Header: !isJson && header,
               Array: isJson && array,
             },
-            { params }
-          )
+          })
         ).data;
       } catch (error) {
         throw parseAxiosError(error, 'Unable to start export');
@@ -109,7 +111,7 @@ export function HostExport({
     },
     onSuccess: () => query.refetch(),
   });
-  const state = query.data;
+  const state = query.isError ? undefined : query.data;
   const s3 = config.Destinations.some(
     (d) => d.ID === DestinationID && d.Kind === 'S3'
   );
@@ -138,7 +140,9 @@ export function HostExport({
               ? 'Waiting for stop confirmation.'
               : running
                 ? 'Continuous export enabled. Stop before editing.'
-                : 'Continuous export is off.'}{' '}
+                : managed
+                  ? 'Disabled in settings.'
+                  : 'Continuous export is off.'}{' '}
             {dirty && 'Save or reset changes before exporting.'}
           </div>
         </div>
@@ -146,7 +150,9 @@ export function HostExport({
           type="button"
           className={running ? 'btn btn-danger' : 'btn btn-primary'}
           onClick={() => toggle(running ? 'stop' : 'start')}
-          disabled={!running && (dirty || !ready || state?.PendingStop)}
+          disabled={
+            !running && (editLocked || dirty || !ready || state?.PendingStop)
+          }
         >
           {running ? 'Stop continuous export' : 'Start continuous export'}
         </button>
@@ -171,6 +177,7 @@ export function HostExport({
                 ? 'Vector running on Docker host'
                 : 'Install or start Vector in Log mappings → Collectors.'}
           {running && <> · {state.Readers} active replica routes</>}
+          {' · Delivery unknown'}
           {state.Live.Problem && <div role="alert">{state.Live.Problem}</div>}
         </div>
       )}

@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { logS3Catalog, logS3Inspect, logMappingUpdate } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Environment } from './format';
 import styles from './Logs.module.css';
@@ -28,7 +30,6 @@ interface Report {
   Lifecycle: string;
   Rules: { Prefix: string; Days: number; NoncurrentDays: number }[];
 }
-const url = '/stacks/log-mappings';
 
 export function S3Panel({
   environments,
@@ -74,8 +75,7 @@ function DestinationList({ environmentId }: { environmentId: number }) {
   const query = useQuery({
     queryKey: ['log-s3', environmentId],
     queryFn: async () =>
-      (await axios.get<Catalog>(url + '/s3', { params: { environmentId } }))
-        .data,
+      (await logS3Catalog({ query: { environmentId } })).data as Catalog,
     retry: false,
     cacheTime: 0,
     refetchOnWindowFocus: false,
@@ -149,16 +149,15 @@ function BindingEditor({
   const save = useMutation({
     mutationFn: async () => {
       try {
-        await axios.put(
-          url,
-          {
+        await logMappingUpdate({
+          query: { environmentId },
+          body: {
             Action: 'bind-s3',
             ID: id,
             Version: data.Version,
             Binding: binding,
           },
-          { params: { environmentId } }
-        );
+        });
       } catch (e) {
         throw parseAxiosError(e, 'Could not link S3 destination');
       }
@@ -252,10 +251,8 @@ function Lifecycle({
     mutationFn: async () => {
       try {
         return (
-          await axios.post<Report>(url + '/s3', null, {
-            params: { environmentId, destinationId: id },
-          })
-        ).data;
+          await logS3Inspect({ query: { environmentId, destinationId: id } })
+        ).data as Report;
       } catch (e) {
         throw parseAxiosError(e, 'Unable to inspect S3 Lifecycle');
       }

@@ -18,6 +18,15 @@ import type {
   BackupData,
   BackupErrors,
   BackupResponses,
+  BackupS3ExecuteData,
+  BackupS3ExecuteErrors,
+  BackupS3ExecuteResponses,
+  BackupS3SettingsData,
+  BackupS3SettingsErrors,
+  BackupS3SettingsResponses,
+  BackupS3SettingsSaveData,
+  BackupS3SettingsSaveErrors,
+  BackupS3SettingsSaveResponses,
   CreateKubernetesConfigMapData,
   CreateKubernetesConfigMapErrors,
   CreateKubernetesConfigMapResponses,
@@ -567,9 +576,42 @@ import type {
   LdapCheckData,
   LdapCheckErrors,
   LdapCheckResponses,
+  LogCollectorActionData,
+  LogCollectorActionErrors,
+  LogCollectorActionResponses,
+  LogCollectorData,
+  LogCollectorErrors,
+  LogCollectorResponses,
+  LogExportNowData,
+  LogExportNowErrors,
+  LogExportNowResponses,
+  LogMappingsData,
+  LogMappingsErrors,
+  LogMappingsResponses,
+  LogMappingUpdateData,
+  LogMappingUpdateErrors,
+  LogMappingUpdateResponses,
   LogoutData,
   LogoutErrors,
   LogoutResponses,
+  LogRetentionData,
+  LogRetentionErrors,
+  LogRetentionPreviewData,
+  LogRetentionPreviewErrors,
+  LogRetentionPreviewResponses,
+  LogRetentionResponses,
+  LogRetentionUpdateData,
+  LogRetentionUpdateErrors,
+  LogRetentionUpdateResponses,
+  LogRuntimeData,
+  LogRuntimeErrors,
+  LogRuntimeResponses,
+  LogS3CatalogData,
+  LogS3CatalogErrors,
+  LogS3CatalogResponses,
+  LogS3InspectData,
+  LogS3InspectErrors,
+  LogS3InspectResponses,
   MotdData,
   MotdResponses,
   PatchKubernetesDeploymentData,
@@ -862,6 +904,10 @@ import {
   zAuthenticateUserBody,
   zAuthenticateUserResponse,
   zBackupBody,
+  zBackupS3ExecuteResponse,
+  zBackupS3SettingsResponse,
+  zBackupS3SettingsSaveBody,
+  zBackupS3SettingsSaveResponse,
   zCreateKubernetesConfigMapBody,
   zCreateKubernetesConfigMapPath,
   zCreateKubernetesConfigMapResponse,
@@ -1287,7 +1333,33 @@ import {
   zKubernetesNamespacesToggleSystemResponse,
   zLdapCheckBody,
   zLdapCheckResponse,
+  zLogCollectorActionQuery,
+  zLogCollectorActionResponse,
+  zLogCollectorQuery,
+  zLogCollectorResponse,
+  zLogExportNowBody,
+  zLogExportNowQuery,
+  zLogExportNowResponse,
+  zLogMappingsQuery,
+  zLogMappingsResponse,
+  zLogMappingUpdateBody,
+  zLogMappingUpdateQuery,
+  zLogMappingUpdateResponse,
   zLogoutResponse,
+  zLogRetentionPreviewBody,
+  zLogRetentionPreviewQuery,
+  zLogRetentionPreviewResponse,
+  zLogRetentionQuery,
+  zLogRetentionResponse,
+  zLogRetentionUpdateBody,
+  zLogRetentionUpdateQuery,
+  zLogRetentionUpdateResponse,
+  zLogRuntimeQuery,
+  zLogRuntimeResponse,
+  zLogS3CatalogQuery,
+  zLogS3CatalogResponse,
+  zLogS3InspectQuery,
+  zLogS3InspectResponse,
   zMotdResponse,
   zPatchKubernetesDeploymentBody,
   zPatchKubernetesDeploymentPath,
@@ -1663,6 +1735,118 @@ export const backup = <ThrowOnError extends boolean = true>(
       },
     }
   );
+
+/**
+ * Back up Portainer to the configured S3 bucket now
+ *
+ * **Access policy**: administrator
+ */
+export const backupS3Execute = <ThrowOnError extends boolean = true>(
+  options?: Options<BackupS3ExecuteData, ThrowOnError>
+): RequestResult<
+  BackupS3ExecuteResponses,
+  BackupS3ExecuteErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).post<
+    BackupS3ExecuteResponses,
+    BackupS3ExecuteErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zBackupS3ExecuteResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/backup/s3/execute',
+    ...options,
+  });
+
+/**
+ * Get the scheduled S3 backup settings and last result
+ *
+ * **Access policy**: administrator
+ */
+export const backupS3Settings = <ThrowOnError extends boolean = true>(
+  options?: Options<BackupS3SettingsData, ThrowOnError>
+): RequestResult<
+  BackupS3SettingsResponses,
+  BackupS3SettingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    BackupS3SettingsResponses,
+    BackupS3SettingsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zBackupS3SettingsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/backup/s3/settings',
+    ...options,
+  });
+
+/**
+ * Save a daily S3 backup schedule
+ *
+ * **Access policy**: administrator
+ */
+export const backupS3SettingsSave = <ThrowOnError extends boolean = true>(
+  options: Options<BackupS3SettingsSaveData, ThrowOnError>
+): RequestResult<
+  BackupS3SettingsSaveResponses,
+  BackupS3SettingsSaveErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    BackupS3SettingsSaveResponses,
+    BackupS3SettingsSaveErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zBackupS3SettingsSaveBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zBackupS3SettingsSaveResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/backup/s3/settings',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
 
 /**
  * List available custom templates
@@ -10365,6 +10549,389 @@ export const stackCreateDockerSwarmString = <
       'Content-Type': 'application/json',
       ...options.headers,
     },
+  });
+
+/**
+ * List authorized log mappings
+ *
+ * Requires administration rights on the requested environment.
+ */
+export const logMappings = <ThrowOnError extends boolean = true>(
+  options?: Options<LogMappingsData, ThrowOnError>
+): RequestResult<LogMappingsResponses, LogMappingsErrors, ThrowOnError> =>
+  (options?.client ?? client).get<
+    LogMappingsResponses,
+    LogMappingsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogMappingsQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogMappingsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings',
+    ...options,
+  });
+
+/**
+ * Update a draft, destination or routing intent
+ *
+ * Requires administration rights on the requested environment.
+ */
+export const logMappingUpdate = <ThrowOnError extends boolean = true>(
+  options: Options<LogMappingUpdateData, ThrowOnError>
+): RequestResult<
+  LogMappingUpdateResponses,
+  LogMappingUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    LogMappingUpdateResponses,
+    LogMappingUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogMappingUpdateBody,
+          path: z.never().optional(),
+          query: zLogMappingUpdateQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogMappingUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Inspect the collector and current request
+ *
+ * Global administrator.
+ */
+export const logCollector = <ThrowOnError extends boolean = true>(
+  options: Options<LogCollectorData, ThrowOnError>
+): RequestResult<LogCollectorResponses, LogCollectorErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    LogCollectorResponses,
+    LogCollectorErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogCollectorQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogCollectorResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/collector',
+    ...options,
+  });
+
+/**
+ * Manage the Vector collector
+ *
+ * Global administrator.
+ */
+export const logCollectorAction = <ThrowOnError extends boolean = true>(
+  options: Options<LogCollectorActionData, ThrowOnError>
+): RequestResult<
+  LogCollectorActionResponses,
+  LogCollectorActionErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    LogCollectorActionResponses,
+    LogCollectorActionErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogCollectorActionQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogCollectorActionResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/collector',
+    ...options,
+  });
+
+/**
+ * Read Local Host retention policies
+ *
+ * Global administrator.
+ */
+export const logRetention = <ThrowOnError extends boolean = true>(
+  options: Options<LogRetentionData, ThrowOnError>
+): RequestResult<LogRetentionResponses, LogRetentionErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    LogRetentionResponses,
+    LogRetentionErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogRetentionQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogRetentionResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/retention',
+    ...options,
+  });
+
+/**
+ * Preview expired files without deleting them
+ *
+ * Global administrator.
+ */
+export const logRetentionPreview = <ThrowOnError extends boolean = true>(
+  options: Options<LogRetentionPreviewData, ThrowOnError>
+): RequestResult<
+  LogRetentionPreviewResponses,
+  LogRetentionPreviewErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    LogRetentionPreviewResponses,
+    LogRetentionPreviewErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogRetentionPreviewBody,
+          path: z.never().optional(),
+          query: zLogRetentionPreviewQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogRetentionPreviewResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/retention',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Enable or disable Local Host retention
+ *
+ * Global administrator.
+ */
+export const logRetentionUpdate = <ThrowOnError extends boolean = true>(
+  options: Options<LogRetentionUpdateData, ThrowOnError>
+): RequestResult<
+  LogRetentionUpdateResponses,
+  LogRetentionUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    LogRetentionUpdateResponses,
+    LogRetentionUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogRetentionUpdateBody,
+          path: z.never().optional(),
+          query: zLogRetentionUpdateQuery,
+        })
+        .parseAsync(data),
+    responseValidator: async (data) =>
+      await zLogRetentionUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/retention',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read runtime status for an export rule
+ *
+ * Global administrator.
+ */
+export const logRuntime = <ThrowOnError extends boolean = true>(
+  options: Options<LogRuntimeData, ThrowOnError>
+): RequestResult<LogRuntimeResponses, LogRuntimeErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    LogRuntimeResponses,
+    LogRuntimeErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogRuntimeQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogRuntimeResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/runtime',
+    ...options,
+  });
+
+/**
+ * Start a bounded manual export
+ *
+ * Global administrator.
+ */
+export const logExportNow = <ThrowOnError extends boolean = true>(
+  options: Options<LogExportNowData, ThrowOnError>
+): RequestResult<LogExportNowResponses, LogExportNowErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LogExportNowResponses,
+    LogExportNowErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogExportNowBody,
+          path: z.never().optional(),
+          query: zLogExportNowQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogExportNowResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/runtime',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List approved S3 targets and bindings
+ *
+ * Global administrator.
+ */
+export const logS3Catalog = <ThrowOnError extends boolean = true>(
+  options: Options<LogS3CatalogData, ThrowOnError>
+): RequestResult<LogS3CatalogResponses, LogS3CatalogErrors, ThrowOnError> =>
+  (options.client ?? client).get<
+    LogS3CatalogResponses,
+    LogS3CatalogErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogS3CatalogQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogS3CatalogResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/s3',
+    ...options,
+  });
+
+/**
+ * Read S3 lifecycle using the server IAM role
+ *
+ * Global administrator.
+ */
+export const logS3Inspect = <ThrowOnError extends boolean = true>(
+  options: Options<LogS3InspectData, ThrowOnError>
+): RequestResult<LogS3InspectResponses, LogS3InspectErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LogS3InspectResponses,
+    LogS3InspectErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogS3InspectQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogS3InspectResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/s3',
+    ...options,
   });
 
 /**

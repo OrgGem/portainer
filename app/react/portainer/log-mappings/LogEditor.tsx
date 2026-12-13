@@ -2,14 +2,16 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentStateAndParams } from '@uirouter/react';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { logCollector, logMappings } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 import { notifySuccess } from '@/portainer/services/notifications';
 
 import { Link } from '@@/Link';
 
 import styles from './Logs.module.css';
+import { changeMapping, RoutingProgress } from './routing';
 import {
-  Config,
   Definition,
   Details,
   Source,
@@ -21,8 +23,6 @@ import { HostExport } from './HostExport';
 import { SearchExport } from './SearchExport';
 import { FilterEditor } from './FilterEditor';
 import { FieldEditor } from './FieldEditor';
-
-export const api = '/stacks/log-mappings';
 
 export function LogEditor({
   environmentId,
@@ -37,8 +37,8 @@ export function LogEditor({
   const query = useQuery({
     queryKey: ['log-mappings', environmentId, 'detail'],
     queryFn: async () =>
-      (await axios.get<Details>(api, { params: { environmentId, detail: 1 } }))
-        .data,
+      (await logMappings({ query: { environmentId, detail: 1 } }))
+        .data as Details,
     refetchOnWindowFocus: false,
     retry: false,
     cacheTime: 0,
@@ -86,6 +86,25 @@ function Editor({
 }) {
   const client = useQueryClient();
   const [config, setConfig] = useState(env.Config);
+  const checkStop = !!(env.Global && env.Managed);
+  const collector = useQuery({
+    queryKey: ['vector-collector', env.ID],
+    queryFn: async () =>
+      (await logCollector({ query: { environmentId: env.ID } })).data,
+    enabled: checkStop,
+    retry: false,
+    refetchInterval: (data) => (data?.PendingStop ? 4000 : 15000),
+    cacheTime: 0,
+  });
+  // Match the server's environment-wide lock while a stop is outstanding.
+  // A second stop must always remain available, including when offline.
+  const editLocked =
+    checkStop &&
+    (!collector.data ||
+      collector.isError ||
+      collector.data.PendingStop ||
+      collector.isFetching);
+
   const destinations = config.Destinations.filter((d) => d.Kind !== 'Loki');
   const rules = config.Rules.filter(
     (r) =>
@@ -154,26 +173,20 @@ function Editor({
   const mutation = useMutation({
     mutationFn: async (Action: string) => {
       try {
-        return (
-          await axios.put<Config>(
-            api,
-            {
-              Version: config.Version,
-              Action,
-              SourceID: source.ID,
-              ID: selected,
-              Name: Action === 'destination' ? destination : name,
-              Kind: kind,
-              Definition: draft,
-            },
-            { params: { environmentId: env.ID } }
-          )
-        ).data;
+        return await changeMapping(env.ID, {
+          Version: config.Version,
+          Action,
+          SourceID: source.ID,
+          ID: selected,
+          Name: Action === 'destination' ? destination : name,
+          Kind: kind,
+          Definition: draft,
+        });
       } catch (error) {
         throw parseAxiosError(error, 'Unable to save log settings');
       }
     },
-    onSuccess: (next, action) => {
+    onSuccess: ({ config: next, pending }, action) => {
       setConfig(next);
       client.setQueryData<Details>(['log-mappings', env.ID, 'detail'], {
         ...env,
@@ -206,6 +219,8 @@ function Editor({
         });
         setName('');
       }
+      client.invalidateQueries(['vector-collector', env.ID]);
+      if (pending) return;
       notifySuccess(
         'Log settings saved',
         action === 'template'
@@ -228,7 +243,12 @@ function Editor({
             {env.Offline
               ? 'Docker unavailable'
               : `${source.Containers.length} container${source.Containers.length === 1 ? '' : 's'}`}{' '}
-            · {current?.EnabledBy ? 'Archive enabled' : 'Archive off'}
+            ·{' '}
+            {current?.EnabledBy
+              ? 'Archive enabled'
+              : env.Managed
+                ? 'Disabled in settings'
+                : 'Archive off'}
           </span>
         </div>
         <Link
@@ -253,11 +273,19 @@ function Editor({
             : 'Local replay and automatic Host cleanup are unavailable for this environment.'}
         </p>
       )}
+      {checkStop && collector.data?.PendingStop && (
+        <p role="alert">
+          Pending stop. Wait for confirmation before editing or deleting export
+          rules.
+        </p>
+      )}
       <SearchExport
+        editLocked={editLocked}
         env={env}
         source={source}
         config={config}
         saved={(next) => {
+          client.invalidateQueries(['vector-collector', env.ID]);
           setConfig(next);
           client.setQueryData<Details>(['log-mappings', env.ID, 'detail'], {
             ...env,
@@ -269,6 +297,7 @@ function Editor({
       {env.Search && <h4>Archive export</h4>}
       {current && savedRule && env.Global && (
         <HostExport
+          editLocked={editLocked}
           managed={env.Managed || env.Agent}
           sharedHost={env.SharedHost}
           key={current.ID}
@@ -599,7 +628,7 @@ function Editor({
             <button
               type="button"
               className="btn btn-danger"
-              disabled={!!current?.EnabledBy}
+              disabled={!!current?.EnabledBy || editLocked}
               onClick={() =>
                 deleting ? mutation.mutate('delete') : setDeleting(true)
               }
@@ -636,6 +665,7 @@ function Editor({
             type="button"
             className="btn btn-primary"
             disabled={
+              editLocked ||
               !!current?.EnabledBy ||
               !!validate(format) ||
               !!validateFilter(draft.Filter) ||
@@ -656,6 +686,12 @@ function Editor({
           A rule for this service and destination already exists. Select it
           under Export rule.
         </div>
+      )}
+      {mutation.data?.pending && (
+        <RoutingProgress
+          environmentId={env.ID}
+          request={mutation.data.pending}
+        />
       )}
       {mutation.isError && (
         <div role="alert" className="text-danger">

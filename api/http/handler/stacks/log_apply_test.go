@@ -179,3 +179,68 @@ func TestCollectorRollback(t *testing.T) {
 		})
 	}
 }
+
+// A transport error can arrive either side of the remote change. Preserve
+// the simulated host but reconstruct the controller from persisted state.
+type interruptedTarget struct {
+	*simulatedCollector
+	point string
+}
+
+func (f *interruptedTarget) stage(ctx context.Context, data []byte, rules []logexport.Rule) error {
+	if f.point == "before-rename" {
+		return errors.New("write interrupted")
+	}
+	if err := f.simulatedCollector.stage(ctx, data, rules); err != nil {
+		return err
+	}
+	if f.point == "after-rename" {
+		return errors.New("rename response lost")
+	}
+	return nil
+}
+
+func (f *interruptedTarget) activate(ctx context.Context, reload bool) error {
+	if f.point == "before-signal" {
+		return errors.New("connection unavailable")
+	}
+	if err := f.simulatedCollector.activate(ctx, reload); err != nil {
+		return err
+	}
+	if f.point == "after-signal" {
+		return errors.New("signal response lost")
+	}
+	return nil
+}
+
+func TestCollectorInterruptedApply(t *testing.T) {
+	cfg, err := logexport.CollectorConfig(nil)
+	require.NoError(t, err)
+	for _, point := range []string{"before-rename", "after-rename", "before-signal", "after-signal", "after-ack"} {
+		t.Run(point, func(t *testing.T) {
+			previous := []byte("last verified configuration")
+			request := logexport.RoutingRequest{ID: "intent", Revision: 8}
+			host := &simulatedCollector{file: previous, loseCommit: point == "after-ack", stored: collectorRegistration{
+				Request: &request, HotReload: true, StartedAt: "original", SyncState: "Pending", DesiredRevision: 8, AppliedRevision: 7, FileSHA: digestOf(previous),
+			}}
+			broken := &interruptedTarget{simulatedCollector: host, point: point}
+			status := func() collectorStatus { return collectorStatus{collectorRegistration: host.stored, Running: true} }
+			failed := applyRevision(t.Context(), broken, status(), cfg, nil, host.save)
+			require.NotEmpty(t, failed.Problem)
+			require.False(t, routingConfirmed(failed, request, "start"))
+			require.NotEqual(t, "Synced", host.stored.SyncState)
+			require.EqualValues(t, 7, host.stored.AppliedRevision)
+			require.Equal(t, digestOf(previous), host.stored.FileSHA)
+			require.Equal(t, point == "before-rename", string(previous) == string(host.file))
+			operation := host.stored.OperationID
+			alreadySignalled := host.signals > 0
+			host.loseCommit = false
+			result := applyRevision(t.Context(), host, status(), cfg, nil, host.save)
+			require.Empty(t, result.Problem)
+			require.True(t, routingConfirmed(result, request, "start"))
+			require.Equal(t, digestOf(host.file), result.FileSHA)
+			require.Equal(t, 1, host.signals)
+			require.Equal(t, alreadySignalled, operation == result.OperationID)
+		})
+	}
+}

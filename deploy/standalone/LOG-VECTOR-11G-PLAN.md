@@ -2,7 +2,7 @@
 
 **Kế hoạch triển khai · 13/12/2026 · `codex/standalone-stack-controls`**
 
-Đã có bản thử nghiệm 11G.1–11G.3, chuyển Local dùng Host trong 11G.4 và một phần giao diện 11G.5. Chưa chuyển các host đang hoạt động. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
+Đã có bản thử nghiệm 11G.1–11G.3, chuyển Local dùng Host trong 11G.4 và API, SDK, giao diện 11G.5. Đang nghiệm thu 11G.6. Chưa chuyển các host đang hoạt động. Hướng dẫn vận hành hiện tại nằm ở [Agent](LOG-AGENT.md), [Log mappings](LOG-MAPPINGS.md), [S3](LOG-S3.md) và [Loki/Grafana](observability/README.md).
 
 ## Mốc review đầu tiên
 
@@ -21,6 +21,13 @@
 - **Kết quả** — [Bài thử hai nguồn](tests/vector_handoff.sh) phát ID tuần tự trên stdout mỗi 250 ms và stderr mỗi 80 ms. Hai lượt cuối đối chiếu lần lượt 138 + 423 dòng và 159 + 464 dòng. Trong đó có 130 và 122 dòng phục hồi. Không thấy ID thiếu hoặc trùng trong từng khoảng từ ID đầu tiên tới ID cuối cùng, tính cả file giờ và file bù. Ở lượt cuối, phép đo từ lúc yêu cầu đến lúc đọc và kiểm tra dữ liệu mất khoảng 19,3 giây khi chuyển và 15,3 giây khi quay về.
 - **Hai Docker daemon** — Đã thử Local trên daemon chính và Agent 2.45.3 trên daemon Docker rootless thứ hai trong cùng máy Cloud. Agent dùng mạng thử nghiệm nội bộ, truy cập qua IP bridge thay vì cổng public. Go overlay trong bài Agent chọn image theo ID bất biến đã so với image ghim vì Docker save/load không giữ repository digest. [TestCollectorLive](../../api/http/handler/stacks/log_collector_live_test.go) xác nhận rollback và năm lần reload giữ nguyên PID. Hai bài chạy riêng, chưa thử một Portainer quản lý đồng thời hai máy vật lý.
 - **Còn mở** — Kiểm thử chuyển qua giờ UTC, xoay log, crash và gián đoạn mạng giữa hai máy. Hoàn thiện API và SDK, đối soát dữ liệu đích thực. S3, Loki và disk buffer ở Local vẫn dùng luồng mặc định.
+
+## Mốc review thứ tư · 14/12/2026
+
+- **API và SDK** — Đã mô tả 11 thao tác trên 5 đường dẫn, chạy `make generate-api` và kiểm tra OpenAPI. Giao diện Log mappings, stack, container, S3 và retention dùng SDK. [Hợp đồng theo dõi](LOG-AGENT.md#theo-dõi-yêu-cầu-áp-dụng-qua-api) giữ HTTP 409 cho client cũ. Khi bật `track=true`, thay đổi đã lưu mà chưa xác nhận được trả 202. Mã yêu cầu được lưu trong cùng giao dịch với thay đổi quy tắc. Truy vấn đã bị thay thế trả 409.
+- **Mất kết nối** — [TestCollectorLive](../../api/http/handler/stacks/log_collector_live_test.go) dừng Agent tạm khi rule B đang chạy. Portainer lưu lệnh dừng, trả 202 và giữ revision 5. Một dòng thử B vẫn ra Host trong lúc Agent offline. Sau khi mở lại BoltDB và khôi phục đúng endpoint, revision 6 được xác nhận, không còn pending stop. Đổi cổng Agent trong lần thử đầu đã bị cơ chế khóa host chặn. Script nay giữ nguyên cổng trong suốt bài thử.
+- **Khôi phục trạng thái** — Cả Local lẫn Agent đọc lại ACK từ trạng thái DB đang xác minh mà không gửi tín hiệu lần hai. Sau khi Docker thực sự restart Vector, kiểm tra lại tiến trình trước khi báo Synced. [TestCollectorInterruptedApply](../../api/http/handler/stacks/log_apply_test.go) mô phỏng lỗi trước và sau đổi tên, trước và sau gửi tín hiệu, sau ACK khi ghi DB. Bài hồi quy chuyển Local và quay về đối chiếu 133 dòng stdout và 394 dòng stderr, trong đó bù 124 dòng. Không thấy thiếu hoặc trùng ID trong khoảng đo.
+- **Giới hạn** — Bài khôi phục dùng hai cách kết nối lần lượt trên cùng daemon. Thử nghiệm daemon riêng ở mốc trước chưa bao gồm toàn bộ ca mới. Đóng mở BoltDB và tạo lại handler mô phỏng khôi phục server ở tầng ứng dụng. Vẫn cần thử dừng đột ngột toàn tiến trình, hai máy độc lập, qua giờ UTC, xoay log và đối soát PostgreSQL, Loki/Grafana, S3 trên đích riêng. Giữ nguyên phạm vi thử nghiệm Local Host.
 
 ## Mục tiêu và thứ tự thực hiện
 
@@ -132,10 +139,10 @@ Mỗi bước là một nhóm thay đổi có thể review riêng. Viết test h
 
 **Điểm sửa** — [các route HTTP](../../api/http/handler/stacks/handler.go), [CollectorPanel](../../app/react/portainer/log-mappings/CollectorPanel.tsx), [LogMappingsView](../../app/react/portainer/log-mappings/LogMappingsView.tsx), [HostExport](../../app/react/portainer/log-mappings/HostExport.tsx) và [SearchExport](../../app/react/portainer/log-mappings/SearchExport.tsx).
 
-- [ ] Mở `/stacks/log-mappings/collector` cho Local đủ điều kiện. Tách loại kết nối khỏi chế độ xử lý. Dùng chung trạng thái trong `/runtime`, trang stack, container và danh sách environment. Giữ chức năng thủ công theo khả năng thực tế.
-- [ ] Giữ hợp đồng đọc cấu hình hiện hành. Đề xuất trả HTTP 202 cho yêu cầu đã lưu nhưng chờ áp dụng, kèm mã thao tác và revision để truy vấn. Lưu bản nháp không bật rule. Client cũ cần được kiểm tra khi thay đổi phản hồi. Cập nhật Swagger cho năm đường dẫn log mappings, chạy `make generate-api` và dùng SDK theo [CONTRIBUTING](../../CONTRIBUTING.md).
+- [x] Mở `/stacks/log-mappings/collector` cho Local đủ điều kiện. Tách loại kết nối khỏi chế độ xử lý. Dùng chung trạng thái trong `/runtime`, trang stack, container và danh sách environment. Giữ chức năng thủ công theo khả năng thực tế.
+- [x] Giữ hợp đồng đọc cấu hình hiện hành. Với `track=true`, trả HTTP 202 cho yêu cầu đã lưu nhưng chờ áp dụng, kèm mã thao tác và revision để truy vấn. Lưu bản nháp không bật rule. Client cũ cần được kiểm tra khi thay đổi phản hồi. Cập nhật Swagger cho năm đường dẫn log mappings, chạy `make generate-api` và dùng SDK theo [CONTRIBUTING](../../CONTRIBUTING.md).
 - [x] Thay **Sync and restart** bằng **Sync configuration**. Hiển thị phiên bản mong muốn/đã xác nhận, lần kiểm tra cuối, lỗi và thao tác phù hợp. Tách ba trạng thái hiển thị như bảng dưới. Không báo đã dừng chỉ vì `EnabledBy` về 0.
-- [ ] Cho Global Admin dừng rule mất nguồn ngay từ danh sách theo ID. Sau khi xác nhận dừng mới cho dọn rule. Liệt kê rule đang chặn gỡ collector. Kiểm tra người dùng giới hạn theo environment không thấy thông tin host ngoài quyền.
+- [x] Cho Global Admin dừng rule mất nguồn ngay từ danh sách theo ID. Sau khi xác nhận dừng mới cho dọn rule. Liệt kê rule đang chặn gỡ collector. Kiểm tra người dùng giới hạn theo environment không thấy thông tin host ngoài quyền.
 
 | Trạng thái | Ví dụ                                                      | Ý nghĩa khi có sự cố                                                           |
 | ---------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------ |

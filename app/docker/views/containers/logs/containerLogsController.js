@@ -1,6 +1,6 @@
 import moment from 'moment';
 
-import axios from '@/portainer/services/axios/axios';
+import { logMappings } from '@api/sdk.gen';
 
 angular.module('portainer.docker').controller('ContainerLogsController', [
   '$scope',
@@ -88,8 +88,7 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
         .then(function success(data) {
           var container = data;
           $scope.container = container;
-          axios
-            .get('/stacks/log-mappings', { params: { environmentId: endpoint.Id, grafanaContainer: container.Id } })
+          logMappings({ query: { environmentId: endpoint.Id, grafanaContainer: container.Id } })
             .then(({ data }) => {
               if (data.URL) {
                 $scope.$evalAsync(() => {

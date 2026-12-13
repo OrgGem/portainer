@@ -80,3 +80,46 @@ test('exports a single matching replica with the saved version and header option
     Version: 11,
   });
 });
+
+test.each([true, false])(
+  'a pending environment stop prevents new starts but still allows another stop, enabled=%s',
+  async (enabled) => {
+    server.use(
+      http.get(url, () =>
+        HttpResponse.json({
+          Managed: true,
+          HostReady: true,
+          VectorRunning: true,
+          Readers: 1,
+          SyncState: 'Pending',
+          Live: {},
+          Job: {},
+        })
+      )
+    );
+    const Component = withTestQueryProvider(() => (
+      <HostExport
+        environmentId={7}
+        config={{ Rules: [rule], Templates: [], Destinations: [], Version: 11 }}
+        rule={{ ...rule, EnabledBy: enabled ? 2 : 0 }}
+        dirty={false}
+        managed
+        editLocked
+        toggle={vi.fn()}
+        source={{
+          ID: rule.SourceID,
+          Name: 'shop',
+          StackID: 1,
+          Services: ['api'],
+          Containers: [],
+        }}
+      />
+    ));
+    render(<Component />);
+    expect(await screen.findByText(/Delivery unknown/)).toBeInTheDocument();
+    const button = screen.getByRole('button', {
+      name: /continuous export/,
+    }) as HTMLButtonElement;
+    expect(button.disabled).toBe(!enabled);
+  }
+);

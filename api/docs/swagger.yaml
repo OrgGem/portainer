@@ -27,6 +27,13 @@ definitions:
         description: OAuth code returned from OAuth Provided
         type: string
     type: object
+  authorization.RoleFeature:
+    properties:
+      ID:
+        type: string
+      Name:
+        type: string
+    type: object
   backup.backupPayload:
     properties:
       Password:
@@ -3030,6 +3037,265 @@ definitions:
       LDAPSettings:
         $ref: '#/definitions/portainer.LDAPSettings'
     type: object
+  logexport.Change:
+    properties:
+      Action:
+        type: string
+      Binding:
+        type: string
+      Definition:
+        $ref: '#/definitions/logexport.Definition'
+      ID:
+        type: string
+      Kind:
+        type: string
+      Name:
+        type: string
+      SourceID:
+        type: string
+      Version:
+        type: integer
+    type: object
+  logexport.ChangeResult:
+    properties:
+      Destinations:
+        items:
+          $ref: '#/definitions/logexport.Destination'
+        type: array
+      Operation:
+        $ref: '#/definitions/logexport.RoutingRequest'
+      Retention:
+        additionalProperties:
+          $ref: '#/definitions/logexport.RetentionPolicy'
+        type: object
+      Rules:
+        items:
+          $ref: '#/definitions/logexport.Rule'
+        type: array
+      S3Bindings:
+        additionalProperties:
+          type: string
+        type: object
+      SearchBindings:
+        additionalProperties:
+          type: string
+        type: object
+      Templates:
+        items:
+          $ref: '#/definitions/logexport.Template'
+        type: array
+      Version:
+        type: integer
+    type: object
+  logexport.Condition:
+    properties:
+      Operator:
+        type: string
+      Source:
+        type: string
+      Value:
+        type: string
+    type: object
+  logexport.Config:
+    properties:
+      Destinations:
+        items:
+          $ref: '#/definitions/logexport.Destination'
+        type: array
+      Retention:
+        additionalProperties:
+          $ref: '#/definitions/logexport.RetentionPolicy'
+        type: object
+      Rules:
+        items:
+          $ref: '#/definitions/logexport.Rule'
+        type: array
+      S3Bindings:
+        additionalProperties:
+          type: string
+        type: object
+      SearchBindings:
+        additionalProperties:
+          type: string
+        type: object
+      Templates:
+        items:
+          $ref: '#/definitions/logexport.Template'
+        type: array
+      Version:
+        type: integer
+    type: object
+  logexport.Definition:
+    properties:
+      DestinationID:
+        type: string
+      Filter:
+        $ref: '#/definitions/logexport.Filter'
+      Format:
+        $ref: '#/definitions/logexport.Format'
+      Parser:
+        type: string
+      Path:
+        type: string
+      Service:
+        type: string
+      Stream:
+        type: string
+      TemplateID:
+        type: string
+    type: object
+  logexport.Destination:
+    properties:
+      ID:
+        type: string
+      Kind:
+        type: string
+      Name:
+        type: string
+    type: object
+  logexport.Expiration:
+    properties:
+      Days:
+        format: int32
+        type: integer
+      NoncurrentDays:
+        format: int32
+        type: integer
+      Prefix:
+        type: string
+    type: object
+  logexport.Field:
+    properties:
+      Default:
+        type: string
+      Enabled:
+        type: boolean
+      Name:
+        type: string
+      Source:
+        type: string
+      Type:
+        type: string
+    type: object
+  logexport.FileCount:
+    properties:
+      Bytes:
+        format: int64
+        type: integer
+      Files:
+        type: integer
+    type: object
+  logexport.Filter:
+    properties:
+      Conditions:
+        items:
+          $ref: '#/definitions/logexport.Condition'
+        type: array
+      Mode:
+        type: string
+    type: object
+  logexport.Format:
+    properties:
+      Codec:
+        type: string
+      Fields:
+        items:
+          $ref: '#/definitions/logexport.Field'
+        type: array
+        x-nullable: true
+      Separator:
+        type: string
+    type: object
+  logexport.LifecycleStatus:
+    properties:
+      Lifecycle:
+        type: string
+      ObjectLock:
+        type: string
+      Rules:
+        items:
+          $ref: '#/definitions/logexport.Expiration'
+        type: array
+      Versioning:
+        type: string
+    type: object
+  logexport.ReplayCursor:
+    properties:
+      At:
+        format: int64
+        type: integer
+      Count:
+        type: integer
+    type: object
+  logexport.RetentionPolicy:
+    properties:
+      ContinuousDays:
+        type: integer
+      ManualDays:
+        type: integer
+      UpdatedAt:
+        format: int64
+        type: integer
+      UpdatedBy:
+        type: integer
+    type: object
+  logexport.RetentionReport:
+    properties:
+      CheckedAt:
+        format: int64
+        type: integer
+      Continuous:
+        $ref: '#/definitions/logexport.FileCount'
+      Failed:
+        type: integer
+      Manual:
+        $ref: '#/definitions/logexport.FileCount'
+      Problem:
+        type: string
+      Removed:
+        $ref: '#/definitions/logexport.FileCount'
+    type: object
+  logexport.RoutingRequest:
+    properties:
+      ID:
+        type: string
+      Revision:
+        format: int64
+        type: integer
+    type: object
+  logexport.Rule:
+    properties:
+      Definition:
+        $ref: '#/definitions/logexport.Definition'
+      EnabledAt:
+        format: int64
+        type: integer
+      EnabledBy:
+        type: integer
+      ID:
+        type: string
+      Previous:
+        allOf:
+        - $ref: '#/definitions/logexport.Definition'
+        x-nullable: true
+      SourceID:
+        type: string
+      SourceName:
+        type: string
+      Version:
+        type: integer
+    type: object
+  logexport.Template:
+    properties:
+      Format:
+        $ref: '#/definitions/logexport.Format'
+      ID:
+        type: string
+      Name:
+        type: string
+      SourceID:
+        type: string
+    type: object
   motd.Motd:
     properties:
       ContentLayout:
@@ -3108,6 +3374,8 @@ definitions:
           this access policy
         example: 1
         type: integer
+      StandaloneRole:
+        $ref: '#/definitions/portainer.StandaloneRole'
     required:
     - RoleId
     type: object
@@ -3297,6 +3565,21 @@ definitions:
     - ApplicationID
     - AuthenticationKey
     - TenantID
+    type: object
+  portainer.ComposeBuildPolicy:
+    properties:
+      AllowHostNetwork:
+        type: boolean
+      AutoConfigureBuilderCgroup:
+        type: boolean
+      CPUPercent:
+        type: integer
+      MaxConcurrentBuilds:
+        type: integer
+      MemoryPercent:
+        type: integer
+      UseLegacyBuild:
+        type: boolean
     type: object
   portainer.CustomTemplate:
     properties:
@@ -4007,6 +4290,19 @@ definitions:
     - PingInterval
     - SnapshotInterval
     type: object
+  portainer.GitReviewPolicy:
+    properties:
+      DualApproval:
+        type: boolean
+      PromoteFrom:
+        type: integer
+      PublicKey:
+        type: string
+      Repository:
+        type: string
+      Workflow:
+        type: string
+    type: object
   portainer.GithubRegistryData:
     properties:
       OrganisationName:
@@ -4363,6 +4659,8 @@ definitions:
         type: string
       DefaultTeamID:
         type: integer
+      HideInternalAuth:
+        type: boolean
       KubeSecretKey:
         items:
           type: integer
@@ -4591,6 +4889,8 @@ definitions:
           In the case of a resource control applied to a stack, use the stack name as identifier
         example: 617c5f22bb9b023d6daab7cba43a57576f83492867bc767d1c59416b065e5f08
         type: string
+      StackPolicy:
+        $ref: '#/definitions/portainer.StackAccessPolicy'
       SubResourceIds:
         description: List of Docker resources that will inherit this access control
         example:
@@ -4660,9 +4960,13 @@ definitions:
         type: string
       Priority:
         type: integer
+      StandalonePolicy:
+        $ref: '#/definitions/portainer.StandaloneRolePolicy'
     type: object
   portainer.SSLSettings:
     properties:
+      caCertPath:
+        type: string
       certPath:
         type: string
       httpEnabled:
@@ -4674,10 +4978,6 @@ definitions:
     type: object
   portainer.Settings:
     properties:
-      Appearance:
-        allOf:
-        - $ref: '#/definitions/portainer.AppearanceSettings'
-        description: Appearance controls instance-wide branding and presentation.
       AgentSecret:
         description: Container environment parameter AGENT_SECRET
         type: string
@@ -4695,6 +4995,10 @@ definitions:
         type: boolean
       AllowVolumeBrowserForRegularUsers:
         type: boolean
+      Appearance:
+        allOf:
+        - $ref: '#/definitions/portainer.AppearanceSettings'
+        description: Appearance controls instance-wide branding and presentation.
       AuthenticationMethod:
         allOf:
         - $ref: '#/definitions/portainer.AuthenticationMethod'
@@ -4707,6 +5011,8 @@ definitions:
         items:
           $ref: '#/definitions/portainer.Pair'
         type: array
+      ComposeBuildPolicy:
+        $ref: '#/definitions/portainer.ComposeBuildPolicy'
       DisplayDonationHeader:
         description: Deprecated fields
         type: boolean
@@ -4867,6 +5173,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/portainer.AutoUpdateSettings'
         description: The GitOps update settings of a git stack
+      Configuration:
+        $ref: '#/definitions/portainer.StackConfiguration'
       CreatedBy:
         description: The username which created this stack
         example: admin
@@ -4917,6 +5225,8 @@ definitions:
         description: Whether the stack is from a app template
         example: false
         type: boolean
+      GitApprovalRequired:
+        type: boolean
       GitConfig:
         allOf:
         - $ref: '#/definitions/gittypes.RepoConfig'
@@ -4924,6 +5234,12 @@ definitions:
           GitConfig is the git repository configuration for git-backed stacks.
           Deprecated: loaded from Source via WorkflowID; kept for DB backwards-compatibility only.
           Non-migration code must not read or write this field; use Source records instead.
+      GitReviewPolicy:
+        $ref: '#/definitions/portainer.GitReviewPolicy'
+      GitWatchPaths:
+        items:
+          type: string
+        type: array
       Id:
         description: Stack Identifier
         example: 1
@@ -4968,9 +5284,115 @@ definitions:
         description: The username which last updated this stack
         example: bob
         type: string
+      VaultMappings:
+        $ref: '#/definitions/portainer.StackVaultMappings'
       WorkflowID:
         description: WorkflowID is the ID of the Workflow that owns the Source for
           this stack.
+        type: integer
+    type: object
+  portainer.StackAccessGrant:
+    properties:
+      Actions:
+        items:
+          $ref: '#/definitions/portainer.StackAction'
+        type: array
+      TeamID:
+        type: integer
+      UserID:
+        type: integer
+    type: object
+  portainer.StackAccessPolicy:
+    properties:
+      Grants:
+        items:
+          $ref: '#/definitions/portainer.StackAccessGrant'
+        type: array
+      Version:
+        type: integer
+    type: object
+  portainer.StackAction:
+    enum:
+    - view
+    - config.upload
+    - config.apply
+    - deploy
+    - edit
+    type: string
+    x-enum-varnames:
+    - StackView
+    - StackConfigUpload
+    - StackConfigApply
+    - StackDeploy
+    - StackEdit
+  portainer.StackConfigEvent:
+    properties:
+      Action:
+        type: string
+      RevisionID:
+        type: string
+      Success:
+        type: boolean
+      Time:
+        type: integer
+      UserID:
+        type: integer
+    type: object
+  portainer.StackConfigRevision:
+    properties:
+      AppliedAt:
+        type: integer
+      AppliedBy:
+        type: integer
+      CreatedAt:
+        type: integer
+      CreatedBy:
+        type: integer
+      Filename:
+        type: string
+      ID:
+        type: string
+      SHA256:
+        type: string
+      Size:
+        type: integer
+      TargetID:
+        type: string
+    type: object
+  portainer.StackConfigTarget:
+    properties:
+      ActiveRevision:
+        type: string
+      ID:
+        type: string
+      Service:
+        type: string
+      Target:
+        type: string
+    type: object
+  portainer.StackConfiguration:
+    properties:
+      Events:
+        items:
+          $ref: '#/definitions/portainer.StackConfigEvent'
+        type: array
+      PendingImages:
+        additionalProperties:
+          type: string
+        type: object
+      PendingRevision:
+        description: PendingRevision survives an interrupted deployment and requires
+          recovery.
+        type: string
+      Revisions:
+        items:
+          $ref: '#/definitions/portainer.StackConfigRevision'
+        type: array
+      Targets:
+        items:
+          $ref: '#/definitions/portainer.StackConfigTarget'
+        type: array
+      Version:
         type: integer
     type: object
   portainer.StackDeploymentInfo:
@@ -5068,6 +5490,46 @@ definitions:
     - DockerSwarmStack
     - DockerComposeStack
     - KubernetesStack
+  portainer.StackVaultMappings:
+    properties:
+      InjectOnDeploy:
+        type: boolean
+      Mappings:
+        items:
+          $ref: '#/definitions/portainer.VaultMapping'
+        type: array
+      UpdatedAt:
+        type: integer
+      UpdatedBy:
+        type: integer
+      Version:
+        type: integer
+    type: object
+  portainer.StandaloneRole:
+    enum:
+    - environment-admin
+    - operator
+    - helpdesk
+    - standard
+    - read-only
+    type: string
+    x-enum-varnames:
+    - StandaloneEnvironmentAdmin
+    - StandaloneOperator
+    - StandaloneHelpdesk
+    - StandaloneStandard
+    - StandaloneReadOnly
+  portainer.StandaloneRolePolicy:
+    properties:
+      Enabled:
+        type: boolean
+      Features:
+        additionalProperties:
+          type: boolean
+        type: object
+      Version:
+        type: integer
+    type: object
   portainer.TLSConfiguration:
     properties:
       TLS:
@@ -5382,6 +5844,10 @@ definitions:
         - $ref: '#/definitions/portainer.UserRole'
         description: User role (1 for administrator account and 2 for regular account)
         example: 1
+      StandaloneEndpointRoles:
+        additionalProperties:
+          $ref: '#/definitions/portainer.StandaloneRole'
+        type: object
       ThemeSettings:
         $ref: '#/definitions/portainer.UserThemeSettings'
       TokenIssueAt:
@@ -5430,6 +5896,21 @@ definitions:
         - auto
         - ""
         example: dark
+        type: string
+    type: object
+  portainer.VaultMapping:
+    properties:
+      Engine:
+        type: string
+      ID:
+        type: string
+      Key:
+        type: string
+      Path:
+        type: string
+      Service:
+        type: string
+      Variable:
         type: string
     type: object
   portainer.Webhook:
@@ -5630,9 +6111,13 @@ definitions:
         example: registry.mydomain.tld:2375
         type: string
       Ecr:
-        allOf:
-        - $ref: '#/definitions/portainer.EcrData'
         description: ECR data
+        properties:
+          Region:
+            type: string
+          UseIAMRole:
+            type: boolean
+        type: object
       Name:
         description: Name that will be used to identify this registry
         example: my-registry
@@ -6069,6 +6554,56 @@ definitions:
     type: object
   roar.Roar-portainer_EndpointID:
     type: object
+  s3backup.Configuration:
+    properties:
+      bucketName:
+        type: string
+      dailyTime:
+        type: string
+      enabled:
+        type: boolean
+      prefix:
+        type: string
+      region:
+        type: string
+    type: object
+  s3backup.Destination:
+    properties:
+      bucketName:
+        type: string
+      prefix:
+        type: string
+      region:
+        type: string
+    type: object
+  s3backup.Run:
+    properties:
+      at:
+        type: string
+      destination:
+        $ref: '#/definitions/s3backup.Destination'
+      key:
+        type: string
+      message:
+        type: string
+      status:
+        type: string
+    type: object
+  s3backup.Settings:
+    properties:
+      bucketName:
+        type: string
+      dailyTime:
+        type: string
+      enabled:
+        type: boolean
+      lastRun:
+        $ref: '#/definitions/s3backup.Run'
+      prefix:
+        type: string
+      region:
+        type: string
+    type: object
   settings.publicSettingsResponse:
     properties:
       Appearance:
@@ -6132,6 +6667,10 @@ definitions:
           empty string
         example: https://mycompany.mydomain.tld/logo.png
         type: string
+      OAuthHideInternalAuth:
+        description: Whether portainer internal auth view will be hidden
+        example: false
+        type: boolean
       OAuthLoginURI:
         description: The URL used for oauth login
         example: https://gitlab.com/oauth
@@ -6172,6 +6711,8 @@ definitions:
         items:
           $ref: '#/definitions/portainer.Pair'
         type: array
+      ComposeBuildPolicy:
+        $ref: '#/definitions/portainer.ComposeBuildPolicy'
       EdgeAgentCheckinInterval:
         example: 5
         type: integer
@@ -6294,6 +6835,8 @@ definitions:
     properties:
       authentication:
         $ref: '#/definitions/sources.GitAuthenticationUpdatePayload'
+      clearAuthentication:
+        type: boolean
       interval:
         type: string
       name:
@@ -6457,9 +7000,162 @@ definitions:
       Cert:
         description: SSL Certificates
         type: string
+      ClientCert:
+        type: string
       HTTPEnabled:
         type: boolean
       Key:
+        type: string
+    type: object
+  stacks.catalogItem:
+    properties:
+      Binding:
+        type: string
+      Bucket:
+        type: string
+      EnvironmentID:
+        type: integer
+      Name:
+        type: string
+      Prefix:
+        type: string
+      Region:
+        type: string
+    type: object
+  stacks.collectorStatus:
+    properties:
+      ActiveRoutes:
+        items:
+          type: string
+        type: array
+        x-nullable: true
+      Applied:
+        format: int64
+        type: integer
+      AppliedRevision:
+        format: int64
+        type: integer
+      AttemptReload:
+        type: boolean
+      AttemptRevision:
+        format: int64
+        type: integer
+      AttemptSHA:
+        type: string
+      AttemptStart:
+        type: string
+      Baseline:
+        format: int64
+        type: integer
+      BlockingRules:
+        items:
+          type: string
+        type: array
+      ContainerID:
+        type: string
+      CutoverAt:
+        type: integer
+      DesiredDigest:
+        type: string
+      DesiredRevision:
+        format: int64
+        type: integer
+      Digest:
+        type: string
+      Failures:
+        format: int32
+        type: integer
+      FileSHA:
+        type: string
+      HostID:
+        type: string
+      HotReload:
+        type: boolean
+      InstalledImage:
+        type: string
+      LastError:
+        type: string
+      LastLegacyEvent:
+        type: integer
+      LastVerified:
+        format: int64
+        type: integer
+      LocalExportRoot:
+        type: string
+      LocalLimit:
+        type: integer
+      LocalPilot:
+        type: boolean
+      LocalVersion:
+        type: integer
+      Migration:
+        type: string
+      Missing:
+        type: boolean
+      Offline:
+        type: boolean
+      OperationID:
+        type: string
+      Paused:
+        type: boolean
+      PendingCapacity:
+        type: integer
+      PendingRoutes:
+        items:
+          type: string
+        type: array
+        x-nullable: true
+      PendingStop:
+        type: boolean
+      Preflight:
+        $ref: '#/definitions/stacks.localReport'
+      Problem:
+        type: string
+      QuotaSuspended:
+        type: boolean
+      Readers:
+        additionalProperties:
+          type: integer
+        type: object
+        x-nullable: true
+      ReloadCount:
+        format: int64
+        type: integer
+      ReplayCursors:
+        additionalProperties:
+          $ref: '#/definitions/logexport.ReplayCursor'
+        type: object
+      ReplayReady:
+        type: boolean
+      ReplayRows:
+        type: integer
+      ReplayStarted:
+        type: integer
+      ReplayState:
+        type: string
+      Request:
+        allOf:
+        - $ref: '#/definitions/logexport.RoutingRequest'
+        description: |-
+          Request survives retries and rollback. OperationID identifies a single
+          Vector attempt, which can change while fulfilling this request.
+      RetryAfter:
+        format: int64
+        type: integer
+      ReturnAt:
+        type: integer
+      Running:
+        type: boolean
+      StartedAt:
+        type: string
+      StoppingRules:
+        items:
+          type: string
+        type: array
+        x-nullable: true
+      SyncState:
+        type: string
+      Volume:
         type: string
     type: object
   stacks.composeStackFromFileContentPayload:
@@ -6485,6 +7181,8 @@ definitions:
            web:
            image:nginx
         type: string
+      VaultMappings:
+        $ref: '#/definitions/portainer.StackVaultMappings'
     required:
     - Name
     - StackFileContent
@@ -6562,6 +7260,69 @@ definitions:
       Output:
         type: string
     type: object
+  stacks.exportJob:
+    properties:
+      Bytes:
+        format: int64
+        type: integer
+      Dropped:
+        format: int64
+        type: integer
+      Filtered:
+        format: int64
+        type: integer
+      ID:
+        type: string
+      LastActivity:
+        format: int64
+        type: integer
+      LastPath:
+        type: string
+      Problem:
+        type: string
+      Rows:
+        format: int64
+        type: integer
+      State:
+        type: string
+    type: object
+  stacks.exportStats:
+    properties:
+      Bytes:
+        format: int64
+        type: integer
+      Dropped:
+        format: int64
+        type: integer
+      Filtered:
+        format: int64
+        type: integer
+      LastActivity:
+        format: int64
+        type: integer
+      LastPath:
+        type: string
+      Problem:
+        type: string
+      Rows:
+        format: int64
+        type: integer
+    type: object
+  stacks.jobOptions:
+    properties:
+      Array:
+        type: boolean
+      ContainerID:
+        type: string
+      From:
+        type: string
+      Header:
+        type: boolean
+      Until:
+        type: string
+      Version:
+        type: integer
+    type: object
   stacks.kubernetesGitDeploymentPayload:
     properties:
       AdditionalFiles:
@@ -6634,6 +7395,284 @@ definitions:
       StackName:
         type: string
     type: object
+  stacks.localReport:
+    properties:
+      Archives:
+        type: integer
+      Blockers:
+        items:
+          type: string
+        type: array
+      Destinations:
+        type: integer
+      Enabled:
+        type: integer
+      LimitBytes:
+        format: int64
+        type: integer
+      Policies:
+        type: integer
+      RemainingBytes:
+        format: int64
+        type: integer
+      Routes:
+        type: integer
+      Rules:
+        type: integer
+      Version:
+        type: integer
+    type: object
+  stacks.logCatalog:
+    properties:
+      Active:
+        additionalProperties:
+          type: boolean
+        type: object
+      Agent:
+        type: boolean
+      Bindings:
+        additionalProperties:
+          type: string
+        type: object
+        x-nullable: true
+      Destinations:
+        items:
+          $ref: '#/definitions/logexport.Destination'
+        type: array
+      Managed:
+        type: boolean
+      Targets:
+        items:
+          $ref: '#/definitions/stacks.catalogItem'
+        type: array
+      Version:
+        type: integer
+    type: object
+  stacks.logEnvironment:
+    properties:
+      Agent:
+        type: boolean
+      CollectorEligible:
+        type: boolean
+      ID:
+        type: integer
+      Managed:
+        type: boolean
+      Name:
+        type: string
+      SharedHost:
+        type: boolean
+    type: object
+  stacks.logMappingViews:
+    properties:
+      Agent:
+        type: boolean
+      CollectorEligible:
+        type: boolean
+      Config:
+        $ref: '#/definitions/logexport.Config'
+      ContainerCount:
+        type: integer
+      Environments:
+        items:
+          $ref: '#/definitions/stacks.logEnvironment'
+        type: array
+      Global:
+        type: boolean
+      ID:
+        type: integer
+      Items:
+        items:
+          $ref: '#/definitions/stacks.logRow'
+        type: array
+      Managed:
+        type: boolean
+      Name:
+        type: string
+      Offline:
+        type: boolean
+      Search:
+        $ref: '#/definitions/stacks.logSearchSettings'
+      SharedHost:
+        type: boolean
+      Sources:
+        items:
+          $ref: '#/definitions/stacks.logSource'
+        type: array
+      Templates:
+        items:
+          $ref: '#/definitions/logexport.Template'
+        type: array
+      Total:
+        type: integer
+      URL:
+        type: string
+    type: object
+  stacks.logReplica:
+    properties:
+      ID:
+        type: string
+      Name:
+        type: string
+      Service:
+        type: string
+    type: object
+  stacks.logRow:
+    properties:
+      Codec:
+        type: string
+      ConditionCount:
+        type: integer
+      ConfigVersion:
+        type: integer
+      Containers:
+        items:
+          $ref: '#/definitions/stacks.logReplica'
+        type: array
+      Destination:
+        type: string
+      Enabled:
+        type: boolean
+      Environment:
+        $ref: '#/definitions/stacks.logEnvironment'
+      FilterMode:
+        type: string
+      ID:
+        type: string
+      Kind:
+        type: string
+      Name:
+        type: string
+      Path:
+        type: string
+      Service:
+        type: string
+      SourceID:
+        type: string
+      StackID:
+        type: integer
+      Status:
+        type: string
+      SyncState:
+        type: string
+      TemplateID:
+        type: string
+      Version:
+        type: integer
+    type: object
+  stacks.logSearchSettings:
+    properties:
+      Binding:
+        type: string
+      Name:
+        type: string
+    type: object
+  stacks.logSource:
+    properties:
+      Containers:
+        items:
+          $ref: '#/definitions/stacks.logReplica'
+        type: array
+      GrafanaURL:
+        type: string
+      ID:
+        type: string
+      Name:
+        type: string
+      Services:
+        items:
+          type: string
+        type: array
+      StackID:
+        type: integer
+    type: object
+  stacks.retentionRequest:
+    properties:
+      Action:
+        type: string
+      ConfirmDelete:
+        type: boolean
+      ContinuousDays:
+        type: integer
+      DestinationID:
+        type: string
+      ManualDays:
+        type: integer
+      Version:
+        type: integer
+    type: object
+  stacks.retentionResponse:
+    properties:
+      Destinations:
+        items:
+          $ref: '#/definitions/logexport.Destination'
+        type: array
+      Last:
+        additionalProperties:
+          $ref: '#/definitions/logexport.RetentionReport'
+        type: object
+        x-nullable: true
+      LimitBytes:
+        format: int64
+        type: integer
+      Policies:
+        additionalProperties:
+          $ref: '#/definitions/logexport.RetentionPolicy'
+        type: object
+        x-nullable: true
+      RemainingBytes:
+        format: int64
+        type: integer
+      Version:
+        type: integer
+    type: object
+  stacks.runtimeStatus:
+    properties:
+      Agent:
+        type: boolean
+      AppliedRevision:
+        format: int64
+        type: integer
+      BufferBytes:
+        format: int64
+        type: integer
+      BufferLimit:
+        format: int64
+        type: integer
+      Delivery:
+        type: string
+      DesiredRevision:
+        format: int64
+        type: integer
+      HostReady:
+        type: boolean
+      Job:
+        $ref: '#/definitions/stacks.exportJob'
+      Live:
+        $ref: '#/definitions/stacks.exportStats'
+      Managed:
+        type: boolean
+      PendingStop:
+        type: boolean
+      QueueLimit:
+        type: integer
+      Readers:
+        type: integer
+      Request:
+        $ref: '#/definitions/logexport.RoutingRequest'
+      ReviewFrom:
+        type: integer
+      ReviewUntil:
+        type: integer
+      S3Ready:
+        type: boolean
+      Suspended:
+        type: boolean
+      SyncState:
+        type: string
+      VectorRunning:
+        type: boolean
+    type: object
   stacks.stackFileResponse:
     properties:
       StackFileContent:
@@ -6647,6 +7686,8 @@ definitions:
     type: object
   stacks.stackGitRedeployPayload:
     properties:
+      ClearEnv:
+        type: boolean
       Env:
         items:
           $ref: '#/definitions/portainer.Pair'
@@ -6686,6 +7727,14 @@ definitions:
         type: array
       AutoUpdate:
         $ref: '#/definitions/portainer.AutoUpdateSettings'
+      ClearAdditionalFiles:
+        type: boolean
+      ClearAutoUpdate:
+        type: boolean
+      ClearEnv:
+        type: boolean
+      ClearRepositoryAuthentication:
+        type: boolean
       ConfigFilePath:
         type: string
       Env:
@@ -6750,6 +7799,8 @@ definitions:
         allOf:
         - $ref: '#/definitions/portainer.AutoUpdateSettings'
         description: The GitOps update settings of a git stack
+      Configuration:
+        $ref: '#/definitions/portainer.StackConfiguration'
       CreatedBy:
         description: The username which created this stack
         example: admin
@@ -6800,6 +7851,8 @@ definitions:
         description: Whether the stack is from a app template
         example: false
         type: boolean
+      GitApprovalRequired:
+        type: boolean
       GitConfig:
         allOf:
         - $ref: '#/definitions/gittypes.RepoConfig'
@@ -6807,8 +7860,14 @@ definitions:
           GitConfig is the git repository configuration for git-backed stacks.
           Deprecated: loaded from Source via WorkflowID; kept for DB backwards-compatibility only.
           Non-migration code must not read or write this field; use Source records instead.
+      GitReviewPolicy:
+        $ref: '#/definitions/portainer.GitReviewPolicy'
       GitSourceId:
         type: integer
+      GitWatchPaths:
+        items:
+          type: string
+        type: array
       Id:
         description: Stack Identifier
         example: 1
@@ -6853,6 +7912,8 @@ definitions:
         description: The username which last updated this stack
         example: bob
         type: string
+      VaultMappings:
+        $ref: '#/definitions/portainer.StackVaultMappings'
       WorkflowID:
         description: WorkflowID is the ID of the Workflow that owns the Source for
           this stack.
@@ -6965,6 +8026,14 @@ definitions:
     type: object
   stacks.updateSwarmStackPayload:
     properties:
+      ClearEnv:
+        description: ClearEnv explicitly removes all environment variables when set
+          to true
+        type: boolean
+      DetachFromGit:
+        description: DetachFromGit explicitly confirms detaching a Git-backed stack
+          on token-authenticated API requests
+        type: boolean
       Env:
         description: A list of environment(endpoint) variables used during stack deployment
         items:
@@ -7186,16 +8255,30 @@ definitions:
         type: integer
       endpointName:
         type: string
+      features:
+        items:
+          $ref: '#/definitions/authorization.RoleFeature'
+        type: array
       groupId:
         type: integer
       groupName:
         type: string
+      policy:
+        $ref: '#/definitions/portainer.StandaloneRolePolicy'
+      resourceScope:
+        type: string
+      restrictions:
+        items:
+          type: string
+        type: array
       roleId:
         type: integer
       roleName:
         type: string
       rolePriority:
         type: integer
+      standaloneRole:
+        $ref: '#/definitions/portainer.StandaloneRole'
       teamId:
         type: integer
       teamName:
@@ -15144,6 +16227,77 @@ paths:
       - jwt: []
       summary: Creates an archive with a system data snapshot that could be used to
         restore the system.
+      tags:
+      - backup
+  /backup/s3/execute:
+    post:
+      description: '**Access policy**: administrator'
+      operationId: BackupS3Execute
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/s3backup.Run'
+        "400":
+          description: Invalid settings
+        "409":
+          description: Backup already running
+        "500":
+          description: Backup failed
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Back up Portainer to the configured S3 bucket now
+      tags:
+      - backup
+  /backup/s3/settings:
+    get:
+      description: '**Access policy**: administrator'
+      operationId: BackupS3Settings
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/s3backup.Settings'
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Get the scheduled S3 backup settings and last result
+      tags:
+      - backup
+    post:
+      consumes:
+      - application/json
+      description: '**Access policy**: administrator'
+      operationId: BackupS3SettingsSave
+      parameters:
+      - description: S3 destination and daily UTC schedule
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/s3backup.Configuration'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/s3backup.Settings'
+        "400":
+          description: Invalid settings
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Save a daily S3 backup schedule
       tags:
       - backup
   /custom_templates:
@@ -24828,6 +25982,453 @@ paths:
       - ApiKeyAuth: []
       - jwt: []
       summary: Deploy a new swarm stack from a text
+      tags:
+      - stacks
+  /stacks/log-mappings:
+    get:
+      description: Requires administration rights on the requested environment.
+      operationId: LogMappings
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        type: integer
+      - description: Set 1 with environmentId for settings and sources
+        in: query
+        name: detail
+        type: integer
+      - description: Return only the Grafana URL for this container
+        in: query
+        name: grafanaContainer
+        type: string
+      - description: Number of rows to skip, page size 25
+        in: query
+        name: offset
+        type: integer
+      - description: Inventory filter
+        in: query
+        name: q
+        type: string
+      - description: Inventory filter
+        in: query
+        name: kind
+        type: string
+      - description: Inventory filter
+        in: query
+        name: codec
+        type: string
+      - description: Inventory filter
+        in: query
+        name: template
+        type: string
+      - description: Inventory filter
+        in: query
+        name: status
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.logMappingViews'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: List authorized log mappings
+      tags:
+      - stacks
+    put:
+      consumes:
+      - application/json
+      description: Requires administration rights on the requested environment.
+      operationId: LogMappingUpdate
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Return Operation for managed changes and HTTP 202 while unconfirmed.
+          Legacy callers receive 409 for saved but unconfirmed changes.
+        in: query
+        name: track
+        type: boolean
+      - description: Versioned change. Start, stop, start-search and destination management
+          require global administration.
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/logexport.Change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/logexport.ChangeResult'
+        "202":
+          description: Saved. Check collector status with Operation.ID before reporting
+            success.
+          schema:
+            $ref: '#/definitions/logexport.ChangeResult'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Update a draft, destination or routing intent
+      tags:
+      - stacks
+  /stacks/log-mappings/collector:
+    get:
+      description: Global administrator.
+      operationId: LogCollector
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Operation ID from a tracked change. Returns 409 when superseded.
+        in: query
+        name: requestId
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.collectorStatus'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Inspect the collector and current request
+      tags:
+      - stacks
+    post:
+      description: Global administrator.
+      operationId: LogCollectorAction
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Confirmed Docker daemon ID
+        in: query
+        name: hostId
+        required: true
+        type: string
+      - description: Collector action
+        enum:
+        - install
+        - sync
+        - stop
+        - start
+        - remove
+        - preflight
+        - migrate
+        - accept
+        - return
+        - revert
+        in: query
+        name: action
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.collectorStatus'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Manage the Vector collector
+      tags:
+      - stacks
+  /stacks/log-mappings/retention:
+    get:
+      description: Global administrator.
+      operationId: LogRetention
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.retentionResponse'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read Local Host retention policies
+      tags:
+      - stacks
+    post:
+      consumes:
+      - application/json
+      description: Global administrator.
+      operationId: LogRetentionPreview
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Preview action and proposed policy
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/stacks.retentionRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/logexport.RetentionReport'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Preview expired files without deleting them
+      tags:
+      - stacks
+    put:
+      consumes:
+      - application/json
+      description: Global administrator.
+      operationId: LogRetentionUpdate
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Enable requires ConfirmDelete
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/stacks.retentionRequest'
+      produces:
+      - application/json
+      responses:
+        "204":
+          description: Policy saved
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Enable or disable Local Host retention
+      tags:
+      - stacks
+  /stacks/log-mappings/runtime:
+    get:
+      description: Global administrator.
+      operationId: LogRuntime
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Export rule ID
+        in: query
+        name: ruleId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.runtimeStatus'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read runtime status for an export rule
+      tags:
+      - stacks
+    post:
+      consumes:
+      - application/json
+      description: Global administrator.
+      operationId: LogExportNow
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Export rule ID
+        in: query
+        name: ruleId
+        required: true
+        type: string
+      - description: Container and RFC3339 time range up to 24 hours
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/stacks.jobOptions'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.exportJob'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Start a bounded manual export
+      tags:
+      - stacks
+  /stacks/log-mappings/s3:
+    get:
+      description: Global administrator.
+      operationId: LogS3Catalog
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/stacks.logCatalog'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: List approved S3 targets and bindings
+      tags:
+      - stacks
+    post:
+      description: Global administrator.
+      operationId: LogS3Inspect
+      parameters:
+      - description: Docker environment ID
+        in: query
+        name: environmentId
+        required: true
+        type: integer
+      - description: Bound S3 destination ID
+        in: query
+        name: destinationId
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/logexport.LifecycleStatus'
+        "400":
+          description: Invalid request
+        "403":
+          description: Access denied
+        "409":
+          description: Configuration changed or operation unavailable
+        "500":
+          description: Server error
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read S3 lifecycle using the server IAM role
       tags:
       - stacks
   /stacks/name/{name}:

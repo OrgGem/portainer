@@ -42,14 +42,31 @@ func logEnvironmentSupported(ep *portainer.Endpoint) bool {
 type collectorRegistration = logexport.CollectorRegistration
 
 type collectorStatus struct {
-	LocalPilot bool         `json:",omitempty"`
-	Preflight  *localReport `json:",omitempty"`
+	Offline       bool         `json:",omitempty"`
+	BlockingRules []string     `json:",omitempty"`
+	LocalPilot    bool         `json:",omitempty"`
+	Preflight     *localReport `json:",omitempty"`
 	collectorRegistration
 	Running bool
 	Missing bool
 	Problem string
 }
 
+// @id LogCollector
+// @summary Inspect the collector and current request
+// @description Global administrator.
+// @tags stacks
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param environmentId query int true "Docker environment ID"
+// @param requestId query string false "Operation ID from a tracked change. Returns 409 when superseded."
+// @success 200 {object} collectorStatus "Success"
+// @failure 400 "Invalid request"
+// @failure 403 "Access denied"
+// @failure 409 "Configuration changed or operation unavailable"
+// @failure 500 "Server error"
+// @router /stacks/log-mappings/collector [get]
 func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	user, err := security.RetrieveRestrictedRequestContext(r)
@@ -84,6 +101,24 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	status := h.manageCollector(ctx, ep, action, q.Get("hostId"))
+	if action == "status" {
+		if token := q.Get("requestId"); token != "" && (status.Request == nil || token != status.Request.ID) {
+			return httperror.Conflict("Routing request superseded or no longer available. Refresh the environment", nil)
+		}
+		if status.ContainerID != "" {
+			c, err := logexport.Read(h.DataStore, ep.ID)
+			if err != nil {
+				return httperror.InternalServerError("Cannot read enabled rules", err)
+			}
+			status.BlockingRules = slices.Clone(status.StoppingRules)
+			for _, rule := range c.Rules {
+				if rule.EnabledBy != 0 && !slices.Contains(status.BlockingRules, rule.ID) {
+					status.BlockingRules = append(status.BlockingRules, rule.ID)
+				}
+			}
+			slices.Sort(status.BlockingRules)
+		}
+	}
 	if action != "status" {
 		log.Info().Int("environment", id).Int("actor", int(user.UserID)).Str("action", action).Bool("ok", status.Problem == "").Msg("Vector collector operation")
 		if status.Problem != "" {
@@ -276,16 +311,19 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		}
 	}
 	if h.DockerClientFactory == nil {
+		status.Offline = true
 		return fail("Cannot load collector registration")
 	}
 	timeout := 90 * time.Second
 	d, err := h.DockerClientFactory.CreateClient(ep, "", &timeout)
 	if err != nil {
+		status.Offline = true
 		return fail("Cannot connect to Docker")
 	}
 	defer func() { _ = d.Close() }()
 	info, err := d.Info(ctx)
 	if err != nil || info.ID == "" {
+		status.Offline = true
 		return fail("Cannot verify Docker host")
 	}
 	if info.OSType != "linux" || info.Swarm.LocalNodeState != "inactive" {
@@ -302,6 +340,7 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 	v, err := d.ContainerInspect(ctx, collectorName)
 	missing := errdefs.IsNotFound(err)
 	if err != nil && !missing {
+		status.Offline = true
 		return fail("Cannot inspect Vector container")
 	}
 	if !missing {
@@ -437,8 +476,8 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		}
 	}
 	if action == "remove" {
-		if !reg.Paused {
-			return fail("Stop Vector before removing it")
+		if !reg.Paused || reg.PendingStop || len(reg.StoppingRules) > 0 || reg.SyncState != "Paused" {
+			return fail("Confirm that Vector and all pending routes have stopped before removing it")
 		}
 		c, err := logexport.Read(h.DataStore, ep.ID)
 		if err != nil || slices.ContainsFunc(c.Rules, func(rule logexport.Rule) bool { return rule.EnabledBy != 0 }) {

@@ -3,6 +3,8 @@ package stacks
 import (
 	"bytes"
 	"fmt"
+	"net"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,6 +16,7 @@ import (
 	dc "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	"github.com/portainer/portainer/pkg/fips"
+	"github.com/segmentio/encoding/json"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,8 +45,27 @@ func TestCollectorLive(t *testing.T) {
 			_, _, err := ss.GenerateKeyPair()
 			require.NoError(t, err)
 			h.DockerClientFactory = dc.NewClientFactory(ss, nil)
+			reopen := func() *Handler {
+				t.Helper()
+				require.NoError(t, db.Close())
+				created, err := db.Open()
+				require.NoError(t, err)
+				require.False(t, created)
+				saved, err := db.Endpoint().Endpoint(ep.ID)
+				require.NoError(t, err)
+				require.Equal(t, ep.URL, saved.URL)
+				return &Handler{DataStore: db, DockerClientFactory: dc.NewClientFactory(ss, nil)}
+			}
+			var agentID string
 			if mode == "agent" {
-				id := run(t, "run", "--pull=never", "-d", "-p", "127.0.0.1::9001", "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", "portainer/agent:2.45.3")
+				// Docker may change an ephemeral mapping on restart. Keep
+				// the endpoint immutable, as required by the registration.
+				listener, err := net.Listen("tcp4", "127.0.0.1:0")
+				require.NoError(t, err)
+				bind := listener.Addr().String()
+				require.NoError(t, listener.Close())
+				id := run(t, "run", "--pull=never", "-d", "-p", bind+":9001", "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", "portainer/agent:2.45.3")
+				agentID = id
 				t.Cleanup(func() { run(t, "rm", "-f", id) })
 				ep.Type = portainer.AgentOnDockerEnvironment
 				ep.URL = "tcp://" + run(t, "port", id, "9001/tcp")
@@ -97,15 +119,51 @@ func TestCollectorLive(t *testing.T) {
 					c, err = logexport.Update(db, ep.ID, logexport.Change{Action: "save", SourceID: rule.SourceID, ID: rule.ID, Version: c.Version, Definition: rule.Definition}, "test", nil, true)
 					require.NoError(t, err)
 				}
-				c, err = h.commitLogChange(ctx, ep, logDetails{Global: true, logEnvironment: logEnvironment{ID: ep.ID, Managed: true, Agent: mode == "agent"}}, logexport.Change{Action: action, Version: c.Version, SourceID: rule.SourceID, ID: rule.ID, Actor: u.ID}, logSource{})
-				require.NoError(t, err)
+				var change logexport.ChangeResult
 				before := s
 				prev := s.ReloadCount
-				s = h.manageCollector(ctx, ep, "reconcile", "")
+				if agentID != "" && step == 3 {
+					// Stop only the disposable transport. Vector must keep
+					// serving the previous graph until it can acknowledge stop.
+					run(t, "stop", "-t", "3", agentID)
+					w := httptest.NewRecorder()
+					payload := fmt.Sprintf(`{"Version":%d,"Action":"stop","SourceID":%q,"ID":%q}`, c.Version, rule.SourceID, rule.ID)
+					h.ServeHTTP(w, operatorRequest("PUT", "/stacks/log-mappings?environmentId=1&track=true", payload, true))
+					require.Equal(t, 202, w.Code, w.Body.String())
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &change))
+					require.NotNil(t, change.Operation)
+					cold := reopen()
+					offline := cold.manageCollector(ctx, ep, "status", "")
+					require.True(t, offline.PendingStop)
+					require.True(t, offline.Offline)
+					require.NotEmpty(t, offline.Problem)
+					require.Equal(t, change.Operation, offline.Request)
+					// The retained request does not stop the disconnected
+					// collector. Confirm the old rule is actually still live.
+					run(t, "exec", source, "sh", "-c", `echo "$1" > /proc/1/fd/1`, "sh", `{"user":"app_b","timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","message":"duration: 0.4 ms  statement: SELECT 9999"}`)
+					time.Sleep(2 * time.Second)
+					buffered := run(t, "exec", s.ContainerID, "find", "/exports", "-name", "*.jsonl", "-exec", "cat", "{}", ";")
+					require.Equal(t, 1, strings.Count(buffered, "SELECT 9999"))
+					require.Equal(t, before.AppliedRevision, offline.AppliedRevision)
+					require.Equal(t, pid, run(t, "inspect", "-f", "{{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}}", s.ContainerID))
+					run(t, "start", agentID)
+					require.Equal(t, ep.URL, "tcp://"+run(t, "port", agentID, "9001/tcp"))
+					time.Sleep(2 * time.Second)
+					s = cold.manageCollector(ctx, ep, "reconcile", "")
+					require.False(t, s.PendingStop)
+					t.Logf("offline stop accepted as 202, restored request at revision %d", change.Operation.Revision)
+				} else {
+					change, err = h.commitLogChange(ctx, ep, logDetails{Global: true, logEnvironment: logEnvironment{ID: ep.ID, Managed: true, Agent: mode == "agent"}}, logexport.Change{Action: action, Version: c.Version, SourceID: rule.SourceID, ID: rule.ID, Actor: u.ID}, logSource{})
+					require.NoError(t, err)
+					s = h.manageCollector(ctx, ep, "reconcile", "")
+				}
+				c = change.Config
+				require.NotNil(t, change.Operation)
 				require.Empty(t, s.Problem)
 				require.Equal(t, "Synced", s.SyncState)
 				require.Equal(t, s.DesiredRevision, s.AppliedRevision)
 				require.Greater(t, s.ReloadCount, prev)
+				require.True(t, routingConfirmed(s, *change.Operation, action))
 				if step == 0 {
 					require.ErrorIs(t, writeCollectorConfig(ctx, d, s.Volume, []byte(`{"sources":`), nil), logexport.ErrInvalid)
 					require.Equal(t, s.FileSHA, digestOf([]byte(run(t, "exec", s.ContainerID, "cat", "/config/managed.json"))))
@@ -130,10 +188,13 @@ func TestCollectorLive(t *testing.T) {
 					}
 					target := &dockerApply{d: d, ep: ep.ID, reg: s.collectorRegistration}
 					defer target.close()
+
 					pending := applyRevision(ctx, target, s, rejected, routes, save)
 					require.Equal(t, rollbackPending, pending.SyncState, pending.Problem)
 					require.Contains(t, run(t, "logs", "--tail", "20", s.ContainerID), "global_options_changed")
 					restored := restoreCollector(ctx, target, pending, save, fresh)
+					target.close()
+					target.cleanup = nil
 					require.Equal(t, rolledBack, restored.SyncState, restored.Problem)
 					require.Equal(t, s.AppliedRevision, restored.AppliedRevision)
 					require.Greater(t, restored.DesiredRevision, restored.AppliedRevision)
@@ -172,9 +233,24 @@ func TestCollectorLive(t *testing.T) {
 					interrupted.Applied, interrupted.Readers = before.Applied, before.Readers
 					interrupted.ReloadCount, interrupted.FileSHA = before.ReloadCount, before.FileSHA
 					require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &interrupted))
+					cold := reopen()
+					recovered := cold.manageCollector(ctx, ep, "reconcile", "")
+					require.Empty(t, recovered.Problem)
+					require.Equal(t, s.OperationID, recovered.OperationID)
+					require.Equal(t, s.ReloadCount, recovered.ReloadCount)
+					require.True(t, routingConfirmed(recovered, *change.Operation, action))
+					t.Log("reopened BoltDB and recovered verified ACK without a second reload")
 				}
 				t.Logf("revision=%d reloads=%d pid=%s expected=%q", s.AppliedRevision, s.ReloadCount, pid, who)
 			}
+			run(t, "restart", s.ContainerID)
+			restartedState := h.manageCollector(ctx, ep, "status", "")
+			require.NotEqual(t, "Synced", restartedState.SyncState)
+			verified := h.manageCollector(ctx, ep, "reconcile", "")
+			require.Empty(t, verified.Problem)
+			require.Equal(t, "Synced", verified.SyncState)
+			require.NotEqual(t, s.StartedAt, verified.StartedAt)
+			t.Log("new process verified after Docker restart")
 			stopped := h.manageCollector(ctx, ep, "stop", host)
 			require.Empty(t, stopped.Problem)
 			require.False(t, stopped.Running)

@@ -1,53 +1,17 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import type {
+  LogCollectorActionData,
+  LogCollectorResponse,
+} from '@api/types.gen';
+import { logCollector, logCollectorAction } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Environment } from './format';
 import styles from './Logs.module.css';
 
-interface Preflight {
-  Rules: number;
-  Enabled: number;
-  Routes: number;
-  Destinations: number;
-  Policies: number;
-  Archives: number;
-  LimitBytes: number;
-  RemainingBytes: number;
-  Blockers: string[];
-}
-
-interface Status {
-  LocalPilot?: boolean;
-  LocalExportRoot?: string;
-  Migration?: string;
-  CutoverAt?: number;
-  LastLegacyEvent?: number;
-  ReplayState?: string;
-  ReplayRows?: number;
-  ReturnAt?: number;
-  Preflight?: Preflight;
-  QuotaSuspended?: boolean;
-  HostID: string;
-  ContainerID: string;
-  Volume: string;
-  Running: boolean;
-  SyncState?: string;
-  AppliedRevision: number;
-  DesiredRevision: number;
-  HotReload: boolean;
-  PendingStop: boolean;
-  PendingCapacity: number;
-  LastVerified: number;
-  Missing?: boolean;
-  Paused: boolean;
-  Applied: number;
-  Readers: Record<string, number> | null;
-  Problem: string;
-}
-
-const url = '/stacks/log-mappings/collector';
 const actions = {
   preflight: 'Check migration',
   migrate: 'Switch to Vector',
@@ -60,7 +24,7 @@ const actions = {
   sync: 'Sync configuration',
   remove: 'Remove collector',
 };
-type Action = keyof typeof actions;
+type Action = LogCollectorActionData['query']['action'];
 
 const confirmation: Record<Action, string> = {
   preflight: 'Check storage and active rules.',
@@ -123,13 +87,13 @@ export function CollectorPanel({
 
 function DockerCollector({ environmentId }: { environmentId: number }) {
   const client = useQueryClient();
-  const [check, setCheck] = useState<Status>();
+  const [check, setCheck] = useState<LogCollectorResponse>();
   const [pending, confirm] = useState<Action>();
   const key = ['vector-collector', environmentId];
   const query = useQuery({
     queryKey: key,
     queryFn: async () =>
-      (await axios.get<Status>(url, { params: { environmentId } })).data,
+      (await logCollector({ query: { environmentId } })).data,
     retry: false,
     cacheTime: 0,
     refetchInterval: pending ? false : 15000,
@@ -139,9 +103,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   const change = useMutation({
     mutationFn: async (action: Action) => {
       try {
+        if (!data?.HostID) throw new Error('Select a Docker host');
         return (
-          await axios.post<Status>(url, null, {
-            params: { environmentId, action, hostId: data?.HostID },
+          await logCollectorAction({
+            query: { environmentId, action, hostId: data.HostID },
             timeout: 95000,
           })
         ).data;
@@ -161,7 +126,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       query.refetch();
     },
   });
-  if (!data)
+  if (!data || query.isError)
     return (
       <p role="status">
         {query.isLoading ? 'Checking Docker…' : 'Cannot contact Docker.'}
@@ -179,13 +144,15 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   if (data.HostID && !data.ContainerID && !data.Problem) {
     if (data.LocalPilot) {
       available.push('preflight');
-      if (report && !report.Blockers.length) available.push('migrate');
+      if (report && report.Blockers?.length === 0) available.push('migrate');
     } else available.push('install');
   }
   if (data.ContainerID && data.Missing) available.push('install');
   else if (data.ContainerID) {
     if (data.Paused && !data.Running && data.SyncState === 'Paused') {
-      available.push('start', data.LocalExportRoot ? 'revert' : 'remove');
+      available.push('start');
+      if (data.LocalExportRoot) available.push('revert');
+      else if (!data.BlockingRules?.length) available.push('remove');
     } else {
       if (
         data.LocalExportRoot &&
@@ -201,28 +168,31 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         if (data.Migration === 'Review') available.push('accept');
         available.push('return');
       }
-      available.push('sync', 'stop');
+      if (!data.Offline) available.push('sync');
+      available.push('stop');
     }
   }
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
         <span className={styles.badge}>
-          {data.Missing
-            ? 'Missing'
-            : data.Problem && !data.Running
-              ? 'Check collector'
-              : data.Running
-                ? 'Running'
-                : data.Paused
-                  ? 'Paused'
-                  : data.ContainerID
-                    ? 'Stopped'
-                    : 'Not installed'}
+          {data.Offline
+            ? 'Offline'
+            : data.Missing
+              ? 'Missing'
+              : data.Problem && !data.Running
+                ? 'Check collector'
+                : data.Running
+                  ? 'Running'
+                  : data.Paused
+                    ? 'Paused'
+                    : data.ContainerID
+                      ? 'Stopped'
+                      : 'Not installed'}
         </span>
         <strong>Vector 0.63.0</strong>
         {data.Running && <span>{readers} configured replica routes</span>}
-        {data.Applied > 0 && (
+        {!!data.Applied && (
           <span className="text-muted text-sm">
             Last applied · {new Date(data.Applied * 1000).toLocaleString()}
           </span>
@@ -234,7 +204,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           {data.PendingStop ? 'Pending stop' : data.SyncState || 'Unverified'} ·
           Applied revision {data.AppliedRevision || 0} of{' '}
           {data.DesiredRevision || 0} · Delivery unknown
-          {data.LastVerified > 0 && (
+          {!!data.LastVerified && (
             <div>
               Last verified ·{' '}
               {new Date(data.LastVerified * 1000).toLocaleString()}
@@ -242,12 +212,36 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           )}
         </div>
       )}
+      {!!data.BlockingRules?.length && (
+        <details>
+          <summary>{data.BlockingRules.length} rules blocking removal</summary>
+          <ul>
+            {data.BlockingRules.map((id) => (
+              <li key={id}>
+                <code>{id}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      {data.Request?.ID && (
+        <div className="text-sm">
+          Latest routing request · <code>{data.Request.ID}</code> · Revision{' '}
+          {data.Request.Revision}
+        </div>
+      )}
+      {data.Offline && (
+        <p role="alert">
+          Unable to reach Docker. The last confirmed configuration may still be
+          exporting logs.
+        </p>
+      )}
       {data.PendingStop && (
         <p role="alert">
           A stop is awaiting confirmation. Previous rules may still export logs.
         </p>
       )}
-      {data.PendingCapacity > 0 && (
+      {!!data.PendingCapacity && (
         <p role="alert">
           {data.PendingCapacity} replica routes waiting for capacity
         </p>
@@ -279,15 +273,15 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             writers
           </div>
           <div>
-            {Math.floor(report.RemainingBytes / 1048576)} MiB available ·{' '}
-            {Math.floor(report.LimitBytes / 1048576)} MiB quota
+            {Math.floor((report.RemainingBytes ?? 0) / 1048576)} MiB available ·{' '}
+            {Math.floor((report.LimitBytes ?? 0) / 1048576)} MiB quota
           </div>
-          {report.Blockers.map((reason) => (
+          {report.Blockers?.map((reason) => (
             <p role="alert" key={reason}>
               {reason}
             </p>
           ))}
-          {!report.Blockers.length && (
+          {report.Blockers?.length === 0 && (
             <div role="status">
               Checks passed. The built-in writer is still active.
             </div>

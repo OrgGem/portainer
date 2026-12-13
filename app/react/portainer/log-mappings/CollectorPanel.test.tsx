@@ -199,3 +199,30 @@ test.each(['Pending', 'Needs review', 'Completed'])(
     expect(screen.getByRole('button', { name: 'Stop Vector' })).toBeEnabled();
   }
 );
+
+test('lists queued and enabled rules before removing a paused collector', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'host',
+        ContainerID: 'vector',
+        Paused: true,
+        Running: false,
+        SyncState: 'Paused',
+        BlockingRules: ['rule-a', 'rule-b'],
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'host', Managed: true }]}
+      initial="1"
+    />
+  ));
+  render(<Panel />);
+  await userEvent
+    .setup()
+    .click(await screen.findByText('2 rules blocking removal'));
+  expect(screen.getByText('rule-b')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Remove collector' })).toBeNull();
+});

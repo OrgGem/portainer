@@ -28,6 +28,21 @@ type jobOptions struct {
 	Header, Array bool
 }
 
+// @id LogRuntime
+// @summary Read runtime status for an export rule
+// @description Global administrator.
+// @tags stacks
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param environmentId query int true "Docker environment ID"
+// @param ruleId query string true "Export rule ID"
+// @success 200 {object} runtimeStatus "Success"
+// @failure 400 "Invalid request"
+// @failure 403 "Access denied"
+// @failure 409 "Configuration changed or operation unavailable"
+// @failure 500 "Server error"
+// @router /stacks/log-mappings/runtime [get]
 func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	user, err := security.RetrieveRestrictedRequestContext(r)
@@ -70,7 +85,10 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 		}
 		st := h.manageCollector(r.Context(), ep, "status", "")
 		running := st.Running && !st.Paused && st.Problem == "" && (st.SyncState == "Synced" || !st.HotReload && st.SyncState == "")
-		status := runtimeStatus{Agent: agent, Managed: true, SyncState: st.SyncState, PendingStop: slices.Contains(st.StoppingRules, ruleID), VectorRunning: running, HostReady: running, S3Ready: running && ready, QueueLimit: logexport.ArchiveQueueEvents, Live: exportStats{Problem: st.Problem}}
+		status := runtimeStatus{Request: st.Request, DesiredRevision: st.DesiredRevision, AppliedRevision: st.AppliedRevision, Delivery: "Unknown", Agent: agent, Managed: true, SyncState: st.SyncState, PendingStop: slices.Contains(st.StoppingRules, ruleID), VectorRunning: running, HostReady: running, S3Ready: running && ready, QueueLimit: logexport.ArchiveQueueEvents, Live: exportStats{Problem: st.Problem}}
+		if st.Offline {
+			status.SyncState = "Offline"
+		}
 		if st.LocalExportRoot != "" {
 			status.HostReady = running && !st.QuotaSuspended && h.localReady(st.collectorRegistration)
 			status.S3Ready = false

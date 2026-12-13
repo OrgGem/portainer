@@ -37,11 +37,25 @@ type retentionRequest struct {
 type retentionResponse struct {
 	Version                    int
 	Destinations               []logexport.Destination
-	Policies                   map[string]logexport.RetentionPolicy
-	Last                       map[string]logexport.RetentionReport
+	Policies                   map[string]logexport.RetentionPolicy `extensions:"x-nullable"`
+	Last                       map[string]logexport.RetentionReport `extensions:"x-nullable"`
 	LimitBytes, RemainingBytes int64
 }
 
+// @id LogRetention
+// @summary Read Local Host retention policies
+// @description Global administrator.
+// @tags stacks
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param environmentId query int true "Docker environment ID"
+// @success 200 {object} retentionResponse "Success"
+// @failure 400 "Invalid request"
+// @failure 403 "Access denied"
+// @failure 409 "Configuration changed or operation unavailable"
+// @failure 500 "Server error"
+// @router /stacks/log-mappings/retention [get]
 func (h *Handler) logRetentionAPI(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	user, err := security.RetrieveRestrictedRequestContext(r)

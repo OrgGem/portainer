@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentStateAndParams } from '@uirouter/react';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { logMappings } from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Link } from '@@/Link';
 import { PageHeader } from '@@/PageHeader';
@@ -13,7 +15,8 @@ import { Environment, Replica, Template, presets } from './format';
 import { CollectorPanel } from './CollectorPanel';
 import { S3Panel } from './S3Panel';
 import { RetentionPanel } from './RetentionPanel';
-import { api, LogEditor } from './LogEditor';
+import { LogEditor } from './LogEditor';
+import { changeMapping } from './routing';
 
 interface Row {
   ID: string;
@@ -29,6 +32,7 @@ interface Row {
   TemplateID: string;
   Version: number;
   Status: string;
+  SyncState?: string;
   Enabled: boolean;
   ConfigVersion: number;
   ConditionCount?: number;
@@ -68,8 +72,21 @@ export function LogMappingsView() {
   const query = useQuery({
     queryKey: ['log-mappings', 'inventory', applied, offset],
     queryFn: async () =>
-      (await axios.get<Inventory>(api, { params: { ...applied, offset } }))
-        .data,
+      (
+        await logMappings({
+          query: {
+            ...applied,
+            environmentId: Number(applied.environmentId) || undefined,
+            offset,
+          },
+        })
+      ).data as Inventory,
+    refetchInterval: (data) =>
+      data?.Items.some(
+        (r) => r.Status === 'Pending stop' || r.SyncState === 'Pending'
+      )
+        ? 4000
+        : false,
     retry: false,
     cacheTime: 0,
   });
@@ -446,12 +463,24 @@ export function LogMappingsView() {
                           </td>
                           <td>
                             <span className={styles.badge}>{row.Status}</span>
-                            {data.Global && row.Status === 'Missing source' && (
-                              <MissingSourceAction
-                                row={row}
-                                key={row.ConfigVersion}
-                              />
+                            {row.SyncState && (
+                              <div className="text-sm">
+                                Configuration {row.SyncState} · Delivery unknown
+                              </div>
                             )}
+                            {data.Global &&
+                              (row.Status === 'Missing source' ||
+                                (row.Enabled &&
+                                  [
+                                    'No replicas',
+                                    'Unverified',
+                                    'Unlinked',
+                                  ].includes(row.Status))) && (
+                                <MissingSourceAction
+                                  row={row}
+                                  key={row.ConfigVersion}
+                                />
+                              )}
                             {!!row.ConditionCount && (
                               <div className="text-muted text-sm">
                                 {row.ConditionCount === 1
@@ -546,16 +575,12 @@ function MissingSourceAction({ row }: { row: Row }) {
   const change = useMutation({
     mutationFn: async () => {
       try {
-        await axios.put(
-          api,
-          {
-            Action: action,
-            Version: row.ConfigVersion,
-            SourceID: row.SourceID,
-            ID: row.ID,
-          },
-          { params: { environmentId: row.Environment.ID } }
-        );
+        await changeMapping(row.Environment.ID, {
+          Action: action,
+          Version: row.ConfigVersion,
+          SourceID: row.SourceID,
+          ID: row.ID,
+        });
       } catch (error) {
         throw parseAxiosError(error, 'Unable to update rule');
       }

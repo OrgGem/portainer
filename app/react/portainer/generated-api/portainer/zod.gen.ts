@@ -15,6 +15,11 @@ export const zAuthOauthPayload = z.object({
   Code: z.string().optional(),
 });
 
+export const zAuthorizationRoleFeature = z.object({
+  ID: z.string().optional(),
+  Name: z.string().optional(),
+});
+
 export const zBackupBackupPayload = z.object({
   Password: z.string().optional(),
 });
@@ -804,6 +809,206 @@ export const zKubernetesNamespacesToggleSystemPayload = z.object({
   System: z.boolean().optional(),
 });
 
+export const zLogexportCondition = z.object({
+  Operator: z.string().optional(),
+  Source: z.string().optional(),
+  Value: z.string().optional(),
+});
+
+export const zLogexportDestination = z.object({
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Name: z.string().optional(),
+});
+
+export const zLogexportExpiration = z.object({
+  Days: z
+    .int()
+    .min(-2147483648, {
+      error: 'Invalid value: Expected int32 to be >= -2147483648',
+    })
+    .max(2147483647, {
+      error: 'Invalid value: Expected int32 to be <= 2147483647',
+    })
+    .optional(),
+  NoncurrentDays: z
+    .int()
+    .min(-2147483648, {
+      error: 'Invalid value: Expected int32 to be >= -2147483648',
+    })
+    .max(2147483647, {
+      error: 'Invalid value: Expected int32 to be <= 2147483647',
+    })
+    .optional(),
+  Prefix: z.string().optional(),
+});
+
+export const zLogexportField = z.object({
+  Default: z.string().optional(),
+  Enabled: z.boolean().optional(),
+  Name: z.string().optional(),
+  Source: z.string().optional(),
+  Type: z.string().optional(),
+});
+
+export const zLogexportFileCount = z.object({
+  Bytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Files: z.int().optional(),
+});
+
+export const zLogexportFilter = z.object({
+  Conditions: z.array(zLogexportCondition).optional(),
+  Mode: z.string().optional(),
+});
+
+export const zLogexportFormat = z.object({
+  Codec: z.string().optional(),
+  Fields: z.array(zLogexportField).nullish(),
+  Separator: z.string().optional(),
+});
+
+export const zLogexportDefinition = z.object({
+  DestinationID: z.string().optional(),
+  Filter: zLogexportFilter.optional(),
+  Format: zLogexportFormat.optional(),
+  Parser: z.string().optional(),
+  Path: z.string().optional(),
+  Service: z.string().optional(),
+  Stream: z.string().optional(),
+  TemplateID: z.string().optional(),
+});
+
+export const zLogexportChange = z.object({
+  Action: z.string().optional(),
+  Binding: z.string().optional(),
+  Definition: zLogexportDefinition.optional(),
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Name: z.string().optional(),
+  SourceID: z.string().optional(),
+  Version: z.int().optional(),
+});
+
+export const zLogexportLifecycleStatus = z.object({
+  Lifecycle: z.string().optional(),
+  ObjectLock: z.string().optional(),
+  Rules: z.array(zLogexportExpiration).optional(),
+  Versioning: z.string().optional(),
+});
+
+export const zLogexportReplayCursor = z.object({
+  At: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Count: z.int().optional(),
+});
+
+export const zLogexportRetentionPolicy = z.object({
+  ContinuousDays: z.int().optional(),
+  ManualDays: z.int().optional(),
+  UpdatedAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  UpdatedBy: z.int().optional(),
+});
+
+export const zLogexportRetentionReport = z.object({
+  CheckedAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Continuous: zLogexportFileCount.optional(),
+  Failed: z.int().optional(),
+  Manual: zLogexportFileCount.optional(),
+  Problem: z.string().optional(),
+  Removed: zLogexportFileCount.optional(),
+});
+
+export const zLogexportRoutingRequest = z.object({
+  ID: z.string().optional(),
+  Revision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+});
+
+export const zLogexportRule = z.object({
+  Definition: zLogexportDefinition.optional(),
+  EnabledAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  EnabledBy: z.int().optional(),
+  ID: z.string().optional(),
+  Previous: zLogexportDefinition.nullish(),
+  SourceID: z.string().optional(),
+  SourceName: z.string().optional(),
+  Version: z.int().optional(),
+});
+
+export const zLogexportTemplate = z.object({
+  Format: zLogexportFormat.optional(),
+  ID: z.string().optional(),
+  Name: z.string().optional(),
+  SourceID: z.string().optional(),
+});
+
+export const zLogexportChangeResult = z.object({
+  Destinations: z.array(zLogexportDestination).optional(),
+  Operation: zLogexportRoutingRequest.optional(),
+  Retention: z.record(z.string(), zLogexportRetentionPolicy).optional(),
+  Rules: z.array(zLogexportRule).optional(),
+  S3Bindings: z.record(z.string(), z.string()).optional(),
+  SearchBindings: z.record(z.string(), z.string()).optional(),
+  Templates: z.array(zLogexportTemplate).optional(),
+  Version: z.int().optional(),
+});
+
+export const zLogexportConfig = z.object({
+  Destinations: z.array(zLogexportDestination).optional(),
+  Retention: z.record(z.string(), zLogexportRetentionPolicy).optional(),
+  Rules: z.array(zLogexportRule).optional(),
+  S3Bindings: z.record(z.string(), z.string()).optional(),
+  SearchBindings: z.record(z.string(), z.string()).optional(),
+  Templates: z.array(zLogexportTemplate).optional(),
+  Version: z.int().optional(),
+});
+
 export const zMotdMotd = z.object({
   ContentLayout: z.record(z.string(), z.string()).optional(),
   Hash: z.array(z.int()).optional(),
@@ -834,11 +1039,6 @@ export const zPortainerApiKey = z.object({
   lastUsed: z.int().optional(),
   prefix: z.string().optional(),
   userId: z.int().optional(),
-});
-
-export const zPortainerAccessPolicy = z.object({
-  Namespaces: z.array(z.string()).optional(),
-  RoleId: z.int(),
 });
 
 export const zPortainerAppearanceBranding = z.object({
@@ -900,6 +1100,15 @@ export const zPortainerAzureCredentials = z.object({
   ApplicationID: z.string(),
   AuthenticationKey: z.string(),
   TenantID: z.string(),
+});
+
+export const zPortainerComposeBuildPolicy = z.object({
+  AllowHostNetwork: z.boolean().optional(),
+  AutoConfigureBuilderCgroup: z.boolean().optional(),
+  CPUPercent: z.int().optional(),
+  MaxConcurrentBuilds: z.int().optional(),
+  MemoryPercent: z.int().optional(),
+  UseLegacyBuild: z.boolean().optional(),
 });
 
 export const zPortainerCustomTemplatePlatform = z.union([
@@ -1156,6 +1365,14 @@ export const zPortainerEnvironmentEdgeSettings = z.object({
   SnapshotInterval: z.int(),
 });
 
+export const zPortainerGitReviewPolicy = z.object({
+  DualApproval: z.boolean().optional(),
+  PromoteFrom: z.int().optional(),
+  PublicKey: z.string().optional(),
+  Repository: z.string().optional(),
+  Workflow: z.string().optional(),
+});
+
 export const zPortainerGithubRegistryData = z.object({
   OrganisationName: z.string().optional(),
   UseOrganisation: z.boolean().optional(),
@@ -1261,6 +1478,7 @@ export const zPortainerOAuthSettings = z.object({
   ClientID: z.string().optional(),
   ClientSecret: z.string().optional(),
   DefaultTeamID: z.int().optional(),
+  HideInternalAuth: z.boolean().optional(),
   KubeSecretKey: z.array(z.int()).optional(),
   LogoutURI: z.string().optional(),
   OAuthAutoCreateUsers: z.boolean().optional(),
@@ -1388,15 +1606,8 @@ export const zPortainerResourceControlType = z.union([
   z.literal(9),
 ]);
 
-export const zPortainerRole = z.object({
-  Authorizations: zPortainerAuthorizations.optional(),
-  Description: z.string().optional(),
-  Id: z.int().optional(),
-  Name: z.string().optional(),
-  Priority: z.int().optional(),
-});
-
 export const zPortainerSslSettings = z.object({
+  caCertPath: z.string().optional(),
   certPath: z.string().optional(),
   httpEnabled: z.boolean().optional(),
   keyPath: z.string().optional(),
@@ -1435,6 +1646,61 @@ export const zPortainerSourceType = z.union([
   z.literal(2),
   z.literal(3),
 ]);
+
+export const zPortainerStackAction = z.enum([
+  'view',
+  'config.upload',
+  'config.apply',
+  'deploy',
+  'edit',
+]);
+
+export const zPortainerStackAccessGrant = z.object({
+  Actions: z.array(zPortainerStackAction).optional(),
+  TeamID: z.int().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zPortainerStackAccessPolicy = z.object({
+  Grants: z.array(zPortainerStackAccessGrant).optional(),
+  Version: z.int().optional(),
+});
+
+export const zPortainerStackConfigEvent = z.object({
+  Action: z.string().optional(),
+  RevisionID: z.string().optional(),
+  Success: z.boolean().optional(),
+  Time: z.int().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zPortainerStackConfigRevision = z.object({
+  AppliedAt: z.int().optional(),
+  AppliedBy: z.int().optional(),
+  CreatedAt: z.int().optional(),
+  CreatedBy: z.int().optional(),
+  Filename: z.string().optional(),
+  ID: z.string().optional(),
+  SHA256: z.string().optional(),
+  Size: z.int().optional(),
+  TargetID: z.string().optional(),
+});
+
+export const zPortainerStackConfigTarget = z.object({
+  ActiveRevision: z.string().optional(),
+  ID: z.string().optional(),
+  Service: z.string().optional(),
+  Target: z.string().optional(),
+});
+
+export const zPortainerStackConfiguration = z.object({
+  Events: z.array(zPortainerStackConfigEvent).optional(),
+  PendingImages: z.record(z.string(), z.string()).optional(),
+  PendingRevision: z.string().optional(),
+  Revisions: z.array(zPortainerStackConfigRevision).optional(),
+  Targets: z.array(zPortainerStackConfigTarget).optional(),
+  Version: z.int().optional(),
+});
 
 export const zPortainerStackDeploymentInfo = z.object({
   AdditionalFiles: z.array(z.string()).optional(),
@@ -1500,6 +1766,35 @@ export const zPortainerStackType = z.union([
   z.literal(3),
 ]);
 
+export const zPortainerStandaloneRole = z.enum([
+  'environment-admin',
+  'operator',
+  'helpdesk',
+  'standard',
+  'read-only',
+]);
+
+export const zPortainerAccessPolicy = z.object({
+  Namespaces: z.array(z.string()).optional(),
+  RoleId: z.int(),
+  StandaloneRole: zPortainerStandaloneRole.optional(),
+});
+
+export const zPortainerStandaloneRolePolicy = z.object({
+  Enabled: z.boolean().optional(),
+  Features: z.record(z.string(), z.boolean()).optional(),
+  Version: z.int().optional(),
+});
+
+export const zPortainerRole = z.object({
+  Authorizations: zPortainerAuthorizations.optional(),
+  Description: z.string().optional(),
+  Id: z.int().optional(),
+  Name: z.string().optional(),
+  Priority: z.int().optional(),
+  StandalonePolicy: zPortainerStandaloneRolePolicy.optional(),
+});
+
 export const zPortainerTlsConfiguration = z.object({
   TLS: z.boolean(),
   TLSCACert: z.string().optional(),
@@ -1536,7 +1831,6 @@ export const zPortainerRegistryManagementConfiguration = z.object({
 });
 
 export const zPortainerSettings = z.object({
-  Appearance: zPortainerAppearanceSettings.optional(),
   AgentSecret: z.string().optional(),
   AllowBindMountsForRegularUsers: z.boolean().optional(),
   AllowContainerCapabilitiesForRegularUsers: z.boolean().optional(),
@@ -1545,8 +1839,10 @@ export const zPortainerSettings = z.object({
   AllowPrivilegedModeForRegularUsers: z.boolean().optional(),
   AllowStackManagementForRegularUsers: z.boolean().optional(),
   AllowVolumeBrowserForRegularUsers: z.boolean().optional(),
+  Appearance: zPortainerAppearanceSettings.optional(),
   AuthenticationMethod: zPortainerAuthenticationMethod.optional(),
   BlackListedLabels: z.array(zPortainerPair).optional(),
+  ComposeBuildPolicy: zPortainerComposeBuildPolicy.optional(),
   DisplayDonationHeader: z.boolean().optional(),
   DisplayExternalContributors: z.boolean().optional(),
   Edge: zPortainerEdge.optional(),
@@ -1828,6 +2124,7 @@ export const zPortainerResourceControl = z.object({
   OwnerId: z.int().optional(),
   Public: z.boolean().optional(),
   ResourceId: z.string().optional(),
+  StackPolicy: zPortainerStackAccessPolicy.optional(),
   SubResourceIds: z.array(z.string()).optional(),
   System: z.boolean().optional(),
   TeamAccesses: z.array(zPortainerTeamResourceAccess).optional(),
@@ -1854,33 +2151,6 @@ export const zPortainerCustomTemplate = z.object({
   artifact: zPortainerArtifact.optional(),
 });
 
-export const zPortainerStack = z.object({
-  AdditionalFiles: z.array(z.string()).optional(),
-  AutoUpdate: zPortainerAutoUpdateSettings.optional(),
-  CreatedBy: z.string().optional(),
-  CreationDate: z.int().optional(),
-  CurrentDeploymentInfo: zPortainerStackDeploymentInfo.optional(),
-  DeploymentStartStatus: zPortainerStackStatus.optional(),
-  DeploymentStatus: z.array(zPortainerStackDeploymentStatus).optional(),
-  EndpointId: z.int().optional(),
-  EntryPoint: z.string().optional(),
-  Env: z.array(zPortainerPair).optional(),
-  FromAppTemplate: z.boolean().optional(),
-  GitConfig: zGittypesRepoConfig.optional(),
-  Id: z.int().optional(),
-  Name: z.string().optional(),
-  Namespace: z.string().optional(),
-  Option: zPortainerStackOption.optional(),
-  ProjectPath: z.string().optional(),
-  ResourceControl: zPortainerResourceControl.optional(),
-  Status: zPortainerStackStatus.optional(),
-  SwarmId: z.string().optional(),
-  Type: zPortainerStackType.optional(),
-  UpdateDate: z.int().optional(),
-  UpdatedBy: z.string().optional(),
-  WorkflowID: z.int().optional(),
-});
-
 export const zPortainerUserRole = z.union([
   z.literal(0),
   z.literal(1),
@@ -1894,10 +2164,62 @@ export const zPortainerUserThemeSettings = z.object({
 export const zPortainerUser = z.object({
   Id: z.int(),
   Role: zPortainerUserRole,
+  StandaloneEndpointRoles: z
+    .record(z.string(), zPortainerStandaloneRole)
+    .optional(),
   ThemeSettings: zPortainerUserThemeSettings.optional(),
   TokenIssueAt: z.int().optional(),
   UseCache: z.boolean().optional(),
   Username: z.string(),
+});
+
+export const zPortainerVaultMapping = z.object({
+  Engine: z.string().optional(),
+  ID: z.string().optional(),
+  Key: z.string().optional(),
+  Path: z.string().optional(),
+  Service: z.string().optional(),
+  Variable: z.string().optional(),
+});
+
+export const zPortainerStackVaultMappings = z.object({
+  InjectOnDeploy: z.boolean().optional(),
+  Mappings: z.array(zPortainerVaultMapping).optional(),
+  UpdatedAt: z.int().optional(),
+  UpdatedBy: z.int().optional(),
+  Version: z.int().optional(),
+});
+
+export const zPortainerStack = z.object({
+  AdditionalFiles: z.array(z.string()).optional(),
+  AutoUpdate: zPortainerAutoUpdateSettings.optional(),
+  Configuration: zPortainerStackConfiguration.optional(),
+  CreatedBy: z.string().optional(),
+  CreationDate: z.int().optional(),
+  CurrentDeploymentInfo: zPortainerStackDeploymentInfo.optional(),
+  DeploymentStartStatus: zPortainerStackStatus.optional(),
+  DeploymentStatus: z.array(zPortainerStackDeploymentStatus).optional(),
+  EndpointId: z.int().optional(),
+  EntryPoint: z.string().optional(),
+  Env: z.array(zPortainerPair).optional(),
+  FromAppTemplate: z.boolean().optional(),
+  GitApprovalRequired: z.boolean().optional(),
+  GitConfig: zGittypesRepoConfig.optional(),
+  GitReviewPolicy: zPortainerGitReviewPolicy.optional(),
+  GitWatchPaths: z.array(z.string()).optional(),
+  Id: z.int().optional(),
+  Name: z.string().optional(),
+  Namespace: z.string().optional(),
+  Option: zPortainerStackOption.optional(),
+  ProjectPath: z.string().optional(),
+  ResourceControl: zPortainerResourceControl.optional(),
+  Status: zPortainerStackStatus.optional(),
+  SwarmId: z.string().optional(),
+  Type: zPortainerStackType.optional(),
+  UpdateDate: z.int().optional(),
+  UpdatedBy: z.string().optional(),
+  VaultMappings: zPortainerStackVaultMappings.optional(),
+  WorkflowID: z.int().optional(),
 });
 
 export const zPortainerWebhookType = z.union([z.literal(0), z.literal(1)]);
@@ -2003,7 +2325,12 @@ export const zRegistriesRegistryPingResponse = z.object({
 export const zRegistriesRegistryUpdatePayload = z.object({
   Authentication: z.boolean(),
   BaseURL: z.string().optional(),
-  Ecr: zPortainerEcrData.optional(),
+  Ecr: z
+    .object({
+      Region: z.string().optional(),
+      UseIAMRole: z.boolean().optional(),
+    })
+    .optional(),
   Name: z.string(),
   Password: z.string().optional(),
   Quay: zPortainerQuayRegistryData.optional(),
@@ -2150,6 +2477,37 @@ export const zPortainerEdgeGroup = z.object({
   TagIds: z.array(z.int()).optional(),
 });
 
+export const zS3BackupConfiguration = z.object({
+  bucketName: z.string().optional(),
+  dailyTime: z.string().optional(),
+  enabled: z.boolean().optional(),
+  prefix: z.string().optional(),
+  region: z.string().optional(),
+});
+
+export const zS3BackupDestination = z.object({
+  bucketName: z.string().optional(),
+  prefix: z.string().optional(),
+  region: z.string().optional(),
+});
+
+export const zS3BackupRun = z.object({
+  at: z.string().optional(),
+  destination: zS3BackupDestination.optional(),
+  key: z.string().optional(),
+  message: z.string().optional(),
+  status: z.string().optional(),
+});
+
+export const zS3BackupSettings = z.object({
+  bucketName: z.string().optional(),
+  dailyTime: z.string().optional(),
+  enabled: z.boolean().optional(),
+  lastRun: zS3BackupRun.optional(),
+  prefix: z.string().optional(),
+  region: z.string().optional(),
+});
+
 export const zSettingsPublicSettingsResponse = z.object({
   Appearance: zPortainerAppearanceSettings.optional(),
   AuthenticationMethod: zPortainerAuthenticationMethod.optional(),
@@ -2167,6 +2525,7 @@ export const zSettingsPublicSettingsResponse = z.object({
   IsDockerDesktopExtension: z.boolean().optional(),
   KubeconfigExpiry: z.string().optional().default('0'),
   LogoURL: z.string().optional(),
+  OAuthHideInternalAuth: z.boolean().optional(),
   OAuthLoginURI: z.string().optional(),
   OAuthLogoutURI: z.string().optional(),
   RequiredPasswordLength: z.int().optional(),
@@ -2178,6 +2537,7 @@ export const zSettingsSettingsUpdatePayload = z.object({
   Appearance: zPortainerAppearanceSettings.optional(),
   AuthenticationMethod: z.int().optional(),
   BlackListedLabels: z.array(zPortainerPair).optional(),
+  ComposeBuildPolicy: zPortainerComposeBuildPolicy.optional(),
   EdgeAgentCheckinInterval: z.int().optional(),
   EdgePortainerURL: z.string().optional(),
   EnableEdgeComputeFeatures: z.boolean().optional(),
@@ -2226,6 +2586,7 @@ export const zSourcesGitSourceCreatePayload = z.object({
 
 export const zSourcesGitSourceUpdatePayload = z.object({
   authentication: zSourcesGitAuthenticationUpdatePayload.optional(),
+  clearAuthentication: z.boolean().optional(),
   interval: z.string().optional(),
   name: z.string().optional(),
   tlsSkipVerify: z.boolean().optional(),
@@ -2259,8 +2620,18 @@ export const zSourcesConnectionInfo = z.object({
 
 export const zSslSslUpdatePayload = z.object({
   Cert: z.string().optional(),
+  ClientCert: z.string().optional(),
   HTTPEnabled: z.boolean().optional(),
   Key: z.string().optional(),
+});
+
+export const zStacksCatalogItem = z.object({
+  Binding: z.string().optional(),
+  Bucket: z.string().optional(),
+  EnvironmentID: z.int().optional(),
+  Name: z.string().optional(),
+  Prefix: z.string().optional(),
+  Region: z.string().optional(),
 });
 
 export const zStacksComposeStackFromFileContentPayload = z.object({
@@ -2268,6 +2639,7 @@ export const zStacksComposeStackFromFileContentPayload = z.object({
   FromAppTemplate: z.boolean().optional(),
   Name: z.string(),
   StackFileContent: z.string(),
+  VaultMappings: zPortainerStackVaultMappings.optional(),
 });
 
 export const zStacksComposeStackFromGitRepositoryPayload = z.object({
@@ -2288,6 +2660,117 @@ export const zStacksComposeStackFromGitRepositoryPayload = z.object({
 
 export const zStacksCreateKubernetesStackResponse = z.object({
   Output: z.string().optional(),
+});
+
+export const zStacksExportJob = z.object({
+  Bytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Dropped: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Filtered: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ID: z.string().optional(),
+  LastActivity: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  LastPath: z.string().optional(),
+  Problem: z.string().optional(),
+  Rows: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  State: z.string().optional(),
+});
+
+export const zStacksExportStats = z.object({
+  Bytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Dropped: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Filtered: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  LastActivity: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  LastPath: z.string().optional(),
+  Problem: z.string().optional(),
+  Rows: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+});
+
+export const zStacksJobOptions = z.object({
+  Array: z.boolean().optional(),
+  ContainerID: z.string().optional(),
+  From: z.string().optional(),
+  Header: z.boolean().optional(),
+  Until: z.string().optional(),
+  Version: z.int().optional(),
 });
 
 export const zStacksKubernetesGitDeploymentPayload = z.object({
@@ -2321,11 +2804,338 @@ export const zStacksKubernetesStringDeploymentPayload = z.object({
   StackName: z.string().optional(),
 });
 
+export const zStacksLocalReport = z.object({
+  Archives: z.int().optional(),
+  Blockers: z.array(z.string()).optional(),
+  Destinations: z.int().optional(),
+  Enabled: z.int().optional(),
+  LimitBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Policies: z.int().optional(),
+  RemainingBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Routes: z.int().optional(),
+  Rules: z.int().optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksCollectorStatus = z.object({
+  ActiveRoutes: z.array(z.string()).nullish(),
+  Applied: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  AppliedRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  AttemptReload: z.boolean().optional(),
+  AttemptRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  AttemptSHA: z.string().optional(),
+  AttemptStart: z.string().optional(),
+  Baseline: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  BlockingRules: z.array(z.string()).optional(),
+  ContainerID: z.string().optional(),
+  CutoverAt: z.int().optional(),
+  DesiredDigest: z.string().optional(),
+  DesiredRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Digest: z.string().optional(),
+  Failures: z
+    .int()
+    .min(-2147483648, {
+      error: 'Invalid value: Expected int32 to be >= -2147483648',
+    })
+    .max(2147483647, {
+      error: 'Invalid value: Expected int32 to be <= 2147483647',
+    })
+    .optional(),
+  FileSHA: z.string().optional(),
+  HostID: z.string().optional(),
+  HotReload: z.boolean().optional(),
+  InstalledImage: z.string().optional(),
+  LastError: z.string().optional(),
+  LastLegacyEvent: z.int().optional(),
+  LastVerified: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  LocalExportRoot: z.string().optional(),
+  LocalLimit: z.int().optional(),
+  LocalPilot: z.boolean().optional(),
+  LocalVersion: z.int().optional(),
+  Migration: z.string().optional(),
+  Missing: z.boolean().optional(),
+  Offline: z.boolean().optional(),
+  OperationID: z.string().optional(),
+  Paused: z.boolean().optional(),
+  PendingCapacity: z.int().optional(),
+  PendingRoutes: z.array(z.string()).nullish(),
+  PendingStop: z.boolean().optional(),
+  Preflight: zStacksLocalReport.optional(),
+  Problem: z.string().optional(),
+  QuotaSuspended: z.boolean().optional(),
+  Readers: z.record(z.string(), z.int()).nullish(),
+  ReloadCount: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ReplayCursors: z.record(z.string(), zLogexportReplayCursor).optional(),
+  ReplayReady: z.boolean().optional(),
+  ReplayRows: z.int().optional(),
+  ReplayStarted: z.int().optional(),
+  ReplayState: z.string().optional(),
+  Request: zLogexportRoutingRequest.optional(),
+  RetryAfter: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ReturnAt: z.int().optional(),
+  Running: z.boolean().optional(),
+  StartedAt: z.string().optional(),
+  StoppingRules: z.array(z.string()).nullish(),
+  SyncState: z.string().optional(),
+  Volume: z.string().optional(),
+});
+
+export const zStacksLogCatalog = z.object({
+  Active: z.record(z.string(), z.boolean()).optional(),
+  Agent: z.boolean().optional(),
+  Bindings: z.record(z.string(), z.string()).nullish(),
+  Destinations: z.array(zLogexportDestination).optional(),
+  Managed: z.boolean().optional(),
+  Targets: z.array(zStacksCatalogItem).optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksLogEnvironment = z.object({
+  Agent: z.boolean().optional(),
+  CollectorEligible: z.boolean().optional(),
+  ID: z.int().optional(),
+  Managed: z.boolean().optional(),
+  Name: z.string().optional(),
+  SharedHost: z.boolean().optional(),
+});
+
+export const zStacksLogReplica = z.object({
+  ID: z.string().optional(),
+  Name: z.string().optional(),
+  Service: z.string().optional(),
+});
+
+export const zStacksLogRow = z.object({
+  Codec: z.string().optional(),
+  ConditionCount: z.int().optional(),
+  ConfigVersion: z.int().optional(),
+  Containers: z.array(zStacksLogReplica).optional(),
+  Destination: z.string().optional(),
+  Enabled: z.boolean().optional(),
+  Environment: zStacksLogEnvironment.optional(),
+  FilterMode: z.string().optional(),
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Name: z.string().optional(),
+  Path: z.string().optional(),
+  Service: z.string().optional(),
+  SourceID: z.string().optional(),
+  StackID: z.int().optional(),
+  Status: z.string().optional(),
+  SyncState: z.string().optional(),
+  TemplateID: z.string().optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksLogSearchSettings = z.object({
+  Binding: z.string().optional(),
+  Name: z.string().optional(),
+});
+
+export const zStacksLogSource = z.object({
+  Containers: z.array(zStacksLogReplica).optional(),
+  GrafanaURL: z.string().optional(),
+  ID: z.string().optional(),
+  Name: z.string().optional(),
+  Services: z.array(z.string()).optional(),
+  StackID: z.int().optional(),
+});
+
+export const zStacksLogMappingViews = z.object({
+  Agent: z.boolean().optional(),
+  CollectorEligible: z.boolean().optional(),
+  Config: zLogexportConfig.optional(),
+  ContainerCount: z.int().optional(),
+  Environments: z.array(zStacksLogEnvironment).optional(),
+  Global: z.boolean().optional(),
+  ID: z.int().optional(),
+  Items: z.array(zStacksLogRow).optional(),
+  Managed: z.boolean().optional(),
+  Name: z.string().optional(),
+  Offline: z.boolean().optional(),
+  Search: zStacksLogSearchSettings.optional(),
+  SharedHost: z.boolean().optional(),
+  Sources: z.array(zStacksLogSource).optional(),
+  Templates: z.array(zLogexportTemplate).optional(),
+  Total: z.int().optional(),
+  URL: z.string().optional(),
+});
+
+export const zStacksRetentionRequest = z.object({
+  Action: z.string().optional(),
+  ConfirmDelete: z.boolean().optional(),
+  ContinuousDays: z.int().optional(),
+  DestinationID: z.string().optional(),
+  ManualDays: z.int().optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksRetentionResponse = z.object({
+  Destinations: z.array(zLogexportDestination).optional(),
+  Last: z.record(z.string(), zLogexportRetentionReport).nullish(),
+  LimitBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Policies: z.record(z.string(), zLogexportRetentionPolicy).nullish(),
+  RemainingBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksRuntimeStatus = z.object({
+  Agent: z.boolean().optional(),
+  AppliedRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  BufferBytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  BufferLimit: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Delivery: z.string().optional(),
+  DesiredRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  HostReady: z.boolean().optional(),
+  Job: zStacksExportJob.optional(),
+  Live: zStacksExportStats.optional(),
+  Managed: z.boolean().optional(),
+  PendingStop: z.boolean().optional(),
+  QueueLimit: z.int().optional(),
+  Readers: z.int().optional(),
+  Request: zLogexportRoutingRequest.optional(),
+  ReviewFrom: z.int().optional(),
+  ReviewUntil: z.int().optional(),
+  S3Ready: z.boolean().optional(),
+  Suspended: z.boolean().optional(),
+  SyncState: z.string().optional(),
+  VectorRunning: z.boolean().optional(),
+});
+
 export const zStacksStackFileResponse = z.object({
   StackFileContent: z.string().optional(),
 });
 
 export const zStacksStackGitRedeployPayload = z.object({
+  ClearEnv: z.boolean().optional(),
   Env: z.array(zPortainerPair).optional(),
   Prune: z.boolean().optional(),
   PullImage: z.boolean().optional(),
@@ -2340,6 +3150,10 @@ export const zStacksStackGitRedeployPayload = z.object({
 export const zStacksStackGitUpdatePayload = z.object({
   AdditionalFiles: z.array(z.string()).optional(),
   AutoUpdate: zPortainerAutoUpdateSettings.optional(),
+  ClearAdditionalFiles: z.boolean().optional(),
+  ClearAutoUpdate: z.boolean().optional(),
+  ClearEnv: z.boolean().optional(),
+  ClearRepositoryAuthentication: z.boolean().optional(),
   ConfigFilePath: z.string().optional(),
   Env: z.array(zPortainerPair).optional(),
   Prune: z.boolean().optional(),
@@ -2361,6 +3175,7 @@ export const zStacksStackMigratePayload = z.object({
 export const zStacksStackResponse = z.object({
   AdditionalFiles: z.array(z.string()).optional(),
   AutoUpdate: zPortainerAutoUpdateSettings.optional(),
+  Configuration: zPortainerStackConfiguration.optional(),
   CreatedBy: z.string().optional(),
   CreationDate: z.int().optional(),
   CurrentDeploymentInfo: zPortainerStackDeploymentInfo.optional(),
@@ -2370,8 +3185,11 @@ export const zStacksStackResponse = z.object({
   EntryPoint: z.string().optional(),
   Env: z.array(zPortainerPair).optional(),
   FromAppTemplate: z.boolean().optional(),
+  GitApprovalRequired: z.boolean().optional(),
   GitConfig: zGittypesRepoConfig.optional(),
+  GitReviewPolicy: zPortainerGitReviewPolicy.optional(),
   GitSourceId: z.int().optional(),
+  GitWatchPaths: z.array(z.string()).optional(),
   Id: z.int().optional(),
   Name: z.string().optional(),
   Namespace: z.string().optional(),
@@ -2383,6 +3201,7 @@ export const zStacksStackResponse = z.object({
   Type: zPortainerStackType.optional(),
   UpdateDate: z.int().optional(),
   UpdatedBy: z.string().optional(),
+  VaultMappings: zPortainerStackVaultMappings.optional(),
   WorkflowID: z.int().optional(),
 });
 
@@ -2412,6 +3231,8 @@ export const zStacksSwarmStackFromGitRepositoryPayload = z.object({
 });
 
 export const zStacksUpdateSwarmStackPayload = z.object({
+  ClearEnv: z.boolean().optional(),
+  DetachFromGit: z.boolean().optional(),
   Env: z.array(zPortainerPair).optional(),
   Prune: z.boolean().optional(),
   PullImage: z.boolean().optional(),
@@ -2536,11 +3357,16 @@ export const zUsersEffectiveAccessEntry = z.object({
   accessLocation: zUsersAccessLocation.optional(),
   endpointId: z.int().optional(),
   endpointName: z.string().optional(),
+  features: z.array(zAuthorizationRoleFeature).optional(),
   groupId: z.int().optional(),
   groupName: z.string().optional(),
+  policy: zPortainerStandaloneRolePolicy.optional(),
+  resourceScope: z.string().optional(),
+  restrictions: z.array(z.string()).optional(),
   roleId: z.int().optional(),
   roleName: z.string().optional(),
   rolePriority: z.int().optional(),
+  standaloneRole: zPortainerStandaloneRole.optional(),
   teamId: z.int().optional(),
   teamName: z.string().optional(),
 });
@@ -4600,6 +5426,26 @@ export const zValidateOAuthResponse = zAuthAuthenticateResponse;
  * An object contains the password to encrypt the backup with
  */
 export const zBackupBody = zBackupBackupPayload;
+
+/**
+ * Success
+ */
+export const zBackupS3ExecuteResponse = zS3BackupRun;
+
+/**
+ * Success
+ */
+export const zBackupS3SettingsResponse = zS3BackupSettings;
+
+/**
+ * S3 destination and daily UTC schedule
+ */
+export const zBackupS3SettingsSaveBody = zS3BackupConfiguration;
+
+/**
+ * Success
+ */
+export const zBackupS3SettingsSaveResponse = zS3BackupSettings;
 
 export const zCustomTemplateListQuery = z.object({
   type: z.array(z.union([z.literal(1), z.literal(2), z.literal(3)])),
@@ -7496,6 +8342,151 @@ export const zStackCreateDockerSwarmStringQuery = z.object({
  * OK
  */
 export const zStackCreateDockerSwarmStringResponse = zPortainerStack;
+
+export const zLogMappingsQuery = z.object({
+  environmentId: z.int().optional(),
+  detail: z.int().optional(),
+  grafanaContainer: z.string().optional(),
+  offset: z.int().optional(),
+  q: z.string().optional(),
+  kind: z.string().optional(),
+  codec: z.string().optional(),
+  template: z.string().optional(),
+  status: z.string().optional(),
+});
+
+/**
+ * Success
+ */
+export const zLogMappingsResponse = zStacksLogMappingViews;
+
+/**
+ * Versioned change. Start, stop, start-search and destination management require global administration.
+ */
+export const zLogMappingUpdateBody = zLogexportChange;
+
+export const zLogMappingUpdateQuery = z.object({
+  environmentId: z.int(),
+  track: z.boolean().optional(),
+});
+
+/**
+ * Success
+ */
+export const zLogMappingUpdateResponse = zLogexportChangeResult;
+
+export const zLogCollectorQuery = z.object({
+  environmentId: z.int(),
+  requestId: z.string().optional(),
+});
+
+/**
+ * Success
+ */
+export const zLogCollectorResponse = zStacksCollectorStatus;
+
+export const zLogCollectorActionQuery = z.object({
+  environmentId: z.int(),
+  hostId: z.string(),
+  action: z.enum([
+    'install',
+    'sync',
+    'stop',
+    'start',
+    'remove',
+    'preflight',
+    'migrate',
+    'accept',
+    'return',
+    'revert',
+  ]),
+});
+
+/**
+ * Success
+ */
+export const zLogCollectorActionResponse = zStacksCollectorStatus;
+
+export const zLogRetentionQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * Success
+ */
+export const zLogRetentionResponse = zStacksRetentionResponse;
+
+/**
+ * Preview action and proposed policy
+ */
+export const zLogRetentionPreviewBody = zStacksRetentionRequest;
+
+export const zLogRetentionPreviewQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * Success
+ */
+export const zLogRetentionPreviewResponse = zLogexportRetentionReport;
+
+/**
+ * Enable requires ConfirmDelete
+ */
+export const zLogRetentionUpdateBody = zStacksRetentionRequest;
+
+export const zLogRetentionUpdateQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * Policy saved
+ */
+export const zLogRetentionUpdateResponse = z.void();
+
+export const zLogRuntimeQuery = z.object({
+  environmentId: z.int(),
+  ruleId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zLogRuntimeResponse = zStacksRuntimeStatus;
+
+/**
+ * Container and RFC3339 time range up to 24 hours
+ */
+export const zLogExportNowBody = zStacksJobOptions;
+
+export const zLogExportNowQuery = z.object({
+  environmentId: z.int(),
+  ruleId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zLogExportNowResponse = zStacksExportJob;
+
+export const zLogS3CatalogQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * Success
+ */
+export const zLogS3CatalogResponse = zStacksLogCatalog;
+
+export const zLogS3InspectQuery = z.object({
+  environmentId: z.int(),
+  destinationId: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zLogS3InspectResponse = zLogexportLifecycleStatus;
 
 export const zStackDeleteKubernetesByNamePath = z.object({
   name: z.string(),

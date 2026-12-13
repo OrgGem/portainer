@@ -29,6 +29,11 @@ export type AuthOauthPayload = {
   Code?: string;
 };
 
+export type AuthorizationRoleFeature = {
+  ID?: string;
+  Name?: string;
+};
+
 export type BackupBackupPayload = {
   Password?: string;
 };
@@ -2018,6 +2023,154 @@ export type LdapCheckPayload = {
   LDAPSettings?: PortainerLdapSettings;
 };
 
+export type LogexportChange = {
+  Action?: string;
+  Binding?: string;
+  Definition?: LogexportDefinition;
+  ID?: string;
+  Kind?: string;
+  Name?: string;
+  SourceID?: string;
+  Version?: number;
+};
+
+export type LogexportChangeResult = {
+  Destinations?: Array<LogexportDestination>;
+  Operation?: LogexportRoutingRequest;
+  Retention?: {
+    [key: string]: LogexportRetentionPolicy;
+  };
+  Rules?: Array<LogexportRule>;
+  S3Bindings?: {
+    [key: string]: string;
+  };
+  SearchBindings?: {
+    [key: string]: string;
+  };
+  Templates?: Array<LogexportTemplate>;
+  Version?: number;
+};
+
+export type LogexportCondition = {
+  Operator?: string;
+  Source?: string;
+  Value?: string;
+};
+
+export type LogexportConfig = {
+  Destinations?: Array<LogexportDestination>;
+  Retention?: {
+    [key: string]: LogexportRetentionPolicy;
+  };
+  Rules?: Array<LogexportRule>;
+  S3Bindings?: {
+    [key: string]: string;
+  };
+  SearchBindings?: {
+    [key: string]: string;
+  };
+  Templates?: Array<LogexportTemplate>;
+  Version?: number;
+};
+
+export type LogexportDefinition = {
+  DestinationID?: string;
+  Filter?: LogexportFilter;
+  Format?: LogexportFormat;
+  Parser?: string;
+  Path?: string;
+  Service?: string;
+  Stream?: string;
+  TemplateID?: string;
+};
+
+export type LogexportDestination = {
+  ID?: string;
+  Kind?: string;
+  Name?: string;
+};
+
+export type LogexportExpiration = {
+  Days?: number;
+  NoncurrentDays?: number;
+  Prefix?: string;
+};
+
+export type LogexportField = {
+  Default?: string;
+  Enabled?: boolean;
+  Name?: string;
+  Source?: string;
+  Type?: string;
+};
+
+export type LogexportFileCount = {
+  Bytes?: number;
+  Files?: number;
+};
+
+export type LogexportFilter = {
+  Conditions?: Array<LogexportCondition>;
+  Mode?: string;
+};
+
+export type LogexportFormat = {
+  Codec?: string;
+  Fields?: Array<LogexportField> | null;
+  Separator?: string;
+};
+
+export type LogexportLifecycleStatus = {
+  Lifecycle?: string;
+  ObjectLock?: string;
+  Rules?: Array<LogexportExpiration>;
+  Versioning?: string;
+};
+
+export type LogexportReplayCursor = {
+  At?: number;
+  Count?: number;
+};
+
+export type LogexportRetentionPolicy = {
+  ContinuousDays?: number;
+  ManualDays?: number;
+  UpdatedAt?: number;
+  UpdatedBy?: number;
+};
+
+export type LogexportRetentionReport = {
+  CheckedAt?: number;
+  Continuous?: LogexportFileCount;
+  Failed?: number;
+  Manual?: LogexportFileCount;
+  Problem?: string;
+  Removed?: LogexportFileCount;
+};
+
+export type LogexportRoutingRequest = {
+  ID?: string;
+  Revision?: number;
+};
+
+export type LogexportRule = {
+  Definition?: LogexportDefinition;
+  EnabledAt?: number;
+  EnabledBy?: number;
+  ID?: string;
+  Previous?: LogexportDefinition | null;
+  SourceID?: string;
+  SourceName?: string;
+  Version?: number;
+};
+
+export type LogexportTemplate = {
+  Format?: LogexportFormat;
+  ID?: string;
+  Name?: string;
+  SourceID?: string;
+};
+
 export type MotdMotd = {
   ContentLayout?: {
     [key: string]: string;
@@ -2103,6 +2256,7 @@ export type PortainerAccessPolicy = {
    * Role identifier. Reference the role that will be associated to this access policy
    */
   RoleId: number;
+  StandaloneRole?: PortainerStandaloneRole;
 };
 
 export type PortainerAppearanceBranding = {
@@ -2225,6 +2379,15 @@ export type PortainerAzureCredentials = {
    * Azure tenant ID
    */
   TenantID: string;
+};
+
+export type PortainerComposeBuildPolicy = {
+  AllowHostNetwork?: boolean;
+  AutoConfigureBuilderCgroup?: boolean;
+  CPUPercent?: number;
+  MaxConcurrentBuilds?: number;
+  MemoryPercent?: number;
+  UseLegacyBuild?: boolean;
 };
 
 export type PortainerCustomTemplate = {
@@ -2833,6 +2996,14 @@ export type PortainerEnvironmentEdgeSettings = {
   SnapshotInterval: number;
 };
 
+export type PortainerGitReviewPolicy = {
+  DualApproval?: boolean;
+  PromoteFrom?: number;
+  PublicKey?: string;
+  Repository?: string;
+  Workflow?: string;
+};
+
 export type PortainerGithubRegistryData = {
   OrganisationName?: string;
   UseOrganisation?: boolean;
@@ -3078,6 +3249,7 @@ export type PortainerOAuthSettings = {
   ClientID?: string;
   ClientSecret?: string;
   DefaultTeamID?: number;
+  HideInternalAuth?: boolean;
   KubeSecretKey?: Array<number>;
   LogoutURI?: string;
   OAuthAutoCreateUsers?: boolean;
@@ -3274,6 +3446,7 @@ export type PortainerResourceControl = {
    * In the case of a resource control applied to a stack, use the stack name as identifier
    */
   ResourceId?: string;
+  StackPolicy?: PortainerStackAccessPolicy;
   /**
    * List of Docker resources that will inherit this access control
    */
@@ -3352,9 +3525,11 @@ export type PortainerRole = {
    */
   Name?: string;
   Priority?: number;
+  StandalonePolicy?: PortainerStandaloneRolePolicy;
 };
 
 export type PortainerSslSettings = {
+  caCertPath?: string;
   certPath?: string;
   httpEnabled?: boolean;
   keyPath?: string;
@@ -3362,10 +3537,6 @@ export type PortainerSslSettings = {
 };
 
 export type PortainerSettings = {
-  /**
-   * Appearance controls instance-wide branding and presentation.
-   */
-  Appearance?: PortainerAppearanceSettings;
   /**
    * Container environment parameter AGENT_SECRET
    */
@@ -3378,6 +3549,10 @@ export type PortainerSettings = {
   AllowStackManagementForRegularUsers?: boolean;
   AllowVolumeBrowserForRegularUsers?: boolean;
   /**
+   * Appearance controls instance-wide branding and presentation.
+   */
+  Appearance?: PortainerAppearanceSettings;
+  /**
    * Active authentication method for the Portainer instance. Valid values are: 1 for internal, 2 for LDAP, or 3 for oauth
    */
   AuthenticationMethod?: PortainerAuthenticationMethod;
@@ -3385,6 +3560,7 @@ export type PortainerSettings = {
    * A list of label name & value that will be used to hide containers when querying containers
    */
   BlackListedLabels?: Array<PortainerPair>;
+  ComposeBuildPolicy?: PortainerComposeBuildPolicy;
   /**
    * Deprecated fields
    */
@@ -3528,6 +3704,7 @@ export type PortainerStack = {
    * The GitOps update settings of a git stack
    */
   AutoUpdate?: PortainerAutoUpdateSettings;
+  Configuration?: PortainerStackConfiguration;
   /**
    * The username which created this stack
    */
@@ -3570,12 +3747,15 @@ export type PortainerStack = {
    * Whether the stack is from a app template
    */
   FromAppTemplate?: boolean;
+  GitApprovalRequired?: boolean;
   /**
    * GitConfig is the git repository configuration for git-backed stacks.
    * Deprecated: loaded from Source via WorkflowID; kept for DB backwards-compatibility only.
    * Non-migration code must not read or write this field; use Source records instead.
    */
   GitConfig?: GittypesRepoConfig;
+  GitReviewPolicy?: PortainerGitReviewPolicy;
+  GitWatchPaths?: Array<string>;
   /**
    * Stack Identifier
    */
@@ -3617,10 +3797,89 @@ export type PortainerStack = {
    * The username which last updated this stack
    */
   UpdatedBy?: string;
+  VaultMappings?: PortainerStackVaultMappings;
   /**
    * WorkflowID is the ID of the Workflow that owns the Source for this stack.
    */
   WorkflowID?: number;
+};
+
+export type PortainerStackAccessGrant = {
+  Actions?: Array<PortainerStackAction>;
+  TeamID?: number;
+  UserID?: number;
+};
+
+export type PortainerStackAccessPolicy = {
+  Grants?: Array<PortainerStackAccessGrant>;
+  Version?: number;
+};
+
+export const PortainerStackAction = {
+  /**
+   * StackView
+   */
+  STACK_VIEW: 'view',
+  /**
+   * StackConfigUpload
+   */
+  STACK_CONFIG_UPLOAD: 'config.upload',
+  /**
+   * StackConfigApply
+   */
+  STACK_CONFIG_APPLY: 'config.apply',
+  /**
+   * StackDeploy
+   */
+  STACK_DEPLOY: 'deploy',
+  /**
+   * StackEdit
+   */
+  STACK_EDIT: 'edit',
+} as const;
+
+export type PortainerStackAction =
+  (typeof PortainerStackAction)[keyof typeof PortainerStackAction];
+
+export type PortainerStackConfigEvent = {
+  Action?: string;
+  RevisionID?: string;
+  Success?: boolean;
+  Time?: number;
+  UserID?: number;
+};
+
+export type PortainerStackConfigRevision = {
+  AppliedAt?: number;
+  AppliedBy?: number;
+  CreatedAt?: number;
+  CreatedBy?: number;
+  Filename?: string;
+  ID?: string;
+  SHA256?: string;
+  Size?: number;
+  TargetID?: string;
+};
+
+export type PortainerStackConfigTarget = {
+  ActiveRevision?: string;
+  ID?: string;
+  Service?: string;
+  Target?: string;
+};
+
+export type PortainerStackConfiguration = {
+  Events?: Array<PortainerStackConfigEvent>;
+  PendingImages?: {
+    [key: string]: string;
+  };
+  /**
+   * PendingRevision survives an interrupted deployment and requires recovery.
+   */
+  PendingRevision?: string;
+  Revisions?: Array<PortainerStackConfigRevision>;
+  Targets?: Array<PortainerStackConfigTarget>;
+  Version?: number;
 };
 
 export type PortainerStackDeploymentInfo = {
@@ -3733,6 +3992,48 @@ export const PortainerStackType = {
 
 export type PortainerStackType =
   (typeof PortainerStackType)[keyof typeof PortainerStackType];
+
+export type PortainerStackVaultMappings = {
+  InjectOnDeploy?: boolean;
+  Mappings?: Array<PortainerVaultMapping>;
+  UpdatedAt?: number;
+  UpdatedBy?: number;
+  Version?: number;
+};
+
+export const PortainerStandaloneRole = {
+  /**
+   * StandaloneEnvironmentAdmin
+   */
+  STANDALONE_ENVIRONMENT_ADMIN: 'environment-admin',
+  /**
+   * StandaloneOperator
+   */
+  STANDALONE_OPERATOR: 'operator',
+  /**
+   * StandaloneHelpdesk
+   */
+  STANDALONE_HELPDESK: 'helpdesk',
+  /**
+   * StandaloneStandard
+   */
+  STANDALONE_STANDARD: 'standard',
+  /**
+   * StandaloneReadOnly
+   */
+  STANDALONE_READ_ONLY: 'read-only',
+} as const;
+
+export type PortainerStandaloneRole =
+  (typeof PortainerStandaloneRole)[keyof typeof PortainerStandaloneRole];
+
+export type PortainerStandaloneRolePolicy = {
+  Enabled?: boolean;
+  Features?: {
+    [key: string]: boolean;
+  };
+  Version?: number;
+};
 
 export type PortainerTlsConfiguration = {
   /**
@@ -4028,6 +4329,9 @@ export type PortainerUser = {
    * User role (1 for administrator account and 2 for regular account)
    */
   Role: PortainerUserRole;
+  StandaloneEndpointRoles?: {
+    [key: string]: PortainerStandaloneRole;
+  };
   ThemeSettings?: PortainerUserThemeSettings;
   TokenIssueAt?: number;
   UseCache?: boolean;
@@ -4066,6 +4370,15 @@ export type PortainerUserThemeSettings = {
    * Color represents the color theme of the UI
    */
   color?: 'dark' | 'light' | 'highcontrast' | 'auto' | '';
+};
+
+export type PortainerVaultMapping = {
+  Engine?: string;
+  ID?: string;
+  Key?: string;
+  Path?: string;
+  Service?: string;
+  Variable?: string;
 };
 
 export type PortainerWebhook = {
@@ -4243,7 +4556,10 @@ export type RegistriesRegistryUpdatePayload = {
   /**
    * ECR data
    */
-  Ecr?: PortainerEcrData;
+  Ecr?: {
+    Region?: string;
+    UseIAMRole?: boolean;
+  };
   /**
    * Name that will be used to identify this registry
    */
@@ -4636,6 +4952,37 @@ export type RoarRoarPortainerEndpointId = {
   [key: string]: unknown;
 };
 
+export type S3BackupConfiguration = {
+  bucketName?: string;
+  dailyTime?: string;
+  enabled?: boolean;
+  prefix?: string;
+  region?: string;
+};
+
+export type S3BackupDestination = {
+  bucketName?: string;
+  prefix?: string;
+  region?: string;
+};
+
+export type S3BackupRun = {
+  at?: string;
+  destination?: S3BackupDestination;
+  key?: string;
+  message?: string;
+  status?: string;
+};
+
+export type S3BackupSettings = {
+  bucketName?: string;
+  dailyTime?: string;
+  enabled?: boolean;
+  lastRun?: S3BackupRun;
+  prefix?: string;
+  region?: string;
+};
+
 export type SettingsPublicSettingsResponse = {
   /**
    * Appearance contains only presentation settings needed before login.
@@ -4687,6 +5034,10 @@ export type SettingsPublicSettingsResponse = {
    */
   LogoURL?: string;
   /**
+   * Whether portainer internal auth view will be hidden
+   */
+  OAuthHideInternalAuth?: boolean;
+  /**
    * The URL used for oauth login
    */
   OAuthLoginURI?: string;
@@ -4721,6 +5072,7 @@ export type SettingsSettingsUpdatePayload = {
    * A list of label name & value that will be used to hide containers when querying containers
    */
   BlackListedLabels?: Array<PortainerPair>;
+  ComposeBuildPolicy?: PortainerComposeBuildPolicy;
   EdgeAgentCheckinInterval?: number;
   /**
    * EdgePortainerURL is the URL that is exposed to edge agents
@@ -4808,6 +5160,7 @@ export type SourcesGitSourceCreatePayload = {
 
 export type SourcesGitSourceUpdatePayload = {
   authentication?: SourcesGitAuthenticationUpdatePayload;
+  clearAuthentication?: boolean;
   interval?: string;
   name?: string;
   tlsSkipVerify?: boolean;
@@ -4914,8 +5267,81 @@ export type SslSslUpdatePayload = {
    * SSL Certificates
    */
   Cert?: string;
+  ClientCert?: string;
   HTTPEnabled?: boolean;
   Key?: string;
+};
+
+export type StacksCatalogItem = {
+  Binding?: string;
+  Bucket?: string;
+  EnvironmentID?: number;
+  Name?: string;
+  Prefix?: string;
+  Region?: string;
+};
+
+export type StacksCollectorStatus = {
+  ActiveRoutes?: Array<string> | null;
+  Applied?: number;
+  AppliedRevision?: number;
+  AttemptReload?: boolean;
+  AttemptRevision?: number;
+  AttemptSHA?: string;
+  AttemptStart?: string;
+  Baseline?: number;
+  BlockingRules?: Array<string>;
+  ContainerID?: string;
+  CutoverAt?: number;
+  DesiredDigest?: string;
+  DesiredRevision?: number;
+  Digest?: string;
+  Failures?: number;
+  FileSHA?: string;
+  HostID?: string;
+  HotReload?: boolean;
+  InstalledImage?: string;
+  LastError?: string;
+  LastLegacyEvent?: number;
+  LastVerified?: number;
+  LocalExportRoot?: string;
+  LocalLimit?: number;
+  LocalPilot?: boolean;
+  LocalVersion?: number;
+  Migration?: string;
+  Missing?: boolean;
+  Offline?: boolean;
+  OperationID?: string;
+  Paused?: boolean;
+  PendingCapacity?: number;
+  PendingRoutes?: Array<string> | null;
+  PendingStop?: boolean;
+  Preflight?: StacksLocalReport;
+  Problem?: string;
+  QuotaSuspended?: boolean;
+  Readers?: {
+    [key: string]: number;
+  } | null;
+  ReloadCount?: number;
+  ReplayCursors?: {
+    [key: string]: LogexportReplayCursor;
+  };
+  ReplayReady?: boolean;
+  ReplayRows?: number;
+  ReplayStarted?: number;
+  ReplayState?: string;
+  /**
+   * Request survives retries and rollback. OperationID identifies a single
+   * Vector attempt, which can change while fulfilling this request.
+   */
+  Request?: LogexportRoutingRequest;
+  RetryAfter?: number;
+  ReturnAt?: number;
+  Running?: boolean;
+  StartedAt?: string;
+  StoppingRules?: Array<string> | null;
+  SyncState?: string;
+  Volume?: string;
 };
 
 export type StacksComposeStackFromFileContentPayload = {
@@ -4935,6 +5361,7 @@ export type StacksComposeStackFromFileContentPayload = {
    * Content of the Stack file
    */
   StackFileContent: string;
+  VaultMappings?: PortainerStackVaultMappings;
 };
 
 export type StacksComposeStackFromGitRepositoryPayload = {
@@ -4997,6 +5424,37 @@ export type StacksCreateKubernetesStackResponse = {
   Output?: string;
 };
 
+export type StacksExportJob = {
+  Bytes?: number;
+  Dropped?: number;
+  Filtered?: number;
+  ID?: string;
+  LastActivity?: number;
+  LastPath?: string;
+  Problem?: string;
+  Rows?: number;
+  State?: string;
+};
+
+export type StacksExportStats = {
+  Bytes?: number;
+  Dropped?: number;
+  Filtered?: number;
+  LastActivity?: number;
+  LastPath?: string;
+  Problem?: string;
+  Rows?: number;
+};
+
+export type StacksJobOptions = {
+  Array?: boolean;
+  ContainerID?: string;
+  From?: string;
+  Header?: boolean;
+  Until?: string;
+  Version?: number;
+};
+
 export type StacksKubernetesGitDeploymentPayload = {
   AdditionalFiles?: Array<string>;
   AutoUpdate?: PortainerAutoUpdateSettings;
@@ -5053,6 +5511,149 @@ export type StacksKubernetesStringDeploymentPayload = {
   StackName?: string;
 };
 
+export type StacksLocalReport = {
+  Archives?: number;
+  Blockers?: Array<string>;
+  Destinations?: number;
+  Enabled?: number;
+  LimitBytes?: number;
+  Policies?: number;
+  RemainingBytes?: number;
+  Routes?: number;
+  Rules?: number;
+  Version?: number;
+};
+
+export type StacksLogCatalog = {
+  Active?: {
+    [key: string]: boolean;
+  };
+  Agent?: boolean;
+  Bindings?: {
+    [key: string]: string;
+  } | null;
+  Destinations?: Array<LogexportDestination>;
+  Managed?: boolean;
+  Targets?: Array<StacksCatalogItem>;
+  Version?: number;
+};
+
+export type StacksLogEnvironment = {
+  Agent?: boolean;
+  CollectorEligible?: boolean;
+  ID?: number;
+  Managed?: boolean;
+  Name?: string;
+  SharedHost?: boolean;
+};
+
+export type StacksLogMappingViews = {
+  Agent?: boolean;
+  CollectorEligible?: boolean;
+  Config?: LogexportConfig;
+  ContainerCount?: number;
+  Environments?: Array<StacksLogEnvironment>;
+  Global?: boolean;
+  ID?: number;
+  Items?: Array<StacksLogRow>;
+  Managed?: boolean;
+  Name?: string;
+  Offline?: boolean;
+  Search?: StacksLogSearchSettings;
+  SharedHost?: boolean;
+  Sources?: Array<StacksLogSource>;
+  Templates?: Array<LogexportTemplate>;
+  Total?: number;
+  URL?: string;
+};
+
+export type StacksLogReplica = {
+  ID?: string;
+  Name?: string;
+  Service?: string;
+};
+
+export type StacksLogRow = {
+  Codec?: string;
+  ConditionCount?: number;
+  ConfigVersion?: number;
+  Containers?: Array<StacksLogReplica>;
+  Destination?: string;
+  Enabled?: boolean;
+  Environment?: StacksLogEnvironment;
+  FilterMode?: string;
+  ID?: string;
+  Kind?: string;
+  Name?: string;
+  Path?: string;
+  Service?: string;
+  SourceID?: string;
+  StackID?: number;
+  Status?: string;
+  SyncState?: string;
+  TemplateID?: string;
+  Version?: number;
+};
+
+export type StacksLogSearchSettings = {
+  Binding?: string;
+  Name?: string;
+};
+
+export type StacksLogSource = {
+  Containers?: Array<StacksLogReplica>;
+  GrafanaURL?: string;
+  ID?: string;
+  Name?: string;
+  Services?: Array<string>;
+  StackID?: number;
+};
+
+export type StacksRetentionRequest = {
+  Action?: string;
+  ConfirmDelete?: boolean;
+  ContinuousDays?: number;
+  DestinationID?: string;
+  ManualDays?: number;
+  Version?: number;
+};
+
+export type StacksRetentionResponse = {
+  Destinations?: Array<LogexportDestination>;
+  Last?: {
+    [key: string]: LogexportRetentionReport;
+  } | null;
+  LimitBytes?: number;
+  Policies?: {
+    [key: string]: LogexportRetentionPolicy;
+  } | null;
+  RemainingBytes?: number;
+  Version?: number;
+};
+
+export type StacksRuntimeStatus = {
+  Agent?: boolean;
+  AppliedRevision?: number;
+  BufferBytes?: number;
+  BufferLimit?: number;
+  Delivery?: string;
+  DesiredRevision?: number;
+  HostReady?: boolean;
+  Job?: StacksExportJob;
+  Live?: StacksExportStats;
+  Managed?: boolean;
+  PendingStop?: boolean;
+  QueueLimit?: number;
+  Readers?: number;
+  Request?: LogexportRoutingRequest;
+  ReviewFrom?: number;
+  ReviewUntil?: number;
+  S3Ready?: boolean;
+  Suspended?: boolean;
+  SyncState?: string;
+  VectorRunning?: boolean;
+};
+
 export type StacksStackFileResponse = {
   /**
    * Content of the Stack file
@@ -5061,6 +5662,7 @@ export type StacksStackFileResponse = {
 };
 
 export type StacksStackGitRedeployPayload = {
+  ClearEnv?: boolean;
   Env?: Array<PortainerPair>;
   Prune?: boolean;
   /**
@@ -5088,6 +5690,10 @@ export type StacksStackGitRedeployPayload = {
 export type StacksStackGitUpdatePayload = {
   AdditionalFiles?: Array<string>;
   AutoUpdate?: PortainerAutoUpdateSettings;
+  ClearAdditionalFiles?: boolean;
+  ClearAutoUpdate?: boolean;
+  ClearEnv?: boolean;
+  ClearRepositoryAuthentication?: boolean;
   ConfigFilePath?: string;
   Env?: Array<PortainerPair>;
   Prune?: boolean;
@@ -5143,6 +5749,7 @@ export type StacksStackResponse = {
    * The GitOps update settings of a git stack
    */
   AutoUpdate?: PortainerAutoUpdateSettings;
+  Configuration?: PortainerStackConfiguration;
   /**
    * The username which created this stack
    */
@@ -5185,13 +5792,16 @@ export type StacksStackResponse = {
    * Whether the stack is from a app template
    */
   FromAppTemplate?: boolean;
+  GitApprovalRequired?: boolean;
   /**
    * GitConfig is the git repository configuration for git-backed stacks.
    * Deprecated: loaded from Source via WorkflowID; kept for DB backwards-compatibility only.
    * Non-migration code must not read or write this field; use Source records instead.
    */
   GitConfig?: GittypesRepoConfig;
+  GitReviewPolicy?: PortainerGitReviewPolicy;
   GitSourceId?: number;
+  GitWatchPaths?: Array<string>;
   /**
    * Stack Identifier
    */
@@ -5233,6 +5843,7 @@ export type StacksStackResponse = {
    * The username which last updated this stack
    */
   UpdatedBy?: string;
+  VaultMappings?: PortainerStackVaultMappings;
   /**
    * WorkflowID is the ID of the Workflow that owns the Source for this stack.
    */
@@ -5323,6 +5934,14 @@ export type StacksSwarmStackFromGitRepositoryPayload = {
 };
 
 export type StacksUpdateSwarmStackPayload = {
+  /**
+   * ClearEnv explicitly removes all environment variables when set to true
+   */
+  ClearEnv?: boolean;
+  /**
+   * DetachFromGit explicitly confirms detaching a Git-backed stack on token-authenticated API requests
+   */
+  DetachFromGit?: boolean;
   /**
    * A list of environment(endpoint) variables used during stack deployment
    */
@@ -5492,11 +6111,16 @@ export type UsersEffectiveAccessEntry = {
   accessLocation?: UsersAccessLocation;
   endpointId?: number;
   endpointName?: string;
+  features?: Array<AuthorizationRoleFeature>;
   groupId?: number;
   groupName?: string;
+  policy?: PortainerStandaloneRolePolicy;
+  resourceScope?: string;
+  restrictions?: Array<string>;
   roleId?: number;
   roleName?: string;
   rolePriority?: number;
+  standaloneRole?: PortainerStandaloneRole;
   teamId?: number;
   teamName?: string;
 };
@@ -13522,6 +14146,93 @@ export type BackupResponses = {
    */
   200: unknown;
 };
+
+export type BackupS3ExecuteData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/backup/s3/execute';
+};
+
+export type BackupS3ExecuteErrors = {
+  /**
+   * Invalid settings
+   */
+  400: unknown;
+  /**
+   * Backup already running
+   */
+  409: unknown;
+  /**
+   * Backup failed
+   */
+  500: unknown;
+};
+
+export type BackupS3ExecuteResponses = {
+  /**
+   * Success
+   */
+  200: S3BackupRun;
+};
+
+export type BackupS3ExecuteResponse =
+  BackupS3ExecuteResponses[keyof BackupS3ExecuteResponses];
+
+export type BackupS3SettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/backup/s3/settings';
+};
+
+export type BackupS3SettingsErrors = {
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type BackupS3SettingsResponses = {
+  /**
+   * Success
+   */
+  200: S3BackupSettings;
+};
+
+export type BackupS3SettingsResponse =
+  BackupS3SettingsResponses[keyof BackupS3SettingsResponses];
+
+export type BackupS3SettingsSaveData = {
+  /**
+   * S3 destination and daily UTC schedule
+   */
+  body: S3BackupConfiguration;
+  path?: never;
+  query?: never;
+  url: '/backup/s3/settings';
+};
+
+export type BackupS3SettingsSaveErrors = {
+  /**
+   * Invalid settings
+   */
+  400: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type BackupS3SettingsSaveResponses = {
+  /**
+   * Success
+   */
+  200: S3BackupSettings;
+};
+
+export type BackupS3SettingsSaveResponse =
+  BackupS3SettingsSaveResponses[keyof BackupS3SettingsSaveResponses];
 
 export type CustomTemplateListData = {
   body?: never;
@@ -23671,6 +24382,542 @@ export type StackCreateDockerSwarmStringResponses = {
 
 export type StackCreateDockerSwarmStringResponse =
   StackCreateDockerSwarmStringResponses[keyof StackCreateDockerSwarmStringResponses];
+
+export type LogMappingsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Docker environment ID
+     */
+    environmentId?: number;
+    /**
+     * Set 1 with environmentId for settings and sources
+     */
+    detail?: number;
+    /**
+     * Return only the Grafana URL for this container
+     */
+    grafanaContainer?: string;
+    /**
+     * Number of rows to skip, page size 25
+     */
+    offset?: number;
+    /**
+     * Inventory filter
+     */
+    q?: string;
+    /**
+     * Inventory filter
+     */
+    kind?: string;
+    /**
+     * Inventory filter
+     */
+    codec?: string;
+    /**
+     * Inventory filter
+     */
+    template?: string;
+    /**
+     * Inventory filter
+     */
+    status?: string;
+  };
+  url: '/stacks/log-mappings';
+};
+
+export type LogMappingsErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogMappingsResponses = {
+  /**
+   * Success
+   */
+  200: StacksLogMappingViews;
+};
+
+export type LogMappingsResponse =
+  LogMappingsResponses[keyof LogMappingsResponses];
+
+export type LogMappingUpdateData = {
+  /**
+   * Versioned change. Start, stop, start-search and destination management require global administration.
+   */
+  body: LogexportChange;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Return Operation for managed changes and HTTP 202 while unconfirmed. Legacy callers receive 409 for saved but unconfirmed changes.
+     */
+    track?: boolean;
+  };
+  url: '/stacks/log-mappings';
+};
+
+export type LogMappingUpdateErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogMappingUpdateResponses = {
+  /**
+   * Success
+   */
+  200: LogexportChangeResult;
+  /**
+   * Saved. Check collector status with Operation.ID before reporting success.
+   */
+  202: LogexportChangeResult;
+};
+
+export type LogMappingUpdateResponse =
+  LogMappingUpdateResponses[keyof LogMappingUpdateResponses];
+
+export type LogCollectorData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Operation ID from a tracked change. Returns 409 when superseded.
+     */
+    requestId?: string;
+  };
+  url: '/stacks/log-mappings/collector';
+};
+
+export type LogCollectorErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogCollectorResponses = {
+  /**
+   * Success
+   */
+  200: StacksCollectorStatus;
+};
+
+export type LogCollectorResponse =
+  LogCollectorResponses[keyof LogCollectorResponses];
+
+export type LogCollectorActionData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Confirmed Docker daemon ID
+     */
+    hostId: string;
+    /**
+     * Collector action
+     */
+    action:
+      | 'install'
+      | 'sync'
+      | 'stop'
+      | 'start'
+      | 'remove'
+      | 'preflight'
+      | 'migrate'
+      | 'accept'
+      | 'return'
+      | 'revert';
+  };
+  url: '/stacks/log-mappings/collector';
+};
+
+export type LogCollectorActionErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogCollectorActionResponses = {
+  /**
+   * Success
+   */
+  200: StacksCollectorStatus;
+};
+
+export type LogCollectorActionResponse =
+  LogCollectorActionResponses[keyof LogCollectorActionResponses];
+
+export type LogRetentionData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/retention';
+};
+
+export type LogRetentionErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogRetentionResponses = {
+  /**
+   * Success
+   */
+  200: StacksRetentionResponse;
+};
+
+export type LogRetentionResponse =
+  LogRetentionResponses[keyof LogRetentionResponses];
+
+export type LogRetentionPreviewData = {
+  /**
+   * Preview action and proposed policy
+   */
+  body: StacksRetentionRequest;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/retention';
+};
+
+export type LogRetentionPreviewErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogRetentionPreviewResponses = {
+  /**
+   * Success
+   */
+  200: LogexportRetentionReport;
+};
+
+export type LogRetentionPreviewResponse =
+  LogRetentionPreviewResponses[keyof LogRetentionPreviewResponses];
+
+export type LogRetentionUpdateData = {
+  /**
+   * Enable requires ConfirmDelete
+   */
+  body: StacksRetentionRequest;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/retention';
+};
+
+export type LogRetentionUpdateErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogRetentionUpdateResponses = {
+  /**
+   * Policy saved
+   */
+  204: void;
+};
+
+export type LogRetentionUpdateResponse =
+  LogRetentionUpdateResponses[keyof LogRetentionUpdateResponses];
+
+export type LogRuntimeData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Export rule ID
+     */
+    ruleId: string;
+  };
+  url: '/stacks/log-mappings/runtime';
+};
+
+export type LogRuntimeErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogRuntimeResponses = {
+  /**
+   * Success
+   */
+  200: StacksRuntimeStatus;
+};
+
+export type LogRuntimeResponse = LogRuntimeResponses[keyof LogRuntimeResponses];
+
+export type LogExportNowData = {
+  /**
+   * Container and RFC3339 time range up to 24 hours
+   */
+  body: StacksJobOptions;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Export rule ID
+     */
+    ruleId: string;
+  };
+  url: '/stacks/log-mappings/runtime';
+};
+
+export type LogExportNowErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogExportNowResponses = {
+  /**
+   * Success
+   */
+  200: StacksExportJob;
+};
+
+export type LogExportNowResponse =
+  LogExportNowResponses[keyof LogExportNowResponses];
+
+export type LogS3CatalogData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/s3';
+};
+
+export type LogS3CatalogErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogS3CatalogResponses = {
+  /**
+   * Success
+   */
+  200: StacksLogCatalog;
+};
+
+export type LogS3CatalogResponse =
+  LogS3CatalogResponses[keyof LogS3CatalogResponses];
+
+export type LogS3InspectData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+    /**
+     * Bound S3 destination ID
+     */
+    destinationId: string;
+  };
+  url: '/stacks/log-mappings/s3';
+};
+
+export type LogS3InspectErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Configuration changed or operation unavailable
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type LogS3InspectResponses = {
+  /**
+   * Success
+   */
+  200: LogexportLifecycleStatus;
+};
+
+export type LogS3InspectResponse =
+  LogS3InspectResponses[keyof LogS3InspectResponses];
 
 export type StackDeleteKubernetesByNameData = {
   body?: never;

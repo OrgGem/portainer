@@ -29,6 +29,30 @@ type catalogItem struct {
 	Binding string
 }
 
+type logCatalog struct {
+	Agent        bool
+	Managed      bool
+	Version      int
+	Targets      []catalogItem
+	Destinations []logexport.Destination
+	Bindings     map[string]string `extensions:"x-nullable"`
+	Active       map[string]bool
+}
+
+// @id LogS3Catalog
+// @summary List approved S3 targets and bindings
+// @description Global administrator.
+// @tags stacks
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param environmentId query int true "Docker environment ID"
+// @success 200 {object} logCatalog "Success"
+// @failure 400 "Invalid request"
+// @failure 403 "Access denied"
+// @failure 409 "Configuration changed or operation unavailable"
+// @failure 500 "Server error"
+// @router /stacks/log-mappings/s3 [get]
 func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	user, err := security.RetrieveRestrictedRequestContext(r)
@@ -56,15 +80,7 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		return httperror.InternalServerError("Cannot verify collector", err)
 	}
 	if r.Method == http.MethodGet {
-		data := struct {
-			Agent        bool
-			Managed      bool
-			Version      int
-			Targets      []catalogItem
-			Destinations []logexport.Destination
-			Bindings     map[string]string
-			Active       map[string]bool
-		}{ep.Type == portainer.AgentOnDockerEnvironment, registered, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
+		data := logCatalog{ep.Type == portainer.AgentOnDockerEnvironment, registered, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
 		for _, t := range catalog {
 			if t.EnvironmentID == ep.ID {
 				data.Targets = append(data.Targets, catalogItem{t, t.Fingerprint()})

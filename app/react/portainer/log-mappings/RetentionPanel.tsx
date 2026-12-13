@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import {
+  logRetention,
+  logRetentionUpdate,
+  logRetentionPreview,
+} from '@api/sdk.gen';
+
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Environment, RetentionPolicy } from './format';
 import styles from './Logs.module.css';
@@ -26,7 +32,6 @@ interface State {
   Policies: Record<string, RetentionPolicy> | null;
   Last: Record<string, Report> | null;
 }
-const url = '/stacks/log-mappings/retention';
 function bytes(n: number) {
   if (n < 1024) return `${n} B`;
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KiB`;
@@ -82,7 +87,7 @@ function Destinations({ environmentId }: { environmentId: number }) {
   const query = useQuery({
     queryKey: ['log-retention', environmentId],
     queryFn: async () =>
-      (await axios.get<State>(url, { params: { environmentId } })).data,
+      (await logRetention({ query: { environmentId } })).data as State,
     refetchOnWindowFocus: false,
     retry: false,
     cacheTime: 0,
@@ -192,12 +197,11 @@ function PolicyEditor({
     mutationFn: async () => {
       try {
         return (
-          await axios.post<Report>(
-            url,
-            { ...payload, Action: 'preview' },
-            { params }
-          )
-        ).data;
+          await logRetentionPreview({
+            query: params,
+            body: { ...payload, Action: 'preview' },
+          })
+        ).data as Report;
       } catch (e) {
         throw parseAxiosError(e, 'Unable to preview cleanup');
       }
@@ -206,15 +210,14 @@ function PolicyEditor({
   const save = useMutation({
     mutationFn: async (Action: 'enable' | 'disable') => {
       try {
-        await axios.put(
-          url,
-          {
+        await logRetentionUpdate({
+          query: params,
+          body: {
             ...payload,
             Action,
             ConfirmDelete: Action === 'enable' && confirmed,
           },
-          { params }
-        );
+        });
       } catch (e) {
         throw parseAxiosError(e, 'Unable to update the retention policy');
       }

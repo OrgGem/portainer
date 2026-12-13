@@ -41,6 +41,7 @@ type logEnvironment struct {
 type logSearchSettings struct{ Name, Binding string }
 type logDetails struct {
 	pendingStops []string
+	syncState    string
 	Search       *logSearchSettings `json:",omitempty"`
 	catalog      []logexport.S3Target
 	logEnvironment
@@ -49,6 +50,7 @@ type logDetails struct {
 	Config          logexport.Config
 }
 type logRow struct {
+	SyncState                                                                       string `json:",omitempty"`
 	Enabled                                                                         bool
 	ConfigVersion                                                                   int
 	FilterMode                                                                      string `json:",omitempty"`
@@ -146,7 +148,7 @@ func (e logDetails) rows() []logRow {
 		dest := destinations[d.DestinationID]
 		src, ok := sources[r.SourceID]
 		row := logRow{
-			ID: r.ID, Version: r.Version, Enabled: r.EnabledBy != 0, ConfigVersion: e.Config.Version, Environment: e.logEnvironment,
+			SyncState: e.syncState, ID: r.ID, Version: r.Version, Enabled: r.EnabledBy != 0, ConfigVersion: e.Config.Version, Environment: e.logEnvironment,
 			SourceID: r.SourceID, Name: r.SourceName, StackID: src.StackID, Service: d.Service,
 			Destination: dest.Name, Kind: dest.Kind, Path: d.Path,
 			Codec: d.Format.Codec, TemplateID: d.TemplateID, Status: "Draft", Containers: []logReplica{},
@@ -199,6 +201,28 @@ func (e logDetails) rows() []logRow {
 	return rows
 }
 
+// @id LogMappings
+// @summary List authorized log mappings
+// @description Requires administration rights on the requested environment.
+// @tags stacks
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param environmentId query int false "Docker environment ID"
+// @param detail query int false "Set 1 with environmentId for settings and sources"
+// @param grafanaContainer query string false "Return only the Grafana URL for this container"
+// @param offset query int false "Number of rows to skip, page size 25"
+// @param q query string false "Inventory filter"
+// @param kind query string false "Inventory filter"
+// @param codec query string false "Inventory filter"
+// @param template query string false "Inventory filter"
+// @param status query string false "Inventory filter"
+// @success 200 {object} logMappingViews "Success"
+// @failure 400 "Invalid request"
+// @failure 403 "Access denied"
+// @failure 409 "Configuration changed or operation unavailable"
+// @failure 500 "Server error"
+// @router /stacks/log-mappings [get]
 func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	ctx, err := security.RetrieveRestrictedRequestContext(r)
@@ -294,6 +318,10 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 				return httperror.InternalServerError("Cannot verify pending stops", err)
 			}
 			e.pendingStops = reg.StoppingRules
+			e.syncState = reg.SyncState
+			if offline {
+				e.syncState = "Offline"
+			}
 		}
 		templateNames := map[string]string{"postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
 		for _, t := range config.Templates {
@@ -423,7 +451,7 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			}
 		}
 	}
-	c, err := h.commitLogChange(r.Context(), ep, e, change, src)
+	saved, err := h.commitLogChange(r.Context(), ep, e, change, src)
 	switch {
 	case errors.Is(err, logexport.ErrConflict):
 		return httperror.Conflict(err.Error(), nil)
@@ -432,13 +460,22 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 	case err != nil:
 		return httperror.InternalServerError("Unable to save log settings", err)
 	}
+	c := saved.Config
 	if e.Managed {
-		if change.Action == "start" || change.Action == "start-search" || change.Action == "stop" {
+		if saved.Operation != nil {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
 			defer cancel()
 			result := h.manageCollector(ctx, ep, "reconcile", "")
-			log.Info().Int("environment", int(ep.ID)).Int("actor", int(change.Actor)).Str("action", change.Action).Bool("synced", result.Problem == "").Msg("Vector routing changed")
-			if result.Problem != "" {
+			confirmed := routingConfirmed(result, *saved.Operation, change.Action)
+			log.Info().Int("environment", int(ep.ID)).Int("actor", int(change.Actor)).Str("action", change.Action).Bool("confirmed", confirmed).Msg("Vector routing changed")
+			if r.URL.Query().Get("track") == "true" {
+				if !confirmed {
+					w.Header().Set("Retry-After", "4")
+					return response.JSONWithStatus(w, saved, http.StatusAccepted)
+				}
+				return response.JSON(w, saved)
+			}
+			if !confirmed {
 				return httperror.Conflict("Settings saved but Vector could not sync. The previous rules may still be running. Check Collectors and reload", nil)
 			}
 		}
@@ -475,59 +512,59 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 
 // Serialize the final mode check and commit with install/remove. A request
 // prepared on the legacy path cannot activate a second writer after adoption.
-func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e logDetails, change logexport.Change, src logSource) (logexport.Config, error) {
+func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e logDetails, change logexport.Change, src logSource) (logexport.ChangeResult, error) {
 	lock := h.collectorLock(e.ID)
 	lock.Lock()
 	defer lock.Unlock()
 	reg, err := h.registration(e.ID)
 	if err != nil {
-		return logexport.Config{}, err
+		return logexport.ChangeResult{}, err
 	}
 	if (e.Agent || reg.ContainerID != "") != e.Managed {
-		return logexport.Config{}, logexport.ErrConflict
+		return logexport.ChangeResult{}, logexport.ErrConflict
 	}
 	if !e.Managed && (change.Action == "start" || change.Action == "start-search") {
 		unlock, err := h.legacyStartLock(ctx, ep)
 		if err != nil {
-			return logexport.Config{}, err
+			return logexport.ChangeResult{}, err
 		}
 		defer unlock()
 	}
 	if e.Managed && (change.Action == "start" || change.Action == "start-search") {
 		if reg.LocalExportRoot != "" {
 			if !h.localReady(reg) || reg.QuotaSuspended || reg.Migration == localDraining || change.Action == "start-search" || !slices.ContainsFunc(e.Config.Rules, func(r logexport.Rule) bool { return r.ID == change.ID && e.Config.HostRule(r) }) {
-				return logexport.Config{}, fmt.Errorf("%w: migrated collectors require available Host storage and Host rules", logexport.ErrInvalid)
+				return logexport.ChangeResult{}, fmt.Errorf("%w: migrated collectors require available Host storage and Host rules", logexport.ErrInvalid)
 			}
 		}
 		if !e.Global || reg.ContainerID == "" || reg.Paused || reg.PendingStop {
-			return logexport.Config{}, logexport.ErrConflict
+			return logexport.ChangeResult{}, logexport.ErrConflict
 		}
 		c, err := logexport.PreviewActivation(h.DataStore, e.ID, change, src.Name, src.Services)
 		if err != nil {
-			return logexport.Config{}, err
+			return logexport.ChangeResult{}, err
 		}
 		d, err := h.DockerClientFactory.CreateClient(ep, "", nil)
 		if err != nil {
-			return logexport.Config{}, logexport.ErrConflict
+			return logexport.ChangeResult{}, logexport.ErrConflict
 		}
 		defer func() { _ = d.Close() }()
 		info, err := d.Info(ctx)
 		if err != nil || info.ID != reg.HostID {
-			return logexport.Config{}, logexport.ErrConflict
+			return logexport.ChangeResult{}, logexport.ErrConflict
 		}
 		routes, err := h.collectorRoutes(ctx, d, ep, c)
 		if err != nil {
-			return logexport.Config{}, logexport.ErrConflict
+			return logexport.ChangeResult{}, logexport.ErrConflict
 		}
 		if len(routes) > 32 {
-			return logexport.Config{}, fmt.Errorf("%w: more than 32 replica routes", logexport.ErrInvalid)
+			return logexport.ChangeResult{}, fmt.Errorf("%w: more than 32 replica routes", logexport.ErrInvalid)
 		}
 		candidate, err := logexport.CollectorConfig(routes)
 		if err == nil {
 			_, err = logexport.WithAcknowledgement(candidate, ^uint64(0), "00000000-0000-0000-0000-000000000000")
 		}
 		if err != nil {
-			return logexport.Config{}, fmt.Errorf("%w: cannot compile collector routes", logexport.ErrInvalid)
+			return logexport.ChangeResult{}, fmt.Errorf("%w: cannot compile collector routes", logexport.ErrInvalid)
 		}
 		for _, r := range c.Rules {
 			if r.EnabledBy == 0 || r.SourceID != change.SourceID || r.Definition.Filter == nil {
@@ -541,11 +578,21 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 			}
 			if err := writeCollectorConfig(ctx, d, reg.Volume, nil, []logexport.Rule{r}); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
-					return logexport.Config{}, err
+					return logexport.ChangeResult{}, err
 				}
-				return logexport.Config{}, logexport.ErrConflict
+				return logexport.ChangeResult{}, logexport.ErrConflict
 			}
 		}
 	}
-	return logexport.Update(h.DataStore, e.ID, change, src.Name, src.Services, e.Global)
+	return logexport.UpdateWithReceipt(h.DataStore, e.ID, change, src.Name, src.Services, e.Global)
+}
+
+func routingConfirmed(s collectorStatus, req logexport.RoutingRequest, action string) bool {
+	if s.Request == nil || *s.Request != req || s.Problem != "" || s.PendingStop {
+		return false
+	}
+	if action == "stop" && s.Paused && !s.Running && s.SyncState == "Paused" {
+		return true
+	}
+	return s.Running && s.SyncState == "Synced" && s.AppliedRevision == s.DesiredRevision && s.AppliedRevision >= req.Revision
 }

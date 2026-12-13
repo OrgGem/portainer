@@ -28,7 +28,7 @@ type Field struct {
 }
 type Format struct {
 	Codec, Separator string
-	Fields           []Field
+	Fields           []Field `extensions:"x-nullable"`
 }
 type Template struct {
 	ID, Name, SourceID string
@@ -48,7 +48,7 @@ type Rule struct {
 	ID, SourceID, SourceName string
 	Version                  int
 	Definition               Definition
-	Previous                 *Definition
+	Previous                 *Definition `extensions:"x-nullable"`
 }
 type Config struct {
 	SearchBindings map[string]string          `json:",omitempty"`
@@ -295,7 +295,25 @@ func Read(db dataservices.DataStore, id portainer.EndpointID) (c Config, err err
 	return
 }
 
+// ChangeResult is returned to the caller only. The stored configuration
+// retains its original shape and never contains a stale operation receipt.
+type ChangeResult struct {
+	Config
+	Operation *RoutingRequest `json:",omitempty"`
+}
+
+type RoutingRequest struct {
+	ID       string
+	Revision uint64
+}
+
 func Update(db dataservices.DataStore, id portainer.EndpointID, change Change, name string, services []string, global bool) (Config, error) {
+	result, err := UpdateWithReceipt(db, id, change, name, services, global)
+	return result.Config, err
+}
+
+func UpdateWithReceipt(db dataservices.DataStore, id portainer.EndpointID, change Change, name string, services []string, global bool) (ChangeResult, error) {
+	var request *RoutingRequest
 	key := []byte(fmt.Sprint(id))
 	var c Config
 	err := db.Connection().UpdateTx(func(tx portainer.Transaction) error {
@@ -323,6 +341,8 @@ func Update(db dataservices.DataStore, id portainer.EndpointID, change Change, n
 					return ErrConflict
 				}
 				reg.DesiredRevision++
+				request = &RoutingRequest{ID: uuid.NewString(), Revision: reg.DesiredRevision}
+				reg.Request = request
 				reg.SyncState = "Pending"
 				if change.Action == "stop" {
 					reg.PendingStop = true
@@ -339,7 +359,10 @@ func Update(db dataservices.DataStore, id portainer.EndpointID, change Change, n
 		}
 		return tx.UpdateObject(Bucket, key, &c)
 	})
-	return c, err
+	if err != nil {
+		return ChangeResult{}, err
+	}
+	return ChangeResult{Config: c, Operation: request}, nil
 }
 
 func (c Config) HostRule(rule Rule) bool {
