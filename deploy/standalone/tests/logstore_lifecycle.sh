@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Disposable Linux Docker test of run.sh, using the collector image as
+# namespace owner. Only the generated volume receives synthetic test files.
+set -euo pipefail
+export LOGSTORE_DIR
+LOGSTORE_DIR=$(mktemp -d)
+run=deploy/standalone/logstore/run.sh
+image=$(sed -n 's/^image=//p' "$run")
+volume=portainer-vector-$(cat /proc/sys/kernel/random/uuid)
+runner=
+id=
+cleanup() {
+  if [[ -n $runner ]]; then kill "$runner" || true; wait "$runner" || true; fi
+  if [[ -n $id ]]; then docker rm -fv "$id" >/dev/null; fi
+  docker volume rm "$volume" >/dev/null
+  rm -rf -- "$LOGSTORE_DIR"
+}
+docker volume create "$volume" >/dev/null
+trap cleanup EXIT
+CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags='-s -w' -o "$LOGSTORE_DIR/logstore" ./api/cmd/logstore
+dest=12345678-1234-4321-8432-000000000000
+echo '{"EnvironmentID":1,"QuotaMiB":1,"Destinations":{"'"$dest"'":1}}' > "$LOGSTORE_DIR/storage.json"
+chmod 755 "$LOGSTORE_DIR" "$LOGSTORE_DIR/logstore"
+chmod 644 "$LOGSTORE_DIR/storage.json"
+id=$(docker run -d --pull never --network none --label io.portainer.log-export.storage-worker=1 \
+  --mount "type=volume,source=$volume,target=/exports,readonly" --entrypoint /bin/sleep "$image" 240)
+"$run" "$id" init
+"$run" "$id" &
+runner=$!
+base=http://127.0.0.1:18686
+check() {
+  for _ in {1..20}; do
+    if docker exec "$id" wget -Y off -qO- "$base/status" 2>/dev/null | grep -q "\"RemainingBytes\":$1,"; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Worker did not report $1 bytes remaining" >&2
+  return 1
+}
+check 1048576
+docker exec "$id" wget -Y off -qO- --post-data=probe \
+  "$base/write/env-1/host-$dest/stack-1/logs/db/rule-6ba7b810-9dad-41d1-80b4-00c04fd430c8/v1/2025/01/01/00.jsonl"
+check 1048570
+if "$run" "$id" init; then echo "Reinitialization should have failed" >&2; exit 1; fi
+docker stop -t 1 "$id" >/dev/null
+sleep 8
+docker start "$id" >/dev/null
+check 1048570
+docker restart -t 1 "$id" >/dev/null
+check 1048570
+echo 'Worker reconnected and preserved quota after manual start and restart'

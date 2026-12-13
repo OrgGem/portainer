@@ -132,6 +132,10 @@ func ownsCollector(v container.InspectResponse, reg collectorRegistration, id po
 		v.Name != "/"+collectorName || v.Config.Image != img || v.Config.Labels[collectorLabel] != strconv.Itoa(int(id)) {
 		return false
 	}
+	worker := reg.Storage != nil && reg.Storage.HostWorker
+	if worker && (reg.LocalExportRoot != "" || v.Config.Labels[workerLabel] != strconv.Itoa(int(id))) {
+		return false
+	}
 	if reg.Volume == "" {
 		return false
 	}
@@ -144,7 +148,8 @@ func ownsCollector(v container.InspectResponse, reg collectorRegistration, id po
 			delete(expected, m.Destination)
 			continue
 		}
-		if name, ok := expected[m.Destination]; ok && m.Name == name && m.RW == (m.Destination != "/config") {
+		readOnly := m.Destination == "/config" || worker && m.Destination == "/exports"
+		if name, ok := expected[m.Destination]; ok && m.Name == name && m.RW != readOnly {
 			delete(expected, m.Destination)
 		}
 	}

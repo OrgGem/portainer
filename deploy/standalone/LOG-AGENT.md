@@ -61,7 +61,7 @@ Chỉ cài trên host tin cậy. Docker socket được mount chỉ đọc nhưn
 | S3   | Dùng [catalog S3](LOG-S3.md) với `EnvironmentID` của Agent. Vector nhận quyền từ IAM role khả dụng trên host. Server không chuyển AWS key. Kiểm tra quyền ghi, Lifecycle và kết nối từ host. Không dùng thao tác kiểm tra IAM của server để xác nhận role của host.                                                                                                                                              |
 | Loki | Dùng [catalog Loki](observability/README.md) với `EnvironmentID` của Agent, endpoint HTTPS truy cập được từ host, tenant và datasource riêng. Chỉ hiện đích không yêu cầu `TokenFile`. File token trên server không được chuyển qua Agent. Giới hạn quyền truy cập dịch vụ thu log ở mạng và gateway.                                                                                                            |
 
-S3 và Loki hiện dùng hàng đợi trong bộ nhớ. Restart hoặc sự cố có thể làm mất dữ liệu chưa gửi. Volume `-data` dành cho dữ liệu nội bộ của Vector.
+Xem [thử nghiệm 11H](LOG-VECTOR-11H.md) để bật quota, retention tại host và hàng đợi đĩa cho collector mới. Theo mặc định S3 và Loki dùng hàng đợi trong bộ nhớ. Restart hoặc sự cố có thể làm mất dữ liệu chưa gửi. Volume `-data` dành cho dữ liệu nội bộ của Vector.
 
 ## Kiểm tra và gỡ cài đặt
 

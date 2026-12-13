@@ -100,6 +100,7 @@ type ReplayCursor struct {
 
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
+	Storage *CollectorStorage `json:",omitempty"`
 	// Request survives retries and rollback. OperationID identifies a single
 	// Vector attempt, which can change while fulfilling this request.
 	Request                                               *RoutingRequest         `json:",omitempty"`

@@ -73,6 +73,15 @@ func TestCollectorNeverAdoptsForeignContainer(t *testing.T) {
 	v.ID = "ours"
 	v.Config.Image = "other"
 	require.False(t, ownsCollector(v, reg, 1))
+	v.Config.Image = collectorImage
+	reg.Storage = &logexport.CollectorStorage{HostWorker: true}
+	require.False(t, ownsCollector(v, reg, 1))
+	v.Config.Labels[workerLabel] = "1"
+	require.False(t, ownsCollector(v, reg, 1))
+	v.Mounts[2].RW = false
+	require.True(t, ownsCollector(v, reg, 1))
+	v.Config.Labels[workerLabel] = "2"
+	require.False(t, ownsCollector(v, reg, 1))
 }
 
 func TestCollectorConcurrentHostClaim(t *testing.T) {

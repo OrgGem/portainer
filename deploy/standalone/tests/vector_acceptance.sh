@@ -30,6 +30,10 @@ printf '{"Replace":{"%s":"%s/collector.go","%s":"%s/sinks.go"}}' "$src" "$tmp" "
 CGO_ENABLED=0 go build -overlay "$tmp/overlay.json" -trimpath -mod=readonly \
     -ldflags='-s -w' -o "$tmp/portainer" ./api/cmd/portainer
 chmod 755 "$tmp" "$tmp/portainer"
+if [[ ${TEST_VECTOR_STORAGE:-0} == 1 ]]; then
+    CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags='-s -w' -o "$tmp/logstore" ./api/cmd/logstore
+    chmod 755 "$tmp/logstore"
+fi
 engine=$(docker run --pull=never --privileged --network bridge --user root --entrypoint sh -d docker:29-dind-rootless -c '
 for i in /etc/subuid /etc/subgid; do printf "rootless:1:999\nrootless:1001:64536\n" > "$i"; done
 mkdir /tmp/engine; chown rootless /tmp/engine

@@ -11,6 +11,8 @@ services:
       - "127.0.0.1:${PORTAINER_HTTPS_PORT:-9445}:9443"
     environment:
       PORTAINER_STACK_CONFIG_ROOT: ${STACK_CONFIG_ROOT:-/var/lib/portainer-stack-configs}
+      PORTAINER_VECTOR_HOT_RELOAD: ${PORTAINER_VECTOR_HOT_RELOAD:-}
+      PORTAINER_VECTOR_STORAGE: ${PORTAINER_VECTOR_STORAGE:-}
       PORTAINER_METRICS_HOST_ROOT: /host
       PORTAINER_METRICS_ENDPOINT_URL: unix:///var/run/docker.sock
     volumes:

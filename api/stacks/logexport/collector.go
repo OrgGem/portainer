@@ -25,6 +25,7 @@ var collectorLoki string
 // CollectorRoute is built from a verified Docker inspection and an approved
 // rule. Never accept a program, filesystem root or sink from the request.
 type CollectorRoute struct {
+	Storage       *CollectorStorage
 	Since, Until  int64
 	Rule          Rule
 	Meta          Event
@@ -133,6 +134,9 @@ func CollectorConfig(routes []CollectorRoute) ([]byte, error) {
 				"type": "file", "base_dir": "/exports", "path": "/exports/{{ relative }}/%Y/%m/%d/%H." + ext,
 				"idle_timeout_secs": 1, "encoding": map[string]string{"codec": "text"}, "framing": map[string]string{"method": "newline_delimited"},
 			}
+		}
+		if err := r.configureStorage(sink, ext); err != nil {
+			return nil, err
 		}
 		// A distinct sink per activation prevents mixing deliveries across
 		// destination changes. All replicas of the same rule share one writer.

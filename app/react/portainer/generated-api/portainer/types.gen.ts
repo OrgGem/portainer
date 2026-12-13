@@ -2051,6 +2051,13 @@ export type LogexportChangeResult = {
   Version?: number;
 };
 
+export type LogexportCollectorStorage = {
+  Host?: LogexportQueuePolicy;
+  HostWorker?: boolean;
+  Loki?: LogexportQueuePolicy;
+  S3?: LogexportQueuePolicy;
+};
+
 export type LogexportCondition = {
   Operator?: string;
   Source?: string;
@@ -2125,6 +2132,11 @@ export type LogexportLifecycleStatus = {
   ObjectLock?: string;
   Rules?: Array<LogexportExpiration>;
   Versioning?: string;
+};
+
+export type LogexportQueuePolicy = {
+  DiskMiB?: number;
+  WhenFull?: string;
 };
 
 export type LogexportReplayCursor = {
@@ -5340,6 +5352,7 @@ export type StacksCollectorStatus = {
   Running?: boolean;
   StartedAt?: string;
   StoppingRules?: Array<string> | null;
+  Storage?: LogexportCollectorStorage;
   SyncState?: string;
   Volume?: string;
 };

@@ -25,8 +25,10 @@ setup = secrets.token_hex(32)
 login = {"Username": "admin", "Password": secrets.token_urlsafe(24)}
 admin = ""
 base = ""
+storage = os.getenv("TEST_VECTOR_STORAGE") == "1"
 owned = []
 pg_volumes = []
+workers = {}
 
 
 def docker(*args, stdin=None):
@@ -120,8 +122,36 @@ archive = dict(**mapping, Path="queries", Stream="both", TemplateID="postgres",
                         Enabled=True) for k in fields]))
 
 
+def start_worker(env, dest):
+    cli = docker if env == 1 else remote
+    volume = collector(env)["Volume"]
+    assert cli("inspect", "-f", '{{index .Config.Labels "io.portainer.log-export.storage-worker"}}', vector) == str(env)
+    directory = Path(binary).parent
+    policy = directory / f"worker-{env}.json"
+    policy.write_text(json.dumps(dict(EnvironmentID=env, QuotaMiB=4, Destinations={dest: 7})))
+    policy.chmod(0o644)
+    worker = str(directory / "logstore")
+    config = str(policy)
+    if env == 2:
+        docker("cp", worker, engine + ":/tmp/logstore")
+        docker("cp", config, engine + ":/tmp/storage.json")
+        worker, config = "/tmp/logstore", "/tmp/storage.json"
+    cli("run", "--rm", "--network=none", "-v", volume + ":/exports", "alpine:latest", "sh", "-ec", "chmod 0700 /exports && chown 65532:65532 /exports")
+    cid = cli("run", "-d", "--network=container:" + vector, "--pid=container:" + vector, "--user=65532:65532", "--read-only", "--cap-drop=ALL",
+              "-v", volume + ":/exports", "-v", worker + ":/logstore:ro",
+              "-v", config + ":/etc/portainer/storage.json:ro", "alpine:latest", "/logstore", "-environment", str(env))
+    if env == 1:
+        owned.append(cid)
+    status = json.loads(cli("exec", cid, "wget", "-Y", "off", "-qO-", "http://127.0.0.1:18686/status"))
+    assert status["EnvironmentID"] == env and status["LimitBytes"] == 4 << 20
+    workers[cli] = cid
+    print("storage worker", env, status["RemainingBytes"], "bytes free")
+
+
 def start_archive(env, source, kind):
     dest = update(env, "destination", Name="Lab " + kind, Kind=kind)["Destinations"][-1]["ID"]
+    if storage and kind == "Host":
+        start_worker(env, dest)
     if kind == "S3":
         binding = hashlib.sha256(b"1/Lab/pt-test-bucket/us-east-1/lab").hexdigest()
         update(env, "bind-s3", ID=dest, Binding=binding)
@@ -136,9 +166,16 @@ def launch(tenant):
                 DatasourceUID="pt-loki", DashboardUID="pg-app-a")
     s3 = dict(EnvironmentID=1, Name="Lab", Bucket="pt-test-bucket", Region="us-east-1", Prefix="lab")
     ip = docker("inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", engine)
+    policies = []
+    if storage:
+        for env, cli in [(1, docker), (2, remote)]:
+            policies.append(dict(EnvironmentID=env, HostID=cli("info", "-f", "{{.ID}}"), HostWorker=True,
+                                 Host=dict(DiskMiB=300, WhenFull="block"), S3=dict(DiskMiB=300, WhenFull="block"),
+                                 Loki=dict(DiskMiB=300, WhenFull="drop_newest")))
     run("--name", server, "-v", lab + "-data:/data", "-e", "NO_PROXY=localhost,127.0.0.1," + ip,
         "-p", "127.0.0.1::9000", "-v", "/var/run/docker.sock:/var/run/docker.sock",
         "-v", binary + ":/portainer:ro", "-e", "PORTAINER_VECTOR_HOT_RELOAD=1,2,3",
+        "-e", "PORTAINER_VECTOR_STORAGE=" + json.dumps(policies),
         "-e", "PORTAINER_LOG_EXPORT_LOKI_TARGETS=" + json.dumps([loki]),
         "-e", "PORTAINER_LOG_EXPORT_S3_TARGETS=" + json.dumps([s3]),
         "portainer/portainer-ce:2.45.3", "--http-enabled", "--setup-token", setup)
@@ -160,6 +197,8 @@ def install():
         state = collector(env, "install", host)
         assert state["HostID"] == host and state["HotReload"] and state["SyncState"] == "Synced"
         assert state["ContainerID"] == cli("inspect", "-f", "{{.Id}}", vector)
+        if storage:
+            assert state["Storage"]["HostWorker"] and state["Storage"]["Host"]["DiskMiB"] == 300
         print("registered", env, host, state["ContainerID"])
     assert api("/endpoints", dict(local, Name="alias"))["Id"] == 3
     conflict = collector(3, "install", hosts[0], (409,))
@@ -239,7 +278,9 @@ def workload(pg, phase, count=10):
 
 
 def host(cli):
-    text = cli("exec", vector, "find", "/exports", "-name", "*.jsonl", "-exec", "cat", "{}", ";")
+    # Directory iteration order may put the new UTC hour before the old one.
+    text = cli("exec", workers.get(cli, vector), "sh", "-ec",
+               "find /exports -type f -name '*.jsonl' | sort | while read -r file; do cat \"$file\"; done")
     return [json.loads(line) for line in text.splitlines()]
 
 
@@ -418,7 +459,8 @@ def outage(pg, loki, expected):
     emit(3)
     expected += workload(pg, "recovered")
     wait(lambda: len(host(docker)) >= 2 * len(expected))
-    assert [r["query_string"] for r in host(remote)] == ["SELECT 1", "SELECT 2"]
+    observed = [r["query_string"] for r in host(remote)]
+    assert observed == ["SELECT 1", "SELECT 2"], observed
     check(host(docker), expected, "Host after recovery")
     # The json-file driver has discarded the earliest workload. The independent
     # collector must already have delivered it, without replaying it on recovery.

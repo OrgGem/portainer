@@ -226,3 +226,32 @@ test('lists queued and enabled rules before removing a paused collector', async 
   expect(screen.getByText('rule-b')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Remove collector' })).toBeNull();
 });
+
+test('shows operator queue limits, overflow and the Host worker requirement', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'remote',
+        Storage: {
+          HostWorker: true,
+          Host: { DiskMiB: 300, WhenFull: 'block' },
+          Loki: { DiskMiB: 400, WhenFull: 'drop_newest' },
+        },
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  expect(
+    await screen.findByText(/Host · 300 MiB on disk · Block when full/)
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/Loki · 400 MiB on disk · Drop new events/)
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Run the storage worker/)).toBeInTheDocument();
+});

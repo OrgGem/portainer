@@ -904,6 +904,18 @@ export const zLogexportLifecycleStatus = z.object({
   Versioning: z.string().optional(),
 });
 
+export const zLogexportQueuePolicy = z.object({
+  DiskMiB: z.int().optional(),
+  WhenFull: z.string().optional(),
+});
+
+export const zLogexportCollectorStorage = z.object({
+  Host: zLogexportQueuePolicy.optional(),
+  HostWorker: z.boolean().optional(),
+  Loki: zLogexportQueuePolicy.optional(),
+  S3: zLogexportQueuePolicy.optional(),
+});
+
 export const zLogexportReplayCursor = z.object({
   At: z.coerce
     .bigint()
@@ -2956,6 +2968,7 @@ export const zStacksCollectorStatus = z.object({
   Running: z.boolean().optional(),
   StartedAt: z.string().optional(),
   StoppingRules: z.array(z.string()).nullish(),
+  Storage: zLogexportCollectorStorage.optional(),
   SyncState: z.string().optional(),
   Volume: z.string().optional(),
 });

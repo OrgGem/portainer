@@ -1,0 +1,15 @@
+[Unit]
+Description=Portainer Host log storage for Vector %i
+After=docker.service
+Wants=docker.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/portainer-logstore %i
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

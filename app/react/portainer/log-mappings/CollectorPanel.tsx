@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   LogCollectorActionData,
   LogCollectorResponse,
+  LogexportCollectorStorage,
 } from '@api/types.gen';
 import { logCollector, logCollectorAction } from '@api/sdk.gen';
 
@@ -322,6 +323,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           )}
         </div>
       )}
+      {data.Storage && <StoragePolicy policy={data.Storage} />}
       {data.QuotaSuspended && (
         <p role="alert">
           Host routes are suspended. Check the shared export directory, quota
@@ -388,5 +390,38 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       )}
       {change.isError && <p role="alert">{(change.error as Error).message}</p>}
     </>
+  );
+}
+
+function StoragePolicy({ policy }: { policy: LogexportCollectorStorage }) {
+  return (
+    <div className="text-sm">
+      <strong>Buffer per active rule</strong>
+      <ul>
+        {(['Host', 'S3', 'Loki'] as const).map((kind) => {
+          const queue = policy[kind];
+          if (!queue) return null;
+          return (
+            <li key={kind}>
+              {kind} ·{' '}
+              {queue.DiskMiB ? `${queue.DiskMiB} MiB on disk` : 'Memory'} ·{' '}
+              {queue.WhenFull === 'drop_newest'
+                ? 'Drop new events when full'
+                : 'Block when full'}
+            </li>
+          );
+        })}
+      </ul>
+      {policy.HostWorker && (
+        <p>
+          Run the storage worker on this Docker host before enabling Host
+          exports. Check its quota and retention policy on the host.
+        </p>
+      )}
+      <p>
+        A full blocking buffer can delay other destinations. Stopping a rule
+        leaves unsent disk data on this host.
+      </p>
+    </div>
   );
 }

@@ -31,6 +31,7 @@ const (
 	collectorName = "portainer-vector"
 	// timberio/vector:0.63.0-alpine, pinned by manifest digest
 	collectorImage    = "timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
+	workerLabel       = "io.portainer.log-export.storage-worker"
 	collectorLabel    = "io.portainer.log-export.environment"
 	collectorInterval = 15 * time.Second
 )
@@ -182,7 +183,7 @@ func ensureCollectorImage(ctx context.Context, d *client.Client) error {
 	}
 	return nil
 }
-func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume, root string) (string, error) {
+func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume, root string, storage *logexport.CollectorStorage) (string, error) {
 	if err := ensureCollectorImage(ctx, d); err != nil {
 		return "", err
 	}
@@ -195,6 +196,10 @@ func createCollector(ctx context.Context, d *client.Client, env portainer.Endpoi
 		Cmd:    []string{"--config", "/config/managed.json", "--threads", "1"},
 		Labels: map[string]string{collectorLabel: strconv.Itoa(int(env)), "io.portainer.log-export.exclude": "true"},
 		Env:    []string{"VECTOR_LOG=warn"},
+	}
+	if storage != nil && storage.HostWorker {
+		config.Labels[workerLabel] = strconv.Itoa(int(env))
+		export.ReadOnly = true
 	}
 	host := &container.HostConfig{
 		ReadonlyRootfs: true,
@@ -232,6 +237,10 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 		return nil, err
 	}
 
+	reg, err := h.registration(ep.ID)
+	if err != nil {
+		return nil, err
+	}
 	var routes []logexport.CollectorRoute
 	for _, t := range targets {
 		v, err := inspectSource(ctx, d, t.replica.ID)
@@ -253,7 +262,7 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 				m.Commit = t.stack.CurrentDeploymentInfo.ConfigHash
 			}
 		}
-		routes = append(routes, logexport.CollectorRoute{Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
+		routes = append(routes, logexport.CollectorRoute{Storage: reg.Storage, Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
 	}
 	slices.SortFunc(routes, func(a, b logexport.CollectorRoute) int { return cmp.Compare(routeKey(a), routeKey(b)) })
 	return routes, nil
@@ -402,6 +411,12 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		return status
 	}
 	if action == "status" {
+		if reg.ContainerID == "" && !status.LocalPilot {
+			status.Storage, err = logexport.StorageForInstall(os.Getenv("PORTAINER_VECTOR_STORAGE"), ep.ID, info.ID)
+			if err != nil {
+				return fail("Check PORTAINER_VECTOR_STORAGE and its environment and Docker host IDs")
+			}
+		}
 		if status.ReturnAt != 0 {
 			status.Problem = "Planned return interrupted. Check Host output and retained Docker logs before resuming"
 		}
@@ -433,10 +448,16 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if reg.ContainerID == "" && ep.Type == portainer.AgentOnDockerEnvironment && h.hasLocalWriter(ctx, info.ID) {
 			return fail("Verify and stop the existing Local exports before installing Vector through an Agent")
 		}
+		if reg.ContainerID == "" {
+			status.Storage, err = logexport.StorageForInstall(os.Getenv("PORTAINER_VECTOR_STORAGE"), ep.ID, info.ID)
+			if err != nil {
+				return fail("Check PORTAINER_VECTOR_STORAGE and its environment and Docker host IDs")
+			}
+		}
 		if status.Volume == "" {
 			status.Volume = "portainer-vector-" + uuid.NewString()
 		}
-		id, err := createCollector(ctx, d, ep.ID, status.Volume, status.LocalExportRoot)
+		id, err := createCollector(ctx, d, ep.ID, status.Volume, status.LocalExportRoot, status.Storage)
 		if err != nil {
 			return fail("Cannot install Vector. Check the image, Docker socket and name")
 		}

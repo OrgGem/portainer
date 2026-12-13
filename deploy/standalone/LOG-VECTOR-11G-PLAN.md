@@ -210,4 +210,4 @@ pnpm exec vitest run --maxWorkers=2 app/react/portainer/log-mappings
 | S7 rule mất nguồn, S8 số replica, S9 vượt giới hạn                           | 11G.2 và 11G.5, kiểm thử 05                                                                            |
 | T1 SDK, T2 khác biệt Go/VRL, T3 thiếu test, T4 handler quá nhiều trách nhiệm | Lần lượt 11G.5, 11G.4, test xuyên suốt và CI ở 11G.6, 11G.1                                            |
 
-**Sau 11G** — 11H hoàn thiện retention và quota tại host, buffer và chính sách nghẽn từng đích. 11I bổ sung số liệu giao nhận, cảnh báo và nâng cấp có quay lui. 11J kiểm thử tải và mất kết nối kéo dài trên nhiều host. Chỉ xem xét Edge Agent và Elasticsearch sau khi các luồng hiện tại đã ổn định.
+**Sau 11G** — [11H](LOG-VECTOR-11H.md) thử nghiệm retention và quota tại host, buffer và chính sách nghẽn từng đích. 11I bổ sung số liệu giao nhận, cảnh báo và nâng cấp có quay lui. 11J kiểm thử tải và mất kết nối kéo dài trên nhiều host. Chỉ xem xét Edge Agent và Elasticsearch sau khi các luồng hiện tại đã ổn định.

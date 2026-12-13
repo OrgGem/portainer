@@ -3087,6 +3087,17 @@ definitions:
       Version:
         type: integer
     type: object
+  logexport.CollectorStorage:
+    properties:
+      Host:
+        $ref: '#/definitions/logexport.QueuePolicy'
+      HostWorker:
+        type: boolean
+      Loki:
+        $ref: '#/definitions/logexport.QueuePolicy'
+      S3:
+        $ref: '#/definitions/logexport.QueuePolicy'
+    type: object
   logexport.Condition:
     properties:
       Operator:
@@ -3217,6 +3228,13 @@ definitions:
           $ref: '#/definitions/logexport.Expiration'
         type: array
       Versioning:
+        type: string
+    type: object
+  logexport.QueuePolicy:
+    properties:
+      DiskMiB:
+        type: integer
+      WhenFull:
         type: string
     type: object
   logexport.ReplayCursor:
@@ -7153,6 +7171,8 @@ definitions:
           type: string
         type: array
         x-nullable: true
+      Storage:
+        $ref: '#/definitions/logexport.CollectorStorage'
       SyncState:
         type: string
       Volume:

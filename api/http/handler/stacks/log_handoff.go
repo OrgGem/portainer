@@ -229,7 +229,7 @@ func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portaine
 	}
 	reg := collectorRegistration{HostID: s.HostID, Volume: "portainer-vector-" + uuid.NewString(), LocalExportRoot: os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT"),
 		Migration: localDraining, LocalLimit: report.LimitBytes, LocalVersion: report.Version, HotReload: true, InstalledImage: collectorImage}
-	id, err := createCollector(ctx, d, ep.ID, reg.Volume, reg.LocalExportRoot)
+	id, err := createCollector(ctx, d, ep.ID, reg.Volume, reg.LocalExportRoot, nil)
 	if err != nil {
 		s.Problem = "Cannot create the Local collector"
 		return s

@@ -117,20 +117,24 @@ func expiredExport(name string, modified, now time.Time, p RetentionPolicy) (man
 		}
 		parts = parts[:n-6]
 	}
+	return manual, validExportPrefix(parts)
+}
+
+func validExportPrefix(parts []string) bool {
 	if stackDirectory.MatchString(parts[0]) {
 		if len(parts) < 3 || !serviceName.MatchString(parts[len(parts)-1]) {
-			return false, false
+			return false
 		}
 		parts = parts[:len(parts)-1]
 	} else if !containerDirectory.MatchString(parts[0]) {
-		return false, false
+		return false
 	}
 	for _, part := range parts[1:] {
 		if !segment.MatchString(part) {
-			return false, false
+			return false
 		}
 	}
-	return manual, len(strings.Join(parts[1:], "/")) <= 256
+	return len(strings.Join(parts[1:], "/")) <= 256
 }
 
 // Descend through real directories only, including when a link would stay

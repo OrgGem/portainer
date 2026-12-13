@@ -16031,6 +16031,17 @@ components:
         Version:
           type: integer
       type: object
+    logexport.CollectorStorage:
+      properties:
+        Host:
+          $ref: "#/components/schemas/logexport.QueuePolicy"
+        HostWorker:
+          type: boolean
+        Loki:
+          $ref: "#/components/schemas/logexport.QueuePolicy"
+        S3:
+          $ref: "#/components/schemas/logexport.QueuePolicy"
+      type: object
     logexport.Condition:
       properties:
         Operator:
@@ -16161,6 +16172,13 @@ components:
             $ref: "#/components/schemas/logexport.Expiration"
           type: array
         Versioning:
+          type: string
+      type: object
+    logexport.QueuePolicy:
+      properties:
+        DiskMiB:
+          type: integer
+        WhenFull:
           type: string
       type: object
     logexport.ReplayCursor:
@@ -20149,6 +20167,8 @@ components:
             type: string
           type: array
           nullable: true
+        Storage:
+          $ref: "#/components/schemas/logexport.CollectorStorage"
         SyncState:
           type: string
         Volume:

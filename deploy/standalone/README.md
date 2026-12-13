@@ -8,6 +8,8 @@ GitHub Actions, version tags, GHCR images and the release process.
 
 **Thử nghiệm 11G** — [Dùng chung Vector và hot reload cho Docker Local và Agent](LOG-VECTOR-11G-PLAN.md). Xem [cách bật cho từng môi trường thử nghiệm](LOG-AGENT.md). Docker Local hiện có giữ nguyên luồng xuất mặc định.
 
+**Thử nghiệm 11H** — [Quota, retention tại host và hàng đợi cho Host, S3, Loki](LOG-VECTOR-11H.md).
+
 ## Phạm vi
 
 - [Vector trên từng host chạy Portainer Agent](LOG-AGENT.md) thu log ngay trên Docker host và dùng chung một collector cho các stack.
