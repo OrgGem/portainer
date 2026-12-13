@@ -9,8 +9,10 @@ tmp=$(mktemp -d)
 volume=''
 runner=''
 writer=''
+other=''
 cleanup() {
     if [[ -n "$runner" ]]; then docker rm -f "$runner" >/dev/null || true; fi
+    if [[ -n "$other" ]]; then docker rm -f "$other" >/dev/null || true; fi
     if [[ -n "$writer" ]]; then docker rm -f "$writer" >/dev/null || true; fi
     if [[ -n "$volume" ]]; then docker volume rm "$volume" >/dev/null || true; fi
     rm -rf -- "$tmp"
@@ -38,11 +40,13 @@ quota=$(docker run --rm --pull=never --network=none --cap-drop=ALL -v "$volume:/
     ')
 writer=$(docker run --rm --pull=never -d --network=none --cap-drop=ALL alpine:latest \
     sh -c 'i=0; while test $i -lt 1200; do i=$((i+1)); echo "local-$i"; sleep 0.25; done')
+other=$(docker run --rm --pull=never -d --network=none --cap-drop=ALL alpine:latest \
+    sh -c 'i=0; while test $i -lt 6000; do i=$((i+1)); echo "peer-$i" >&2; sleep 0.08; done')
 # Only this disposable test volume uses the filesystem capacity as its quota.
 # Never increase an actual environment's quota to pass a migration check.
 runner=$(docker run --rm --pull=never -d --network=none --cap-drop=ALL \
     -v "$tmp:/fixtures:ro" -v /var/run/docker.sock:/var/run/docker.sock:ro \
-    -v "$volume:/exports" -e TEST_HANDOFF_SOURCE="$writer" \
+    -v "$volume:/exports" -e TEST_HANDOFF_SOURCE="$writer" -e TEST_HANDOFF_PEER="$other" \
     -e PORTAINER_LOG_EXPORT_ROOT=/exports -e PORTAINER_LOG_EXPORT_HOST_ROOT="$path" \
     -e PORTAINER_LOG_EXPORT_MAX_MIB="$quota" -e PORTAINER_VECTOR_BINARY=/usr/local/bin/vector \
     --entrypoint /bin/sleep "$image" 300)

@@ -24,6 +24,9 @@ interface Status {
   Migration?: string;
   CutoverAt?: number;
   LastLegacyEvent?: number;
+  ReplayState?: string;
+  ReplayRows?: number;
+  ReturnAt?: number;
   Preflight?: Preflight;
   QuotaSuspended?: boolean;
   HostID: string;
@@ -49,6 +52,7 @@ const actions = {
   preflight: 'Check migration',
   migrate: 'Switch to Vector',
   accept: 'Confirm output',
+  return: 'Schedule return to built-in writer',
   revert: 'Return to built-in writer',
   install: 'Install Vector',
   start: 'Start Vector',
@@ -61,9 +65,11 @@ type Action = keyof typeof actions;
 const confirmation: Record<Action, string> = {
   preflight: 'Check storage and active rules.',
   migrate:
-    'Grant Vector Docker socket access. Recheck the Host directory, drain the built-in writer and start collecting on the same path. Events during the switch can be missed.',
+    'Grant Vector Docker socket access. Recheck the Host directory, drain the built-in writer and start collecting on the same path. Missing rows are recovered from retained Docker history into hourly replay files. Verify both live and replay files before confirming.',
   accept:
     'Confirm that you verified the output files, permissions and event IDs on this host.',
+  return:
+    'Set a shared cutoff, stop Vector after it confirms the change, and resume from Docker history at that cutoff. Keep the source containers running.',
   revert:
     'Remove the stopped collector and resume approved rules with the built-in writer. Events during the pause are not replayed.',
   install:
@@ -182,15 +188,19 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       available.push('start', data.LocalExportRoot ? 'revert' : 'remove');
     } else {
       if (
-        data.Migration === 'Review' &&
+        data.LocalExportRoot &&
+        data.ReplayState === 'Completed' &&
+        !data.ReturnAt &&
         data.SyncState === 'Synced' &&
         data.Running &&
         !data.QuotaSuspended &&
         !data.PendingCapacity &&
         !data.PendingStop &&
         !data.Problem
-      )
-        available.push('accept');
+      ) {
+        if (data.Migration === 'Review') available.push('accept');
+        available.push('return');
+      }
       available.push('sync', 'stop');
     }
   }
@@ -289,7 +299,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           Local migration · {data.Migration}
           {!!data.CutoverAt && (
             <div className="text-sm">
-              Switch started · {new Date(data.CutoverAt / 1e6).toISOString()}{' '}
+              Switch boundary · {new Date(data.CutoverAt / 1e6).toISOString()}{' '}
               {data.LastLegacyEvent ? (
                 <>
                   · Last event from the built-in writer ·{' '}
@@ -298,10 +308,22 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               ) : null}
             </div>
           )}
+          {data.ReplayState === 'Completed' ? (
+            <div role="status">
+              Docker replay completed · {data.ReplayRows || 0} rows recovered.
+              Include hourly .replay- files when reading Host logs.
+            </div>
+          ) : (
+            <p role="alert">
+              Docker replay {data.ReplayState || 'not verified'}. Compare
+              retained history with Host files using Export now. Confirmation
+              requires a completed replay.
+            </p>
+          )}
           {data.Migration === 'Review' && (
             <p>
-              Compare the latest event IDs and timestamps in the Host files
-              before confirming. To go back, stop Vector first.
+              Check event IDs and timestamps across all files before confirming.
+              To switch back without a manual pause, schedule a return.
             </p>
           )}
         </div>

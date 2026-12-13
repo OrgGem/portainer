@@ -2,7 +2,7 @@
 
 Hỗ trợ xuất liên tục bằng Vector và xuất một lần vào Host hoặc [Amazon S3](LOG-S3.md). Tìm kiếm trực tiếp và xem log quanh một lần triển khai bằng [Loki và Grafana](observability/README.md). Download logs vẫn hoạt động như trước.
 
-Nếu môi trường kết nối qua Portainer Agent, hãy [cài Vector trên host](LOG-AGENT.md) trước khi bật xuất liên tục. Các phần về binary trên server, Export now và retention Host bên dưới dành cho Docker Local dùng luồng mặc định. Máy Local mới cài collector dùng volume riêng như Agent. Máy đang xuất Host có thể [thử chuyển sang hot reload](LOG-AGENT.md#chuyển-local-đang-xuất-host-sang-vector) và giữ mount cũ, retention cùng Export now. Khi chuyển cần đối soát những dòng có thể thiếu.
+Nếu môi trường kết nối qua Portainer Agent, hãy [cài Vector trên host](LOG-AGENT.md) trước khi bật xuất liên tục. Các phần về binary trên server, Export now và retention Host bên dưới dành cho Docker Local dùng luồng mặc định. Máy Local mới cài collector dùng volume riêng như Agent. Máy đang xuất Host có thể [thử chuyển sang hot reload](LOG-AGENT.md#chuyển-local-đang-xuất-host-sang-vector) và giữ mount cũ, retention cùng Export now. Khi đối soát, đọc cả file giờ và file bù `HH.replay-<hash>.<codec>` trong cùng thư mục. Có thể chọn **Schedule return to built-in writer** khi Vector còn chạy để quay lại theo mốc đã xác minh.
 
 ## Tạo quy tắc đầu tiên
 

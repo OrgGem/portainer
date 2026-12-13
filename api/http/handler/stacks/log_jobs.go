@@ -74,9 +74,12 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 		if st.LocalExportRoot != "" {
 			status.HostReady = running && !st.QuotaSuspended && h.localReady(st.collectorRegistration)
 			status.S3Ready = false
-			if st.Migration == localReview && st.CutoverAt > 0 && st.Applied >= time.Unix(0, st.CutoverAt).Unix() {
+			if st.Migration == localReview && st.CutoverAt > 0 && st.Applied > 0 {
 				status.ReviewFrom = time.Unix(0, st.CutoverAt).Unix() - 5
-				status.ReviewUntil = st.Applied + 1
+				if st.ReplayStarted != 0 {
+					status.ReviewFrom = time.Unix(0, st.ReplayStarted).Unix() - 5
+				}
+				status.ReviewUntil = max(st.Applied, time.Unix(0, st.CutoverAt).Unix()) + 1
 			}
 			if st.QuotaSuspended {
 				status.Live.Problem = "Host routes suspended. Check the shared mount, quota and free space"

@@ -73,7 +73,7 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	action := "status"
 	if r.Method == http.MethodPost {
 		action = q.Get("action")
-		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert"}, action) || q.Get("hostId") == "" {
+		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
 	}
@@ -269,6 +269,7 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 			return fail("Confirm the registered Docker host before stopping Vector")
 		}
 		status.Paused = true
+		status.ReturnAt = 0
 		status.SyncState = "Pausing"
 		if save() != nil {
 			return fail("Cannot save requested pause")
@@ -337,7 +338,13 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if err != nil || !ownsCollector(v, status.collectorRegistration, ep.ID) {
 			return fail("Cannot verify the prepared collector")
 		}
-		return h.applyCollector(ctx, ep, d, status, action, v)
+		return h.finishReplay(ctx, d, ep, h.applyCollector(ctx, ep, d, status, action, v))
+	}
+	if action == "return" {
+		if missing || reg.LocalExportRoot == "" || ep.Type != portainer.DockerEnvironment {
+			return fail("Verify the registered Local collector first")
+		}
+		return h.returnLocal(ctx, d, ep, status, v)
 	}
 	if action == "revert" {
 		if missing || reg.LocalExportRoot == "" {
@@ -356,6 +363,9 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		return status
 	}
 	if action == "status" {
+		if status.ReturnAt != 0 {
+			status.Problem = "Planned return interrupted. Check Host output and retained Docker logs before resuming"
+		}
 		if status.Paused && status.Running {
 			status.SyncState = "Pausing"
 		}
@@ -404,6 +414,18 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 		if err := h.registerCollector(ep, status.collectorRegistration); err != nil {
 			_ = d.ContainerRemove(ctx, id, container.RemoveOptions{})
 			return fail("Cannot register collector. Check environment ownership and existing readers")
+		}
+	}
+	// A leftover return boundary means the prior request did not finish.
+	// Resume normal routing on the next apply, without replaying an
+	// ambiguous interval. A confirmed pause is handled separately.
+	if status.ReturnAt != 0 && (!status.Paused || action == "start") {
+		status.ReturnAt = 0
+		status.ReplayState = replayUncertain
+		status.SyncState = "Pending"
+		status.DesiredRevision++
+		if save() != nil {
+			return fail("Cannot clear the interrupted return")
 		}
 	}
 	if action == "start" && status.Paused {
@@ -457,7 +479,7 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 	if action == "sync" && pilotCollector(ep.ID) {
 		status.HotReload = true
 	}
-	return h.applyCollector(ctx, ep, d, status, action, v)
+	return h.finishReplay(ctx, d, ep, h.applyCollector(ctx, ep, d, status, action, v))
 }
 
 func stopCollector(ctx context.Context, d *client.Client, id string) error {

@@ -85,7 +85,7 @@ var (
 	stackDirectory     = regexp.MustCompile(`^stack-[1-9][0-9]*$`)
 	containerDirectory = regexp.MustCompile(`^container-[a-f0-9]{64}$`)
 	serviceName        = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
-	partition          = regexp.MustCompile(`^rule-` + idV4 + `/v[1-9][0-9]*/([0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{2})\.(jsonl|csv|tsv)$`)
+	partition          = regexp.MustCompile(`^rule-` + idV4 + `/v[1-9][0-9]*/([0-9]{4}/[0-9]{2}/[0-9]{2}/[0-9]{2})(?:\.replay-[a-f0-9]{64})?\.(jsonl|csv|tsv)$`)
 	manualFile         = regexp.MustCompile(`^rule-` + idV4 + `/v[1-9][0-9]*/manual/` + idV4 + `\.(json|jsonl|csv|tsv)$`)
 )
 

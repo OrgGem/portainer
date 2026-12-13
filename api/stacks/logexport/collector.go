@@ -25,7 +25,7 @@ var collectorLoki string
 // CollectorRoute is built from a verified Docker inspection and an approved
 // rule. Never accept a program, filesystem root or sink from the request.
 type CollectorRoute struct {
-	Since         int64
+	Since, Until  int64
 	Rule          Rule
 	Meta          Event
 	EnvironmentID portainer.EndpointID
@@ -79,12 +79,19 @@ func (r CollectorRoute) program() (string, error) {
 	} else if !slices.Contains([]string{"auto", "json", "postgres"}, d.Parser) || !r.Loki.AgentCompatible() || r.Loki.EnvironmentID != r.EnvironmentID {
 		return "", ErrInvalid
 	}
+	end := ""
+	if r.Until != 0 {
+		if r.Until <= max(r.Since, r.Rule.EnabledAt) || r.Loki != nil || r.S3 != nil {
+			return "", ErrInvalid
+		}
+		end = fmt.Sprintf("if to_unix_timestamp!(.timestamp, unit: \"nanoseconds\") >= %d { abort }\n", r.Until)
+	}
 	data, err := json.Marshal(params)
 	if err != nil {
 		return "", err
 	}
 	// Keep even quotes, template markers and regex literals out of VRL source.
-	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + collectorInput + filterProgram +
+	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + collectorInput + filterProgram +
 		"if .keep != true || .valid != true { abort }\n}\n" + suffix, nil
 }
 

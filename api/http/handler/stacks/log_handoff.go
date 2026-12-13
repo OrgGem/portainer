@@ -190,6 +190,7 @@ func (h *Handler) localRoutes(s *collectorStatus, routes []logexport.CollectorRo
 			return nil
 		}
 		routes[i].Since = s.CutoverAt
+		routes[i].Until = s.ReturnAt
 	}
 	return routes
 }
@@ -215,10 +216,7 @@ func (rt *logRuntime) drainLocal(ctx context.Context, id portainer.EndpointID) e
 		case <-ticker.C:
 		}
 	}
-	for k, f := range rt.active {
-		f.cancel()
-		delete(rt.active, k)
-	}
+
 	return rt.host.Drain(ctx)
 }
 
@@ -265,6 +263,12 @@ func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portaine
 	rt := h.exports
 	rt.supervisor.Lock()
 	defer rt.supervisor.Unlock()
+	if !rt.hasReaders(report.Routes) {
+		s.Problem = "Wait for all approved Host readers to become active before switching"
+		return s
+	}
+	ready.ReplayStarted = time.Now().UnixNano()
+	ready.ReplayState = replayPending
 	ready.SyncState = "Pending"
 	ready.DesiredRevision++
 	if err := h.registerCollector(ep, ready.collectorRegistration); err != nil {
@@ -281,10 +285,29 @@ func (h *Handler) completeDrain(ctx context.Context, ep *portainer.Endpoint, s c
 		return s
 	}
 	s.LastLegacyEvent = h.exports.lastHostEvent.Swap(0)
-	s.CutoverAt = max(time.Now().UnixNano(), s.LastLegacyEvent+1)
+	rt := h.exports
+	s.ReplayCursors = map[string]logexport.ReplayCursor{}
+	for _, f := range rt.active {
+		for _, r := range f.routes {
+			key := replayKey(r.target)
+			s.ReplayCursors[key] = r.cursor
+			if r.unordered {
+				s.ReplayState = replayUncertain
+			}
+		}
+	}
+	if s.ReplayStarted == 0 || s.ReplayStarted > time.Now().UnixNano() {
+		s.ReplayState = replayUncertain
+	}
+	s.CutoverAt = max(time.Now().Add(8*time.Second).UnixNano(), s.LastLegacyEvent+1)
 	s.Migration = localReview
 	if err := h.DataStore.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &s.collectorRegistration); err != nil {
 		s.Problem = "Cannot persist the handoff. Vector remains idle"
+	} else {
+		for k, f := range rt.active {
+			f.cancel()
+			delete(rt.active, k)
+		}
 	}
 	return s
 }
@@ -301,11 +324,24 @@ func (h *Handler) revertLocal(ctx context.Context, d *client.Client, ep *portain
 		s.Problem = "Cannot verify the original Host directory"
 		return s
 	}
+	if s.ReturnAt != 0 && (time.Now().UnixNano() < s.ReturnAt || time.Since(time.Unix(0, s.ReturnAt)) > time.Minute || rt.host.Start() != nil) {
+		s.Problem = "Cannot resume the planned return safely. Check Host storage and retained history before a manual stop and return"
+		return s
+	}
 	if d.ContainerRemove(ctx, s.ContainerID, container.RemoveOptions{}) != nil || h.unregisterCollector(ep.ID, s.collectorRegistration) != nil {
 		s.Problem = "Cannot release the collector. Built-in readers remain disabled"
 		return s
 	}
 	rt.resumeAfter = time.Now()
+	if s.ReturnAt > 0 {
+		// Start each fresh Docker reader at the inclusive boundary before
+		// releasing the supervisor. Docker supplies the backlog and follows
+		// with the same stream, so there is no replay-to-live gap.
+		h.reconcileFeeds(rt, time.Unix(0, s.ReturnAt), rt.resumeAfter)
+		if !rt.hasReaders(len(s.ActiveRoutes)) {
+			return collectorStatus{LocalPilot: true, Problem: "Vector was removed but some Host readers could not resume. Verify the sources and compare retained Docker history"}
+		}
+	}
 	rt.refresh()
 	return collectorStatus{collectorRegistration: collectorRegistration{HostID: s.HostID}, LocalPilot: true}
 }
@@ -313,7 +349,11 @@ func (h *Handler) revertLocal(ctx context.Context, d *client.Client, ep *portain
 // A user confirmation must still correspond to the current Docker sources,
 // approvals and file. A status obtained before an edit is not sufficient.
 func (h *Handler) canAcceptLocal(ctx context.Context, d *client.Client, ep *portainer.Endpoint, s collectorStatus) bool {
-	if s.Migration != localReview || !s.Running || s.SyncState != "Synced" || s.QuotaSuspended || s.PendingCapacity != 0 ||
+	return s.Migration == localReview && s.ReplayState == replayComplete && s.ReturnAt == 0 && h.verifyLocal(ctx, d, ep, s)
+}
+
+func (h *Handler) verifyLocal(ctx context.Context, d *client.Client, ep *portainer.Endpoint, s collectorStatus) bool {
+	if !s.Running || s.SyncState != "Synced" || s.QuotaSuspended || s.PendingCapacity != 0 ||
 		s.PendingStop || s.AppliedRevision != s.DesiredRevision || !h.localReady(s.collectorRegistration) {
 		return false
 	}
@@ -346,4 +386,46 @@ func (h *Handler) canAcceptLocal(ctx context.Context, d *client.Client, ep *port
 	}
 	generation, err := target.process(ctx)
 	return err == nil && generation == s.StartedAt
+}
+
+// A planned return uses an exclusive upper bound in the live VRL program.
+// Stop remains an immediate pause with no automatic replay. Never infer a
+// cursor from the time Docker happens to acknowledge a stop.
+func (h *Handler) returnLocal(ctx context.Context, d *client.Client, ep *portainer.Endpoint, s collectorStatus, v container.InspectResponse) collectorStatus {
+	if (s.Migration != localManaged && s.Migration != localReview) || s.ReturnAt != 0 || s.Paused || !s.HotReload ||
+		s.ReplayState != replayComplete || !h.verifyLocal(ctx, d, ep, s) {
+		s.Problem = "Verify Local rules, collector and replay before scheduling a return"
+		return s
+	}
+	if err := checkLocalMount(ctx, d, h.exports.host, s.LocalExportRoot); err != nil {
+		s.Problem = "Cannot verify the original Host directory"
+		return s
+	}
+	s.ReturnAt = time.Now().Add(8 * time.Second).UnixNano()
+	s = h.applyCollector(ctx, ep, d, s, "return", v)
+	if s.Problem != "" || s.SyncState != "Synced" || s.QuotaSuspended || s.PendingCapacity != 0 || time.Now().UnixNano() >= s.ReturnAt {
+		s.Problem = "Cannot confirm the return boundary in time. Sync configuration and review the Docker history"
+		return s
+	}
+	select {
+	case <-ctx.Done():
+		s.Problem = "Return interrupted. Sync configuration and review the Docker history"
+		return s
+	case <-time.After(time.Until(time.Unix(0, s.ReturnAt).Add(time.Second))):
+	}
+	if !h.verifyLocal(ctx, d, ep, s) {
+		s.Problem = "Local sources changed during return. Sync configuration and check Docker history"
+		return s
+	}
+	target := dockerApply{d: d, ep: ep.ID, reg: s.collectorRegistration}
+	if target.halt(ctx) != nil {
+		s.Problem = "Cannot verify that Vector stopped at the return boundary"
+		return s
+	}
+	s.Paused, s.Running, s.SyncState = true, false, "Paused"
+	if h.DataStore.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &s.collectorRegistration) != nil {
+		s.Problem = "Cannot persist the stopped collector"
+		return s
+	}
+	return h.revertLocal(ctx, d, ep, s)
 }

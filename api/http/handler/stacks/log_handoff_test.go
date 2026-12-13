@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -44,10 +45,10 @@ func TestCollectorMigrationBlockers(t *testing.T) {
 }
 
 // Opt in only on a disposable Linux daemon with a private, empty export
-// directory shared with this test process. The source emits "local-N" lines.
+// directory shared with this test process. The sources emit "local-N" and "peer-N".
 func TestCollectorLocalHandoffLive(t *testing.T) {
-	source := os.Getenv("TEST_HANDOFF_SOURCE")
-	if source == "" {
+	source, peer := os.Getenv("TEST_HANDOFF_SOURCE"), os.Getenv("TEST_HANDOFF_PEER")
+	if source == "" || peer == "" {
 		t.Skip("requires an isolated Docker daemon and numbered log source")
 	}
 	fips.InitFIPS(false)
@@ -78,11 +79,20 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	rule := logexport.Rule{ID: "6ba7b810-9dad-41d1-80b4-00c04fd430c8", SourceID: "container/" + source, Version: 1, EnabledBy: u.ID, EnabledAt: time.Now().UnixNano(), Definition: logexport.Definition{
 		DestinationID: "12345678-1234-4321-8432-000000000000", Path: "handoff", Stream: "both", Parser: "text", Format: logexport.Format{Codec: "JSONL", Separator: ",", Fields: []logexport.Field{{Source: "message", Name: "line", Type: "string", Enabled: true}}},
 	}}
-	c := logexport.Config{Version: 1, Rules: []logexport.Rule{rule}, Destinations: []logexport.Destination{{ID: rule.Definition.DestinationID, Name: "test", Kind: "Host"}}}
+	other := rule
+	other.ID = "6ba7b810-9dad-41d1-80b4-00c04fd430c9"
+	other.SourceID = "container/" + peer
+	other.Definition.Stream = "stderr"
+	c := logexport.Config{Version: 1, Rules: []logexport.Rule{rule, other}, Destinations: []logexport.Destination{{ID: rule.Definition.DestinationID, Name: "test", Kind: "Host"}}}
 	require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, []byte("1"), &c))
 	h.StartLogExports(ctx)
 	require.NotNil(t, h.exports)
-	read := func() []int {
+	readRule := func(rule logexport.Rule) []int {
+		source := strings.TrimPrefix(rule.SourceID, "container/")
+		prefix := "local-"
+		if source == peer {
+			prefix = "peer-"
+		}
 		var ids []int
 		err := filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
 			if os.IsNotExist(err) {
@@ -90,6 +100,9 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 			}
 			if err != nil || !strings.HasSuffix(path, ".jsonl") || strings.Contains(path, "/manual/") {
 				return err
+			}
+			if !strings.Contains(path, "/rule-"+rule.ID+"/") {
+				return nil
 			}
 			if !strings.Contains(path, "/env-1/host-"+rule.Definition.DestinationID+"/container-"+source+"/handoff/rule-"+rule.ID+"/v1/") {
 				return fmt.Errorf("unexpected partition %s", path)
@@ -108,7 +121,7 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 				if err := json.Unmarshal([]byte(row), &data); err != nil {
 					return err
 				}
-				n, err := strconv.Atoi(strings.TrimPrefix(data.Line, "local-"))
+				n, err := strconv.Atoi(strings.TrimPrefix(data.Line, prefix))
 				if err != nil {
 					return err
 				}
@@ -119,8 +132,10 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 		if err != nil {
 			t.Errorf("read export: %v", err)
 		}
+		slices.Sort(ids)
 		return ids
 	}
+	read := func() []int { return readRule(rule) }
 	wait := func(after int) {
 		require.Eventually(t, func() bool { return len(read()) >= after+4 }, 12*time.Second, 250*time.Millisecond)
 	}
@@ -133,7 +148,16 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 		require.Equal(t, 200, w.Code, w.Body.String())
 		return w.Body.Bytes()
 	}
-	verifyHistory := func(ids []int) int {
+	verifyHistory := func(rule logexport.Rule, ids []int) int {
+		require.NotEmpty(t, ids)
+		source := strings.TrimPrefix(rule.SourceID, "container/")
+		prefix := "local-"
+		if source == peer {
+			prefix = "peer-"
+		}
+		for i := 1; i < len(ids); i++ {
+			require.Equal(t, ids[i-1]+1, ids[i], "gap or duplicate in %s at offset %d of %d", prefix, i, len(ids))
+		}
 		t.Helper()
 		body := call("runtime?environmentId=1&ruleId="+rule.ID, jobOptions{Version: c.Version, ContainerID: source, From: time.Unix(0, rule.EnabledAt), Until: time.Now()})
 		var requested, job exportJob
@@ -153,7 +177,7 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 				Line string `json:"line"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(row), &data))
-			n, err := strconv.Atoi(strings.TrimPrefix(data.Line, "local-"))
+			n, err := strconv.Atoi(strings.TrimPrefix(data.Line, prefix))
 			require.NoError(t, err)
 			rows[n] = true
 		}
@@ -167,7 +191,7 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	require.Empty(t, check.Problem)
 	require.NotNil(t, check.Preflight)
 	require.Empty(t, check.Preflight.Blockers)
-	require.Equal(t, 1, check.Preflight.Routes)
+	require.Equal(t, 2, check.Preflight.Routes)
 	started := time.Now()
 	s := h.manageCollector(ctx, ep, "migrate", info.ID)
 	if s.ContainerID != "" && s.LocalExportRoot != "" {
@@ -180,6 +204,9 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	}
 	require.Empty(t, s.Problem)
 	require.Equal(t, localReview, s.Migration)
+	require.Equal(t, replayComplete, s.ReplayState)
+	require.Positive(t, s.ReplayRows)
+	t.Logf("recovered rows=%d", s.ReplayRows)
 	require.Equal(t, "Synced", s.SyncState)
 	require.Positive(t, s.LastLegacyEvent)
 	require.Greater(t, s.CutoverAt, s.LastLegacyEvent)
@@ -188,7 +215,10 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	require.Empty(t, h.desiredReaders(h.exports))
 	wait(len(read()))
 	during := read()
-	t.Logf("switch duration=%s rows=%d missing=%d", time.Since(started), len(during), verifyHistory(during))
+	missingForward := verifyHistory(rule, during)
+	require.Zero(t, missingForward)
+	require.Zero(t, verifyHistory(other, readRule(other)))
+	t.Logf("switch duration=%s rows=%d missing=%d", time.Since(started), len(during), missingForward)
 	var preview logexport.RetentionReport
 	require.NoError(t, json.Unmarshal(call("retention?environmentId=1", retentionRequest{Action: "preview", Version: c.Version, DestinationID: rule.Definition.DestinationID, ContinuousDays: 1, ManualDays: 1}), &preview))
 	require.Zero(t, preview.Removed.Files)
@@ -197,14 +227,11 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 	require.Equal(t, localManaged, approved.Migration, approved.Problem)
 	require.NotEmpty(t, h.manageCollector(ctx, ep, "revert", info.ID).Problem)
 	started = time.Now()
-	paused := h.manageCollector(ctx, ep, "stop", info.ID)
-	require.Empty(t, paused.Problem)
-	require.False(t, paused.Running)
 	beforeReturn := read()
 	count := len(beforeReturn)
-	released := h.manageCollector(ctx, ep, "revert", info.ID)
+	released := h.manageCollector(ctx, ep, "return", info.ID)
 	require.Empty(t, released.Problem)
-	wait(count)
+	wait(len(read()))
 	require.True(t, h.exports.host.Live())
 	ids := read()
 	seen := map[int]bool{}
@@ -212,7 +239,15 @@ func TestCollectorLocalHandoffLive(t *testing.T) {
 		require.False(t, seen[n], "duplicate event %d", n)
 		seen[n] = true
 	}
-	missing := verifyHistory(ids)
+	h.exports.mu.Lock()
+	lost := h.exports.status[other.ID].Live.Dropped
+	h.exports.mu.Unlock()
+	require.Zero(t, lost, "peer queue dropped events")
+	peers := readRule(other)
+	require.Zero(t, verifyHistory(other, peers))
+	t.Logf("peer stderr rows=%d. All consecutive IDs verified", len(peers))
+	missing := verifyHistory(rule, ids)
 	returning := missing - (beforeReturn[count-1] - beforeReturn[0] + 1 - count)
-	t.Logf("stop and revert duration=%s missing=%d total rows=%d total missing=%d duplicates=%d. Export now verified all IDs", time.Since(started), returning, len(ids), missing, len(ids)-len(seen))
+	require.Zero(t, missing)
+	t.Logf("planned return duration=%s missing=%d total rows=%d total missing=%d duplicates=%d. Export now verified all IDs", time.Since(started), returning, len(ids), missing, len(ids)-len(seen))
 }

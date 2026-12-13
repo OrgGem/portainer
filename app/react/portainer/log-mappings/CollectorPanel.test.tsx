@@ -128,7 +128,7 @@ test('Local migration checks do not switch the writer and explain blocked storag
   await user.click(
     await screen.findByRole('button', { name: 'Switch to Vector' })
   );
-  expect(screen.getByText(/Events during the switch/)).toBeInTheDocument();
+  expect(screen.getByText(/retained Docker history/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(actions).toEqual(['preflight', 'preflight']);
 });
@@ -161,3 +161,41 @@ test('a rolled back revision cannot be confirmed as a successful transfer', asyn
   ).toHaveTextContent('Applied revision 2 of 3');
   expect(screen.queryByRole('button', { name: 'Confirm output' })).toBeNull();
 });
+
+test.each(['Pending', 'Needs review', 'Completed'])(
+  'Local replay %s gates confirmation and planned return',
+  async (ReplayState) => {
+    server.use(
+      http.get('/api/stacks/log-mappings/collector', () =>
+        HttpResponse.json({
+          HostID: 'local',
+          ContainerID: 'collector',
+          Migration: 'Review',
+          LocalExportRoot: '/fixture',
+          Running: true,
+          HotReload: true,
+          AppliedRevision: 2,
+          DesiredRevision: 2,
+          SyncState: 'Synced',
+          ReplayState,
+          ReplayRows: 12,
+        })
+      )
+    );
+    const Panel = withTestQueryProvider(() => (
+      <CollectorPanel
+        environments={[{ ID: 1, Name: 'Local', Managed: true }]}
+        initial="1"
+      />
+    ));
+    render(<Panel />);
+    await screen.findByText(/Docker replay/);
+    const confirm = screen.queryByRole('button', { name: 'Confirm output' });
+    const planned = screen.queryByRole('button', { name: /Schedule return/ });
+    const completed = ReplayState === 'Completed';
+    expect(!!screen.queryByText(/12 rows recovered/)).toBe(completed);
+    expect(!!confirm).toBe(completed);
+    expect(!!planned).toBe(completed);
+    expect(screen.getByRole('button', { name: 'Stop Vector' })).toBeEnabled();
+  }
+);

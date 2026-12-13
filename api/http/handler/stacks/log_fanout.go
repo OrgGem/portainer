@@ -13,21 +13,24 @@ import (
 )
 
 type logRoute struct {
-	target exportTarget
-	queue  chan logexport.Event
-	cancel context.CancelFunc
-	done   chan struct{}
+	cursor    logexport.ReplayCursor
+	unordered bool
+	target    exportTarget
+	queue     chan logexport.Event
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 type logFeed struct {
-	stopRead    context.CancelFunc
-	readCtx     context.Context
-	environment portainer.EndpointID
-	ctx         context.Context
-	cancel      context.CancelFunc
-	done        chan struct{}
-	mu          sync.RWMutex
-	routes      map[string]*logRoute
+	backlogUntil time.Time
+	stopRead     context.CancelFunc
+	readCtx      context.Context
+	environment  portainer.EndpointID
+	ctx          context.Context
+	cancel       context.CancelFunc
+	done         chan struct{}
+	mu           sync.RWMutex
+	routes       map[string]*logRoute
 }
 
 func groupFeeds(wanted map[string]exportTarget) map[string]map[string]exportTarget {
@@ -71,6 +74,18 @@ func (f *logFeed) distribute(rt *logRuntime, e logexport.Event) error {
 			}
 			continue
 		}
+		if e.Time.Before(f.backlogUntil) {
+			// Docker can return several seconds of retained history in one
+			// read. Apply backpressure only for this finite Host backlog.
+			select {
+			case route.queue <- e:
+			case <-route.done:
+				return logexport.ErrCollector
+			case <-f.ctx.Done():
+				return f.ctx.Err()
+			}
+			continue
+		}
 		select {
 		case route.queue <- e:
 		default:
@@ -94,7 +109,7 @@ func (f *logFeed) reconcile(rt *logRuntime, targets map[string]exportTarget) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(f.ctx)
-		route := &logRoute{t, make(chan logexport.Event, 32), cancel, make(chan struct{})}
+		route := &logRoute{target: t, queue: make(chan logexport.Event, 32), cancel: cancel, done: make(chan struct{})}
 		f.routes[key] = route
 		rt.workers.Add(1)
 		go func() { defer rt.workers.Add(-1); route.deliver(ctx, rt) }()
@@ -110,7 +125,7 @@ func (h *Handler) runLogExports(rt *logRuntime) {
 		if since.Before(rt.resumeAfter) {
 			since = rt.resumeAfter
 		}
-		h.reconcileFeeds(rt, since)
+		h.reconcileFeeds(rt, since, time.Time{})
 		since = time.Now()
 		rt.supervisor.Unlock()
 		select {
@@ -124,7 +139,7 @@ func (h *Handler) runLogExports(rt *logRuntime) {
 
 // The supervisor lock serializes the last legacy reader decision with a
 // Local handoff. Delivery goroutines never acquire it.
-func (h *Handler) reconcileFeeds(rt *logRuntime, since time.Time) {
+func (h *Handler) reconcileFeeds(rt *logRuntime, since, backlogUntil time.Time) {
 	if rt.active == nil {
 		rt.active = map[string]*logFeed{}
 	}
@@ -145,7 +160,7 @@ func (h *Handler) reconcileFeeds(rt *logRuntime, since time.Time) {
 		}
 		ctx, cancel := context.WithCancel(rt.ctx)
 		readCtx, stopRead := context.WithCancel(ctx)
-		f := &logFeed{ctx: ctx, readCtx: readCtx, stopRead: stopRead, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
+		f := &logFeed{backlogUntil: backlogUntil, ctx: ctx, readCtx: readCtx, stopRead: stopRead, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
 		active[key] = f
 		f.reconcile(rt, targets)
 		for _, t := range targets {
@@ -192,6 +207,9 @@ func (r *logRoute) deliver(ctx context.Context, rt *logRuntime) {
 			path, n, err := t.emit(ctx, rt, e)
 			if ctx.Err() != nil {
 				return
+			}
+			if t.writer == nil && (err == nil || errors.Is(err, logexport.ErrFiltered) || errors.Is(err, logexport.ErrMalformed)) {
+				r.record(e.Time.UnixNano())
 			}
 			if errors.Is(err, logexport.ErrFiltered) {
 				rt.update(id, func(s *runtimeStatus) { s.Live.Filtered++; s.Live.LastActivity = time.Now().Unix() })

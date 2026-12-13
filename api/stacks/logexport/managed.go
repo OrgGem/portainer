@@ -91,15 +91,28 @@ func AckCounter(data []byte, revision uint64, operation string, reload bool, bas
 	return baseline, found
 }
 
+// ReplayCursor counts occurrences at the last Docker timestamp. Identical
+// application messages are distinct events, even in the same nanosecond.
+type ReplayCursor struct {
+	At    int64
+	Count int
+}
+
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
-	LocalVersion                                          int    `json:",omitempty"`
-	LocalExportRoot                                       string `json:",omitempty"`
-	Migration                                             string `json:",omitempty"`
-	LocalLimit                                            int64  `json:",omitempty"`
-	CutoverAt                                             int64  `json:",omitempty"`
-	LastLegacyEvent                                       int64  `json:",omitempty"`
-	QuotaSuspended                                        bool   `json:",omitempty"`
+	ReplayCursors                                         map[string]ReplayCursor `json:",omitempty"`
+	ReplayState                                           string                  `json:",omitempty"`
+	ReplayRows                                            int                     `json:",omitempty"`
+	ReplayReady                                           bool                    `json:",omitempty"`
+	ReplayStarted                                         int64                   `json:",omitempty"`
+	ReturnAt                                              int64                   `json:",omitempty"`
+	LocalVersion                                          int                     `json:",omitempty"`
+	LocalExportRoot                                       string                  `json:",omitempty"`
+	Migration                                             string                  `json:",omitempty"`
+	LocalLimit                                            int64                   `json:",omitempty"`
+	CutoverAt                                             int64                   `json:",omitempty"`
+	LastLegacyEvent                                       int64                   `json:",omitempty"`
+	QuotaSuspended                                        bool                    `json:",omitempty"`
 	DesiredDigest, AttemptStart, AttemptSHA               string
 	AttemptReload                                         bool
 	Baseline                                              uint64

@@ -406,6 +406,12 @@ func confirmRevision(s collectorStatus, logical, generation string, counter uint
 		s.RetryAfter = time.Now().Add(collectorInterval << (s.Failures - 1)).Unix()
 		return s
 	}
+	// Persist evidence that the live lower bound was in place before
+	// cutover. A retry of a published replay must not replace this evidence
+	// with the later timestamp of a manual sync.
+	if s.ReplayState == replayPending && !s.ReplayReady && !s.QuotaSuspended && s.Migration == localReview {
+		s.ReplayReady = time.Now().UnixNano() < s.CutoverAt
+	}
 	s.AppliedRevision = s.DesiredRevision
 	s.Failures = 0
 	s.RetryAfter = 0
