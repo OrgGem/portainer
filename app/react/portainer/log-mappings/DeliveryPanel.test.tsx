@@ -101,6 +101,7 @@ test('shows per-rule pressure and saves a policy only after a matching preview a
     screen.getByText(/Smallest Docker log segment · 10.0 KiB/)
   ).toBeVisible();
   expect(screen.getByText(/Rapid rotation/)).toBeVisible();
+  expect(screen.getByText(/Delivery is pending/)).toBeVisible();
   expect(screen.getByText('Waiting for metrics')).toBeVisible();
   expect(screen.getByText(/10% or less/)).toBeVisible();
   const input = screen.getByRole('spinbutton');

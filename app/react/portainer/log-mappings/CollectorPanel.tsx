@@ -152,6 +152,13 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     (total, n) => total + n,
     0
   );
+  const inactiveRules =
+    data.Running &&
+    data.SyncState === 'Synced' &&
+    !data.PendingStop &&
+    !data.Offline
+      ? (data.BlockingRules || []).filter((id) => !data.Readers?.[id])
+      : [];
   const report =
     data.LocalPilot && check?.HostID === data.HostID
       ? check?.Preflight
@@ -245,6 +252,19 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               {new Date(data.LastVerified * 1000).toLocaleString()}
             </div>
           )}
+        </div>
+      )}
+      {inactiveRules.length > 0 && (
+        <div role="alert">
+          Configuration applied. The following rules have no active readers.
+          Check running replicas and source permissions.
+          <ul>
+            {inactiveRules.map((id) => (
+              <li key={id}>
+                <code>{id}</code>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       {!!data.BlockingRules?.length && (

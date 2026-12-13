@@ -30,6 +30,12 @@ Portainer cố định digest của hai bản Alpine trong [mã collector](../..
 
 **Nếu thao tác bị ngắt**, giữ nguyên các container và volume, khôi phục kết nối rồi chờ Portainer đối chiếu. Nhật ký trong DB giúp khôi phục tên cũ nếu chưa ghi nhận ID mới hoặc dọn container cũ sau khi đã ghi nhận. Khi tên, nhãn, image hoặc mount không đúng, Portainer dừng xử lý để quản trị viên kiểm tra. Nếu quay về ID cũ, bật lại worker theo ID đó. Không ép xóa bằng tên.
 
+## Phân biệt đồng bộ và đọc log
+
+`Synced` xác nhận Vector đã áp dụng đúng cấu hình. Khi Compose đang thay replica, màn hình stack có thể đã liệt kê container ở trạng thái `Created`. Chỉ container đang chạy và vượt qua kiểm tra nguồn mới được thêm vào cấu hình. Nếu một rule đang bật nhưng không có reader, **Collectors** hiển thị ID của rule để kiểm tra. Xem trạng thái Docker, quyền, các đích và rule ghi đè theo service. Khi replica đã chạy, chờ vòng đối chiếu tự động hoặc chọn **Sync configuration**. Kiểm tra số route và một ID mới tại đích trước khi xác nhận đã có dữ liệu.
+
+**Khi còn sự kiện chờ**, giữ nguyên collector và các rule. Kiểm tra ô Buffered, số lần lỗi, trạng thái worker và dung lượng đĩa, làm mới mẫu rồi so sánh ID cuối cùng tại từng đích. Trong một lượt thử có S3 trả HTTP 503, Host còn 2 trong 20 sự kiện trong buffer sau 45 giây dù Loki đã nhận đủ. Chưa xác định được thời điểm giao hai sự kiện đó. Nếu số liệu không tiến triển, lưu lại revision, thời gian và các bộ đếm, hoãn bảo trì và kiểm tra từng đích. Không xóa volume hoặc đổi phiên bản để buộc xả hàng đợi.
+
 ## Dung lượng log nguồn
 
 **View delivery and retention** hiển thị `max-size` nhỏ nhất có giá trị dương của driver Docker `json-file` trong nhóm replica đang được theo dõi cho từng rule. Giá trị dưới 1 MiB hiện cảnh báo. Đây là ngưỡng gợi ý. Khi không có số liệu, kiểm tra driver và tùy chọn từng container trên Docker host.

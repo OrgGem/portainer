@@ -430,7 +430,7 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
     # reload alone cannot establish that the new replicas were selected.
     stack_path = f"/stacks/{stack}?endpointId=1"
     track_pg_volume(pg)
-    previous_ids = set()
+    previous_ids = {docker("inspect", "-f", "{{.Id}}", pg)}
     for cycle, count in enumerate([2, 3, 1, 2, 1, 2] if stress else [2]):
         replicas = dict(image="alpine:latest", command=["sleep", str(600 + cycle)], network_mode="none",
                         pull_policy="never", deploy=dict(replicas=count))
@@ -441,7 +441,19 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
         def scaled():
             src = next(s for s in details(1)["Sources"] if s["ID"] == source)
             current = {c["ID"] for c in src["Containers"]}
-            return current if len(current) == count and not current.intersection(previous_ids) else None
+            # Stack PUT dispatches deployment asynchronously. The inventory
+            # also includes Created and Exited containers, whereas collector
+            # routes are built only from running replicas. Check Docker before
+            # the single sync, without polling Vector until the test passes.
+            if len(current) != count or current.intersection(previous_ids):
+                return None
+            running = set(docker("ps", "--no-trunc", "-q", "--filter", "status=running",
+                                 "--filter", "label=com.docker.compose.project=" + project,
+                                 "--filter", "label=com.docker.compose.service=postgres").split())
+            if current != running:
+                print("deployment in progress", cycle, len(current), "listed,", len(running), "running")
+                return None
+            return current
 
         replaced = wait(scaled)
         status = collector(1, "sync", collector(1)["HostID"])
@@ -468,6 +480,9 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
             check(host(docker), expected + more, f"Host cycle {cycle}")
         previous_ids = replaced
     print("replacement cycles verified", cycle + 1)
+    if not stress:
+        verify_replica_restart(replaced, status)
+        assert state() == baseline
     api(stack_path, method="DELETE", expected=(204,))
     wait(lambda: all(s["ID"] != source for s in details(1)["Sources"]))
     status = collector(1, "sync", status["HostID"])
@@ -480,6 +495,27 @@ def verify_sinks(pg, source, sink, stack, dest, expected):
     assert state() == baseline
     api("/endpoints/1", method="DELETE", expected=(409,))
     print("deleted stack, removed orphan rules, environment deletion blocked with registered collector")
+
+
+def verify_replica_restart(ids, previous):
+    # A stopped replica remains in the stack inventory. The confirmed graph
+    # must be idle and background reconciliation must restore it after start.
+    docker("stop", "-t", "1", *sorted(ids))
+    idle = collector(1, "sync", previous["HostID"])
+    assert idle["SyncState"] == "Synced" and not idle["Readers"] and not idle["ActiveRoutes"]
+    assert set(collector(1)["BlockingRules"]) == set(previous["Readers"])
+    docker("start", *sorted(ids))
+
+    def restored():
+        status = collector(1)
+        if status["SyncState"] != "Synced" or status["AppliedRevision"] <= idle["AppliedRevision"]:
+            return None
+        return status
+
+    active = wait(restored, 65)
+    assert active["Readers"] == previous["Readers"]
+    assert sorted(active["ActiveRoutes"]) == sorted(previous["ActiveRoutes"])
+    print("idle graph with stopped replicas, all routes restored automatically")
 
 
 def state():

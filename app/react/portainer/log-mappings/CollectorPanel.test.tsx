@@ -302,3 +302,36 @@ test('binds a confirmed image change to the paused collector and refreshes the i
     screen.getByRole('button', { name: 'Downgrade to 0.62.0' })
   ).toBeVisible();
 });
+
+test('separates synced configuration from rules without readers during replacement', async () => {
+  const state = {
+    HostID: 'host',
+    ContainerID: 'vector',
+    SyncState: 'Synced',
+    Running: true,
+    BlockingRules: ['active-rule', 'waiting-rule'],
+    Readers: { 'active-rule': 2, 'waiting-rule': 0 },
+  };
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json(state)
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent('no active readers');
+  expect(alert).toHaveTextContent('waiting-rule');
+  expect(alert).not.toHaveTextContent('active-rule');
+  state.Readers['waiting-rule'] = 1;
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText('3 configured replica routes')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});

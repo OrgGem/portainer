@@ -215,6 +215,12 @@ function Queues({ sample }: { sample: LogexportDelivery }) {
           </tbody>
         </table>
       </div>
+      {sample.Rows.some((row) => row.Observed && !!row.Buffered) && (
+        <p role="status">
+          Delivery is pending. Before image maintenance, stop new input and
+          verify that all buffers have drained and the last events arrived.
+        </p>
+      )}
       <p className="text-muted text-sm">
         Vector reports sent events per activation. Counters can overlap and
         reset on restart. Check the destination to verify receipt.
