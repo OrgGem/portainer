@@ -1,0 +1,43 @@
+out = {}
+cells = []
+size = 0
+for_each(array!(cfg.fields)) -> |_idx, field| {
+  source = string!(field.Source)
+  raw_field = get!(meta, split(source, "."))
+  value = null
+  for_each([raw_field, field.Default]) -> |i, candidate| {
+    if is_null(value) && candidate != null && (i == 0 || candidate != "") {
+      s = to_string(candidate) ?? null
+      if is_string(s) {
+        if field.Type == "string" {
+          value = replace!(s, redact, "[REDACTED]")
+        } else if field.Type == "timestamp" {
+          date = parse_timestamp(s, format: "%+") ?? null
+          if is_timestamp(date) { value = format_timestamp!(date, format: "%Y-%m-%dT%H:%M:%S%.3fZ", timezone: "UTC") }
+        } else if field.Type == "boolean" {
+          if s == "true" || s == "false" { value = s == "true" }
+        } else if match(string!(s), r'^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$') {
+          num = to_float(s) ?? null
+          if is_float(num) {
+            if field.Type == "number" {
+              value = num
+            } else if floor!(num) == num && abs!(num) <= 9007199254740991 {
+              value = to_int(num)
+            }
+          }
+        }
+      }
+    }
+  }
+  if match(source, r'(?i)(password|passwd|token|secret|authorization|api[_-]?key|cookie|private[_-]?key)') {
+    value = if field.Type == "string" { "[REDACTED]" } else { null }
+  }
+  out = set!(out, [string!(field.Name)], value)
+  cell = to_string(value)
+  size = size + length(cell)
+  if is_string(value) && match(cell, r'^([\t\r\n]|\s*[=+\-@])') { cell = "'" + cell }
+  cells = push(cells, "\"" + replace(cell, "\"", "\"\"") + "\"")
+}
+if size > 262144 { abort }
+line = if cfg.codec == "JSONL" { encode_json(out) } else { join(cells, string!(cfg.separator)) }
+. = {"message": line, "timestamp": event_time, "relative": cfg.relative}

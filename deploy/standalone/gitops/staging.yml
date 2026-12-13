@@ -1,0 +1,82 @@
+# Copy to .github/workflows/staging.yml in the APPLICATION repository.
+# Assumes a main branch, make test, a root Dockerfile, and one staging service.
+name: Propose staging deployment
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['deploy/staging/compose.yaml', 'deploy/production/compose.yaml']
+permissions: {}
+concurrency:
+  group: staging-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: make test
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.name.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.name.outputs.image }}:${{ github.sha }}
+  propose:
+    needs: publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install staging tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y python3-yaml python3-cryptography
+      - name: Pin the image and record the build
+        env:
+          IMAGE: ${{ needs.publish.outputs.image }}
+          DIGEST: ${{ needs.publish.outputs.digest }}
+          CI_SIGNING_KEY: ${{ secrets.CI_SIGNING_KEY }}
+        run: /usr/bin/python3 deploy/staging/pin.py
+      - name: Validate staging configuration
+        run: docker compose -f deploy/staging/compose.yaml config --quiet
+      - name: Open staging PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          branch="staging/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git switch -c "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add deploy/staging/compose.yaml
+          git diff --cached --quiet && exit 0
+          git commit -m "Stage application ${GITHUB_SHA}"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "Stage ${GITHUB_SHA}" \
+            --body "Review image digest from https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

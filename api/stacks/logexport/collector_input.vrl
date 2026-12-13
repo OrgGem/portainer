@@ -1,0 +1,52 @@
+# cfg is a JSON value supplied by Portainer. No user input is VRL code.
+if cfg.stream != "both" && cfg.stream != .stream { abort }
+event_time = timestamp!(.timestamp)
+if to_unix_timestamp!(event_time, unit: "nanoseconds") < int!(cfg.since) { abort }
+stream = string!(.stream)
+raw = string!(.message)
+if length(raw) > 262144 { abort }
+app = {}
+meta = object!(cfg.meta)
+meta.stream = stream
+meta.timestamp = format_timestamp!(event_time, format: "%+", timezone: "UTC")
+meta.message = raw
+if cfg.parser != "text" {
+  parsed = parse_json(raw) ?? null
+  if is_object(parsed) {
+    app = object!(parsed)
+    meta.message = app.message
+    meta.level = app.level
+  } else if cfg.parser != "auto" { abort }
+}
+if cfg.parser == "postgres" {
+  ts = parse_timestamp!(string!(app.timestamp), format: "%Y-%m-%d %H:%M:%S%.f UTC", timezone: "UTC")
+  app.datetime = format_timestamp!(ts, format: "%Y-%m-%dT%H:%M:%S%.3fZ", timezone: "UTC")
+  if app.error_severity == "LOG" && (!exists(app.state_code) || app.state_code == "00000") {
+    statement = parse_regex!(string!(app.message), r'(?s)^duration:\s+[0-9.]+ ms\s+(?:statement|execute [^:\n]+):\s+(?P<sql>.+)$')
+    app.query_string = statement.sql
+    app.status = "success"
+  } else if app.error_severity == "ERROR" {
+    app.query_string = app.statement
+    app.status = "error"
+  } else { abort }
+  if strip_whitespace(string!(app.query_string)) == "" { abort }
+  app.event_action = string(app.ps) ?? ""
+  if app.event_action == "" || app.event_action == "idle" {
+    verb = parse_regex(string!(app.query_string), r'^\s*(?P<action>[a-zA-Z]+)\b') ?? {}
+    if is_string(verb.action) { app.event_action = upcase(string!(verb.action)) }
+  }
+}
+meta.app = app
+redact = r'(?i)\b(password|passwd|[\w-]*token|secret|authorization|api[_-]?key|cookie|private[_-]?key)["\x27]?\s*[:=]\s*.*'
+if is_object(cfg.filter) {
+  . = {"mode": cfg.filter.Mode, "tests": []}
+  for_each(array!(cfg.filter.Conditions)) -> |_idx, c| {
+    operand = get!(meta, split(string!(c.Source), "."))
+    value = null
+    if operand != null {
+      value = to_string(operand) ?? null
+      if is_string(value) { value = replace!(value, redact, "[REDACTED]") }
+    }
+    .tests = push(.tests, {"op": c.Operator, "value": c.Value, "input": value})
+  }
+

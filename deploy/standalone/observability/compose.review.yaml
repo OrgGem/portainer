@@ -1,0 +1,39 @@
+# Local sample data only. Both endpoints are accessible only on host loopback.
+name: portainer-logs-review
+services:
+  loki:
+    image: grafana/loki:3.6.7
+    command: -config.file=/etc/portainer-loki.yaml
+    ports:
+      - "127.0.0.1:3100:3100"
+      - "127.0.0.1:3300:3000"
+    volumes:
+      - ./loki.yaml:/etc/portainer-loki.yaml:ro
+      - ./alerts:/etc/portainer-rules:ro
+      - review-loki:/loki
+    logging:
+      driver: local
+      options: { max-size: "20m", max-file: "5" }
+    labels:
+      io.portainer.log-export.exclude: "true"
+  grafana:
+    image: grafana/grafana:12.4.2
+    network_mode: service:loki
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    volumes:
+      - ./provisioning:/etc/grafana/provisioning:ro
+      - ./dashboard:/etc/portainer-dashboards:ro
+    logging:
+      driver: local
+      options: { max-size: "20m", max-file: "5" }
+    labels:
+      io.portainer.log-export.exclude: "true"
+volumes:
+  review-loki:

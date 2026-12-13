@@ -1,9 +1,12 @@
+import { useState } from 'react';
+
 import { useIdParam } from '@/react/hooks/useIdParam';
 
 import { PageHeader } from '@@/PageHeader';
 import { ResourceDetailHeaderSkeleton } from '@@/ResourceDetailHeader/ResourceDetailHeaderSkeleton';
 import { Alert } from '@@/Alert';
 
+import { Deployments } from '../../deployments/Deployments';
 import { useWorkflow } from '../queries/useWorkflow';
 import { Workflow } from '../types';
 
@@ -52,6 +55,10 @@ export function ItemView() {
 }
 
 function PageContent({ workflow }: { workflow: Workflow }) {
+  const [history, setHistory] = useState(false);
+  const stacks = workflow.artifacts.filter(
+    (a) => a.type === 'stack' && a.platform === 'dockerStandalone'
+  );
   return (
     <>
       <PageHeader
@@ -63,7 +70,39 @@ function PageContent({ workflow }: { workflow: Workflow }) {
       />
       <div className="mx-4 space-y-4 pb-4">
         <WorkflowResourceHeader workflow={workflow} />
-        <OverviewTab workflow={workflow} />
+        {stacks.length > 0 && (
+          <div className="flex gap-3" role="group" aria-label="Workflow view">
+            <button
+              className={history ? 'btn btn-default' : 'btn btn-primary'}
+              type="button"
+              aria-pressed={!history}
+              onClick={() => setHistory(false)}
+            >
+              Overview
+            </button>
+            <button
+              className={history ? 'btn btn-primary' : 'btn btn-default'}
+              type="button"
+              aria-pressed={history}
+              onClick={() => setHistory(true)}
+            >
+              Deployments
+            </button>
+          </div>
+        )}
+        {history && stacks.length > 0 ? (
+          stacks.map((stack) => (
+            <div
+              key={stack.id}
+              className="rounded-lg bg-white p-4 th-dark:bg-gray-9"
+            >
+              {stacks.length > 1 && <h3>{stack.name}</h3>}
+              <Deployments stackId={stack.id} />
+            </div>
+          ))
+        ) : (
+          <OverviewTab workflow={workflow} />
+        )}
       </div>
     </>
   );

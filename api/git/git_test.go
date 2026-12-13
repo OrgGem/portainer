@@ -504,3 +504,16 @@ func Test_listFilesPrivateRepository(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckoutForReview(t *testing.T) {
+	url := setup(t)
+	repo, err := git.PlainOpen(url)
+	require.NoError(t, err)
+	ref, err := repo.Reference(plumbing.NewBranchReferenceName("main"), true)
+	require.NoError(t, err)
+	dest := filesystem.JoinPaths(t.TempDir(), "preview")
+	hash, err := CheckoutForReview(t.Context(), dest, &gittypes.RepoConfig{URL: url, ReferenceName: "refs/heads/main"})
+	require.NoError(t, err)
+	require.Equal(t, ref.Hash().String(), hash)
+	require.NoDirExists(t, filesystem.JoinPaths(dest, ".git"))
+}

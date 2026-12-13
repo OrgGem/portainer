@@ -27,6 +27,7 @@ import (
 	"github.com/portainer/portainer/api/exec"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/git"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/scheduling"
 	"github.com/portainer/portainer/api/http"
 	"github.com/portainer/portainer/api/http/proxy"
@@ -648,6 +649,9 @@ func buildServer(flags *portainer.CLIFlags, shutdownCtx context.Context, shutdow
 	}); err != nil {
 		log.Info().Err(err).
 			Msg("Error recovering stale deploying stacks")
+	}
+	if err := runs.Recover(dataStore); err != nil {
+		log.Warn().Err(err).Msg("Unable to recover interrupted Git operations")
 	}
 
 	return &http.Server{

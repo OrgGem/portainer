@@ -47,6 +47,16 @@ func NewGitClient(preserveGitDir bool) *gitClient {
 	}
 }
 
+type checkoutHashKey struct{}
+
+// WithCheckoutHash lets a caller observe the exact checkout before Download
+// removes .git. Read the result only after the synchronous clone returns.
+// Providers without a local Git checkout leave the hash empty.
+func WithCheckoutHash(ctx context.Context) (context.Context, *string) {
+	hash := new(string)
+	return context.WithValue(ctx, checkoutHashKey{}, hash), hash
+}
+
 func (c *gitClient) Download(ctx context.Context, dst string, opt *git.CloneOptions) error {
 	resolved, err := filepath.EvalSymlinks(dst)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -60,7 +70,7 @@ func (c *gitClient) Download(ctx context.Context, dst string, opt *git.CloneOpti
 	dot := osfs.New(filesystem.JoinPaths(dst, ".git"))
 	storer := gogitfs.NewStorage(dot, cache.NewObjectLRU(0))
 
-	_, err = git.CloneContext(ctx, storer, wt, opt)
+	repo, err := git.CloneContext(ctx, storer, wt, opt)
 	if err != nil {
 		if err.Error() == "authentication required" {
 			return gittypes.ErrAuthenticationFailure
@@ -69,6 +79,13 @@ func (c *gitClient) Download(ctx context.Context, dst string, opt *git.CloneOpti
 		return errors.Wrap(err, "failed to clone git repository")
 	}
 
+	if hash, ok := ctx.Value(checkoutHashKey{}).(*string); ok {
+		head, err := repo.Head()
+		if err != nil {
+			return err
+		}
+		*hash = head.Hash().String()
+	}
 	if c.preserveGitDirectory {
 		return nil
 	}

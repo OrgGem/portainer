@@ -6,7 +6,14 @@ Nhánh `codex/standalone-stack-controls` bắt đầu từ tag `2.45.3`, commit
 Custom release: `2.45.3-custom.3`. See [container releases](RELEASE.md) for
 GitHub Actions, version tags, GHCR images and the release process.
 
+**Kế hoạch 11G** — [Dùng chung Vector và hot reload cho Docker Local và Agent](LOG-VECTOR-11G-PLAN.md). Tài liệu này mô tả các thay đổi dự kiến và điều kiện chuyển đổi từng host.
+
 ## Phạm vi
+
+- [Vector trên từng host chạy Portainer Agent](LOG-AGENT.md) thu log ngay trên Docker host và dùng chung một collector cho các stack.
+- [Log mappings](LOG-MAPPINGS.md) hỗ trợ xuất liên tục bằng Vector hoặc xuất một lần vào Host, quản lý mẫu và tra cứu ngược stack/container. [Retention](LOG-MAPPINGS.md#retention-cho-file-host) cho phép xem trước và bật dọn file theo từng đích Host, mặc định tắt. [Xuất log lên Amazon S3](LOG-S3.md) dùng Vector, IAM role và kiểm tra S3 Lifecycle theo prefix. [Loki và Grafana](observability/README.md) hỗ trợ tìm log theo container, stack và lần triển khai GitOps.
+
+- **Git deployments** lưu lịch sử theo stack, xem trước thay đổi và duyệt SHA trên Docker local. Xem [hướng dẫn và mẫu CI staging](gitops/README.md).
 
 - Tùy chỉnh tên, logo, favicon, màu, font và bố cục tại **Settings → Appearance**.
   Xem [hướng dẫn Appearance](../../docs/customization/appearance.md).

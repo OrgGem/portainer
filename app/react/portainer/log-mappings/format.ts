@@ -1,0 +1,361 @@
+export interface Field {
+  Source: string;
+  Name: string;
+  Type: string;
+  Default: string;
+  Enabled: boolean;
+}
+export interface Format {
+  Codec: string;
+  Separator: string;
+  Fields: Field[];
+}
+export interface Template {
+  ID: string;
+  Name: string;
+  SourceID: string;
+  Format: Format;
+}
+export interface FilterCondition {
+  Source: string;
+  Operator: 'equals' | 'contains' | 'regex';
+  Value: string;
+}
+export interface LogFilter {
+  Mode: 'AND' | 'OR';
+  Conditions: FilterCondition[];
+}
+export interface Definition {
+  Filter?: LogFilter;
+  Service: string;
+  DestinationID: string;
+  Path: string;
+  Stream: string;
+  Parser: string;
+  TemplateID: string;
+  Format: Format;
+}
+export interface Rule {
+  EnabledBy?: number;
+  ID: string;
+  SourceID: string;
+  SourceName: string;
+  Version: number;
+  Definition: Definition;
+  Previous: Definition | null;
+}
+export interface RetentionPolicy {
+  ContinuousDays: number;
+  ManualDays: number;
+}
+export interface Config {
+  SearchBindings?: Record<string, string>;
+  S3Bindings?: Record<string, string>;
+  Retention?: Record<string, RetentionPolicy>;
+  Version: number;
+  Rules: Rule[];
+  Templates: Template[];
+  Destinations: { ID: string; Name: string; Kind: string }[];
+}
+export interface Replica {
+  ID: string;
+  Name: string;
+  Service: string;
+}
+export interface Source {
+  GrafanaURL?: string;
+  ID: string;
+  Name: string;
+  StackID: number;
+  Services: string[];
+  Containers: Replica[];
+}
+export interface Environment {
+  Agent?: boolean;
+  ID: number;
+  Name: string;
+}
+export interface Details extends Environment {
+  Search?: { Name: string; Binding: string };
+  Global: boolean;
+  Offline: boolean;
+  Sources: Source[];
+  Config: Config;
+}
+
+export const metadata: Record<string, unknown> = {
+  timestamp: '2026-12-13T15:04:28.193Z',
+  environment: 'production',
+  stack: 'payment',
+  service: 'api',
+  container_name: 'payment-api-1',
+  container_id: 'a82c7c4ef120',
+  stream: 'stdout',
+  message: 'Order "123", processed',
+  level: 'info',
+  git_commit: 'e7182eb7b50f',
+};
+export const example = JSON.stringify(
+  {
+    http: { method: 'POST', path: '/orders', status: 201 },
+    duration_ms: 42.7,
+    success: true,
+    request_id: 'req_3824',
+  },
+  null,
+  2
+);
+function validKey(key: string) {
+  return (
+    /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) &&
+    !['constructor', 'prototype', '__proto__'].includes(key)
+  );
+}
+export function readSample(input: string) {
+  const data = { ...metadata };
+  function walk(obj: unknown, prefix: string, depth: number) {
+    if (!obj || Array.isArray(obj) || typeof obj !== 'object' || depth > 5)
+      throw Error('Use a JSON object up to five levels deep, without arrays.');
+    Object.entries(obj).forEach(([key, value]) => {
+      if (!validKey(key))
+        throw Error('Use letters, digits and underscores in sample keys.');
+      const path = `${prefix}.${key}`;
+      if (value !== null && typeof value === 'object')
+        walk(value, path, depth + 1);
+      else data[path] = value;
+    });
+  }
+  walk(JSON.parse(input), 'app', 1);
+  return data;
+}
+export function field(Source: string, value?: unknown): Field {
+  let Type = 'string';
+  if (Source === 'timestamp' || Source === 'app.datetime') Type = 'timestamp';
+  else if (typeof value === 'number')
+    Type = Number.isSafeInteger(value) ? 'integer' : 'number';
+  else if (typeof value === 'boolean') Type = 'boolean';
+  return {
+    Source,
+    Name: Source.split('.').pop() || '',
+    Type,
+    Enabled: true,
+    Default: '',
+  };
+}
+function preset(
+  ID: string,
+  Name: string,
+  Codec: string,
+  keys: string
+): Template {
+  const data = readSample(example);
+  return {
+    ID,
+    Name,
+    SourceID: '',
+    Format: {
+      Codec,
+      Separator: ',',
+      Fields: keys.split(' ').map((key) => field(key, data[key])),
+    },
+  };
+}
+export const presets = [
+  preset(
+    'application',
+    'Application JSON',
+    'JSONL',
+    'timestamp environment stack service level message'
+  ),
+  preset(
+    'http',
+    'HTTP Access',
+    'CSV',
+    'timestamp service app.http.method app.http.path app.http.status app.duration_ms'
+  ),
+  preset('compact', 'Compact CSV', 'CSV', 'timestamp service level message'),
+  preset(
+    'deployment',
+    'Deployment JSON',
+    'JSONL',
+    'timestamp stack service container_name git_commit level message'
+  ),
+  preset(
+    'tabular',
+    'Tabular TSV',
+    'TSV',
+    'timestamp container_name stream message'
+  ),
+  preset(
+    'postgres',
+    'PostgreSQL queries',
+    'JSONL',
+    'app.datetime app.event_action app.query_string app.status app.user'
+  ),
+];
+
+export const postgresExample = JSON.stringify(
+  {
+    timestamp: '2026-12-13 07:30:53.157 UTC',
+    dbname: 'review',
+    user: 'app_a',
+    application_name: 'app-a',
+    ps: 'SELECT',
+    error_severity: 'LOG',
+    message:
+      'duration: 0.245 ms  statement: SELECT owner_name, hits FROM counters WHERE owner_name = current_user;',
+  },
+  null,
+  2
+);
+
+export function readPostgresSample(input: string) {
+  const data = readSample(input);
+  const time = String(data['app.timestamp']);
+  const sql =
+    data['app.error_severity'] === 'ERROR'
+      ? data['app.statement']
+      : data['app.error_severity'] === 'LOG' &&
+          (data['app.state_code'] === undefined ||
+            data['app.state_code'] === '00000')
+        ? /^duration:\s+[0-9.]+ ms\s+(?:statement|execute [^:\n]+):\s+([\s\S]+)$/.exec(
+            String(data['app.message'])
+          )?.[1]
+        : undefined;
+  if (
+    typeof sql !== 'string' ||
+    !sql.trim() ||
+    !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d+)? UTC$/.test(time)
+  )
+    return null;
+  data['app.datetime'] = new Date(
+    time.replace(' UTC', 'Z').replace(' ', 'T')
+  ).toISOString();
+  data['app.query_string'] = sql;
+  data['app.event_action'] =
+    data['app.ps'] && data['app.ps'] !== 'idle'
+      ? data['app.ps']
+      : /^\s*([a-zA-Z]+)\b/.exec(sql)?.[1]?.toUpperCase();
+  data['app.status'] =
+    data['app.error_severity'] === 'ERROR' ? 'error' : 'success';
+  return data;
+}
+
+export function validateFilter(filter?: LogFilter) {
+  if (!filter) return '';
+  for (const [index, condition] of filter.Conditions.entries()) {
+    const keys = condition.Source.split('.');
+    if (
+      keys[0] !== 'app' ||
+      keys.length < 2 ||
+      keys.length > 6 ||
+      !keys.every(validKey) ||
+      /password|passwd|token|secret|authorization|api[_-]?key|cookie|private[_-]?key/i.test(
+        condition.Source
+      )
+    ) {
+      return `Condition ${index + 1} needs a non-sensitive app.* field.`;
+    }
+    if (
+      !condition.Value ||
+      new TextEncoder().encode(condition.Value).length > 256 ||
+      /[\r\n]/.test(condition.Value)
+    ) {
+      return `Enter a value up to 256 bytes for condition ${index + 1}.`;
+    }
+  }
+  return '';
+}
+
+// Never evaluate user-supplied regular expressions on the browser thread.
+export function sampleDecision(
+  filter: LogFilter,
+  data: Record<string, unknown>
+) {
+  const results = filter.Conditions.map(({ Source, Operator, Value }) => {
+    const input = data[Source];
+    if (input === undefined || input === null) return false;
+    if (Operator === 'regex') return undefined;
+    return Operator === 'equals'
+      ? String(input) === Value
+      : String(input).includes(Value);
+  });
+  const any = filter.Mode === 'OR';
+  if (results.includes(any)) return any;
+  return results.includes(undefined) ? undefined : !any;
+}
+function convert(value: unknown, type: string) {
+  if (value === undefined || value === null) return null;
+  const s = String(value);
+  if (type === 'string') return s;
+  if (type === 'boolean')
+    return ['true', 'false'].includes(s) ? s === 'true' : null;
+  if (type === 'timestamp')
+    return /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(
+      s
+    ) && Number.isFinite(Date.parse(s))
+      ? new Date(s).toISOString()
+      : null;
+  if (!/^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return (type === 'integer' ? Number.isSafeInteger(n) : Number.isFinite(n))
+    ? n
+    : null;
+}
+function cell(value: unknown, sep: string) {
+  let s = String(value ?? '');
+  if (typeof value === 'string' && /^(?:[\r\t\n]|\s*[=+\-@])/.test(s))
+    s = `'${s}`;
+  return s.includes(sep) || /["\r\n]/.test(s)
+    ? `"${s.replace(/"/g, '""')}"`
+    : s;
+}
+export function validate(format: Format) {
+  const used = new Set<string>();
+  for (const [i, f] of format.Fields.entries()) {
+    const keys = f.Source.split('.');
+    if (
+      !Object.prototype.hasOwnProperty.call(metadata, f.Source) &&
+      !(
+        keys[0] === 'app' &&
+        keys.length >= 2 &&
+        keys.length <= 6 &&
+        keys.every(validKey)
+      )
+    )
+      return `Row ${i + 1} needs a metadata key or an app.* path.`;
+    if (!validKey(f.Name)) return `Row ${i + 1} needs a valid output name.`;
+    if (f.Default !== '' && convert(f.Default, f.Type) === null)
+      return `Row ${i + 1} needs a ${f.Type} default.`;
+    if (f.Enabled) {
+      if (used.has(f.Name)) return `Duplicate output name “${f.Name}”.`;
+      used.add(f.Name);
+    }
+  }
+  return used.size ? '' : 'Enable at least one field.';
+}
+export function preview(
+  format: Format,
+  data: Record<string, unknown>,
+  pretty: boolean
+) {
+  const fields = format.Fields.filter((f) => f.Enabled);
+  const names = fields.map((f) => f.Name);
+  let missing = 0;
+  const values = fields.map((f) => {
+    const value = convert(data[f.Source], f.Type);
+    if (value !== null) return value;
+    missing += 1;
+    return f.Default === '' ? null : convert(f.Default, f.Type);
+  });
+  const sep = format.Codec === 'TSV' ? '\t' : format.Separator;
+  const output =
+    format.Codec === 'JSONL'
+      ? JSON.stringify(
+          Object.fromEntries(names.map((n, i) => [n, values[i]])),
+          null,
+          pretty ? 2 : 0
+        )
+      : values.map((v) => cell(v, sep)).join(sep);
+  return { output, missing, names, values };
+}

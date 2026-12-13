@@ -261,6 +261,7 @@ func (server *Server) Start(ctx context.Context) error {
 	stackHandler.SwarmStackManager = server.SwarmStackManager
 	stackHandler.ComposeStackManager = server.ComposeStackManager
 	stackHandler.StackDeployer = server.StackDeployer
+	stackHandler.StartLogExports(ctx)
 
 	var storybookHandler = storybook.NewHandler(server.AssetsPath)
 

@@ -1,0 +1,318 @@
+{
+  "uid": "pg-app-a",
+  "title": "App A · PostgreSQL",
+  "description": "Only app-a sessions authenticated as app_a on review. PostgreSQL service, environment 1, stack 4.",
+  "tags": [
+    "Portainer",
+    "PostgreSQL"
+  ],
+  "schemaVersion": 39,
+  "version": 2,
+  "timezone": "utc",
+  "editable": false,
+  "time": {
+    "from": "now-5m",
+    "to": "now"
+  },
+  "refresh": "5s",
+  "panels": [
+    {
+      "id": 1,
+      "title": "App A · Statements",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "SELECT",
+      "type": "stat",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" | event_action=\"SELECT\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "UPDATE",
+      "type": "stat",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" | event_action=\"UPDATE\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "purple"
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "SQL errors",
+      "type": "stat",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" | status=\"error\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "PostgreSQL · Statements per minute",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 6
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (event_action) (count_over_time({environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" [1m]))",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          },
+          "legendFormat": "{{event_action}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "fillOpacity": 18,
+            "lineWidth": 2,
+            "drawStyle": "line",
+            "lineInterpolation": "stepAfter",
+            "showPoints": "never"
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "App A · Query log    /    review    /    UTC",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 24,
+        "h": 15
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "pt-loki"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"1\",stack=\"4\",service=\"postgres\",stream=\"stdout\"} | json | __error__=\"\" | user=\"app_a\" | application_name=\"app-a\" | dbname=\"review\" | line_format \"{{.datetime}}   {{.user}}   {{.status | upper}}   {{.query_string}}\"",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "pt-loki"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": false,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "prettifyLogMessage": false
+      }
+    }
+  ]
+}

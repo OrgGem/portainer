@@ -1,0 +1,43 @@
+auth_enabled: true
+analytics:
+  reporting_enabled: false
+server:
+  grpc_listen_address: 127.0.0.1
+  http_listen_port: 3100
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+schema_config:
+  configs:
+    - from: "2024-01-01"
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+limits_config:
+  retention_period: 168h
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+ruler:
+  storage:
+    type: local
+    local:
+      directory: /etc/portainer-rules
+  rule_path: /loki/rules-temp
+  enable_api: true
+  evaluation_interval: 30s
+  ring:
+    kvstore:
+      store: inmemory

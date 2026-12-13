@@ -1,0 +1,272 @@
+{
+  "uid": "portainer-logs",
+  "title": "Portainer logs",
+  "tags": [
+    "Portainer",
+    "Docker"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "editable": false,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "label": "Loki",
+        "query": "loki",
+        "current": {
+          "text": "Portainer Loki",
+          "value": "pt-loki"
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "environment",
+        "label": "Environment ID",
+        "current": {
+          "value": "1",
+          "text": "1"
+        },
+        "query": "1"
+      },
+      {
+        "name": "stack",
+        "label": "Stack ID",
+        "query": "label_values({environment=\"$environment\"}, stack)",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "$datasource"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "name": "service",
+        "label": "Service",
+        "query": "label_values({environment=\"$environment\", stack=~\"${stack:regex}\"}, service)",
+        "type": "query",
+        "datasource": {
+          "type": "loki",
+          "uid": "$datasource"
+        },
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": false,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "textbox",
+        "name": "container",
+        "label": "Container ID prefix",
+        "query": "",
+        "current": {
+          "text": "",
+          "value": ""
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Events",
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 5,
+        "h": 6
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"$environment\", stack=~\"${stack:regex}\", service=~\"${service:regex}\"} | json | container_id=~\"${container:regex}.*\" | __error__=\"\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "$datasource"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Errors",
+      "type": "stat",
+      "gridPos": {
+        "x": 5,
+        "y": 0,
+        "w": 5,
+        "h": 6
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(count_over_time({environment=\"$environment\", stack=~\"${stack:regex}\", service=~\"${service:regex}\"} | json | container_id=~\"${container:regex}.*\" | __error__=\"\" | level=~\"error|fatal|panic\" [$__range])) or vector(0)",
+          "queryType": "instant",
+          "datasource": {
+            "type": "loki",
+            "uid": "$datasource"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "orange"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "id": 3,
+      "title": "Events per second by service",
+      "type": "timeseries",
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 14,
+        "h": 6
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(service)(rate({environment=\"$environment\", stack=~\"${stack:regex}\", service=~\"${service:regex}\"} | json | container_id=~\"${container:regex}.*\" | __error__=\"\" [$__auto]))",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "$datasource"
+          },
+          "legendFormat": "{{service}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          },
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        }
+      }
+    },
+    {
+      "id": 4,
+      "title": "Application logs",
+      "type": "logs",
+      "gridPos": {
+        "x": 0,
+        "y": 6,
+        "w": 24,
+        "h": 16
+      },
+      "datasource": {
+        "type": "loki",
+        "uid": "$datasource"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "{environment=\"$environment\", stack=~\"${stack:regex}\", service=~\"${service:regex}\"} | json | container_id=~\"${container:regex}.*\" | __error__=\"\" | line_format \"{{.container_name}}  {{.stream}}  {{.level}}  {{.message}}\"",
+          "queryType": "range",
+          "datasource": {
+            "type": "loki",
+            "uid": "$datasource"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "showLabels": false,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 import moment from 'moment';
 
+import axios from '@/portainer/services/axios/axios';
+
 angular.module('portainer.docker').controller('ContainerLogsController', [
   '$scope',
   '$transition$',
@@ -9,6 +11,7 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
   'HttpRequestHelper',
   'endpoint',
   function ($scope, $transition$, $interval, ContainerService, Notifications, HttpRequestHelper, endpoint) {
+    $scope.logEnvironmentId = endpoint.Id;
     $scope.state = {
       refreshRate: 3,
       lineCount: 100,
@@ -85,6 +88,18 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
         .then(function success(data) {
           var container = data;
           $scope.container = container;
+          axios
+            .get('/stacks/log-mappings', { params: { environmentId: endpoint.Id, grafanaContainer: container.Id } })
+            .then(({ data }) => {
+              if (data.URL) {
+                $scope.$evalAsync(() => {
+                  $scope.grafanaURL = data.URL;
+                });
+              }
+            })
+            .catch(() => {
+              // External search is optional and must not interrupt Docker log polling.
+            });
 
           const logsEnabled = container.HostConfig && container.HostConfig.LogConfig && container.HostConfig.LogConfig.Type && container.HostConfig.LogConfig.Type !== 'none';
           $scope.logsEnabled = logsEnabled;

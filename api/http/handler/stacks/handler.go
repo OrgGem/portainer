@@ -31,10 +31,11 @@ import (
 
 // Handler is the HTTP handler used to handle stack operations.
 type Handler struct {
+	collectors         sync.Map // environment ID → *collectorLock
+	exports            *logRuntime
+	retention          retentionManager
 	stackCreationMutex *sync.Mutex
 	stackDeletionMutex *sync.Mutex
-	stackControlsMutex sync.Mutex
-	stackMutationLocks map[portainer.StackID]*stackMutationLock
 	requestBouncer     security.BouncerService
 	*mux.Router
 	DataStore               dataservices.DataStore
@@ -70,6 +71,11 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 		bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.stackCreate))).Methods(http.MethodPost)
 	h.Handle("/stacks",
 		bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.stackList))).Methods(http.MethodGet)
+	h.Handle("/stacks/log-mappings/collector", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorAPI))).Methods(http.MethodGet, http.MethodPost)
+	h.Handle("/stacks/log-mappings/s3", bouncer.AdminAccess(httperror.LoggerHandler(h.logS3API))).Methods(http.MethodGet, http.MethodPost)
+	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionAPI))).Methods(http.MethodGet, http.MethodPost, http.MethodPut)
+	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logRuntimeAPI))).Methods(http.MethodGet, http.MethodPost)
+	h.Handle("/stacks/log-mappings", bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.logMappings))).Methods(http.MethodGet, http.MethodPut)
 	h.Handle("/stacks/vault/mappings", bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.vaultInventory))).Methods(http.MethodGet)
 	h.Handle("/stacks/{id}/vault", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.stackVaultGet))).Methods(http.MethodGet)
 	h.Handle("/stacks/{id}/vault", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.stackVaultUpdate))).Methods(http.MethodPut)
@@ -84,6 +90,8 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 		bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.stackDeleteKubernetesByName))).Methods(http.MethodDelete)
 	h.Handle("/stacks/{id}",
 		bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackEdit, h.stackUpdate))).Methods(http.MethodPut)
+	h.Handle("/stacks/{id}/git/deployments", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.gitDeployments))).Methods(http.MethodGet)
+	h.Handle("/stacks/{id}/git/review", bouncer.AdminAccess(h.stackAccess(portainer.StackEdit, h.gitReview))).Methods(http.MethodPost)
 	h.Handle("/stacks/{id}/git",
 		bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackEdit, h.stackUpdateGit))).Methods(http.MethodPost)
 	h.Handle("/stacks/{id}/git/redeploy",

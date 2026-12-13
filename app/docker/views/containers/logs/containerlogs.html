@@ -10,6 +10,13 @@
 >
 </page-header>
 
+<div class="mb-3" ng-if="container.Id">
+  <a ui-sref="portainer.logMappings({ environmentId: logEnvironmentId, search: container.Id, containerId: container.Config.Labels['com.docker.compose.project'] ? null : container.Id })">
+    Log export mappings
+  </a>
+  <a ng-if="grafanaURL" class="ml-3" ng-href="{{ grafanaURL }}" target="_blank" rel="noopener noreferrer">Open in Grafana</a>
+</div>
+
 <container-log-view ng-if="!logsEnabled"></container-log-view>
 
 <log-viewer

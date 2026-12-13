@@ -1,0 +1,82 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { vi } from 'vitest';
+
+import { server } from '@/setup-tests/server';
+import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
+
+import { HostExport } from './HostExport';
+import { presets, Rule } from './format';
+
+const url = '/api/stacks/log-mappings/runtime';
+const rule: Rule = {
+  ID: 'abc',
+  SourceName: 'shop',
+  SourceID: 'stack/1/2',
+  Version: 2,
+  Previous: null,
+  Definition: {
+    Stream: 'both',
+    Parser: 'json',
+    Path: 'orders',
+    TemplateID: 'http',
+    DestinationID: 'host',
+    Service: 'api',
+    Format: presets[1].Format,
+  },
+};
+test('exports a single matching replica with the saved version and header option', async () => {
+  const sent: unknown[] = [];
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        HostReady: true,
+        VectorRunning: false,
+        Job: {},
+        Live: {},
+      })
+    ),
+    http.post(url, async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ ID: 'task' });
+    })
+  );
+  const toggle = vi.fn();
+  const Component = withTestQueryProvider(() => (
+    <HostExport
+      environmentId={7}
+      config={{ Rules: [rule], Templates: [], Destinations: [], Version: 11 }}
+      rule={rule}
+      dirty={false}
+      toggle={toggle}
+      source={{
+        ID: rule.SourceID,
+        Name: 'shop',
+        StackID: 1,
+        Services: ['api', 'web'],
+        Containers: [
+          { ID: 'different', Name: 'web-1', Service: 'web' },
+          { ID: 'selected', Name: 'api-1', Service: 'api' },
+        ],
+      }}
+    />
+  ));
+  render(<Component />);
+  const user = userEvent.setup();
+  const start = screen.getByRole('button', { name: 'Start continuous export' });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  expect(toggle).toHaveBeenCalledWith('start');
+  await user.click(screen.getByText(/Export now ·/));
+  expect(screen.getByLabelText('Container')).toHaveValue('selected');
+  expect(screen.queryByText('web-1')).not.toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Export now' }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toMatchObject({
+    Header: true,
+    Array: false,
+    ContainerID: 'selected',
+    Version: 11,
+  });
+});

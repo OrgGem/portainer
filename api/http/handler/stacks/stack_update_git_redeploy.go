@@ -12,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/git"
 	gittypes "github.com/portainer/portainer/api/git/types"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/workflows"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
@@ -154,6 +155,12 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		return httperror.Forbidden(errMsg, errors.New(errMsg))
 	}
 
+	event := runs.New("manual", securityContext.User.Username)
+	event.SourceID, event.Ref = sourceID, gitConfig.ReferenceName
+	if stack.GitApprovalRequired {
+		runs.Record(handler.DataStore, stack, event, "blocked", "Approval required")
+		return httperror.Conflict("Review changes in Deployments before deploying", nil)
+	}
 	var payload stackGitRedeployPayload
 	if err := request.DecodeAndValidateJSONPayload(r, &payload); err != nil {
 		return httperror.BadRequest("Invalid request payload", err)
@@ -188,7 +195,20 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		TLSSkipVerify: gitConfig.TLSSkipVerify,
 	}
 
-	clean, err := git.CloneWithBackup(context.TODO(), handler.GitService, handler.FileService, cloneOptions)
+	event.Ref = gitConfig.ReferenceName
+	failure := "Git fetch failed"
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			status := "failed"
+			if failure == "Git fetch failed" {
+				status = "fetch failed"
+			}
+			runs.Record(handler.DataStore, stack, event, status, failure)
+		}
+	}()
+	cloneCtx, hash := git.WithCheckoutHash(r.Context())
+	clean, err := git.CloneWithBackup(cloneCtx, handler.GitService, handler.FileService, cloneOptions)
 	if err != nil {
 		if persistErr := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 			return persistSourceSyncError(tx, securityContext, sourceID, err)
@@ -201,17 +221,22 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 
 	defer clean()
 
-	newHash, err := handler.GitService.LatestCommitID(context.TODO(), gitConfig.URL, gitConfig.ReferenceName, auth.Username, auth.Password, gitConfig.TLSSkipVerify)
-	if err != nil {
-		if persistErr := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
-			return persistSourceSyncError(tx, securityContext, sourceID, err)
-		}); persistErr != nil {
-			return httperror.InternalServerError("Unable get latest commit id", fmt.Errorf("%w (and failed to persist status: %w)", errors.WithMessagef(err, "failed to fetch latest commit id of the stack %v", stack.ID), persistErr))
+	newHash := *hash
+	if newHash == "" {
+		newHash, err = handler.GitService.LatestCommitID(r.Context(), gitConfig.URL, gitConfig.ReferenceName, auth.Username, auth.Password, gitConfig.TLSSkipVerify)
+		if err != nil {
+			if persistErr := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+				return persistSourceSyncError(tx, securityContext, sourceID, err)
+			}); persistErr != nil {
+				return httperror.InternalServerError("Unable get latest commit id", fmt.Errorf("%w (and failed to persist status: %w)", errors.WithMessagef(err, "failed to fetch latest commit id of the stack %v", stack.ID), persistErr))
+			}
+
+			return httperror.InternalServerError("Unable get latest commit id", errors.WithMessagef(err, "failed to fetch latest commit id of the stack %v", stack.ID))
 		}
 
-		return httperror.InternalServerError("Unable get latest commit id", errors.WithMessagef(err, "failed to fetch latest commit id of the stack %v", stack.ID))
 	}
-
+	event.Commit = *hash
+	failure = "Deployment preparation failed"
 	oldConfigHash := gitConfig.ConfigHash
 	gitConfig.ConfigHash = newHash
 
@@ -233,9 +258,11 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 
 	postDeploy := func(ctx context.Context, deployErr error) {
 		if deployErr == nil {
+			runs.Record(handler.DataStore, stack, event, "success", "Deployment completed")
 			return
 		}
 
+		runs.Record(handler.DataStore, stack, event, "failed", "Deployment failed")
 		if err := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 			liveStack, err := tx.Stack().Read(stack.ID)
 			if err != nil {
@@ -294,6 +321,8 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 	}
 
 	if deploymentConfig != nil {
+		handedOff = true
+		runs.Record(handler.DataStore, stack, event, "running", "Deploying Compose")
 		go stackDeploy(handler.DataStore, stack.ID, deploymentConfig, postDeploy)
 	}
 

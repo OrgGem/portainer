@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: Portainer
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/portainer-dashboards

@@ -26,6 +26,7 @@ func DownloadGitRepository(ctx context.Context, config gittypes.RepoConfig, gitS
 	}
 
 	projectPath := getProjectPath()
+	ctx, hash := git.WithCheckoutHash(ctx)
 	err := gitService.CloneRepository(
 		ctx,
 		projectPath,
@@ -45,6 +46,9 @@ func DownloadGitRepository(ctx context.Context, config gittypes.RepoConfig, gitS
 		return "", newErr
 	}
 
+	if *hash != "" {
+		return *hash, nil
+	}
 	commitID, err := gitService.LatestCommitID(
 		ctx,
 		config.URL,

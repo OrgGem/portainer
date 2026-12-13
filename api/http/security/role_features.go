@@ -65,6 +65,11 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 	if strings.HasPrefix(p, "/stacks") {
 		features := []string{"stacks.view"}
 		switch {
+		case strings.HasSuffix(p, "/log-mappings"):
+			features = append(features, "containers.view")
+			if !read {
+				features = append(features, "stacks.edit")
+			}
 		case strings.Contains(p, "/vault"):
 			features = append(features, "vault.view")
 			if !read {

@@ -1,0 +1,27 @@
+record = {
+  "schema": 1, "timestamp": meta.timestamp, "environment_id": cfg.env_id, "environment_name": meta.environment,
+  "stack_id": cfg.stack_id, "stack_name": cfg.stack_name, "service": cfg.service, "stream": stream,
+  "container_id": cfg.id, "container_name": meta.container_name
+}
+if is_string(meta.git_commit) { record.deployment_commit = meta.git_commit }
+msg = string(meta.message) ?? ""
+if cfg.parser == "postgres" {
+  for_each(["datetime", "event_action", "query_string", "status", "user", "application_name", "dbname"]) -> |_idx, key| {
+    v = get!(app, [key])
+    if is_string(v) { record = set!(record, [key], replace!(v, redact, "[REDACTED]")) }
+  }
+  msg = string!(app.query_string)
+  record.level = if app.status == "error" { "error" } else { "info" }
+} else {
+  if msg == "" { msg = string(app.msg) ?? "" }
+  for_each(["request_id", "trace_id"]) -> |_idx, key| {
+    v = get!(app, [key])
+    if is_string(v) && match(string!(v), r'^[a-zA-Z0-9_.:-]{1,128}$') { record = set!(record, [key], v) }
+  }
+  lvl = downcase(string(app.level) ?? "")
+  if includes(["trace", "debug", "info", "warn", "warning", "error", "fatal", "panic"], lvl) { record.level = lvl }
+}
+record.message = replace(msg, redact, "[REDACTED]")
+line = encode_json(record)
+if length(line) > 245760 { abort }
+. = {"message": line, "timestamp": event_time, "stack_id": to_string!(cfg.stack_id), "service": cfg.service, "stream": stream}

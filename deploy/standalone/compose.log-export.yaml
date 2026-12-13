@@ -1,0 +1,23 @@
+# Opt-in overlay for Linux Docker Standalone. Provision both paths before use.
+services:
+  portainer:
+    environment:
+      PORTAINER_LOG_EXPORT_ROOT: /var/lib/portainer-logs
+      PORTAINER_LOG_EXPORT_MAX_MIB: ${LOG_EXPORT_MAX_MIB:-1024}
+      PORTAINER_LOG_EXPORT_S3_TARGETS: ${LOG_EXPORT_S3_TARGETS:-}
+      PORTAINER_LOG_EXPORT_LOKI_TARGETS: ${LOG_EXPORT_LOKI_TARGETS:-}
+      PORTAINER_VECTOR_BINARY: /opt/portainer-vector
+    labels:
+      io.portainer.log-export.exclude: "true"
+    volumes:
+      - type: bind
+        source: ${LOG_EXPORT_HOST_ROOT:?Set an absolute directory with mode 0700}
+        target: /var/lib/portainer-logs
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOG_EXPORT_VECTOR_BIN:?Set the absolute path of the Vector executable}
+        target: /opt/portainer-vector
+        read_only: true
+        bind:
+          create_host_path: false

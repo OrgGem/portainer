@@ -1,0 +1,12 @@
+# Optional S3 disk queue, used together with compose.log-export.yaml.
+services:
+  portainer:
+    environment:
+      PORTAINER_LOG_EXPORT_BUFFER_ROOT: /var/lib/portainer-log-buffers
+      PORTAINER_LOG_EXPORT_BUFFER_MIB: ${LOG_EXPORT_BUFFER_MIB:-300}
+    volumes:
+      - type: bind
+        source: ${LOG_EXPORT_BUFFER_ROOT:?Set a private directory outside the export volume}
+        target: /var/lib/portainer-log-buffers
+        bind:
+          create_host_path: false

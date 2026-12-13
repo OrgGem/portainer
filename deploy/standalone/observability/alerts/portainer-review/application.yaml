@@ -1,0 +1,18 @@
+groups:
+  - name: PortainerApplicationLogs
+    interval: 30s
+    rules:
+      - alert: PortainerApplicationErrorRate
+        expr: |
+          (
+            sum by (environment, stack, service) (rate({environment=~".+"} | json | level=~"error|fatal|panic" | __error__="" [5m]))
+            /
+            sum by (environment, stack, service) (rate({environment=~".+"}[5m]))
+          ) > 0.05
+          and
+          sum by (environment, stack, service) (count_over_time({environment=~".+"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Application errors exceed 5% in environment {{ $labels.environment }}, stack {{ $labels.stack }}, service {{ $labels.service }}."

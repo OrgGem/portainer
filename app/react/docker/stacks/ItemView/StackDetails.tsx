@@ -1,12 +1,14 @@
 import { useRouter } from '@uirouter/react';
-import { Edit2, List, Settings } from 'lucide-react';
+import { Edit2, List, Settings, History } from 'lucide-react';
 import _ from 'lodash';
 import { useMemo } from 'react';
 
+import { Deployments } from '@/react/portainer/gitops/deployments/Deployments';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { Stack, StackType } from '@/react/common/stacks/types';
 import { useStackFile } from '@/react/common/stacks/queries/useStackFile';
 import { isGitConfigDiverged } from '@/react/portainer/gitops/utils';
+import { LogEditor } from '@/react/portainer/log-mappings/LogEditor';
 import { StackVaultTab } from '@/react/portainer/vault-mappings/StackVaultTab';
 
 import { WidgetBody, Widget } from '@@/Widget';
@@ -158,6 +160,40 @@ export function StackDetails({
           <Widget>
             <WidgetBody>
               <StackVaultTab stack={stack} />
+            </WidgetBody>
+          </Widget>
+        ),
+      });
+    }
+    if (
+      stack?.Type === StackType.DockerCompose &&
+      stack.GitConfig &&
+      !stack.FromAppTemplate &&
+      !isOrphaned &&
+      !isExternal
+    ) {
+      result.push({
+        name: 'Deployments',
+        icon: History,
+        selectedTabParam: 'deployments',
+        widget: (
+          <Widget>
+            <WidgetBody>
+              <Deployments key={stack.Id} stackId={stack.Id} />
+            </WidgetBody>
+          </Widget>
+        ),
+      });
+    }
+    if (stack?.Type === StackType.DockerCompose && !isOrphaned && !isExternal) {
+      result.push({
+        name: 'Log export',
+        icon: List,
+        selectedTabParam: 'log-export',
+        widget: (
+          <Widget>
+            <WidgetBody>
+              <LogEditor environmentId={envId} stackId={stack.Id} />
             </WidgetBody>
           </Widget>
         ),

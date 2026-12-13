@@ -95,6 +95,9 @@ func (handler *Handler) stackUpdateGit(w http.ResponseWriter, r *http.Request) *
 		return httperror.InternalServerError("Unable to retrieve info from request context", err)
 	}
 
+	if stack.GitApprovalRequired && !securityContext.IsAdmin {
+		return httperror.Forbidden("Administrator required to edit a protected Git stack", nil)
+	}
 	var gitConfig *gittypes.RepoConfig
 	var sourceID portainer.SourceID
 	if err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {

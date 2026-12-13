@@ -31,6 +31,8 @@ func TestSavedRolePolicyImmediatelyEnforcesProxyAndHelpers(t *testing.T) {
 		{"stacks.view", "GET", "/api/stacks/1"},
 		{"config.apply", "POST", "/api/stacks/1/configurations/rev/rollback"},
 		{"vault.view", "GET", "/api/stacks/vault/mappings"},
+		{"containers.view", "GET", "/api/stacks/log-mappings"},
+		{"stacks.edit", "PUT", "/api/stacks/log-mappings?environmentId=1"},
 		{"vault.edit", "PUT", "/api/stacks/1/vault"},
 		{"metrics.view", "GET", "/api/endpoints/1/containers/id/metrics"},
 	}

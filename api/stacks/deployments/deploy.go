@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -12,7 +13,10 @@ import (
 	"github.com/portainer/portainer/api/crypto"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
+	"github.com/portainer/portainer/api/filesystem"
+	"github.com/portainer/portainer/api/git"
 	"github.com/portainer/portainer/api/git/update"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/workflows"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/scheduler"
@@ -44,7 +48,12 @@ func RedeployWhenChanged(ctx context.Context, stackID portainer.StackID, deploye
 		return errors.WithMessagef(err, "failed to get the stack %v", stackID)
 	}
 
+	trigger := "schedule"
+	if stack.AutoUpdate != nil && stack.AutoUpdate.Webhook != "" {
+		trigger = "webhook"
+	}
 	if stack.Status == portainer.StackStatusInactive {
+		runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Stack is stopped")
 		return nil
 	}
 	// Public hooks and scheduled Git deployments do not carry an authorized
@@ -54,7 +63,8 @@ func RedeployWhenChanged(ctx context.Context, stackID portainer.StackID, deploye
 		if err != nil {
 			return err
 		}
-		if protected {
+		if protected && !stack.GitApprovalRequired {
+			runs.Record(datastore, stack, runs.New(trigger, "system"), "blocked", "Environment requires an authorized user")
 			return security.ErrStackDockerAccessDenied
 		}
 	}
@@ -103,16 +113,18 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 			Int("endpoint_id", int(stack.EndpointID)).
 			Msg("cannot auto update a stack, stack author user is missing")
 
+		runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "blocked", "Stack author unavailable")
 		return &StackAuthorMissingErr{int(stack.ID), author}
 	}
 
 	if !isEnvironmentOnline(endpoint) {
+		runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "skipped", "Environment offline")
 		return nil
 	}
 
 	if webhook {
 		go func() {
-			if err := redeployWhenChangedSecondStage(ctx, stack, deployer, datastore, gitService, fileService, user, endpoint); err != nil {
+			if err := redeployWhenChangedSecondStage(ctx, stack, deployer, datastore, gitService, fileService, user, endpoint, webhook); err != nil {
 				log.Error().Err(err).
 					Int("stack_id", int(stack.ID)).
 					Str("stack", stack.Name).
@@ -125,7 +137,14 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 		return nil
 	}
 
-	return redeployWhenChangedSecondStage(ctx, stack, deployer, datastore, gitService, fileService, user, endpoint)
+	return redeployWhenChangedSecondStage(ctx, stack, deployer, datastore, gitService, fileService, user, endpoint, webhook)
+}
+
+func triggerName(webhook bool) string {
+	if webhook {
+		return "webhook"
+	}
+	return "schedule"
 }
 
 func redeployWhenChangedSecondStage(
@@ -137,7 +156,39 @@ func redeployWhenChangedSecondStage(
 	fileService portainer.FileService,
 	user *portainer.User,
 	endpoint *portainer.Endpoint,
-) error {
+	webhook bool,
+) (result error) {
+	unlock := runs.Lock(stack.ID)
+	defer unlock()
+	live, err := datastore.Stack().Read(stack.ID)
+	if err != nil {
+		return err
+	}
+	e := runs.New(triggerName(webhook), "system")
+	status, reason := "skipped", "No Git changes"
+	defer func() {
+		if result != nil && status != "blocked" {
+			if reason == "Git fetch failed" || reason == "Git source unavailable" {
+				status = "fetch failed"
+			} else {
+				status = "failed"
+			}
+		}
+		runs.Record(datastore, stack, e, status, reason)
+	}()
+	if live.EndpointID != stack.EndpointID || live.WorkflowID != stack.WorkflowID || live.UpdateDate != stack.UpdateDate || live.Status == portainer.StackStatusDeploying || live.Status == portainer.StackStatusInactive {
+		reason = "Stack changed or is busy"
+		return nil
+	}
+	stack = live
+	if !stack.GitApprovalRequired && (stack.Type == portainer.DockerComposeStack || stack.Type == portainer.DockerSwarmStack) {
+		protected, err := security.EndpointHasUnattendedRestrictions(datastore, stack.EndpointID)
+		if err != nil || protected {
+			status, reason = "blocked", "Environment restricts automatic deployment"
+			return security.ErrStackDockerAccessDenied
+		}
+	}
+	reason = "Git source unavailable"
 	var teamMemberships []portainer.TeamMembership
 	if err := datastore.ViewTx(func(tx dataservices.DataStoreTx) error {
 		var err error
@@ -159,10 +210,47 @@ func redeployWhenChangedSecondStage(
 
 	gitConfig := workflows.MergeSourceAndFile(gitSrc, file)
 
+	e.Ref, e.SourceID = gitConfig.ReferenceName, gitSrc.ID
+	reason = "Git fetch failed"
+	if stack.GitApprovalRequired {
+		username, password := git.GetCredentials(gitConfig.Authentication)
+		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		hash, err := gitService.LatestCommitID(checkCtx, gitConfig.URL, gitConfig.ReferenceName, username, password, gitConfig.TLSSkipVerify)
+		if err != nil {
+			return err
+		}
+		e.Commit = hash
+		status, reason = "detected", "Review required"
+		if stack.Status == portainer.StackStatusActive && ((stack.CurrentDeploymentInfo != nil && stack.CurrentDeploymentInfo.ConfigHash == hash) || (stack.CurrentDeploymentInfo == nil && gitConfig.ConfigHash == hash)) {
+			status, reason = "skipped", "Already deployed"
+		} else if len(stack.GitWatchPaths) > 0 {
+			// Inspect a disposable checkout. Leave any active approval intact.
+			tmp, err := os.MkdirTemp("", "portainer-detect-")
+			if err != nil {
+				return err
+			}
+			defer func() { _ = os.RemoveAll(tmp) }()
+			dir := filesystem.JoinPaths(tmp, "checkout")
+			e.Commit, err = git.CheckoutForReview(checkCtx, dir, gitConfig)
+			if err != nil {
+				return err
+			}
+			preview, err := runs.Compare(stack, dir, e.Commit)
+			if err != nil {
+				status, reason = "blocked", "Unable to compare repository. Check changes manually."
+				return err
+			}
+			e.CI = preview.CI
+			status, reason = preview.Outcome(stack)
+		}
+		return nil
+	}
 	var gitCommitChangedOrForceUpdate bool
 
 	if !stack.FromAppTemplate {
-		updated, newHash, err := update.UpdateGitObject(ctx, gitService, fmt.Sprintf("stack:%d", stack.ID), gitConfig, false, stack.ProjectPath)
+		cloneCtx, hash := git.WithCheckoutHash(ctx)
+		updated, newHash, err := update.UpdateGitObject(cloneCtx, gitService, fmt.Sprintf("stack:%d", stack.ID), gitConfig, false, stack.ProjectPath)
 		if err != nil {
 			if txErr := datastore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 				return workflows.SaveStackStatus(tx, userContext, stack.WorkflowID, stack.ID, gitSrc.ID, err)
@@ -179,7 +267,12 @@ func redeployWhenChangedSecondStage(
 			return fmt.Errorf("failed to persist git sync status for stack %d: %w", stack.ID, txErr)
 		}
 
+		e.Commit = newHash
 		if updated {
+			e.Commit = *hash
+			if *hash != "" {
+				newHash = *hash
+			}
 			gitConfig.ConfigHash = newHash
 
 			stack.UpdateDate = time.Now().Unix()
@@ -192,8 +285,11 @@ func redeployWhenChangedSecondStage(
 	}
 
 	if !gitCommitChangedOrForceUpdate {
+		reason = "No Git changes"
 		return nil
 	}
+	reason = "Deployment preparation failed"
+	runs.Record(datastore, stack, e, "running", "Deploying Compose")
 
 	if err := datastore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 		stackutils.PrepareStackStatusForDeployment(stack)
@@ -259,6 +355,7 @@ func redeployWhenChangedSecondStage(
 		return nil
 	}
 
+	reason = "Deployment failed"
 	deployErr := redeployStack(stack)
 	if deployErr != nil {
 		stack.CurrentDeploymentInfo = previousDeploymentInfo
@@ -289,6 +386,11 @@ func redeployWhenChangedSecondStage(
 		return errors.WithMessagef(err, "failed to update the stack %v", stack.ID)
 	}
 
+	if deployErr != nil {
+		status = "failed"
+	} else {
+		status, reason = "success", "Deployment completed"
+	}
 	return nil
 }
 

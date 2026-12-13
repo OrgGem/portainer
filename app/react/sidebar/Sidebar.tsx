@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Home, KeyRound } from 'lucide-react';
+import { Home, KeyRound, ScrollText } from 'lucide-react';
 
 import { useIsEdgeAdmin, useIsPureAdmin } from '@/react/hooks/useUser';
 import { useIsCurrentUserTeamLeader } from '@/portainer/users/queries';
@@ -74,6 +74,13 @@ function InnerSidebar() {
               icon={KeyRound}
               label="Vault mappings"
               data-cy="portainerSidebar-vault-mappings"
+            />
+
+            <SidebarItem
+              to="portainer.logMappings"
+              icon={ScrollText}
+              label="Log mappings"
+              data-cy="portainerSidebar-log-mappings"
             />
 
             <AppDeliverySidebar />

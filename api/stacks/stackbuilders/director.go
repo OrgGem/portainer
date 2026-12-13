@@ -6,6 +6,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 
@@ -108,6 +109,7 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 	ctx, cancel := context.WithTimeout(backgroundCtx, 15*time.Minute)
 	defer cancel()
 
+	started := time.Now().Unix()
 	deployErr := builder.deploy(ctx, endpoint)
 
 	var stack *portainer.Stack
@@ -133,6 +135,24 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 		return
 	}
 
+	if stack.WorkflowID != 0 && stack.Type == portainer.DockerComposeStack && !stack.FromAppTemplate {
+		event := runs.New("create", stack.CreatedBy)
+		event.Started = started
+		if wf, err := dataStore.Workflow().Read(stack.WorkflowID); err == nil {
+			for _, a := range wf.Artifacts {
+				if a.StackID == stack.ID && len(a.Files) > 0 {
+					file := a.Files[0]
+					event.Commit, event.SourceID, event.Ref = file.Hash, file.SourceID, file.Ref
+					break
+				}
+			}
+		}
+		if deployErr == nil {
+			runs.Record(dataStore, stack, event, "success", "Initial deployment completed")
+		} else {
+			runs.Record(dataStore, stack, event, "failed", "Initial deployment failed")
+		}
+	}
 	if deployErr != nil {
 		return
 	}

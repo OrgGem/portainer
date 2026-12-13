@@ -64,6 +64,7 @@ export interface StackDeploymentInfo {
 }
 
 export interface Stack {
+  GitApprovalRequired?: boolean;
   Id: number;
   Name: string;
   Type: StackType;

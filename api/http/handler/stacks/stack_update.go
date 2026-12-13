@@ -169,6 +169,9 @@ func (handler *Handler) updateStackInTx(tx dataservices.DataStoreTx, r *http.Req
 		return nil, nil, nil, httperror.InternalServerError("Unable to find a stack with the specified identifier inside the database", err)
 	}
 
+	if stack.GitApprovalRequired {
+		return nil, nil, nil, httperror.Conflict("Disable Git approval before detaching or replacing the stack", nil)
+	}
 	if stack.Status == portainer.StackStatusDeploying {
 		return nil, nil, nil, httperror.Conflict("Unable to update stack", errors.New("Stack deployment is already in progress"))
 	}

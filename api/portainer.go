@@ -1277,10 +1277,22 @@ type (
 		HTTPEnabled bool   `json:"httpEnabled"`
 	}
 
+	// GitReviewPolicy is optional. The signing key stays with CI.
+	GitReviewPolicy struct {
+		Repository   string
+		Workflow     string
+		PublicKey    string
+		DualApproval bool
+		PromoteFrom  StackID
+	}
+
 	// Stack represents a Docker stack created via docker stack deploy
 	Stack struct {
-		VaultMappings *StackVaultMappings `json:"VaultMappings,omitempty"`
-		Configuration *StackConfiguration `json:"Configuration,omitempty"`
+		GitReviewPolicy     *GitReviewPolicy    `json:"GitReviewPolicy,omitempty"`
+		GitApprovalRequired bool                `json:"GitApprovalRequired,omitempty"`
+		GitWatchPaths       []string            `json:"GitWatchPaths,omitempty"`
+		VaultMappings       *StackVaultMappings `json:"VaultMappings,omitempty"`
+		Configuration       *StackConfiguration `json:"Configuration,omitempty"`
 		// Stack Identifier
 		ID StackID `json:"Id" example:"1"`
 		// Stack name

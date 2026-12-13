@@ -496,6 +496,11 @@ angular
       $stateRegistryProvider.register(groupCreation);
       $stateRegistryProvider.register(home);
       $stateRegistryProvider.register({
+        name: 'portainer.logMappings',
+        url: '/log-mappings?environmentId&containerId&ruleId&search',
+        views: { 'content@': { component: 'logMappingsView' } },
+      });
+      $stateRegistryProvider.register({
         name: 'portainer.vaultMappings',
         url: '/vault-mappings?environmentId&stackId&variable&path&key&service',
         views: { 'content@': { component: 'vaultMappingsView' } },

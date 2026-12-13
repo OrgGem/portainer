@@ -103,7 +103,7 @@ export function StackActions({
         </Button>
       </Authorized>
 
-      {!!(isRegular && fileContent) && (
+      {!!(!stack.GitApprovalRequired && isRegular && fileContent) && (
         <Button
           as={Link}
           icon={PlusIcon}
@@ -126,9 +126,13 @@ export function StackActions({
         <>
           <EditGitSettingsButton stack={stack} />
 
-          <GitPullButton stack={stack} />
+          {stack.GitApprovalRequired ? (
+            <span>Review changes in Deployments</span>
+          ) : (
+            <GitPullButton stack={stack} />
+          )}
 
-          {!!(isRegular && fileContent) && (
+          {!!(!stack.GitApprovalRequired && isRegular && fileContent) && (
             <Authorized authorizations="PortainerStackUpdate">
               <LoadingButton
                 icon={ArrowRightIcon}
