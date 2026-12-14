@@ -99,9 +99,23 @@ type FilterEngine struct {
 }
 
 type filterProcess struct {
-	in     io.WriteCloser
-	out    *bufio.Reader
-	cancel context.CancelFunc
+	in      io.WriteCloser
+	outFile *os.File
+	out     *bufio.Reader
+	cancel  context.CancelFunc
+}
+
+func (p *filterProcess) close() {
+	if p == nil {
+		return
+	}
+	p.cancel()
+	if p.in != nil {
+		_ = p.in.Close()
+	}
+	if p.outFile != nil {
+		_ = p.outFile.Close()
+	}
 }
 
 func NewFilterEngine(ctx context.Context, binary string) *FilterEngine {
@@ -141,22 +155,28 @@ func (e *FilterEngine) start() (*filterProcess, error) {
 		cancel()
 		return nil, ErrFilterEngine
 	}
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
+	pr, pw, err := os.Pipe()
+	if err != nil {
 		cancel()
 		_ = in.Close()
-		if out != nil {
-			_ = out.Close()
-		}
 		return nil, ErrFilterEngine
 	}
+	cmd.Stdout = pw
+	if cmd.Start() != nil {
+		cancel()
+		_ = in.Close()
+		_ = pr.Close()
+		_ = pw.Close()
+		return nil, ErrFilterEngine
+	}
+	_ = pw.Close()
 	started = true
 	go func() {
 		_ = cmd.Wait()
 		cancel()
 		_ = os.RemoveAll(dir)
 	}()
-	return &filterProcess{in, bufio.NewReaderSize(out, 1024), cancel}, nil
+	return &filterProcess{in, pr, bufio.NewReaderSize(pr, 1024), cancel}, nil
 }
 
 type operand struct {
@@ -202,7 +222,6 @@ func (e *FilterEngine) match(f *Filter, app map[string]any) error {
 	}
 	p := e.process
 	timer := time.AfterFunc(3*time.Second, p.cancel)
-	defer timer.Stop()
 	var result struct {
 		ID    int64 `json:"id"`
 		Valid bool  `json:"valid"`
@@ -212,12 +231,17 @@ func (e *FilterEngine) match(f *Filter, app map[string]any) error {
 	if _, err = p.in.Write(append(data, '\n')); err == nil {
 		line, err = p.out.ReadSlice('\n')
 	}
+	timedOut := !timer.Stop()
 	// Discard the process after any protocol failure. Never consume a previous
 	// event's decision or fall back to exporting an unchecked row.
 	if err != nil || json.Unmarshal(line, &result) != nil || result.ID != e.seq || result.Keep == nil {
-		p.cancel()
+		p.close()
 		e.process = nil
 		return ErrFilterEngine
+	}
+	if timedOut {
+		p.close()
+		e.process = nil
 	}
 	if !result.Valid {
 		return fmt.Errorf("%w: Vector rejected a filter expression", ErrInvalid)

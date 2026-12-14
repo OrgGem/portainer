@@ -84,6 +84,10 @@ export function HostExport({
         )
   );
   const [replica, setReplica] = useState(replicas[0]?.ID || '');
+  const activeReplica = replicas.some((c) => c.ID === replica)
+    ? replica
+    : replicas[0]?.ID || '';
+  const [openedAt] = useState(() => Date.now());
   const [from, setFrom] = useState(() => localTime(60));
   const [until, setUntil] = useState('');
   const [header, setHeader] = useState(true);
@@ -97,7 +101,7 @@ export function HostExport({
             query: params,
             body: {
               Version: config.Version,
-              ContainerID: replica,
+              ContainerID: activeReplica,
               From: new Date(from).toISOString(),
               Until: (until ? new Date(until) : new Date()).toISOString(),
               Header: !isJson && header,
@@ -118,13 +122,17 @@ export function HostExport({
   const storage = s3 ? 'S3' : 'Host';
   const ready = s3 ? state?.S3Ready : state?.HostReady;
   const busy = state?.Job.State === 'Running' || job.isLoading;
-  const duration =
-    (until ? Date.parse(until) : query.dataUpdatedAt) - Date.parse(from);
+  const now = query.dataUpdatedAt || openedAt;
+  const fromMs = Date.parse(from);
+  const untilMs = until ? Date.parse(until) : now;
+  const duration = untilMs - fromMs;
   const invalid =
     !from ||
+    !Number.isFinite(fromMs) ||
+    !Number.isFinite(untilMs) ||
     duration <= 0 ||
     duration > 86400000 ||
-    Date.parse(until) > query.dataUpdatedAt + 60000;
+    (!!until && untilMs > now + 60000);
   return (
     <section
       className="space-y-3 rounded-lg border border-solid border-gray-4 p-4"
@@ -270,7 +278,7 @@ export function HostExport({
               Container
               <select
                 className="form-control"
-                value={replica}
+                value={activeReplica}
                 onChange={(e) => setReplica(e.target.value)}
               >
                 {replicas.map((c) => (
@@ -322,7 +330,7 @@ export function HostExport({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={invalid || dirty || busy || !replica || !ready}
+              disabled={invalid || dirty || busy || !activeReplica || !ready}
               onClick={() => job.mutate()}
             >
               Export now

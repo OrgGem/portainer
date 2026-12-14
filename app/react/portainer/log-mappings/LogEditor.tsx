@@ -87,7 +87,7 @@ function Editor({
   initialId: string;
 }) {
   const client = useQueryClient();
-  const [config, setConfig] = useState(env.Config);
+  const config = env.Config;
   const checkStop = !!(env.Global && env.Managed);
   const collector = useQuery({
     queryKey: ['vector-collector', env.ID],
@@ -96,6 +96,7 @@ function Editor({
     enabled: checkStop,
     retry: false,
     refetchInterval: (data) => (data?.PendingStop ? 4000 : 15000),
+    refetchOnWindowFocus: false,
     cacheTime: 0,
   });
   // Match the server's environment-wide lock while a stop is outstanding.
@@ -105,7 +106,7 @@ function Editor({
     (!collector.data ||
       collector.isError ||
       collector.data.PendingStop ||
-      collector.isFetching);
+      collector.isLoading);
 
   const destinations = config.Destinations.filter(
     (d) => d.Kind !== 'Loki' && d.Kind !== 'Elasticsearch'
@@ -191,7 +192,6 @@ function Editor({
       }
     },
     onSuccess: ({ config: next, pending }, action) => {
-      setConfig(next);
       client.setQueryData<Details>(['log-mappings', env.ID, 'detail'], {
         ...env,
         Config: next,
@@ -285,12 +285,12 @@ function Editor({
       )}
       <SearchExport
         editLocked={editLocked}
+        pendingStop={!!collector.data?.PendingStop}
         env={env}
         source={source}
         config={config}
         saved={(next) => {
           client.invalidateQueries(['vector-collector', env.ID]);
-          setConfig(next);
           client.setQueryData<Details>(['log-mappings', env.ID, 'detail'], {
             ...env,
             Config: next,

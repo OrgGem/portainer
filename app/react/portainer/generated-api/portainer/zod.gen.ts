@@ -3063,7 +3063,15 @@ export const zStacksCollectorStatus = z.object({
     .optional(),
   BlockingRules: z.array(z.string()).optional(),
   ContainerID: z.string().optional(),
-  CutoverAt: z.int().optional(),
+  CutoverAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
   DesiredDigest: z.string().optional(),
   DesiredRevision: z.coerce
     .bigint()
@@ -3104,7 +3112,15 @@ export const zStacksCollectorStatus = z.object({
     )
     .optional(),
   LastError: z.string().optional(),
-  LastLegacyEvent: z.int().optional(),
+  LastLegacyEvent: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
   LastVerified: z.coerce
     .bigint()
     .min(BigInt('-9223372036854775808'), {
@@ -3115,7 +3131,15 @@ export const zStacksCollectorStatus = z.object({
     })
     .optional(),
   LocalExportRoot: z.string().optional(),
-  LocalLimit: z.int().optional(),
+  LocalLimit: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
   LocalPilot: z.boolean().optional(),
   LocalVersion: z.int().optional(),
   Migration: z.string().optional(),
@@ -3142,7 +3166,15 @@ export const zStacksCollectorStatus = z.object({
   ReplayCursors: z.record(z.string(), zLogexportReplayCursor).optional(),
   ReplayReady: z.boolean().optional(),
   ReplayRows: z.int().optional(),
-  ReplayStarted: z.int().optional(),
+  ReplayStarted: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
   ReplayState: z.string().optional(),
   Request: zLogexportRoutingRequest.optional(),
   RetryAfter: z.coerce
@@ -3154,7 +3186,15 @@ export const zStacksCollectorStatus = z.object({
       error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
     })
     .optional(),
-  ReturnAt: z.int().optional(),
+  ReturnAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
   Running: z.boolean().optional(),
   StartedAt: z.string().optional(),
   StoppingRules: z.array(z.string()).nullish(),

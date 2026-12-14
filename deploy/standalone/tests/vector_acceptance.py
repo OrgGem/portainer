@@ -724,7 +724,7 @@ def cleanup():
         remove("rm", "-fv", cid)
     for name in pg_volumes:
         if name in docker("volume", "ls", "-q", "--filter", "dangling=true").splitlines():
-            docker("volume", "rm", name)
+            remove("volume", "rm", name)
     for net in docker("network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project).split():
         remove("network", "rm", net)
     for cid in docker("ps", "-aq", "--filter", "label=io.portainer.log-export." + lab).split():

@@ -20283,6 +20283,7 @@ components:
         ContainerID:
           type: string
         CutoverAt:
+          format: int64
           type: integer
         DesiredDigest:
           type: string
@@ -20314,6 +20315,7 @@ components:
         LastError:
           type: string
         LastLegacyEvent:
+          format: int64
           type: integer
         LastVerified:
           format: int64
@@ -20321,6 +20323,7 @@ components:
         LocalExportRoot:
           type: string
         LocalLimit:
+          format: int64
           type: integer
         LocalPilot:
           type: boolean
@@ -20368,6 +20371,7 @@ components:
         ReplayRows:
           type: integer
         ReplayStarted:
+          format: int64
           type: integer
         ReplayState:
           type: string
@@ -20383,6 +20387,7 @@ components:
           format: int64
           type: integer
         ReturnAt:
+          format: int64
           type: integer
         Running:
           type: boolean

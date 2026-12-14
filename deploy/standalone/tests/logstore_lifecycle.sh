@@ -10,9 +10,12 @@ volume=portainer-vector-$(cat /proc/sys/kernel/random/uuid)
 runner=
 id=
 cleanup() {
-  if [[ -n $runner ]]; then kill "$runner" || true; wait "$runner" || true; fi
-  if [[ -n $id ]]; then docker rm -fv "$id" >/dev/null; fi
-  docker volume rm "$volume" >/dev/null
+  if [[ -n $runner ]]; then kill "$runner" 2>/dev/null || true; wait "$runner" || true; fi
+  if [[ -n $id ]]; then
+    docker rm -fv "portainer-logstore-${id:0:12}" >/dev/null 2>&1 || true
+    docker rm -fv "$id" >/dev/null 2>&1 || true
+  fi
+  docker volume rm "$volume" >/dev/null 2>&1 || true
   rm -rf -- "$LOGSTORE_DIR"
 }
 docker volume create "$volume" >/dev/null

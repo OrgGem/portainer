@@ -29,13 +29,25 @@ const empty = {
 
 export function LogMappingsView() {
   const { params } = useCurrentStateAndParams();
+  const paramEnv = String(params.environmentId || '');
+  const paramSearch = String(params.search || '');
+  const paramKey = `${paramEnv}\0${paramSearch}`;
+  const editorEnvId = Number(params.environmentId);
+  const [syncedKey, setSyncedKey] = useState(paramKey);
   const [filters, setFilters] = useState({
     ...empty,
-    environmentId: String(params.environmentId || ''),
-    q: String(params.search || ''),
+    environmentId: paramEnv,
+    q: paramSearch,
   });
   const [applied, apply] = useState(filters);
   const [offset, setOffset] = useState(0);
+  if (syncedKey !== paramKey) {
+    const next = { ...empty, environmentId: paramEnv, q: paramSearch };
+    setSyncedKey(paramKey);
+    setFilters(next);
+    apply(next);
+    setOffset(0);
+  }
   const [collectors, setCollectors] = useState(false);
   const [retention, setRetention] = useState(false);
   const [s3, setS3] = useState(false);
@@ -81,11 +93,11 @@ export function LogMappingsView() {
   return (
     <>
       <PageHeader title="Log mappings" breadcrumbs={['Log mappings']} />
-      {params.containerId && params.environmentId && (
+      {params.containerId && Number.isInteger(editorEnvId) && editorEnvId > 0 && (
         <Widget>
           <WidgetBody>
             <LogEditor
-              environmentId={Number(params.environmentId)}
+              environmentId={editorEnvId}
               containerId={String(params.containerId)}
             />
           </WidgetBody>
@@ -172,6 +184,7 @@ export function LogMappingsView() {
             )}
             {s3 && data?.Global && (
               <S3Panel
+                key={applied.environmentId}
                 environments={data.Environments}
                 initial={applied.environmentId}
               />
@@ -449,10 +462,7 @@ export function LogMappingsView() {
                                     'Unverified',
                                     'Unlinked',
                                   ].includes(row.Status))) && (
-                                <MissingSourceAction
-                                  row={row}
-                                  key={row.ConfigVersion}
-                                />
+                                <MissingSourceAction row={row} />
                               )}
                             {!!row.ConditionCount && (
                               <div className="text-muted text-sm">
@@ -558,8 +568,10 @@ function MissingSourceAction({ row }: { row: Row }) {
         throw parseAxiosError(error, 'Unable to update rule');
       }
     },
-    onSettled: () => {
+    onSuccess: () => {
       setConfirm(false);
+    },
+    onSettled: () => {
       client.invalidateQueries(['log-mappings']);
     },
   });

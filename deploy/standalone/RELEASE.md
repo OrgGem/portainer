@@ -11,8 +11,8 @@ frontend component suites plus TypeScript checking, then builds and publishes:
 
 | Component | Image for this release | Platform |
 | --- | --- | --- |
-| Portainer server | `ghcr.io/orggem/portainer:2.45.3-custom.6` | `linux/amd64` |
-| Companion Agent | `ghcr.io/orggem/portainer-agent:2.45.3-custom.6` | `linux/amd64` |
+| Portainer server | `ghcr.io/orggem/portainer:2.45.3-custom.7` | `linux/amd64` |
+| Companion Agent | `ghcr.io/orggem/portainer-agent:2.45.3-custom.7` | `linux/amd64` |
 
 The Agent build also runs its bidirectional proxy upgrade tests. The workflow
 does not run the optional Docker/Vault integration smoke scripts or deploy any
@@ -34,8 +34,8 @@ Actions are pinned by commit SHA and build caches are separate per component.
 3. Create an annotated tag matching VERSION, then push the branch and tag:
 
    ```sh
-   git tag -a v2.45.3-custom.6 -m "Portainer CE 2.45.3 custom release 6"
-   git push --atomic origin codex/standalone-stack-controls v2.45.3-custom.6
+   git tag -a v2.45.3-custom.7 -m "Portainer CE 2.45.3 custom release 7"
+   git push --atomic origin codex/standalone-stack-controls v2.45.3-custom.7
    ```
 
 4. Wait for all jobs in Actions to succeed. For transient failures, rerun the
@@ -47,6 +47,12 @@ published server image and use `docker compose ... pull` followed by
 volume, environment settings and configuration storage mounts. See [README](README.md)
 for Linux and Docker Desktop prerequisites. Agent environments must use the
 companion Agent image for the managed Compose builder's upgraded connection.
+
+## 2.45.3-custom.7
+
+- GitOps deployment review, approval policies, Ed25519 signed CI verification, dual approval, and staging-to-production promotion for local Docker Compose stacks.
+- Managed Vector log collectors across Local, Agent, and Edge hosts (Phases 11G–11K, 12): verified hot reload and rollback, Local-to-Vector handoff with Docker replay, Host storage worker (`logstore`) with per-destination queues, delivery monitoring and Host retention controls, S3 delivery controls, and Elasticsearch Bulk v8 indexing.
+- Security and reliability fixes from code review: Docker proxy protection for `portainer-vector` containers and collector volumes, OpenAPI/Zod `int64` timestamp schemas for Local handoff, `Host` writer / `FilterEngine` / `Archive` lifecycle and concurrency hardening, GitOps `stack.env` diff / journal coalescing / migration guards, and Frontend UI state fixes.
 
 ## 2.45.3-custom.6
 

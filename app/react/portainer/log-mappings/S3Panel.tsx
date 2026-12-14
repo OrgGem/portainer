@@ -42,6 +42,8 @@ export function S3Panel({
 }) {
   const [env, setEnv] = useState(initial || String(environments[0]?.ID || ''));
   if (!environments.length) return <p>No accessible Docker environments.</p>;
+  const active =
+    environments.find((e) => String(e.ID) === env) || environments[0];
   return (
     <section aria-label="S3 destinations" className={styles.retention}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -57,7 +59,7 @@ export function S3Panel({
           Environment for S3
           <select
             className="form-control"
-            value={env}
+            value={String(active.ID)}
             onChange={(e) => setEnv(e.target.value)}
           >
             {environments.map((e) => (
@@ -68,7 +70,7 @@ export function S3Panel({
           </select>
         </label>
       </div>
-      <DestinationList key={env} environmentId={Number(env)} />
+      <DestinationList key={active.ID} environmentId={active.ID} />
     </section>
   );
 }

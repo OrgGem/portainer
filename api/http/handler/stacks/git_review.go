@@ -228,7 +228,7 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 			}
 		}
 	}
-	tmp, err := os.MkdirTemp(filepath.Dir(s.ProjectPath), ".review-")
+	tmp, err := os.MkdirTemp(filepath.Dir(filepath.Clean(s.ProjectPath)), ".review-")
 	if err != nil {
 		return httperror.InternalServerError("Cannot prepare review directory", err)
 	}
@@ -254,21 +254,26 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	}
 	event.CI = preview.CI
 	if policy := s.GitReviewPolicy; policy != nil && policy.PromoteFrom != 0 && preview.Blocked == "" {
-		unlock, ok := runs.TryLock(policy.PromoteFrom)
-		if !ok {
-			return httperror.Conflict("Staging is busy. Check changes again.", nil)
+		if checkErr := func() *httperror.HandlerError {
+			unlock, ok := runs.TryLock(policy.PromoteFrom)
+			if !ok {
+				return httperror.Conflict("Staging is busy. Check changes again.", nil)
+			}
+			defer unlock()
+			staging, e := h.staging(r, t)
+			if e != nil {
+				return e
+			}
+			journal, err := runs.Read(h.DataStore, staging)
+			if err != nil {
+				return httperror.InternalServerError("Cannot read staging history", err)
+			}
+			preview.CheckPromotion(staging, journal)
+			event.Promotion = preview.Promotion
+			return nil
+		}(); checkErr != nil {
+			return checkErr
 		}
-		defer unlock()
-		staging, e := h.staging(r, t)
-		if e != nil {
-			return e
-		}
-		journal, err := runs.Read(h.DataStore, staging)
-		if err != nil {
-			return httperror.InternalServerError("Cannot read staging history", err)
-		}
-		preview.CheckPromotion(staging, journal)
-		event.Promotion = preview.Promotion
 	}
 	if candidate == nil {
 		err = runs.Update(h.DataStore, s, func(j *runs.Journal) error { savePreview(j, t, &preview, event, fingerprint); return nil })

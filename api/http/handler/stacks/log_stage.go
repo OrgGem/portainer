@@ -26,7 +26,10 @@ func newCollectorHelper(ctx context.Context, d *client.Client, conf *container.C
 	if conf.Image == "" {
 		conf.Image = collectorImage
 	}
-	conf.Labels = map[string]string{"io.portainer.log-export.exclude": "true"}
+	conf.Labels = map[string]string{
+		"io.portainer.log-export.exclude": "true",
+		"io.portainer.log-export.helper":  "true",
+	}
 	v, err := d.ContainerCreate(ctx, conf, &container.HostConfig{
 		NetworkMode: "none", CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, Mounts: mounts,
 	}, nil, nil, "")
@@ -169,7 +172,13 @@ func (r *collectorReader) read(ctx context.Context, path string) ([]byte, error)
 	if err != nil {
 		return nil, err
 	}
-	if hdr.Typeflag != tar.TypeReg || hdr.Size > 2<<20 {
+	if hdr.Typeflag != tar.TypeReg {
+		return nil, errors.New("invalid collector file")
+	}
+	if hdr.Size > 2<<20 {
+		if path == logexport.AckFile {
+			r.trim = true
+		}
 		return nil, errors.New("invalid collector file")
 	}
 	if path == logexport.AckFile && hdr.Size > 4096 {

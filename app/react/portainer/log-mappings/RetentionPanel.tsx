@@ -47,6 +47,8 @@ export function RetentionPanel({
   const [env, setEnv] = useState(initial || String(environments[0]?.ID || ''));
   if (!environments.length)
     return <p>No accessible local Docker environments.</p>;
+  const active =
+    environments.find((e) => String(e.ID) === env) || environments[0];
   return (
     <section aria-label="Host retention" className={styles.retention}>
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -61,7 +63,7 @@ export function RetentionPanel({
           Retention environment
           <select
             className="form-control"
-            value={env}
+            value={String(active.ID)}
             onChange={(e) => setEnv(e.target.value)}
           >
             {environments.map((e) => (
@@ -72,7 +74,7 @@ export function RetentionPanel({
           </select>
         </label>
       </div>
-      <Destinations key={env} environmentId={Number(env)} />
+      <Destinations key={active.ID} environmentId={active.ID} />
     </section>
   );
 }

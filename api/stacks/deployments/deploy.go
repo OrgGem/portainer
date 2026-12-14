@@ -267,9 +267,7 @@ func redeployWhenChangedSecondStage(
 			return fmt.Errorf("failed to persist git sync status for stack %d: %w", stack.ID, txErr)
 		}
 
-		e.Commit = newHash
 		if updated {
-			e.Commit = *hash
 			if *hash != "" {
 				newHash = *hash
 			}
@@ -278,6 +276,7 @@ func redeployWhenChangedSecondStage(
 			stack.UpdateDate = time.Now().Unix()
 			gitCommitChangedOrForceUpdate = updated
 		}
+		e.Commit = newHash
 
 		if stack.AutoUpdate != nil && stack.AutoUpdate.ForceUpdate {
 			gitCommitChangedOrForceUpdate = true

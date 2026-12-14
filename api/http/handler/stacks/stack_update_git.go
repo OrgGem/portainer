@@ -133,6 +133,9 @@ func (handler *Handler) stackUpdateGit(w http.ResponseWriter, r *http.Request) *
 		return httperror.BadRequest("Invalid query parameter: endpointId", err)
 	}
 	if endpointID != int(stack.EndpointID) {
+		if stack.GitApprovalRequired {
+			return httperror.Conflict("Disable Git approval before changing the stack environment", nil)
+		}
 		stack.EndpointID = portainer.EndpointID(endpointID)
 	}
 

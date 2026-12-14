@@ -111,3 +111,53 @@ func TestCIClaim(t *testing.T) {
 	bad["run"] = "123?token=private"
 	require.Nil(t, buildInfo(bad))
 }
+
+func TestCompareIgnoresGeneratedStackEnvAndCleansEntryPoint(t *testing.T) {
+	beforeDir := t.TempDir()
+	afterDir := t.TempDir()
+	compose := "services:\n  app:\n    image: alpine@sha256:" + strings.Repeat("a", 64) + "\n"
+	require.NoError(t, os.WriteFile(filesystem.JoinPaths(beforeDir, "compose.yaml"), []byte(compose), 0600))
+	require.NoError(t, os.WriteFile(filesystem.JoinPaths(beforeDir, "stack.env"), []byte("FOO=bar\n"), 0600))
+	require.NoError(t, os.WriteFile(filesystem.JoinPaths(afterDir, "compose.yaml"), []byte(compose), 0600))
+
+	s := &portainer.Stack{
+		ProjectPath: beforeDir,
+		EntryPoint:  "./compose.yaml",
+		Env:         []portainer.Pair{{Name: "FOO", Value: "bar"}},
+	}
+	p, err := Compare(s, afterDir, "sha1")
+	require.NoError(t, err)
+	require.Empty(t, p.Files)
+	require.Equal(t, 0, p.Total)
+	status, _ := p.Outcome(s)
+	require.Equal(t, "skipped", status)
+
+	// Changing ./compose.yaml must still match even when GitWatchPaths covers another folder.
+	updated := "services:\n  app:\n    image: alpine@sha256:" + strings.Repeat("b", 64) + "\n"
+	require.NoError(t, os.WriteFile(filesystem.JoinPaths(afterDir, "compose.yaml"), []byte(updated), 0600))
+	s.GitWatchPaths = []string{"other"}
+	p, err = Compare(s, afterDir, "sha2")
+	require.NoError(t, err)
+	require.Equal(t, 1, p.Total)
+	require.Equal(t, "compose.yaml", p.Files[0].Path)
+}
+
+func TestJournalCoalescesRepeatedSkippedPolls(t *testing.T) {
+	var j Journal
+	deploy := New("approve", "admin")
+	deploy.Commit = "abc"
+	deploy.Status = "success"
+	j.Put(deploy)
+
+	for range 150 {
+		poll := New("schedule", "system")
+		poll.Commit = "abc"
+		poll.Status = "skipped"
+		poll.Reason = "Already deployed"
+		j.Put(poll)
+	}
+	require.Len(t, j.Events, 2)
+	require.Equal(t, "skipped", j.Events[0].Status)
+	require.Equal(t, "success", j.Events[1].Status)
+	require.Equal(t, "success", j.LastDetected.Status)
+}

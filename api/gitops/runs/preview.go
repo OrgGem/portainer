@@ -187,8 +187,14 @@ func (p *Preview) inspect(old, next composeFile) {
 	for name := range old.Services {
 		names[name] = true
 	}
-	for name, svc := range next.Services {
+	nextNames := make([]string, 0, len(next.Services))
+	for name := range next.Services {
 		names[name] = true
+		nextNames = append(nextNames, name)
+	}
+	slices.Sort(nextNames)
+	for _, name := range nextNames {
+		svc := next.Services[name]
 		if svc["deploy"] != nil || svc["scale"] != nil {
 			p.Blocked = "Review requires one container per service. Deployment and scale overrides are unsupported."
 		}
@@ -199,7 +205,12 @@ func (p *Preview) inspect(old, next composeFile) {
 			p.Warnings = append(p.Warnings, "Check mounts and networks for "+name+".")
 		}
 	}
+	allNames := make([]string, 0, len(names))
 	for name := range names {
+		allNames = append(allNames, name)
+	}
+	slices.Sort(allNames)
+	for _, name := range allNames {
 		a, b := old.Services[name], next.Services[name]
 		action := "changed"
 		switch {
@@ -213,7 +224,6 @@ func (p *Preview) inspect(old, next composeFile) {
 		}
 		p.Services = append(p.Services, ServiceChange{name, action, imageName(a), imageName(b)})
 	}
-	slices.SortFunc(p.Services, func(a, b ServiceChange) int { return strings.Compare(a.Name, b.Name) })
 }
 
 // A path filter is an optimization. Never infer an unchanged stack when
@@ -254,6 +264,13 @@ func Compare(s *portainer.Stack, dir, sha string) (Preview, error) {
 	if err != nil {
 		return p, err
 	}
+	// Portainer writes stack.env into ProjectPath when stack.Env is set.
+	// Exclude that generated runtime file unless the Git tree tracks stack.env.
+	if len(s.Env) > 0 {
+		if _, tracked := after["stack.env"]; !tracked {
+			delete(before, "stack.env")
+		}
+	}
 	old, oldErr := parseFile(s.ProjectPath, s.EntryPoint)
 	next, err := parseFile(dir, s.EntryPoint)
 	if err != nil {
@@ -274,8 +291,14 @@ func Compare(s *portainer.Stack, dir, sha string) (Preview, error) {
 	if full && len(s.GitWatchPaths) > 0 {
 		p.Warnings = append(p.Warnings, "Shared or unresolved inputs. Checking the entire repository.")
 	}
+	entry := path.Clean(filepath.ToSlash(s.EntryPoint))
+	entryEnv := path.Clean(filepath.ToSlash(filesystem.JoinPaths(path.Dir(entry), ".env")))
+	additional := make([]string, 0, len(s.AdditionalFiles))
+	for _, f := range s.AdditionalFiles {
+		additional = append(additional, path.Clean(filepath.ToSlash(f)))
+	}
 	add := func(name, action string) {
-		match := full || name == s.EntryPoint || name == ".env" || name == filepath.ToSlash(filesystem.JoinPaths(path.Dir(s.EntryPoint), ".env")) || slices.Contains(s.AdditionalFiles, name)
+		match := full || name == entry || name == ".env" || name == entryEnv || slices.Contains(additional, name)
 		for _, prefix := range s.GitWatchPaths {
 			if prefix == "." || name == prefix || strings.HasPrefix(name, prefix+"/") {
 				match = true

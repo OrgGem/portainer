@@ -6,6 +6,11 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=simple
+KillMode=process
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
 ExecStart=/usr/local/sbin/portainer-logstore %i
 Restart=always
 RestartSec=5

@@ -20,6 +20,7 @@ const ArchiveQueueEvents = 64
 // buffer prevents failed uploads from blocking Host or reaching another bucket.
 type Archive struct {
 	mu     sync.Mutex
+	closed bool
 	input  io.WriteCloser
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -143,6 +144,9 @@ func (a *Archive) send(fields map[string]string) error {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.closed {
+		return ErrCollector
+	}
 	// Bound blocking on a full buffer. A stuck sink must not delay revocation.
 	timer := time.AfterFunc(3*time.Second, a.cancel)
 	defer timer.Stop()
@@ -155,11 +159,22 @@ func (a *Archive) send(fields map[string]string) error {
 // Normal stops close stdin to flush the last partition. Revocation cancels
 // immediately and never tries to send pending events on behalf of a former admin.
 func (a *Archive) Close(flush bool) {
+	if a == nil {
+		return
+	}
 	if !flush {
+		a.mu.Lock()
+		a.closed = true
+		a.mu.Unlock()
 		a.cancel()
 		return
 	}
-	_ = a.input.Close()
+	a.mu.Lock()
+	if !a.closed {
+		a.closed = true
+		_ = a.input.Close()
+	}
+	a.mu.Unlock()
 	go func() {
 		timer := time.NewTimer(30 * time.Second)
 		defer timer.Stop()

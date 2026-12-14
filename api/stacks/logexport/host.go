@@ -34,6 +34,7 @@ type Host struct {
 	ctx          context.Context
 	mu           sync.Mutex
 	input        io.WriteCloser
+	cancel       context.CancelFunc
 	writerDone   chan struct{}
 	failed       atomic.Bool
 	budget       atomic.Int64
@@ -75,11 +76,23 @@ func OpenHost(ctx context.Context, path, binary string) (*Host, error) {
 				h.measure()
 			case <-ctx.Done():
 				h.mu.Lock()
+				done := h.writerDone
 				if h.input != nil {
 					_ = h.input.Close()
 				}
+				if h.cancel != nil {
+					h.cancel()
+				}
 				h.mu.Unlock()
+				if done != nil {
+					select {
+					case <-done:
+					case <-time.After(5 * time.Second):
+					}
+				}
+				h.measureMu.Lock()
 				_ = root.Close()
+				h.measureMu.Unlock()
 				return
 			}
 		}
@@ -147,13 +160,35 @@ func (h *Host) Start() error {
 		return ErrStorage
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.input != nil {
-		if h.failed.Load() {
-			return ErrCollector
+		if !h.failed.Load() {
+			h.mu.Unlock()
+			return nil
 		}
-		return nil
+		input, cancel, done := h.input, h.cancel, h.writerDone
+		h.input, h.cancel, h.writerDone = nil, nil, nil
+		h.mu.Unlock()
+		_ = input.Close()
+		if cancel != nil {
+			cancel()
+		}
+		if done != nil {
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+			}
+		}
+		h.mu.Lock()
+		if h.input != nil {
+			failed := h.failed.Load()
+			h.mu.Unlock()
+			if failed {
+				return ErrCollector
+			}
+			return nil
+		}
 	}
+	defer h.mu.Unlock()
 	if !filepath.IsAbs(h.binary) || h.ctx.Err() != nil {
 		return ErrCollector
 	}
@@ -164,7 +199,8 @@ func (h *Host) Start() error {
 	if err := h.root.WriteFile(file, []byte(config), 0600); err != nil {
 		return ErrStorage
 	}
-	cmd := exec.CommandContext(h.ctx, h.binary, "--config", filesystem.JoinPaths(h.path, file), "--threads", "1")
+	procCtx, cancel := context.WithCancel(h.ctx)
+	cmd := exec.CommandContext(procCtx, h.binary, "--config", filesystem.JoinPaths(h.path, file), "--threads", "1")
 	cmd.Env = []string{"VECTOR_LOG=error", "HOME=" + h.path}
 	cmd.Stderr = diagnostics{&h.failed}
 	h.failed.Store(false)
@@ -173,6 +209,7 @@ func (h *Host) Start() error {
 		err = cmd.Start()
 	}
 	if err != nil {
+		cancel()
 		if pipe != nil {
 			_ = pipe.Close()
 		}
@@ -180,6 +217,7 @@ func (h *Host) Start() error {
 		return ErrCollector
 	}
 	h.input = pipe
+	h.cancel = cancel
 	done := make(chan struct{})
 	h.writerDone = done
 	go func() {
@@ -187,9 +225,14 @@ func (h *Host) Start() error {
 		if err := cmd.Wait(); err != nil {
 			h.failed.Store(true)
 		}
+		cancel()
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		h.input = nil
+		if h.writerDone == done {
+			h.input = nil
+			h.cancel = nil
+			h.writerDone = nil
+		}
 		_ = h.root.Remove(file)
 	}()
 	return nil
@@ -209,6 +252,7 @@ func (h *Host) Send(path string, line []byte) error {
 		return ErrCollector
 	}
 	if h.budget.Add(-int64(len(line))) < 0 {
+		h.budget.Add(int64(len(line)))
 		return ErrStorage
 	}
 	h.recent[path] = time.Now()
@@ -216,6 +260,7 @@ func (h *Host) Send(path string, line []byte) error {
 	timer := time.AfterFunc(3*time.Second, func() { _ = pipe.Close() })
 	defer timer.Stop()
 	if _, err := pipe.Write(append(data, '\n')); err != nil {
+		h.budget.Add(int64(len(line)))
 		return ErrCollector
 	}
 	return nil
@@ -235,7 +280,14 @@ func (h *Host) Publish(ctx context.Context, path string, write func(func([]byte)
 	if err != nil {
 		return ErrStorage
 	}
-	defer func() { _ = h.root.Remove(tmp) }()
+	deducted := int64(0)
+	published := false
+	defer func() {
+		if !published && deducted > 0 {
+			h.budget.Add(deducted)
+		}
+		_ = h.root.Remove(tmp)
+	}()
 	total := 0
 	err = write(func(data []byte) error {
 		if ctx.Err() != nil {
@@ -246,8 +298,10 @@ func (h *Host) Publish(ctx context.Context, path string, write func(func([]byte)
 			return ErrLimit
 		}
 		if h.budget.Add(-int64(len(data))) < 0 {
+			h.budget.Add(int64(len(data)))
 			return ErrStorage
 		}
+		deducted += int64(len(data))
 		if _, e := f.Write(data); e != nil {
 			return ErrStorage
 		}
@@ -260,5 +314,6 @@ func (h *Host) Publish(ctx context.Context, path string, write func(func([]byte)
 	if closeErr != nil || ctx.Err() != nil || h.root.Rename(tmp, path) != nil {
 		return ErrStorage
 	}
+	published = true
 	return nil
 }

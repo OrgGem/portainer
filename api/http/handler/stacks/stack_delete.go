@@ -9,6 +9,7 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/workflows"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
@@ -131,6 +132,10 @@ func (handler *Handler) stackDelete(w http.ResponseWriter, r *http.Request) *htt
 		return handler.teardownService.DeleteRecords(tx, stack)
 	}); err != nil {
 		return httperror.InternalServerError("Unable to remove the stack from the database", err)
+	}
+
+	if err := runs.Delete(handler.DataStore, stack); err != nil {
+		log.Warn().Err(err).Int("stack_id", int(stack.ID)).Msg("unable to remove Git deployment journal after stack deletion")
 	}
 
 	if err := handler.teardownService.RemoveFiles(stack); err != nil {

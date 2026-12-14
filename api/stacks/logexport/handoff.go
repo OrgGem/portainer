@@ -58,6 +58,7 @@ func (h *Host) CollectorRoom() (int64, error) {
 func (h *Host) Drain(ctx context.Context) error {
 	h.mu.Lock()
 	done := h.writerDone
+	cancel := h.cancel
 	if h.input != nil {
 		_ = h.input.Close()
 	}
@@ -68,6 +69,13 @@ func (h *Host) Drain(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(10 * time.Second):
+			if cancel != nil {
+				cancel()
+			}
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+			}
 			return ErrCollector
 		}
 	}

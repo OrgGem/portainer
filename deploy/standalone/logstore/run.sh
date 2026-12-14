@@ -15,6 +15,10 @@ for option in "$@"; do
   esac
 done
 dir=${LOGSTORE_DIR:-/etc/portainer-logstore}
+if [[ $dir != /* || $dir == *,* ]]; then
+  echo "LOGSTORE_DIR must be an absolute path without commas" >&2
+  exit 2
+fi
 image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
 previous=timberio/vector@sha256:149c77c09aabf16a3aa543abf9cea2e2152c1d9a7d4a45669fe7ad05f4ed8b27
 inspect() { docker container inspect --format "$1" "$vector"; }
@@ -36,8 +40,10 @@ fi
 
 # When Vector exits the PID namespace goes away. Join its new loopback
 # namespace once Docker starts it again, even after a long manual pause.
+name="portainer-logstore-${vector:0:12}"
 child=
 shutdown() {
+  docker stop -t 15 "$name" >/dev/null 2>&1 || true
   if [[ -n $child ]]; then
     kill -TERM "$child" 2>/dev/null || true
     wait "$child" || true
@@ -47,7 +53,11 @@ shutdown() {
 trap shutdown TERM INT
 while true; do
   if [[ $(inspect '{{.State.Status}}') == running ]]; then
-    docker run --rm --pull never --name "portainer-logstore-${vector:0:12}" \
+    status=$(docker container inspect --format '{{.State.Status}} {{index .Config.Labels "io.portainer.log-export.exclude"}}' "$name" 2>/dev/null || true)
+    if [[ -n $status && $status != "running "* && $status == *" true" ]]; then
+      docker rm -f "$name" >/dev/null 2>&1 || true
+    fi
+    docker run --rm --pull never --name "$name" \
       --network "container:$vector" --pid "container:$vector" \
       --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true --read-only \
       --label io.portainer.log-export.exclude=true --log-opt max-size=5m --log-opt max-file=2 --log-driver json-file \
@@ -58,5 +68,6 @@ while true; do
     wait "$child" || true
     child=
   fi
-  sleep 5
+  sleep 5 &
+  wait $! || true
 done

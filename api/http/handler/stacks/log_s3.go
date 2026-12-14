@@ -23,6 +23,7 @@ type archiveWorker struct {
 	actor       portainer.UserID
 	environment portainer.EndpointID
 	activation  int64
+	binding     string
 }
 type catalogItem struct {
 	logexport.S3Target
@@ -165,9 +166,12 @@ func (rt *logRuntime) writer(t exportTarget) (*logexport.Archive, error) {
 	var a *logexport.Archive
 	var err error
 	var buffer logexport.DiskBuffer
+	var binding string
 	if t.search != nil {
+		binding = t.search.Fingerprint()
 		a, err = t.search.Start(rt.ctx, rt.binary)
 	} else {
+		binding = t.archive.Fingerprint()
 		buffer, err = t.archive.Buffer(t.rule)
 		if err == nil {
 			a, err = t.archive.Start(rt.ctx, rt.binary, t.rule.Definition.DestinationID, strings.ToLower(t.rule.Definition.Format.Codec), buffer)
@@ -176,15 +180,14 @@ func (rt *logRuntime) writer(t exportTarget) (*logexport.Archive, error) {
 	if err != nil {
 		return nil, err
 	}
-	rt.archives[id] = archiveWorker{search: t.search != nil, buffer: buffer, Archive: a, actor: t.rule.EnabledBy, activation: t.rule.EnabledAt, environment: t.endpoint.ID}
+	rt.archives[id] = archiveWorker{search: t.search != nil, buffer: buffer, Archive: a, actor: t.rule.EnabledBy, activation: t.rule.EnabledAt, environment: t.endpoint.ID, binding: binding}
 	return a, nil
 }
 func (h *Handler) closeArchive(rt *logRuntime, id string) {
 	rt.archiveMu.Lock()
 	defer rt.archiveMu.Unlock()
 	if v, ok := rt.archives[id]; ok {
-		u, err := h.DataStore.User().Read(v.actor)
-		v.Close(err == nil && u != nil && u.Role == portainer.AdministratorRole)
+		v.Close(h.canFlushArchive(rt, v, id))
 		delete(rt.archives, id)
 	}
 }
@@ -223,10 +226,15 @@ func (h *Handler) canFlushArchive(rt *logRuntime, v archiveWorker, id string) bo
 	for _, r := range c.Rules {
 		if r.ID == id && (r.EnabledAt == v.activation || r.EnabledBy == 0) {
 			if v.search {
-				return c.SearchBindings[r.Definition.DestinationID] == rt.search[v.environment].Fingerprint() && c.SearchRule(r)
+				target, ok := rt.search[v.environment]
+				if !ok {
+					return false
+				}
+				fp := target.Fingerprint()
+				return c.SearchBindings[r.Definition.DestinationID] == fp && (v.binding == "" || v.binding == fp) && c.SearchRule(r)
 			}
-			_, ok := c.S3Target(rt.catalog, v.environment, r.Definition.DestinationID)
-			return ok
+			target, ok := c.S3Target(rt.catalog, v.environment, r.Definition.DestinationID)
+			return ok && (v.binding == "" || v.binding == target.Fingerprint())
 		}
 	}
 	return false

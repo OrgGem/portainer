@@ -27,7 +27,9 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
       }
     };
 
+    var destroyed = false;
     $scope.$on('$destroy', function () {
+      destroyed = true;
       stopRepeater();
     });
 
@@ -90,7 +92,7 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
           $scope.container = container;
           logMappings({ query: { environmentId: endpoint.Id, grafanaContainer: container.Id } })
             .then(({ data }) => {
-              if (data.URL) {
+              if (!destroyed && data.URL) {
                 $scope.$evalAsync(() => {
                   $scope.grafanaURL = data.URL;
                 });

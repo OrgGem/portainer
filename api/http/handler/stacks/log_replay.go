@@ -186,12 +186,18 @@ func (h *Handler) finishReplay(ctx context.Context, d *client.Client, ep *portai
 	} else {
 		rows, err := h.recoverWindow(ctx, d, ep, s)
 		if err != nil {
-			s.Problem = "Cannot verify Docker history, active routes or replay storage. Check the source and quota, then retry"
-			return s
+			if errors.Is(err, logexport.ErrConflict) {
+				s.ReplayState = replayUncertain
+				s.ReplayCursors = nil
+			} else {
+				s.Problem = "Cannot verify Docker history, active routes or replay storage. Check the source and quota, then retry"
+				return s
+			}
+		} else {
+			s.ReplayState = replayComplete
+			s.ReplayRows = rows
+			s.ReplayCursors = nil
 		}
-		s.ReplayState = replayComplete
-		s.ReplayRows = rows
-		s.ReplayCursors = nil
 	}
 	if h.DataStore.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &s.collectorRegistration) != nil {
 		s.Problem = "Cannot persist the replay result"

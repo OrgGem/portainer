@@ -601,10 +601,6 @@ func buildServer(flags *portainer.CLIFlags, shutdownCtx context.Context, shutdow
 			return err == nil, err
 		},
 	})
-	if err := sourceScheduler.ReconcileAll(); err != nil {
-		log.Fatal().Err(err).Msg("failed to start source scheduler")
-	}
-
 	sched.StartJobEvery(swarmStackStatusCheckInterval, func() error {
 		return deployments.ReconcileSwarmStackStatus(shutdownCtx, dataStore, swarmStackManager)
 	})
@@ -652,6 +648,9 @@ func buildServer(flags *portainer.CLIFlags, shutdownCtx context.Context, shutdow
 	}
 	if err := runs.Recover(dataStore); err != nil {
 		log.Warn().Err(err).Msg("Unable to recover interrupted Git operations")
+	}
+	if err := sourceScheduler.ReconcileAll(); err != nil {
+		log.Fatal().Err(err).Msg("failed to start source scheduler")
 	}
 
 	return &http.Server{

@@ -24,10 +24,11 @@ interface SearchProps {
   config: Config;
   saved: (c: Config) => void;
   editLocked?: boolean;
+  pendingStop?: boolean;
 }
 
 export function SearchExport(props: SearchProps) {
-  const { env, source, config, saved, editLocked } = props;
+  const { env, source, config, saved, editLocked, pendingStop } = props;
   return (
     <>
       {(['Loki', 'Elasticsearch'] as const).map((kind) => (
@@ -39,6 +40,7 @@ export function SearchExport(props: SearchProps) {
           config={config}
           saved={saved}
           editLocked={editLocked}
+          pendingStop={pendingStop}
         />
       ))}
     </>
@@ -52,6 +54,7 @@ function SearchPanel({
   config,
   saved,
   editLocked,
+  pendingStop,
 }: SearchProps & { kind: 'Loki' | 'Elasticsearch' }) {
   const elastic = kind === 'Elasticsearch';
   const target = elastic ? env.Elasticsearch : env.Search;
@@ -294,7 +297,7 @@ function SearchPanel({
               </div>
             </div>
           )}
-          {env.Global && (!!r.EnabledBy || env.Managed) && (
+          {env.Global && (!!r.EnabledBy || (env.Managed && pendingStop !== false)) && (
             <SearchStatus kind={kind} environmentId={env.ID} rule={r} />
           )}
         </div>

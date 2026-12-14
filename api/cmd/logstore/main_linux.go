@@ -48,7 +48,9 @@ func main() {
 		for {
 			select {
 			case <-ctx.Done():
-				_ = server.Close()
+				shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				_ = server.Shutdown(shutdownCtx)
+				cancel()
 				return
 			case now := <-ticker.C:
 				worker.Sweep(ctx, now)

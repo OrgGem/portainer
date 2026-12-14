@@ -292,7 +292,7 @@ func jsonFileSegment(cfg container.LogConfig) int64 {
 }
 
 func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config) ([]logexport.CollectorRoute, error) {
-	targets, err := h.exportTargets(ctx, ep, c, "")
+	targets, err := h.exportTargetsWithClient(ctx, d, ep, c, "")
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +557,9 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 			status.SyncState = "Paused"
 		}
 		if err := h.registerCollector(ep, status.collectorRegistration); err != nil {
-			_ = d.ContainerRemove(ctx, id, container.RemoveOptions{})
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			_ = d.ContainerRemove(cleanup, id, container.RemoveOptions{Force: true})
+			cancel()
 			return fail("Cannot register collector. Check environment ownership and existing readers")
 		}
 	}
@@ -582,6 +584,9 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		}
 	}
 	if action == "remove" {
+		if reg.LocalExportRoot != "" {
+			return fail("Return the migrated Local collector to the built-in writer instead of removing it")
+		}
 		if !reg.Paused || reg.PendingStop || len(reg.StoppingRules) > 0 || reg.SyncState != "Paused" {
 			return fail("Confirm that Vector and all pending routes have stopped before removing it")
 		}

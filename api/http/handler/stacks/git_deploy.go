@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -33,13 +34,14 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		return httperror.InternalServerError("Cannot mark deployment in progress", err)
 	}
 	runs.Record(h.DataStore, s, event, "running", "Applying approved checkout")
-	backup := s.ProjectPath + ".previous-" + event.ID
+	projectPath := filepath.Clean(s.ProjectPath)
+	backup := projectPath + ".previous-" + event.ID
 	moved := false
 	installed := false
 	reason := "Unable to install approved checkout"
-	if err = os.Rename(s.ProjectPath, backup); err == nil {
+	if err = os.Rename(projectPath, backup); err == nil {
 		moved = true
-		if err = os.Rename(dir, s.ProjectPath); err == nil {
+		if err = os.Rename(dir, projectPath); err == nil {
 			installed = true
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
@@ -52,11 +54,11 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	if err != nil {
 		if moved {
 			if installed {
-				err = os.Rename(s.ProjectPath, dir)
+				err = os.Rename(projectPath, dir)
 			} else {
 				err = nil
 			}
-			if err != nil || os.Rename(backup, s.ProjectPath) != nil {
+			if err != nil || os.Rename(backup, projectPath) != nil {
 				reason = "Checkout recovery required. Inspect the previous directory before retrying."
 			}
 		}
@@ -108,7 +110,11 @@ func (h *Handler) waitReviewed(ctx context.Context, t *reviewTarget, services []
 		return "Unable to connect to Docker to verify the deployment", err
 	}
 	defer func() { _ = client.Close() }()
-	query := container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project="+t.stack.Name), filters.Arg("label", "com.docker.compose.oneoff=False"))}
+	project := t.stack.Name
+	if h.ComposeStackManager != nil {
+		project = h.ComposeStackManager.NormalizeStackName(t.stack.Name)
+	}
+	query := container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", "com.docker.compose.project="+project), filters.Arg("label", "com.docker.compose.oneoff=False"))}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for {

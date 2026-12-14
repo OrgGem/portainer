@@ -280,9 +280,17 @@ func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portaine
 }
 
 func (h *Handler) completeDrain(ctx context.Context, ep *portainer.Endpoint, s collectorStatus) collectorStatus {
-	if !h.localReady(s.collectorRegistration) || h.exports.drainLocal(ctx, ep.ID) != nil {
+	if !h.localReady(s.collectorRegistration) {
 		s.Problem = "Waiting for the built-in reader and writer to stop"
 		return s
+	}
+	if err := h.exports.drainLocal(ctx, ep.ID); err != nil {
+		if errors.Is(err, logexport.ErrCollector) && h.exports.workers.Load() == 0 && !h.exports.host.Live() {
+			s.ReplayState = replayUncertain
+		} else {
+			s.Problem = "Waiting for the built-in reader and writer to stop"
+			return s
+		}
 	}
 	s.LastLegacyEvent = h.exports.lastHostEvent.Swap(0)
 	rt := h.exports

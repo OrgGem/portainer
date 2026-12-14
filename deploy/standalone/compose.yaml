@@ -19,6 +19,8 @@ services:
       PORTAINER_LOG_EXPORT_ELASTICSEARCH_TARGETS: ${PORTAINER_LOG_EXPORT_ELASTICSEARCH_TARGETS:-}
       PORTAINER_METRICS_HOST_ROOT: /host
       PORTAINER_METRICS_ENDPOINT_URL: unix:///var/run/docker.sock
+    labels:
+      io.portainer.log-export.exclude: "true"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - portainer_data:/data

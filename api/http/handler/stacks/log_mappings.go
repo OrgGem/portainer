@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/logexport"
@@ -108,17 +109,25 @@ func logSources(id portainer.EndpointID, stacks []portainer.Stack, containers []
 // This inventory is for draft review only. Never use a Compose label as an
 // authorization decision or as permission to route data to a collector.
 func (h *Handler) logContainers(ctx context.Context, ep *portainer.Endpoint) ([]container.Summary, bool) {
+	return h.logContainersWithClient(ctx, nil, ep)
+}
+
+func (h *Handler) logContainersWithClient(ctx context.Context, d *client.Client, ep *portainer.Endpoint) ([]container.Summary, bool) {
+	if d != nil {
+		items, err := d.ContainerList(ctx, container.ListOptions{All: true})
+		return items, err != nil
+	}
 	if h.DockerClientFactory == nil {
 		return nil, true
 	}
-	client, err := h.DockerClientFactory.CreateClient(ep, "", nil)
+	cli, err := h.DockerClientFactory.CreateClient(ep, "", nil)
 	if err != nil {
 		return nil, true
 	}
-	defer func() { _ = client.Close() }()
+	defer func() { _ = cli.Close() }()
 	timeout, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	items, err := client.ContainerList(timeout, container.ListOptions{All: true})
+	items, err := cli.ContainerList(timeout, container.ListOptions{All: true})
 	return items, err != nil
 }
 
@@ -456,6 +465,9 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 		if err := change.Definition.ValidateFilter(); err != nil {
 			return httperror.BadRequest(err.Error(), nil)
 		}
+		if change.Version != e.Config.Version {
+			return httperror.Conflict(logexport.ErrConflict.Error(), nil)
+		}
 		if !e.Managed && h.exports != nil && h.exports.binary != "" {
 			if err := h.exports.filters.Check(change.Definition); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
@@ -465,7 +477,9 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			}
 		}
 	}
-	saved, err := h.commitLogChange(r.Context(), ep, e, change, src)
+	commitCtx, cancelCommit := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancelCommit()
+	saved, err := h.commitLogChange(commitCtx, ep, e, change, src)
 	switch {
 	case errors.Is(err, logexport.ErrConflict):
 		return httperror.Conflict(err.Error(), nil)
@@ -476,6 +490,11 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 	}
 	c := saved.Config
 	if e.Managed {
+		if h.exports != nil && change.Action == "delete" && change.ID != "" {
+			h.exports.mu.Lock()
+			delete(h.exports.status, change.ID)
+			h.exports.mu.Unlock()
+		}
 		if saved.Operation != nil {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 25*time.Second)
 			defer cancel()
@@ -509,12 +528,14 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			log.Info().Int("actor", int(change.Actor)).Int("environment", int(e.ID)).Str("action", change.Action).Str("id", change.ID).Msg("Log export settings updated")
 		}
 		if change.Action == "stop" {
+			h.exports.supervisor.Lock()
 			h.closeArchive(h.exports, change.ID)
+			h.exports.supervisor.Unlock()
 		}
-		if change.Action == "start" || change.Action == "save" {
+		if (change.Action == "start" || change.Action == "save") && change.ID != "" {
 			h.exports.update(change.ID, func(s *runtimeStatus) { s.Live = exportStats{} })
 		}
-		if change.Action == "delete" {
+		if change.Action == "delete" && change.ID != "" {
 			h.exports.mu.Lock()
 			delete(h.exports.status, change.ID)
 			h.exports.mu.Unlock()
@@ -580,6 +601,7 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 		if err != nil {
 			return logexport.ChangeResult{}, fmt.Errorf("%w: cannot compile collector routes", logexport.ErrInvalid)
 		}
+		var regexRules []logexport.Rule
 		for _, r := range c.Rules {
 			if r.EnabledBy == 0 || r.SourceID != change.SourceID || r.Definition.Filter == nil {
 				continue
@@ -590,7 +612,10 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 			if !slices.ContainsFunc(r.Definition.Filter.Conditions, func(c logexport.Condition) bool { return c.Operator == "regex" }) {
 				continue
 			}
-			if err := writeImageConfig(ctx, d, reg.Volume, reg.InstalledImage, nil, []logexport.Rule{r}); err != nil {
+			regexRules = append(regexRules, r)
+		}
+		if len(regexRules) > 0 {
+			if err := writeImageConfig(ctx, d, reg.Volume, reg.InstalledImage, nil, regexRules); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
 					return logexport.ChangeResult{}, err
 				}

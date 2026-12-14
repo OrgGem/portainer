@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/client"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/stacks/logexport"
@@ -21,7 +22,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-var composeServiceName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
+var composeServiceName = regexp.MustCompile(`^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$`)
 
 type exportTarget struct {
 	elastic  *logexport.ElasticTarget
@@ -129,11 +130,15 @@ func (h *Handler) StartLogExports(ctx context.Context) {
 }
 
 func (h *Handler) exportTargets(ctx context.Context, ep *portainer.Endpoint, c logexport.Config, manual string) ([]exportTarget, error) {
+	return h.exportTargetsWithClient(ctx, nil, ep, c, manual)
+}
+
+func (h *Handler) exportTargetsWithClient(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config, manual string) ([]exportTarget, error) {
 	stacks, err := h.DataStore.Stack().ReadAll()
 	if err != nil {
 		return nil, err
 	}
-	items, offline := h.logContainers(ctx, ep)
+	items, offline := h.logContainersWithClient(ctx, d, ep)
 	if offline {
 		return nil, errors.New("Docker unavailable")
 	}

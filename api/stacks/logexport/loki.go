@@ -150,24 +150,29 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 		c.SearchBindings[dest] = change.Binding
 	}
 	definition := Definition{Service: svc, DestinationID: dest, Stream: "both", Parser: parser, Filter: change.Definition.Filter, TemplateID: strings.ToLower(kind), Format: Format{Codec: "JSONL"}}
+	reuseIdx := -1
 	for i, r := range c.Rules {
 		if r.SourceID == change.SourceID && r.Definition.Service == svc && sameKind(r) {
 			if r.EnabledBy != 0 {
 				return ErrInvalid
 			}
-			if r.Definition.DestinationID == dest {
-				if r.Definition.Filter != nil && definition.Filter == nil && change.Definition.Parser == "" {
-					return fmt.Errorf("%w: explicitly choose a search input to clear a filter", ErrInvalid)
-				}
-				if !reflect.DeepEqual(r.Definition, definition) {
-					c.Rules[i].Version++
-					c.Rules[i].Definition = definition
-				}
-				c.Rules[i].EnabledBy = change.Actor
-				c.Rules[i].EnabledAt = time.Now().UnixNano()
-				return nil
+			if r.Definition.DestinationID == dest && reuseIdx < 0 {
+				reuseIdx = i
 			}
 		}
+	}
+	if reuseIdx >= 0 {
+		r := c.Rules[reuseIdx]
+		if r.Definition.Filter != nil && definition.Filter == nil && change.Definition.Parser == "" {
+			return fmt.Errorf("%w: explicitly choose a search input to clear a filter", ErrInvalid)
+		}
+		if !reflect.DeepEqual(r.Definition, definition) {
+			c.Rules[reuseIdx].Version++
+			c.Rules[reuseIdx].Definition = definition
+		}
+		c.Rules[reuseIdx].EnabledBy = change.Actor
+		c.Rules[reuseIdx].EnabledAt = time.Now().UnixNano()
+		return nil
 	}
 	if len(c.Rules) >= 512 {
 		return ErrLimit

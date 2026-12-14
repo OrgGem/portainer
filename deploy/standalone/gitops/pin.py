@@ -19,7 +19,7 @@ def sign(document, workflow, signing_key):
         raise ValueError("Expected a workflow on a branch")
     lines = ["portainer-ci-v1", ci["repository"], workflow, ci["commit"], ci["run"],
              "success", "app=" + document["services"]["app"]["image"]]
-    key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(signing_key, validate=True))
+    key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(signing_key.strip(), validate=True))
     signature = key.sign(("\n".join(lines) + "\n").encode("ascii"))
     ci.update(workflow=workflow, result="success", signature=base64.b64encode(signature).decode("ascii"))
 

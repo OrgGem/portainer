@@ -391,7 +391,7 @@ function Settings({
   );
   const [publicKey, setPublicKey] = useState(data.Policy?.PublicKey || '');
   const [staging, setStaging] = useState(
-    data.Policy?.PromoteFrom?.toString() || ''
+    data.Policy?.PromoteFrom ? String(data.Policy.PromoteFrom) : ''
   );
   const invalidTrust =
     enabled &&
@@ -512,7 +512,7 @@ function Settings({
                 Repository: enabled && signed ? repo.trim() : '',
                 Workflow: enabled && signed ? workflow.trim() : '',
                 PublicKey: enabled && signed ? publicKey.trim() : '',
-                PromoteFrom: enabled && signed ? Number(staging) : 0,
+                PromoteFrom: enabled && signed && staging ? Number(staging) : 0,
               },
               Paths: paths
                 .split(',')

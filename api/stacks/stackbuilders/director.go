@@ -105,11 +105,29 @@ func BuildAndDeploy(ctx context.Context, dataStore dataservices.DataStore, build
 }
 
 func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID portainer.StackID, endpoint *portainer.Endpoint) {
+	unlock := runs.Lock(stackID)
+	defer unlock()
+
 	backgroundCtx := context.Background()
 	ctx, cancel := context.WithTimeout(backgroundCtx, 15*time.Minute)
 	defer cancel()
 
-	started := time.Now().Unix()
+	var initialEvent *runs.Event
+	if initial, err := dataStore.Stack().Read(stackID); err == nil && initial.WorkflowID != 0 && initial.Type == portainer.DockerComposeStack && !initial.FromAppTemplate {
+		event := runs.New("create", initial.CreatedBy)
+		if wf, err := dataStore.Workflow().Read(initial.WorkflowID); err == nil {
+			for _, a := range wf.Artifacts {
+				if a.StackID == initial.ID && len(a.Files) > 0 {
+					file := a.Files[0]
+					event.Commit, event.SourceID, event.Ref = file.Hash, file.SourceID, file.Ref
+					break
+				}
+			}
+		}
+		initialEvent = &event
+		runs.Record(dataStore, initial, event, "running", "Initial deployment in progress")
+	}
+
 	deployErr := builder.deploy(ctx, endpoint)
 
 	var stack *portainer.Stack
@@ -136,16 +154,11 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 	}
 
 	if stack.WorkflowID != 0 && stack.Type == portainer.DockerComposeStack && !stack.FromAppTemplate {
-		event := runs.New("create", stack.CreatedBy)
-		event.Started = started
-		if wf, err := dataStore.Workflow().Read(stack.WorkflowID); err == nil {
-			for _, a := range wf.Artifacts {
-				if a.StackID == stack.ID && len(a.Files) > 0 {
-					file := a.Files[0]
-					event.Commit, event.SourceID, event.Ref = file.Hash, file.SourceID, file.Ref
-					break
-				}
-			}
+		var event runs.Event
+		if initialEvent != nil {
+			event = *initialEvent
+		} else {
+			event = runs.New("create", stack.CreatedBy)
 		}
 		if deployErr == nil {
 			runs.Record(dataStore, stack, event, "success", "Initial deployment completed")

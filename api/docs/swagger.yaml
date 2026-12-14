@@ -7202,6 +7202,7 @@ definitions:
       ContainerID:
         type: string
       CutoverAt:
+        format: int64
         type: integer
       DesiredDigest:
         type: string
@@ -7233,6 +7234,7 @@ definitions:
       LastError:
         type: string
       LastLegacyEvent:
+        format: int64
         type: integer
       LastVerified:
         format: int64
@@ -7240,6 +7242,7 @@ definitions:
       LocalExportRoot:
         type: string
       LocalLimit:
+        format: int64
         type: integer
       LocalPilot:
         type: boolean
@@ -7287,6 +7290,7 @@ definitions:
       ReplayRows:
         type: integer
       ReplayStarted:
+        format: int64
         type: integer
       ReplayState:
         type: string
@@ -7300,6 +7304,7 @@ definitions:
         format: int64
         type: integer
       ReturnAt:
+        format: int64
         type: integer
       Running:
         type: boolean

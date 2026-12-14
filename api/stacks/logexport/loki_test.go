@@ -197,3 +197,43 @@ func TestLokiFilterProjection(t *testing.T) {
 	require.Contains(t, buf.String(), "visible")
 	require.NotContains(t, buf.String(), "orders")
 }
+
+func TestStartSearchRejectsDuplicateActiveRuleAcrossDestinations(t *testing.T) {
+	c := Config{
+		Destinations: []Destination{
+			{ID: "dest-1", Name: "Loki A", Kind: "Loki"},
+			{ID: "dest-2", Name: "Loki B", Kind: "Loki"},
+		},
+		SearchBindings: map[string]string{
+			"dest-1": "fp-1",
+			"dest-2": "fp-2",
+		},
+		Rules: []Rule{
+			{
+				ID:         "stopped-first",
+				SourceID:   "stack/1/100",
+				EnabledBy:  0,
+				Version:    1,
+				Definition: Definition{Service: "api", DestinationID: "dest-1", Parser: "auto", Stream: "both", Format: Format{Codec: "JSONL"}},
+			},
+			{
+				ID:         "active-second",
+				SourceID:   "stack/1/100",
+				EnabledBy:  1,
+				Version:    1,
+				Definition: Definition{Service: "api", DestinationID: "dest-2", Parser: "auto", Stream: "both", Format: Format{Codec: "JSONL"}},
+			},
+		},
+	}
+	err := c.startSearch(Change{
+		Action:          "start-search",
+		Actor:           1,
+		SourceID:        "stack/1/100",
+		Name:            "Loki A",
+		Binding:         "fp-1",
+		ApprovedBinding: "fp-1",
+		Definition:      Definition{Service: "api", Parser: "auto"},
+	}, "shop", []string{"api"}, true)
+	require.ErrorIs(t, err, ErrInvalid)
+	require.Zero(t, c.Rules[0].EnabledBy)
+}

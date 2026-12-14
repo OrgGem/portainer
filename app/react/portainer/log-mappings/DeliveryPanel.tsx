@@ -47,33 +47,30 @@ function LiveDelivery({
   target: Target;
   hostWorker: boolean;
 }) {
-  const last = useRef<LogexportDelivery>();
+  const tracked = useRef<Record<string, { sent: number; since: number }>>({});
   const [waiting, setWaiting] = useState<string[]>([]);
   const query = useQuery({
     onSuccess: (next) => {
-      const previous = last.current;
-      last.current = next ?? undefined;
       const ids: string[] = [];
-      if (
-        next?.MetricsAvailable &&
-        previous?.MetricsAvailable &&
-        (next.CheckedAt ?? 0) - (previous.CheckedAt ?? 0) >= 30
-      ) {
+      const current: Record<string, { sent: number; since: number }> = {};
+      if (next?.MetricsAvailable) {
+        const checkedAt = next.CheckedAt ?? 0;
         for (const row of next.Rows ?? []) {
-          const before = previous.Rows?.find(
-            (old) => old.RuleID === row.RuleID
-          );
-          if (
-            row.RuleID &&
-            row.Observed &&
-            row.Buffered &&
-            before?.Observed &&
-            before.Buffered &&
-            before.Sent === row.Sent
-          )
-            ids.push(row.RuleID);
+          if (row.RuleID && row.Observed && row.Buffered) {
+            const prev = tracked.current[row.RuleID];
+            const sent = row.Sent ?? 0;
+            if (prev && prev.sent === sent) {
+              current[row.RuleID] = prev;
+              if (checkedAt - prev.since >= 30) {
+                ids.push(row.RuleID);
+              }
+            } else {
+              current[row.RuleID] = { sent, since: checkedAt };
+            }
+          }
         }
       }
+      tracked.current = current;
       setWaiting(ids);
     },
     queryKey: ['vector-delivery', target.environmentId, target.containerId],

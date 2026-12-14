@@ -235,7 +235,7 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		}
 
 	}
-	event.Commit = *hash
+	event.Commit = newHash
 	failure = "Deployment preparation failed"
 	oldConfigHash := gitConfig.ConfigHash
 	gitConfig.ConfigHash = newHash

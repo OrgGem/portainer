@@ -214,3 +214,43 @@ test('deployment links use the approved URL for the matching run only', async ()
   expect(link).toHaveAttribute('href', url);
   expect(link).toHaveAttribute('rel', 'noopener noreferrer');
 });
+
+test('keeps save enabled on signed CI staging stacks where PromoteFrom is 0', async () => {
+  const user = userEvent.setup();
+  const calls: unknown[] = [];
+  server.use(
+    http.get('/api/stacks/42/git/deployments', () =>
+      HttpResponse.json({
+        CanReview: true,
+        ApprovalRequired: true,
+        WatchPaths: ['deploy/staging'],
+        Total: 0,
+        Events: [],
+        Policy: {
+          DualApproval: false,
+          Repository: 'org/app',
+          Workflow: '.github/workflows/staging.yml@refs/heads/main',
+          PublicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          PromoteFrom: 0,
+        },
+      })
+    ),
+    http.post('/api/stacks/42/git/review', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({});
+    })
+  );
+  const Wrapped = withTestQueryProvider(Deployments);
+  render(<Wrapped stackId={42} />);
+  await user.click(await screen.findByText('Review settings'));
+  const save = screen.getByRole('button', { name: 'Save review settings' });
+  expect(save).toBeEnabled();
+  await user.click(save);
+  await waitFor(() =>
+    expect(calls[0]).toMatchObject({
+      Action: 'settings',
+      Enabled: true,
+      Policy: { PromoteFrom: 0 },
+    })
+  );
+});

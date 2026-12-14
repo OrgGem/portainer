@@ -99,7 +99,7 @@ func (w *StorageWorker) Sweep(ctx context.Context, now time.Time) {
 		if days == 0 || ctx.Err() != nil {
 			continue
 		}
-		result, err := w.host.Retain(ctx, w.policy.EnvironmentID, id, RetentionPolicy{ContinuousDays: days}, now, w.status.DeleteExpired)
+		result, err := w.host.retain(ctx, w.policy.EnvironmentID, id, RetentionPolicy{ContinuousDays: days}, now, w.status.DeleteExpired, false)
 		if err != nil {
 			result.Problem = "Cannot inspect destination"
 		}

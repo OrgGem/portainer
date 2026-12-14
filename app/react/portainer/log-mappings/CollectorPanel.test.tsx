@@ -335,3 +335,47 @@ test('separates synced configuration from rules without readers during replaceme
   expect(await screen.findByText('3 configured replica routes')).toBeVisible();
   expect(screen.queryByRole('alert')).toBeNull();
 });
+
+test('accepts nanosecond int64 handoff timestamps through Zod validation', async () => {
+  let scheduledReturn = false;
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'local',
+        ContainerID: 'collector',
+        Migration: 'Review',
+        LocalExportRoot: '/fixture',
+        LocalLimit: 1073741824,
+        CutoverAt: 1770000000000000000,
+        LastLegacyEvent: 1769999999000000000,
+        ReplayStarted: 1769999998000000000,
+        ReturnAt: scheduledReturn ? 1770000005000000000 : 0,
+        Running: true,
+        HotReload: true,
+        AppliedRevision: 2,
+        DesiredRevision: 2,
+        SyncState: 'Synced',
+        ReplayState: 'Completed',
+        ReplayRows: 4,
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'Local', Managed: true }]}
+      initial="1"
+    />
+  ));
+  render(<Panel />);
+  expect(
+    await screen.findByText(/Docker replay completed · 4 rows recovered/)
+  ).toBeVisible();
+  expect(screen.getByText(/Switch boundary/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Confirm output' })).toBeEnabled();
+  scheduledReturn = true;
+  await userEvent
+    .setup()
+    .click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(await screen.findByText(/Switch boundary/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Confirm output' })).toBeNull();
+});

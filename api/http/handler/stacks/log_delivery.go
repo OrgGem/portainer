@@ -202,7 +202,7 @@ func probeLoopback(ctx context.Context, d *client.Client, reg collectorRegistrat
 	if image == "" {
 		image = collectorImage
 	}
-	conf := &container.Config{Image: image, User: "65532:65532", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", string(payload)}, Labels: map[string]string{"io.portainer.log-export.exclude": "true"}}
+	conf := &container.Config{Image: image, User: "65532:65532", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", string(payload)}, Labels: map[string]string{"io.portainer.log-export.exclude": "true", "io.portainer.log-export.helper": "true"}}
 	host := &container.HostConfig{NetworkMode: container.NetworkMode("container:" + id), ReadonlyRootfs: true, CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, LogConfig: container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "2m", "max-file": "1"}}}
 	helper, err := d.ContainerCreate(ctx, conf, host, nil, nil, "")
 	if err != nil {

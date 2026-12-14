@@ -59,7 +59,7 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           go test -mod=readonly -p 2 -count=1 -timeout=10m \
-            ./api ./api/authlog ./api/oauth ./api/exec \
+            ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/gitops/runs \
             ./pkg/authorization ./pkg/libstack/compose \
             ./api/docker/resourcemetrics ./api/stacks/stackconfig \
             ./api/stacks/logexport ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
@@ -98,6 +98,7 @@ jobs:
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
             app/react/portainer/logs app/react/portainer/log-mappings \
+            app/react/portainer/gitops/deployments \
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \
             app/react/portainer/users/RolesView \

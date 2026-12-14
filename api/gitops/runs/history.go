@@ -85,6 +85,19 @@ func Update(db dataservices.DataStore, s *portainer.Stack, f func(*Journal) erro
 	})
 }
 
+func Delete(db dataservices.DataStore, s *portainer.Stack) error {
+	if s == nil || s.Type != portainer.DockerComposeStack || s.WorkflowID == 0 {
+		return nil
+	}
+	return db.Connection().UpdateTx(func(tx portainer.Transaction) error {
+		err := tx.DeleteObject(Bucket, key(s))
+		if dataservices.IsErrObjectNotFound(err) {
+			return nil
+		}
+		return err
+	})
+}
+
 func New(trigger, actor string) Event {
 	return Event{ID: uuid.NewString(), Trigger: trigger, Actor: actor, Started: time.Now().Unix(), Status: "running"}
 }
@@ -92,6 +105,18 @@ func New(trigger, actor string) Event {
 func (j *Journal) Put(e Event) {
 	if e.Status != "running" {
 		e.Finished = time.Now().Unix()
+	}
+	if len(j.Events) > 0 && (e.Status == "skipped" || e.Status == "detected") {
+		top := j.Events[0]
+		if top.ID != e.ID && top.Trigger == e.Trigger && top.Actor == e.Actor && top.Status == e.Status &&
+			top.Reason == e.Reason && top.Commit == e.Commit && top.Ref == e.Ref && top.SourceID == e.SourceID {
+			j.Events[0].Finished = e.Finished
+			if e.Commit != "" && (e.Status != "skipped" || j.LastDetected == nil || j.LastDetected.Commit != e.Commit) {
+				updated := j.Events[0]
+				j.LastDetected = &updated
+			}
+			return
+		}
 	}
 	for i, old := range j.Events {
 		if old.ID == e.ID {
@@ -103,7 +128,7 @@ func (j *Journal) Put(e Event) {
 	if len(j.Events) > limit {
 		j.Events = j.Events[:limit]
 	}
-	if e.Commit != "" {
+	if e.Commit != "" && (e.Status != "skipped" || j.LastDetected == nil || j.LastDetected.Commit != e.Commit) {
 		j.LastDetected = &e
 	}
 	if e.Status == "success" {
@@ -180,7 +205,8 @@ func Recover(db dataservices.DataStore) error {
 	for _, s := range stacks {
 		j, err := Read(db, &s)
 		if err != nil {
-			return err
+			log.Warn().Err(err).Int("stack_id", int(s.ID)).Msg("Unable to read Git operation journal during recovery")
+			continue
 		}
 		if j.LastAttempt != nil && j.LastAttempt.Status == "running" {
 			Record(db, &s, *j.LastAttempt, "failed", "Deployment interrupted by restart. Inspect running services.")
