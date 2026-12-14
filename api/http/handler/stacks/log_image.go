@@ -3,6 +3,7 @@ package stacks
 import (
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -15,8 +16,31 @@ import (
 
 const changeLabel = "io.portainer.log-export.image-change"
 
+func normalizeCollectorImage(ref string) string {
+	return strings.TrimSpace(ref)
+}
+
+func resolveCollectorImage(ref string) string {
+	if ref = normalizeCollectorImage(ref); ref != "" {
+		return ref
+	}
+	return collectorImage
+}
+
+func validCollectorImage(ref string) bool {
+	if ref == "" || len(ref) > 512 || strings.HasPrefix(ref, "-") || strings.Contains(ref, "://") {
+		return false
+	}
+	for _, r := range ref {
+		if r <= 0x20 || r >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
 func imageVersion(ref string) string {
-	switch ref {
+	switch normalizeCollectorImage(ref) {
 	case "", collectorImage:
 		return "0.63.0"
 	case previousImage:
@@ -25,35 +49,49 @@ func imageVersion(ref string) string {
 	return ""
 }
 
-// Image names never come from the HTTP request. A paused collector can still
-// have enabled routes, so check both desired rules and the last applied graph.
-func maintenanceTarget(reg collectorRegistration, cfg logexport.Config, action string) string {
+// A paused collector can still have enabled routes, so check both desired
+// rules and the last applied graph before replacing the container image.
+func maintenanceTarget(reg collectorRegistration, cfg logexport.Config, action, requestedImage string) string {
 	if reg.ContainerID == "" || !reg.Paused || reg.SyncState != "Paused" || reg.PendingStop || reg.ImageChange != nil ||
 		reg.LocalExportRoot != "" || reg.Migration != "" || reg.ReturnAt != 0 || len(reg.Readers) != 0 ||
 		len(reg.StoppingRules) != 0 || len(reg.PendingRoutes) != 0 || len(reg.ActiveRoutes) != 0 || reg.AppliedRevision == 0 ||
 		reg.AppliedRevision != reg.DesiredRevision || slices.ContainsFunc(cfg.Rules, func(r logexport.Rule) bool { return r.EnabledBy != 0 }) {
 		return ""
 	}
+	current := resolveCollectorImage(reg.InstalledImage)
+	if !validCollectorImage(current) {
+		return ""
+	}
+	if requested := normalizeCollectorImage(requestedImage); requested != "" {
+		if action == "upgrade" && validCollectorImage(requested) && requested != current {
+			return requested
+		}
+		return ""
+	}
 	switch {
-	case action == "upgrade" && reg.InstalledImage == previousImage:
+	case action == "upgrade" && current == previousImage:
 		return collectorImage
-	case action == "downgrade" && (reg.InstalledImage == collectorImage || reg.InstalledImage == ""):
+	case action == "downgrade" && current == collectorImage:
 		return previousImage
 	}
 	return ""
 }
 
-func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, s collectorStatus, action string) collectorStatus {
+func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, s collectorStatus, action, requestedImage string) collectorStatus {
 	cfg, err := logexport.Read(h.DataStore, env)
 	old := s.collectorRegistration
-	ref := maintenanceTarget(old, cfg, action)
+	ref := maintenanceTarget(old, cfg, action, requestedImage)
 	idle, buildErr := logexport.CollectorConfig(nil)
 	if err != nil || buildErr != nil || ref == "" || digestOf(idle) != old.Digest {
 		s.Problem = "Stop all rules, sync an idle configuration and pause Vector before changing versions"
 		return s
 	}
-	if ensureImage(ctx, d, ref) != nil {
-		s.Problem = "Cannot load the pinned Vector image on this host"
+	if ensureImageWithAuth(ctx, d, h.DataStore, ref) != nil {
+		s.Problem = "Cannot load the selected Vector image on this host"
+		return s
+	}
+	if verifyCollectorRuntime(ctx, d, ref) != nil {
+		s.Problem = "Selected image must include /bin/sh and the vector binary (for example, an alpine Vector image)"
 		return s
 	}
 	change := &logexport.ImageChange{Token: uuid.NewString(), FromID: old.ContainerID, FromImage: old.InstalledImage, TargetImage: ref}
@@ -88,7 +126,7 @@ func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, e
 	next := s
 	next.ImageChange = change
 	next.InstalledImage = ref
-	next.ContainerID, err = createCollectorImage(ctx, d, env, next.collectorRegistration)
+	next.ContainerID, err = h.createCollectorImage(ctx, d, env, next.collectorRegistration)
 	if err != nil {
 		return finish()
 	}
@@ -133,7 +171,7 @@ func (h *Handler) finishImageChange(ctx context.Context, d imageDocker, env port
 // Both paths tolerate a crash between any Docker call and the final DB write.
 func recoverImage(ctx context.Context, d imageDocker, env portainer.EndpointID, reg collectorRegistration) error {
 	ch := reg.ImageChange
-	if ch == nil || uuid.Validate(ch.Token) != nil || !reg.Paused || ch.FromID == "" || ch.TargetImage == "" || imageVersion(ch.TargetImage) == "" || imageVersion(ch.FromImage) == "" {
+	if ch == nil || uuid.Validate(ch.Token) != nil || !reg.Paused || ch.FromID == "" || !validCollectorImage(ch.TargetImage) || !validCollectorImage(resolveCollectorImage(ch.FromImage)) {
 		return logexport.ErrConflict
 	}
 	previous := reg

@@ -11,8 +11,8 @@ frontend component suites plus TypeScript checking, then builds and publishes:
 
 | Component | Image for this release | Platform |
 | --- | --- | --- |
-| Portainer server | `ghcr.io/orggem/portainer:2.45.3-custom.7` | `linux/amd64` |
-| Companion Agent | `ghcr.io/orggem/portainer-agent:2.45.3-custom.7` | `linux/amd64` |
+| Portainer server | `ghcr.io/orggem/portainer:2.45.3-custom.8` | `linux/amd64` |
+| Companion Agent | `ghcr.io/orggem/portainer-agent:2.45.3-custom.8` | `linux/amd64` |
 
 The Agent build also runs its bidirectional proxy upgrade tests. The workflow
 does not run the optional Docker/Vault integration smoke scripts or deploy any
@@ -34,8 +34,8 @@ Actions are pinned by commit SHA and build caches are separate per component.
 3. Create an annotated tag matching VERSION, then push the branch and tag:
 
    ```sh
-   git tag -a v2.45.3-custom.7 -m "Portainer CE 2.45.3 custom release 7"
-   git push --atomic origin codex/standalone-stack-controls v2.45.3-custom.7
+   git tag -a v2.45.3-custom.8 -m "Portainer CE 2.45.3 custom release 8"
+   git push --atomic origin codex/standalone-stack-controls v2.45.3-custom.8
    ```
 
 4. Wait for all jobs in Actions to succeed. For transient failures, rerun the
@@ -47,6 +47,12 @@ published server image and use `docker compose ... pull` followed by
 volume, environment settings and configuration storage mounts. See [README](README.md)
 for Linux and Docker Desktop prerequisites. Agent environments must use the
 companion Agent image for the managed Compose builder's upgraded connection.
+
+## 2.45.3-custom.8
+
+- Managed Vector Collector installation and image maintenance now support selecting any local Docker image containing `vector` on the target host or entering a custom image reference to pull and install, without hardcoded image name or SHA-256 allowlist checks.
+- Added exact-host Portainer Registry credential matching for custom Vector image pulls (including private registries and AWS ECR IAM roles) without leaking DockerHub credentials to unrelated registries, plus an isolated `/bin/sh` + `vector --version` runtime pre-check before container creation or registration.
+- Updated `CollectorPanel` UI, OpenAPI/Swagger specs, and generated Zod schemas (`AvailableImages`, `image` query parameter, `Change image` action on paused collectors, and accurate `Missing` reinstall / `Check migration` state handling).
 
 ## 2.45.3-custom.7
 

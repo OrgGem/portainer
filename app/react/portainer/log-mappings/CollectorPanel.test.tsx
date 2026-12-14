@@ -379,3 +379,207 @@ test('accepts nanosecond int64 handoff timestamps through Zod validation', async
   expect(await screen.findByText(/Switch boundary/)).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Confirm output' })).toBeNull();
 });
+
+test('installs Vector from a local vector image selection or custom image text', async () => {
+  const url = '/api/stacks/log-mappings/collector';
+  const requests: { action: string | null; image: string | null }[] = [];
+  let installed = '';
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        HostID: 'host-id',
+        ContainerID: installed ? 'vec-1' : '',
+        InstalledImage: installed,
+        AvailableImages: [
+          'registry.local:5000/infra/vector:0.63.0-alpine',
+          'timberio/vector:0.63.0-alpine',
+        ],
+        Running: !!installed,
+      })
+    ),
+    http.post(url, ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      requests.push({ action: q.get('action'), image: q.get('image') });
+      installed = q.get('image') || '';
+      return HttpResponse.json({
+        HostID: 'host-id',
+        ContainerID: 'vec-1',
+        InstalledImage: installed,
+        Running: true,
+      });
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  const select = await screen.findByLabelText('Local Vector image');
+  await user.selectOptions(
+    select,
+    'registry.local:5000/infra/vector:0.63.0-alpine'
+  );
+  const input = screen.getByLabelText('Vector image');
+  expect(input).toHaveValue('registry.local:5000/infra/vector:0.63.0-alpine');
+
+  // Invalid image with spaces or URL scheme blocks Install Vector
+  await user.clear(input);
+  await user.type(input, 'bad image name');
+  expect(screen.getByRole('button', { name: 'Install Vector' })).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('without spaces');
+
+  await user.clear(input);
+  await user.type(input, 'https://my-registry.vn/custom/vector:0.64.0-alpine');
+  expect(screen.getByRole('button', { name: 'Install Vector' })).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('URL scheme');
+
+  // Custom image text enables Install Vector and passes image query param
+  await user.clear(input);
+  await user.type(input, 'my-registry.vn/custom/vector:0.64.0-alpine');
+  await user.click(screen.getByRole('button', { name: 'Install Vector' }));
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(
+    await screen.findByText('my-registry.vn/custom/vector:0.64.0-alpine')
+  ).toBeVisible();
+  expect(requests).toEqual([
+    { action: 'install', image: 'my-registry.vn/custom/vector:0.64.0-alpine' },
+  ]);
+});
+
+test('changes image on a paused custom collector via Change image', async () => {
+  const url = '/api/stacks/log-mappings/collector';
+  let currentImage = 'registry.local/vector:0.63.0-alpine';
+  const calls: {
+    action: string | null;
+    image: string | null;
+    containerId: string | null;
+  }[] = [];
+  function state() {
+    return HttpResponse.json({
+      HostID: 'remote',
+      ContainerID: 'vec-old',
+      InstalledImage: currentImage,
+      AvailableImages: [
+        'registry.local/vector:0.63.0-alpine',
+        'registry.local/vector:0.64.0-alpine',
+      ],
+      Paused: true,
+      Running: false,
+      SyncState: 'Paused',
+      AppliedRevision: 2,
+      DesiredRevision: 2,
+    });
+  }
+  server.use(
+    http.get(url, state),
+    http.post(url, ({ request }) => {
+      const q = new URL(request.url).searchParams;
+      calls.push({
+        action: q.get('action'),
+        image: q.get('image'),
+        containerId: q.get('containerId'),
+      });
+      if (q.get('image')) currentImage = String(q.get('image'));
+      return state();
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Change image' }));
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+  await user.selectOptions(
+    screen.getByLabelText('Local Vector image'),
+    'registry.local/vector:0.64.0-alpine'
+  );
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(
+    await screen.findByText('registry.local/vector:0.64.0-alpine')
+  ).toBeVisible();
+  expect(calls).toEqual([
+    {
+      action: 'upgrade',
+      containerId: 'vec-old',
+      image: 'registry.local/vector:0.64.0-alpine',
+    },
+  ]);
+});
+
+test('shows reused image on Missing reinstall and resets preflight when image changes', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'host-missing',
+        ContainerID: 'gone-id',
+        Missing: true,
+        InstalledImage: 'registry.local/vector:0.63.0-alpine',
+      })
+    )
+  );
+  const MissingPanel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  const { unmount } = render(<MissingPanel />);
+  const user = userEvent.setup();
+  await user.click(
+    await screen.findByRole('button', { name: 'Install Vector' })
+  );
+  expect(
+    screen.getAllByText('registry.local/vector:0.63.0-alpine').length
+  ).toBeGreaterThanOrEqual(2);
+  expect(screen.queryByText(/Default \(timberio/)).toBeNull();
+  unmount();
+
+  // Changing image after preflight clears stale Local migration checks
+  server.use(
+    http.get('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({ HostID: 'docker-local', LocalPilot: true })
+    ),
+    http.post('/api/stacks/log-mappings/collector', () =>
+      HttpResponse.json({
+        HostID: 'docker-local',
+        LocalPilot: true,
+        Preflight: {
+          Rules: 1,
+          Enabled: 1,
+          Routes: 1,
+          Destinations: 1,
+          Policies: 0,
+          Archives: 0,
+          LimitBytes: 104857600,
+          RemainingBytes: 52428800,
+          Blockers: [],
+        },
+      })
+    )
+  );
+  const LocalPanel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 1, Name: 'Local', CollectorEligible: true }]}
+      initial="1"
+    />
+  ));
+  render(<LocalPanel />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Check migration' })
+  );
+  expect(
+    await screen.findByRole('button', { name: 'Switch to Vector' })
+  ).toBeVisible();
+  await user.type(
+    screen.getByLabelText('Vector image'),
+    'registry.local/vector:0.64.0-alpine'
+  );
+  expect(screen.queryByRole('button', { name: 'Switch to Vector' })).toBeNull();
+});

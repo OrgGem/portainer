@@ -17,8 +17,6 @@ import (
 	"github.com/portainer/portainer/api/stacks/logexport"
 )
 
-const legacyImage = "timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"
-
 func collectorKey(id portainer.EndpointID) []byte { return portainer.LogCollectorKey(id) }
 func hostKey(host string) []byte                  { return []byte("collector-host/" + host) }
 
@@ -127,10 +125,7 @@ func (h *Handler) unregisterCollector(ep portainer.EndpointID, reg collectorRegi
 }
 
 func ownsCollector(v container.InspectResponse, reg collectorRegistration, id portainer.EndpointID) bool {
-	img := reg.InstalledImage
-	if img == "" {
-		img = legacyImage
-	}
+	img := resolveCollectorImage(reg.InstalledImage)
 	if v.ContainerJSONBase == nil || v.ID == "" || v.ID != reg.ContainerID || v.Config == nil || v.State == nil ||
 		v.Name != "/"+collectorName || v.Config.Image != img || v.Config.Labels[collectorLabel] != strconv.Itoa(int(id)) {
 		return false

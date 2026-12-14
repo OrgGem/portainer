@@ -3,6 +3,7 @@ package stacks
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -21,6 +22,8 @@ import (
 	"github.com/docker/go-units"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/docker/images"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -69,11 +72,12 @@ func (h *Handler) logEnvironmentAvailable(ep *portainer.Endpoint) bool {
 type collectorRegistration = logexport.CollectorRegistration
 
 type collectorStatus struct {
-	ImageVersion  string       `json:",omitempty"`
-	Offline       bool         `json:",omitempty"`
-	BlockingRules []string     `json:",omitempty"`
-	LocalPilot    bool         `json:",omitempty"`
-	Preflight     *localReport `json:",omitempty"`
+	ImageVersion    string       `json:",omitempty"`
+	AvailableImages []string     `json:",omitempty"`
+	Offline         bool         `json:",omitempty"`
+	BlockingRules   []string     `json:",omitempty"`
+	LocalPilot      bool         `json:",omitempty"`
+	Preflight       *localReport `json:",omitempty"`
 	collectorRegistration
 	Running bool
 	Missing bool
@@ -116,10 +120,19 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		}
 	}
 	action := "status"
+	requestedImage := normalizeCollectorImage(q.Get("image"))
 	if r.Method == http.MethodPost {
 		action = q.Get("action")
 		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
+		}
+		if requestedImage != "" {
+			if !slices.Contains([]string{"install", "preflight", "migrate", "upgrade"}, action) {
+				return httperror.BadRequest("Image override is only supported for install, preflight, migrate, or upgrade", nil)
+			}
+			if !validCollectorImage(requestedImage) {
+				return httperror.BadRequest("Invalid collector image", nil)
+			}
 		}
 	}
 	ctx := r.Context()
@@ -128,8 +141,9 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	status := h.manageCollectorForID(ctx, ep, action, q.Get("hostId"), q.Get("containerId"))
+	status := h.manageCollectorWithImage(ctx, ep, action, q.Get("hostId"), q.Get("containerId"), requestedImage)
 	if status.ContainerID != "" {
+		status.InstalledImage = resolveCollectorImage(status.InstalledImage)
 		status.ImageVersion = imageVersion(status.InstalledImage)
 	}
 	if action == "status" {
@@ -202,12 +216,121 @@ func (h *Handler) runCollectorGroup(ctx context.Context, edge bool) {
 	}
 }
 
-func ensureCollectorImage(ctx context.Context, d *client.Client) error {
-	return ensureImage(ctx, d, collectorImage)
+type imageLister interface {
+	ImageList(context.Context, image.ListOptions) ([]image.Summary, error)
 }
+
+func listVectorImages(ctx context.Context, d imageLister) []string {
+	items, err := d.ImageList(ctx, image.ListOptions{})
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, item := range items {
+		matchedTag := false
+		for _, tag := range item.RepoTags {
+			if tag == "" || tag == "<none>:<none>" {
+				continue
+			}
+			if strings.Contains(strings.ToLower(tag), "vector") {
+				out = append(out, tag)
+				matchedTag = true
+			}
+		}
+		if matchedTag {
+			continue
+		}
+		for _, digest := range item.RepoDigests {
+			if digest == "" || strings.HasPrefix(digest, "<none>@") {
+				continue
+			}
+			if strings.Contains(strings.ToLower(digest), "vector") {
+				out = append(out, digest)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+var errCollectorRuntime = errors.New("selected image does not provide /bin/sh and vector")
+
+func normalizeRegistryHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "https://")
+	raw = strings.TrimPrefix(raw, "http://")
+	if host, _, ok := strings.Cut(raw, "/"); ok {
+		raw = host
+	}
+	return strings.ToLower(raw)
+}
+
+func matchCollectorRegistry(parsed images.Image, registries []portainer.Registry) *portainer.Registry {
+	domain := strings.ToLower(parsed.Domain)
+	if domain == "" || domain == "docker.io" || domain == "index.docker.io" || domain == "registry-1.docker.io" {
+		var fallback *portainer.Registry
+		for i := range registries {
+			reg := &registries[i]
+			if !reg.Authentication || reg.Type != portainer.DockerHubRegistry {
+				continue
+			}
+			if reg.Username != "" && strings.HasPrefix(parsed.Path, reg.Username+"/") {
+				return reg
+			}
+			if fallback == nil {
+				fallback = reg
+			}
+		}
+		return fallback
+	}
+	for i := range registries {
+		reg := &registries[i]
+		if !reg.Authentication {
+			continue
+		}
+		if normalizeRegistryHost(reg.URL) == domain {
+			return reg
+		}
+	}
+	return nil
+}
+
+func collectorRegistryAuth(ds dataservices.DataStore, ref string) string {
+	if ds == nil {
+		return ""
+	}
+	parsed, err := images.ParseImage(images.ParseImageOptions{Name: ref})
+	if err != nil {
+		return ""
+	}
+	var registries []portainer.Registry
+	if err := ds.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var err error
+		registries, err = tx.Registry().ReadAll()
+		return err
+	}); err != nil {
+		return ""
+	}
+	matched := matchCollectorRegistry(parsed, registries)
+	if matched == nil {
+		return ""
+	}
+	encoded, err := images.NewRegistryClient(ds).EncodedCertainRegistryAuth(matched)
+	if err != nil {
+		return ""
+	}
+	return encoded
+}
+
 func ensureImage(ctx context.Context, d *client.Client, ref string) error {
-	if _, err := d.ImageInspect(ctx, ref); err != nil {
-		rd, err := d.ImagePull(ctx, ref, image.PullOptions{})
+	return ensureImageWithAuth(ctx, d, nil, ref)
+}
+func ensureImageWithAuth(ctx context.Context, d *client.Client, ds dataservices.DataStore, ref string) error {
+	if _, err := d.ImageInspect(ctx, ref); err == nil {
+		return nil
+	}
+	pull := func(opts image.PullOptions) error {
+		rd, err := d.ImagePull(ctx, ref, opts)
 		if err != nil {
 			return err
 		}
@@ -216,21 +339,52 @@ func ensureImage(ctx context.Context, d *client.Client, ref string) error {
 		if err != nil {
 			return err
 		}
-		if _, err = d.ImageInspect(ctx, ref); err != nil {
+		_, err = d.ImageInspect(ctx, ref)
+		return err
+	}
+	if auth := collectorRegistryAuth(ds, ref); auth != "" {
+		if err := pull(image.PullOptions{RegistryAuth: auth}); err == nil {
+			return nil
+		} else if err2 := pull(image.PullOptions{}); err2 != nil {
 			return err
 		}
+		return nil
+	}
+	return pull(image.PullOptions{})
+}
+
+func verifyCollectorRuntime(ctx context.Context, d *client.Client, img string) error {
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{
+		Image:      img,
+		Entrypoint: []string{"/bin/sh", "-ec"},
+		Cmd:        []string{"vector --version >/dev/null"},
+	})
+	if err != nil {
+		return errCollectorRuntime
+	}
+	defer cleanup()
+	if err := runCollectorHelper(ctx, d, id, nil); err != nil {
+		return errCollectorRuntime
 	}
 	return nil
 }
-func createCollector(ctx context.Context, d *client.Client, env portainer.EndpointID, volume, root string, storage *logexport.CollectorStorage) (string, error) {
-	return createCollectorImage(ctx, d, env, collectorRegistration{Volume: volume, LocalExportRoot: root, Storage: storage, InstalledImage: collectorImage})
+
+func (h *Handler) createCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, reg collectorRegistration) (string, error) {
+	return createCollectorImageWithAuth(ctx, d, h.DataStore, env, reg)
 }
 func createCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, reg collectorRegistration) (string, error) {
+	return createCollectorImageWithAuth(ctx, d, nil, env, reg)
+}
+func createCollectorImageWithAuth(ctx context.Context, d *client.Client, ds dataservices.DataStore, env portainer.EndpointID, reg collectorRegistration) (string, error) {
 	volume, root, storage := reg.Volume, reg.LocalExportRoot, reg.Storage
-	if imageVersion(reg.InstalledImage) == "" {
+	img := resolveCollectorImage(reg.InstalledImage)
+	if !validCollectorImage(img) {
 		return "", logexport.ErrInvalid
 	}
-	if err := ensureImage(ctx, d, reg.InstalledImage); err != nil {
+	if err := ensureImageWithAuth(ctx, d, ds, img); err != nil {
+		return "", err
+	}
+	if err := verifyCollectorRuntime(ctx, d, img); err != nil {
 		return "", err
 	}
 	export := mount.Mount{Type: mount.TypeVolume, Source: volume, Target: "/exports"}
@@ -238,7 +392,7 @@ func createCollectorImage(ctx context.Context, d *client.Client, env portainer.E
 		export = mount.Mount{Type: mount.TypeBind, Source: root, Target: "/exports"}
 	}
 	config := &container.Config{
-		Image:  reg.InstalledImage,
+		Image:  img,
 		Cmd:    []string{"--config", "/config/managed.json", "--threads", "1"},
 		Labels: map[string]string{collectorLabel: strconv.Itoa(int(env)), "io.portainer.log-export.exclude": "true"},
 		Env:    []string{"VECTOR_LOG=warn"},
@@ -343,6 +497,9 @@ func (h *Handler) manageCollector(ctx context.Context, ep *portainer.Endpoint, a
 	return h.manageCollectorForID(ctx, ep, action, hostID, "")
 }
 func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoint, action, hostID, expectedID string) (status collectorStatus) {
+	return h.manageCollectorWithImage(ctx, ep, action, hostID, expectedID, "")
+}
+func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.Endpoint, action, hostID, expectedID, requestedImage string) (status collectorStatus) {
 	lock := h.collectorLock(ep.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -447,7 +604,7 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		if missing || expectedID == "" || expectedID != reg.ContainerID || v.State.Running || v.State.Restarting || v.State.Paused {
 			return fail("Confirm the exact stopped collector before changing images")
 		}
-		return h.replaceCollectorImage(ctx, d, ep.ID, status, action)
+		return h.replaceCollectorImage(ctx, d, ep.ID, status, action, requestedImage)
 	}
 	status.LocalPilot = ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && pilotCollector(ep.ID) && (os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "")
 	if action == "preflight" || action == "migrate" {
@@ -455,10 +612,10 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 			return fail("Select an eligible Local environment")
 		}
 		if action == "preflight" {
-			status.Preflight = h.migrationReport(ctx, d, ep)
+			status.Preflight = h.migrationReport(ctx, d, ep, requestedImage)
 			return status
 		}
-		status = h.beginLocal(ctx, d, ep, status)
+		status = h.beginLocal(ctx, d, ep, status, requestedImage)
 		if status.Problem != "" {
 			return status
 		}
@@ -491,6 +648,7 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		return status
 	}
 	if action == "status" {
+		status.AvailableImages = listVectorImages(ctx, d)
 		if reg.ContainerID == "" && !status.LocalPilot {
 			status.Storage, err = logexport.StorageForInstall(os.Getenv("PORTAINER_VECTOR_STORAGE"), ep.ID, info.ID)
 			if err != nil {
@@ -522,8 +680,20 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		if ep.Type == portainer.DockerEnvironment && reg.ContainerID == "" && (!pilotCollector(ep.ID) || os.Getenv("PORTAINER_LOG_EXPORT_ROOT") != "" || os.Getenv("PORTAINER_LOG_EXPORT_BUFFER_ROOT") != "") {
 			return fail("Local pilot requires a new host without legacy log storage")
 		}
-		if status.LocalExportRoot != "" && (!h.localReady(reg) || checkLocalMount(ctx, d, h.exports.host, reg.LocalExportRoot) != nil) {
-			return fail("Cannot verify the Local export mount")
+		targetImg := resolveCollectorImage(cmp.Or(requestedImage, status.InstalledImage))
+		if status.LocalExportRoot != "" {
+			if !h.localReady(reg) {
+				return fail("Cannot verify the Local export mount")
+			}
+			if err := ensureImageWithAuth(ctx, d, h.DataStore, targetImg); err != nil {
+				return fail("Cannot install Vector. Check the image, Docker socket and name")
+			}
+			if err := verifyCollectorRuntime(ctx, d, targetImg); err != nil {
+				return fail("Selected image must include /bin/sh and the vector binary (for example, an alpine Vector image)")
+			}
+			if checkLocalMount(ctx, d, h.exports.host, reg.LocalExportRoot, targetImg) != nil {
+				return fail("Cannot verify the Local export mount")
+			}
 		}
 		if reg.ContainerID == "" && logAgent(ep) && h.hasLocalWriter(ctx, info.ID) {
 			return fail("Verify and stop the existing Local exports before installing Vector through an Agent")
@@ -540,11 +710,16 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		if status.Volume == "" {
 			status.Volume = "portainer-vector-" + uuid.NewString()
 		}
-		if status.InstalledImage == "" {
+		if requestedImage != "" {
+			status.InstalledImage = requestedImage
+		} else if status.InstalledImage == "" {
 			status.InstalledImage = collectorImage
 		}
-		id, err := createCollectorImage(ctx, d, ep.ID, status.collectorRegistration)
+		id, err := h.createCollectorImage(ctx, d, ep.ID, status.collectorRegistration)
 		if err != nil {
+			if errors.Is(err, errCollectorRuntime) {
+				return fail("Selected image must include /bin/sh and the vector binary (for example, an alpine Vector image)")
+			}
 			return fail("Cannot install Vector. Check the image, Docker socket and name")
 		}
 		status.ContainerID = id
@@ -597,7 +772,7 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		if stopCollector(ctx, d, status.ContainerID) != nil || d.ContainerRemove(ctx, status.ContainerID, container.RemoveOptions{}) != nil || h.unregisterCollector(ep.ID, reg) != nil {
 			return fail("Could not remove registered collector")
 		}
-		return collectorStatus{collectorRegistration: collectorRegistration{HostID: info.ID}}
+		return collectorStatus{AvailableImages: listVectorImages(ctx, d), collectorRegistration: collectorRegistration{HostID: info.ID}}
 	}
 	if status.Paused {
 		if !missing && (v.State.Running || v.State.Restarting) && (&dockerApply{d: d, ep: ep.ID, reg: status.collectorRegistration}).halt(ctx) != nil {

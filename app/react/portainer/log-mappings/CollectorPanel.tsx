@@ -17,6 +17,7 @@ import styles from './Logs.module.css';
 const actions = {
   upgrade: 'Upgrade to 0.63.0',
   downgrade: 'Downgrade to 0.62.0',
+  'change-image': 'Change image',
   preflight: 'Check migration',
   migrate: 'Switch to Vector',
   accept: 'Confirm output',
@@ -29,12 +30,15 @@ const actions = {
   remove: 'Remove collector',
 };
 type Action = LogCollectorActionData['query']['action'];
+type PendingAction = Action | 'change-image';
 
-const confirmation: Record<Action, string> = {
+const confirmation: Record<PendingAction, string> = {
   upgrade:
     'Replace the paused collector with Vector 0.63.0. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
   downgrade:
     'Replace the paused collector with Vector 0.62.0. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
+  'change-image':
+    'Replace the paused collector with the selected Vector image. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
   preflight: 'Check storage and active rules.',
   migrate:
     'Grant Vector Docker socket access. Recheck the Host directory, drain the built-in writer and start collecting on the same path. Missing rows are recovered from retained Docker history into hourly replay files. Verify both live and replay files before confirming.',
@@ -97,7 +101,18 @@ export function CollectorPanel({
 function DockerCollector({ environmentId }: { environmentId: number }) {
   const client = useQueryClient();
   const [check, setCheck] = useState<LogCollectorResponse>();
-  const [pending, confirm] = useState<Action>();
+  const [pending, confirm] = useState<PendingAction>();
+  const [selectedImage, setSelectedImage] = useState('');
+  const trimmedImage = selectedImage.trim();
+  const imageInvalid =
+    trimmedImage !== '' &&
+    (trimmedImage.length > 512 ||
+      trimmedImage.includes('://') ||
+      !/^[^\s-][!-~]*$/.test(trimmedImage));
+  function handleImageChange(next: string) {
+    setSelectedImage(next);
+    setCheck(undefined);
+  }
   const key = ['vector-collector', environmentId];
   const query = useQuery({
     queryKey: key,
@@ -110,19 +125,29 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   });
   const data = query.data;
   const change = useMutation({
-    mutationFn: async (action: Action) => {
+    mutationFn: async (action: PendingAction) => {
       try {
         if (!data?.HostID) throw new Error('Select a Docker host');
+        const apiAction: Action =
+          action === 'change-image' ? 'upgrade' : action;
+        const sendImage =
+          action === 'install' ||
+          action === 'preflight' ||
+          action === 'migrate' ||
+          action === 'change-image';
         return (
           await logCollectorAction({
             query: {
               environmentId,
-              action,
+              action: apiAction,
               hostId: data.HostID,
               containerId:
-                action === 'upgrade' || action === 'downgrade'
+                action === 'upgrade' ||
+                action === 'downgrade' ||
+                action === 'change-image'
                   ? data.ContainerID
                   : undefined,
+              image: sendImage ? trimmedImage || undefined : undefined,
             },
             timeout: 95000,
           })
@@ -134,6 +159,13 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     onSuccess: (state, action) => {
       setCheck(action === 'preflight' ? state : undefined);
       if (action === 'preflight') return;
+      if (
+        action === 'install' ||
+        action === 'migrate' ||
+        action === 'change-image'
+      ) {
+        setSelectedImage('');
+      }
       client.setQueryData(key, state);
       client.invalidateQueries(['log-runtime', environmentId]);
       client.invalidateQueries(['log-mappings']);
@@ -164,7 +196,11 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     data.LocalPilot && check?.HostID === data.HostID
       ? check?.Preflight
       : undefined;
-  const available: Action[] = [];
+  const available: PendingAction[] = [];
+  const canPickInstallImage = Boolean(
+    (data.HostID && !data.ContainerID && !data.Problem) ||
+      (data.ContainerID && data.Missing && !data.ImageChange)
+  );
   if (data.HostID && !data.ContainerID && !data.Problem) {
     if (data.LocalPilot) {
       available.push('preflight');
@@ -191,6 +227,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         ) {
           if (data.ImageVersion === '0.62.0') available.push('upgrade');
           if (data.ImageVersion === '0.63.0') available.push('downgrade');
+          available.push('change-image');
         }
         available.push('remove');
       }
@@ -311,6 +348,11 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               · portainer-vector · <code>{data.ContainerID.slice(0, 12)}</code>
             </>
           )}
+          {data.InstalledImage && (
+            <div>
+              Image · <code>{data.InstalledImage}</code>
+            </div>
+          )}
         </div>
       )}
       {data.LocalPilot && (
@@ -410,12 +452,29 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         </p>
       )}
       {data.Problem && <p role="alert">{data.Problem}</p>}
+      {canPickInstallImage && (
+        <VectorImageSelector
+          availableImages={data.AvailableImages || []}
+          value={selectedImage}
+          invalid={imageInvalid}
+          disabled={change.isLoading || !!pending}
+          reuseImage={
+            data.ContainerID && data.Missing ? data.InstalledImage : undefined
+          }
+          onChange={handleImageChange}
+        />
+      )}
       <div className="flex flex-wrap gap-2">
         {available.map((a) => (
           <button
             type="button"
             key={a}
-            disabled={change.isLoading || !!pending}
+            disabled={
+              change.isLoading ||
+              !!pending ||
+              ((a === 'install' || a === 'preflight' || a === 'migrate') &&
+                imageInvalid)
+            }
             className={
               a === 'install' || a === 'start'
                 ? 'btn btn-primary'
@@ -425,7 +484,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               if (a === 'preflight') {
                 setCheck(undefined);
                 change.mutate(a);
-              } else confirm(a);
+              } else {
+                if (a === 'change-image') setSelectedImage('');
+                confirm(a);
+              }
             }}
           >
             {actions[a]}
@@ -443,7 +505,34 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       {pending && (
         <div className={styles.estimate}>
           <p>{confirmation[pending]}</p>
-          {(pending === 'upgrade' || pending === 'downgrade') &&
+          {(pending === 'install' || pending === 'migrate') && (
+            <p className="break-all text-sm">
+              Image ·{' '}
+              <code>
+                {trimmedImage ||
+                  (pending === 'install' &&
+                  data.ContainerID &&
+                  data.Missing &&
+                  data.InstalledImage
+                    ? data.InstalledImage
+                    : 'Default (timberio/vector 0.63.0-alpine)')}
+              </code>
+            </p>
+          )}
+          {pending === 'change-image' && (
+            <VectorImageSelector
+              availableImages={data.AvailableImages || []}
+              value={selectedImage}
+              invalid={imageInvalid}
+              disabled={change.isLoading}
+              required
+              currentImage={data.InstalledImage}
+              onChange={handleImageChange}
+            />
+          )}
+          {(pending === 'upgrade' ||
+            pending === 'downgrade' ||
+            pending === 'change-image') &&
             data.Storage?.HostWorker && (
               <p role="alert">
                 Stop the storage worker service first. Bind it to the new
@@ -453,7 +542,12 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={change.isLoading}
+            disabled={
+              change.isLoading ||
+              imageInvalid ||
+              (pending === 'change-image' &&
+                (!trimmedImage || trimmedImage === data.InstalledImage))
+            }
             onClick={() => change.mutate(pending)}
           >
             {change.isLoading ? 'Applying…' : 'Confirm'}
@@ -470,6 +564,90 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       )}
       {change.isError && <p role="alert">{(change.error as Error).message}</p>}
     </>
+  );
+}
+
+function VectorImageSelector({
+  availableImages,
+  value,
+  invalid,
+  disabled,
+  required,
+  currentImage,
+  reuseImage,
+  onChange,
+}: {
+  availableImages: string[];
+  value: string;
+  invalid: boolean;
+  disabled: boolean;
+  required?: boolean;
+  currentImage?: string;
+  reuseImage?: string;
+  onChange: (value: string) => void;
+}) {
+  const trimmed = value.trim();
+  const sameAsCurrent = Boolean(
+    required && currentImage && trimmed === currentImage
+  );
+  return (
+    <div className="space-y-2">
+      {availableImages.length > 0 && (
+        <label className="block max-w-xl">
+          Local Vector images
+          <select
+            aria-label="Local Vector image"
+            className="form-control"
+            disabled={disabled}
+            value={availableImages.includes(trimmed) ? trimmed : ''}
+            onChange={(e) => onChange(e.target.value)}
+          >
+            <option value="">
+              {required
+                ? 'Choose a local Vector image or enter below'
+                : reuseImage
+                  ? 'Reuse previous image or enter custom below'
+                  : 'Default or enter custom image below'}
+            </option>
+            {availableImages.map((img) => (
+              <option key={img} value={img}>
+                {img}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label className="block max-w-xl">
+        Vector image
+        <input
+          type="text"
+          aria-label="Vector image"
+          className="form-control"
+          disabled={disabled}
+          placeholder={
+            required
+              ? 'e.g. registry.example.com/vector:0.63.0-alpine'
+              : reuseImage
+                ? `Leave empty to reuse ${reuseImage} or enter registry/repo:tag`
+                : 'Leave empty for default (0.63.0-alpine) or enter registry/repo:tag'
+          }
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      </label>
+      <p className="text-muted text-sm">
+        Choose a local image containing &quot;vector&quot; or enter an image
+        reference to pull and install (requires /bin/sh, e.g. alpine variant).
+      </p>
+      {invalid && (
+        <p role="alert">
+          Enter a valid Docker image reference without spaces or URL scheme.
+        </p>
+      )}
+      {sameAsCurrent && (
+        <p role="alert">Select a different image from the current collector.</p>
+      )}
+    </div>
   );
 }
 

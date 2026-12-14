@@ -5370,6 +5370,7 @@ export type StacksCollectorStatus = {
   AttemptRevision?: number;
   AttemptSHA?: string;
   AttemptStart?: string;
+  AvailableImages?: Array<string>;
   Baseline?: number;
   BlockingRules?: Array<string>;
   ContainerID?: string;
@@ -24659,6 +24660,10 @@ export type LogCollectorActionData = {
      * Required for upgrade and downgrade. Full ID of the paused collector.
      */
     containerId?: string;
+    /**
+     * Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade.
+     */
+    image?: string;
     /**
      * Collector action
      */

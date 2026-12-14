@@ -8,8 +8,10 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/docker/images"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	"github.com/stretchr/testify/require"
 )
@@ -39,6 +41,10 @@ func TestCollectorScope(t *testing.T) {
 	call("POST", path+"&action=install&hostId=id", false, 403)
 	call("POST", path+"&action=install", true, 400)
 	call("POST", path+"&action=unknown&hostId=id", true, 400)
+	call("POST", path+"&action=install&hostId=id&image=bad%20image", true, 400)
+	call("POST", path+"&action=install&hostId=id&image=https://registry.local/vector:0.63.0", true, 400)
+	call("POST", path+"&action=downgrade&hostId=id&image=registry.local/vector:0.63.0", true, 400)
+	call("POST", path+"&action=stop&hostId=id&image=registry.local/vector:0.63.0", true, 400)
 	call("POST", path+"&action=install&hostId=id", true, 409)
 	require.Contains(t, call("GET", path, true, 200), "Cannot load collector registration")
 	require.Contains(t, call("GET", "?environmentId=1&detail=1", true, 200), `"Agent":true`)
@@ -212,4 +218,79 @@ func TestEdgeCollectorScope(t *testing.T) {
 	require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &collectorRegistration{ContainerID: "collector"}))
 	t.Setenv("PORTAINER_VECTOR_EDGE", "")
 	require.True(t, h.logEnvironmentAvailable(ep))
+}
+
+type fakeImageLister struct {
+	items []image.Summary
+	err   error
+}
+
+func (f fakeImageLister) ImageList(context.Context, image.ListOptions) ([]image.Summary, error) {
+	return f.items, f.err
+}
+
+func TestListVectorImagesAndCustomOwnership(t *testing.T) {
+	found := listVectorImages(t.Context(), fakeImageLister{items: []image.Summary{
+		{RepoTags: []string{"alpine:latest", "nginx:1.27"}},
+		{RepoTags: []string{"registry.local:5000/infra/vector:0.63.0-alpine", "timberio/vector:0.63.0-alpine"}},
+		{RepoTags: []string{"<none>:<none>"}, RepoDigests: []string{"timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343"}},
+		{RepoTags: []string{"CUSTOM/My-Vector:dev", "registry.local:5000/infra/vector:0.63.0-alpine"}},
+	}})
+	require.Equal(t, []string{
+		"CUSTOM/My-Vector:dev",
+		"registry.local:5000/infra/vector:0.63.0-alpine",
+		"timberio/vector:0.63.0-alpine",
+		"timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343",
+	}, found)
+
+	require.True(t, validCollectorImage("registry.local:5000/infra/vector:0.63.0-alpine"))
+	require.True(t, validCollectorImage("my-custom-log-collector:latest"))
+	require.False(t, validCollectorImage(""))
+	require.False(t, validCollectorImage("-leading-dash"))
+	require.False(t, validCollectorImage("bad image"))
+	require.False(t, validCollectorImage("https://registry.local/vector:0.63.0"))
+
+	// Exact-host registry matching must never send DockerHub credentials to private hosts
+	// and must not match unrelated hostnames by substring.
+	regs := []portainer.Registry{
+		{ID: 1, Type: portainer.DockerHubRegistry, URL: "docker.io", Username: "hubuser", Authentication: true},
+		{ID: 2, Type: portainer.CustomRegistry, URL: "https://reg.internal:5000/v2", Authentication: true},
+		{ID: 3, Type: portainer.EcrRegistry, URL: "123456789012.dkr.ecr.ap-southeast-1.amazonaws.com", Authentication: true},
+	}
+	parsedPrivate, err := images.ParseImage(images.ParseImageOptions{Name: "other.internal/infra/vector:0.63.0"})
+	require.NoError(t, err)
+	require.Nil(t, matchCollectorRegistry(parsedPrivate, regs))
+
+	parsedSubstring, err := images.ParseImage(images.ParseImageOptions{Name: "evil-reg.internal:5000/infra/vector:0.63.0"})
+	require.NoError(t, err)
+	require.Nil(t, matchCollectorRegistry(parsedSubstring, regs))
+
+	parsedExact, err := images.ParseImage(images.ParseImageOptions{Name: "reg.internal:5000/infra/vector:0.63.0"})
+	require.NoError(t, err)
+	matched := matchCollectorRegistry(parsedExact, regs)
+	require.NotNil(t, matched)
+	require.Equal(t, portainer.RegistryID(2), matched.ID)
+
+	parsedECR, err := images.ParseImage(images.ParseImageOptions{Name: "123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/vector:0.63.0"})
+	require.NoError(t, err)
+	matched = matchCollectorRegistry(parsedECR, regs)
+	require.NotNil(t, matched)
+	require.Equal(t, portainer.RegistryID(3), matched.ID)
+
+	parsedHub, err := images.ParseImage(images.ParseImageOptions{Name: "timberio/vector:0.63.0-alpine"})
+	require.NoError(t, err)
+	matched = matchCollectorRegistry(parsedHub, regs)
+	require.NotNil(t, matched)
+	require.Equal(t, portainer.RegistryID(1), matched.ID)
+
+	customImg := "registry.local:5000/infra/my-agent:v1"
+	reg := collectorRegistration{ContainerID: "ours", Volume: "owned", InstalledImage: customImg}
+	v := container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "ours", Name: "/" + collectorName, State: &container.State{}},
+		Mounts:            []container.MountPoint{{Destination: "/config", Name: "owned-config"}, {Destination: "/var/lib/vector", Name: "owned-data", RW: true}, {Destination: "/exports", Name: "owned", RW: true}},
+		Config:            &container.Config{Image: customImg, Labels: map[string]string{collectorLabel: "1"}},
+	}
+	require.True(t, ownsCollector(v, reg, 1))
+	v.Config.Image = "other"
+	require.False(t, ownsCollector(v, reg, 1))
 }

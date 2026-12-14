@@ -20,12 +20,11 @@ import (
 // Helpers have no socket, network or access to exported logs. The main Vector
 // process only ever mounts /config read-only, including on rootless Docker.
 func newCollectorHelper(ctx context.Context, d *client.Client, conf *container.Config, mounts ...mount.Mount) (string, func(), error) {
-	if imageVersion(conf.Image) == "" {
+	img := resolveCollectorImage(conf.Image)
+	if !validCollectorImage(img) {
 		return "", nil, logexport.ErrInvalid
 	}
-	if conf.Image == "" {
-		conf.Image = collectorImage
-	}
+	conf.Image = img
 	conf.Labels = map[string]string{
 		"io.portainer.log-export.exclude": "true",
 		"io.portainer.log-export.helper":  "true",
@@ -75,7 +74,8 @@ func writeCollectorConfig(ctx context.Context, d *client.Client, volume string, 
 	return writeImageConfig(ctx, d, volume, collectorImage, config, rules)
 }
 func writeImageConfig(ctx context.Context, d *client.Client, volume, image string, config []byte, rules []logexport.Rule) error {
-	if imageVersion(image) == "" {
+	img := resolveCollectorImage(image)
+	if !validCollectorImage(img) {
 		return logexport.ErrInvalid
 	}
 	expressions, where, err := logexport.RegexInputs(rules)
@@ -88,7 +88,7 @@ func writeImageConfig(ctx context.Context, d *client.Client, volume, image strin
 		files["candidate.json"] = config
 		script += promoteScript
 	}
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: image, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script}},
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: img, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script}},
 		mount.Mount{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config"})
 	if err != nil {
 		return err

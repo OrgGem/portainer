@@ -52,7 +52,7 @@ func (r *localReport) inspectRules(c logexport.Config) {
 
 // A second Local environment would share the same stdin writer and budget.
 // Wait for separate writer isolation before allowing that topology.
-func (h *Handler) migrationReport(ctx context.Context, d *client.Client, ep *portainer.Endpoint) *localReport {
+func (h *Handler) migrationReport(ctx context.Context, d *client.Client, ep *portainer.Endpoint, requestedImage string) *localReport {
 	r := &localReport{Blockers: []string{}}
 	c, err := logexport.Read(h.DataStore, ep.ID)
 	if err != nil {
@@ -126,11 +126,16 @@ func (h *Handler) migrationReport(ctx context.Context, d *client.Client, ep *por
 		r.block("Cannot compile the active Host rules")
 		return r
 	}
-	if ensureCollectorImage(ctx, d) != nil {
-		r.block("The pinned Vector image is unavailable")
+	img := resolveCollectorImage(requestedImage)
+	if !validCollectorImage(img) || ensureImageWithAuth(ctx, d, h.DataStore, img) != nil {
+		r.block("The selected Vector image is unavailable")
 		return r
 	}
-	if err := checkLocalMount(ctx, d, rt.host, os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT")); err != nil {
+	if verifyCollectorRuntime(ctx, d, img) != nil {
+		r.block("Selected image must include /bin/sh and the vector binary (for example, an alpine Vector image)")
+		return r
+	}
+	if err := checkLocalMount(ctx, d, rt.host, os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT"), img); err != nil {
 		r.block("Check PORTAINER_LOG_EXPORT_HOST_ROOT. Vector must be able to write to the same private directory as Portainer.")
 		return r
 	}
@@ -146,16 +151,16 @@ func (h *Handler) migrationReport(ctx context.Context, d *client.Client, ep *por
 	for _, route := range routes {
 		rules = append(rules, route.Rule)
 	}
-	if writeCollectorConfig(ctx, d, volume, cfg, rules) != nil {
+	if writeImageConfig(ctx, d, volume, img, cfg, rules) != nil {
 		r.block("Vector rejected the active rules or a filter expression")
 	}
 	return r
 }
 
-func checkLocalMount(ctx context.Context, d *client.Client, host *logexport.Host, path string) error {
+func checkLocalMount(ctx context.Context, d *client.Client, host *logexport.Host, path, imageRef string) error {
 	return host.VerifyBind(path, func(name, nonce string) error {
 		const script = `test -f "/exports/$1" && test ! -L "/exports/$1" && printf '%s' "$2" > "/exports/$1"`
-		id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", name, nonce}},
+		id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: imageRef, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", name, nonce}},
 			mount.Mount{Type: mount.TypeBind, Source: path, Target: "/exports"})
 		if err != nil {
 			return err
@@ -220,16 +225,17 @@ func (rt *logRuntime) drainLocal(ctx context.Context, id portainer.EndpointID) e
 	return rt.host.Drain(ctx)
 }
 
-func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portainer.Endpoint, s collectorStatus) collectorStatus {
-	report := h.migrationReport(ctx, d, ep)
+func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portainer.Endpoint, s collectorStatus, requestedImage string) collectorStatus {
+	report := h.migrationReport(ctx, d, ep, requestedImage)
 	s.Preflight = report
 	if len(report.Blockers) != 0 {
 		s.Problem = report.Blockers[0]
 		return s
 	}
+	img := resolveCollectorImage(requestedImage)
 	reg := collectorRegistration{HostID: s.HostID, Volume: "portainer-vector-" + uuid.NewString(), LocalExportRoot: os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT"),
-		Migration: localDraining, LocalLimit: report.LimitBytes, LocalVersion: report.Version, HotReload: true, InstalledImage: collectorImage}
-	id, err := createCollector(ctx, d, ep.ID, reg.Volume, reg.LocalExportRoot, nil)
+		Migration: localDraining, LocalLimit: report.LimitBytes, LocalVersion: report.Version, HotReload: true, InstalledImage: img}
+	id, err := h.createCollectorImage(ctx, d, ep.ID, reg)
 	if err != nil {
 		s.Problem = "Cannot create the Local collector"
 		return s
@@ -328,7 +334,7 @@ func (h *Handler) revertLocal(ctx context.Context, d *client.Client, ep *portain
 	rt := h.exports
 	rt.supervisor.Lock()
 	defer rt.supervisor.Unlock()
-	if err := checkLocalMount(ctx, d, rt.host, s.LocalExportRoot); err != nil {
+	if err := checkLocalMount(ctx, d, rt.host, s.LocalExportRoot, s.InstalledImage); err != nil {
 		s.Problem = "Cannot verify the original Host directory"
 		return s
 	}
@@ -469,7 +475,7 @@ func (h *Handler) returnLocal(ctx context.Context, d *client.Client, ep *portain
 		s.Problem = "Verify Local rules, collector and replay before scheduling a return"
 		return s
 	}
-	if err := checkLocalMount(ctx, d, h.exports.host, s.LocalExportRoot); err != nil {
+	if err := checkLocalMount(ctx, d, h.exports.host, s.LocalExportRoot, s.InstalledImage); err != nil {
 		s.Problem = "Cannot verify the original Host directory"
 		return s
 	}

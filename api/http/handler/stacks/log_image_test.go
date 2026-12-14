@@ -15,12 +15,20 @@ import (
 func TestCollectorImageMaintenance(t *testing.T) {
 	reg := collectorRegistration{ContainerID: "old", Paused: true, SyncState: "Paused", AppliedRevision: 2, DesiredRevision: 2}
 	cfg := logexport.Config{}
-	require.Equal(t, previousImage, maintenanceTarget(reg, cfg, "downgrade"))
-	require.Empty(t, maintenanceTarget(reg, cfg, "upgrade"))
+	require.Equal(t, previousImage, maintenanceTarget(reg, cfg, "downgrade", ""))
+	require.Empty(t, maintenanceTarget(reg, cfg, "upgrade", ""))
 	reg.InstalledImage = previousImage
-	require.Equal(t, collectorImage, maintenanceTarget(reg, cfg, "upgrade"))
-	require.Empty(t, maintenanceTarget(reg, cfg, "downgrade"))
-	require.Empty(t, maintenanceTarget(reg, logexport.Config{Rules: []logexport.Rule{{EnabledBy: 2}}}, "upgrade"))
+	require.Equal(t, collectorImage, maintenanceTarget(reg, cfg, "upgrade", ""))
+	require.Empty(t, maintenanceTarget(reg, cfg, "downgrade", ""))
+	require.Empty(t, maintenanceTarget(reg, logexport.Config{Rules: []logexport.Rule{{EnabledBy: 2}}}, "upgrade", ""))
+
+	// Custom private registry image replacement works without hardcoded image names or digests.
+	custom := reg
+	custom.InstalledImage = "registry.local:5000/infra/vector:0.63.0-alpine"
+	require.Equal(t, "registry.local:5000/infra/vector:0.64.0-alpine", maintenanceTarget(custom, cfg, "upgrade", "registry.local:5000/infra/vector:0.64.0-alpine"))
+	require.Empty(t, maintenanceTarget(custom, cfg, "upgrade", "registry.local:5000/infra/vector:0.63.0-alpine"))
+	require.Empty(t, maintenanceTarget(custom, cfg, "upgrade", "bad image with spaces"))
+
 	for _, deny := range []func(*collectorRegistration){
 		func(r *collectorRegistration) { r.Paused = false },
 		func(r *collectorRegistration) { r.InstalledImage = "unapproved" },
@@ -33,7 +41,7 @@ func TestCollectorImageMaintenance(t *testing.T) {
 	} {
 		c := reg
 		deny(&c)
-		require.Empty(t, maintenanceTarget(c, cfg, "upgrade"))
+		require.Empty(t, maintenanceTarget(c, cfg, "upgrade", ""))
 	}
 }
 
@@ -123,4 +131,25 @@ func TestCollectorImageRecovery(t *testing.T) {
 		require.Error(t, recoverImage(t.Context(), l, 1, reg))
 		require.Empty(t, l.ops)
 	}
+}
+
+func TestCollectorCustomImageRecovery(t *testing.T) {
+	fromImg := "registry.internal/team/vector:0.63.0-alpine"
+	toImg := "registry.internal/team/vector:0.64.0-alpine"
+	ch := &logexport.ImageChange{Token: uuid.NewString(), FromID: "old", FromImage: fromImg, TargetImage: toImg}
+	reg := collectorRegistration{ContainerID: "next", InstalledImage: toImg, Volume: "vol", Paused: true, SyncState: "Paused", ImageChange: ch}
+	item := func(id, name, ref string) container.InspectResponse {
+		return container.InspectResponse{
+			ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: "/" + name, State: &container.State{Running: false}},
+			Config:            &container.Config{Image: ref, Labels: map[string]string{collectorLabel: "1", changeLabel: ch.Token}},
+			Mounts:            []container.MountPoint{{Destination: "/config", Name: "vol-config"}, {Destination: "/var/lib/vector", Name: "vol-data", RW: true}, {Destination: "/exports", Name: "vol", RW: true}},
+		}
+	}
+	l := &imageLab{items: map[string]container.InspectResponse{
+		"old":  item("old", backupName(ch), fromImg),
+		"next": item("next", collectorName, toImg),
+	}}
+	require.NoError(t, recoverImage(t.Context(), l, 1, reg))
+	require.Len(t, l.items, 1)
+	require.Equal(t, toImg, l.items["next"].Config.Image)
 }

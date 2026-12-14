@@ -7192,6 +7192,10 @@ definitions:
         type: string
       AttemptStart:
         type: string
+      AvailableImages:
+        items:
+          type: string
+        type: array
       Baseline:
         format: int64
         type: integer
@@ -26317,6 +26321,10 @@ paths:
       - description: Required for upgrade and downgrade. Full ID of the paused collector.
         in: query
         name: containerId
+        type: string
+      - description: Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade.
+        in: query
+        name: image
         type: string
       - description: Collector action
         enum:

@@ -3052,6 +3052,7 @@ export const zStacksCollectorStatus = z.object({
     .optional(),
   AttemptSHA: z.string().optional(),
   AttemptStart: z.string().optional(),
+  AvailableImages: z.array(z.string()).optional(),
   Baseline: z.coerce
     .bigint()
     .min(BigInt('-9223372036854775808'), {
@@ -8635,6 +8636,7 @@ export const zLogCollectorActionQuery = z.object({
   environmentId: z.int(),
   hostId: z.string(),
   containerId: z.string().optional(),
+  image: z.string().optional(),
   action: z.enum([
     'install',
     'sync',

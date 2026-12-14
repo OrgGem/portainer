@@ -10571,6 +10571,11 @@ paths:
           name: containerId
           schema:
             type: string
+        - description: Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade.
+          in: query
+          name: image
+          schema:
+            type: string
         - description: Collector action
           in: query
           name: action
@@ -20273,6 +20278,10 @@ components:
           type: string
         AttemptStart:
           type: string
+        AvailableImages:
+          items:
+            type: string
+          type: array
         Baseline:
           format: int64
           type: integer
