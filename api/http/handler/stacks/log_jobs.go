@@ -55,7 +55,7 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 		return httperror.BadRequest("Invalid environment", nil)
 	}
 	ep, err := h.DataStore.Endpoint().Endpoint(portainer.EndpointID(id))
-	if err != nil || !logEnvironmentSupported(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+	if err != nil || !h.logEnvironmentAvailable(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Docker access required", nil)
 	}
 	c, err := logexport.Read(h.DataStore, ep.ID)
@@ -78,7 +78,7 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 	if err != nil {
 		return httperror.InternalServerError("Cannot verify collector", err)
 	}
-	agent := ep.Type == portainer.AgentOnDockerEnvironment
+	agent := logAgent(ep)
 	if agent || registered && r.Method == http.MethodGet {
 		if r.Method != http.MethodGet {
 			return httperror.BadRequest("Agent exports support continuous mode only", nil)

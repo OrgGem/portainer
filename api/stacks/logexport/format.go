@@ -25,13 +25,23 @@ var formula = regexp.MustCompile(`^([\t\r\n]|\s*[=+\-@])`)
 var ErrMalformed = errors.New("invalid application JSON")
 var ErrLimit = errors.New("log export limit exceeded")
 
+// VRL to_string emits decimal notation even for small fractions and large
+// integers. Keep integer precision on input and use the same spelling for
+// filters, string fields and delimited cells.
+func scalarText(v any) string {
+	if n, ok := v.(float64); ok {
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	}
+	return fmt.Sprint(v)
+}
+
 func scalar(v any, kind string) any {
 	switch v.(type) {
-	case string, bool, json.Number, float64:
+	case string, bool, json.Number, int64, float64:
 	default:
 		return nil
 	}
-	s := fmt.Sprint(v)
+	s := scalarText(v)
 	switch kind {
 	case "string":
 		return assignment.ReplaceAllString(s, "$1=[REDACTED]")
@@ -124,7 +134,7 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 		}
 		s := ""
 		if v != nil {
-			s = fmt.Sprint(v)
+			s = scalarText(v)
 		}
 		size += len(s)
 		if size > 256<<10 {
@@ -148,7 +158,7 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 func (d Definition) filteredInput(e Event, engine *FilterEngine) (map[string]any, error) {
 	var app map[string]any
 	if d.Parser == "json" || d.Parser == "postgres" {
-		if json.Unmarshal([]byte(e.Message), &app) != nil || app == nil {
+		if tail, err := json.Parse([]byte(e.Message), &app, json.UseInt64); err != nil || len(tail) != 0 || app == nil {
 			return nil, ErrMalformed
 		}
 		if d.Parser == "postgres" && !postgresStatement(app) {

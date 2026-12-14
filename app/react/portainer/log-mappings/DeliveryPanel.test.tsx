@@ -196,3 +196,35 @@ test('does not show stale metrics or controls after a failed refresh', async () 
   );
   expect(screen.queryByText(/20 B free/)).toBeNull();
 });
+
+test('flags even a single buffered event with unchanged delivery and clears on progress', async () => {
+  let sample = 0;
+  server.use(
+    http.get(url + '/delivery', () => {
+      sample += 1;
+      return HttpResponse.json({
+        CheckedAt: 30 * sample,
+        MetricsAvailable: true,
+        Rows: [
+          {
+            RuleID: 'x',
+            Kind: 'Host',
+            Observed: true,
+            Sent: sample === 3 ? 5 : 4,
+            Buffered: sample === 3 ? 0 : 1,
+          },
+        ],
+      });
+    })
+  );
+  const user = await openPanel();
+  await screen.findByText(/1 event/);
+  expect(screen.queryByText(/no increase in Sent/)).not.toBeInTheDocument();
+  const refresh = screen.getByRole('button', { name: 'Refresh metrics' });
+  await user.click(refresh);
+  expect(await screen.findByText(/no increase in Sent/)).toBeVisible();
+  await user.click(refresh);
+  await waitFor(() =>
+    expect(screen.queryByText(/no increase in Sent/)).not.toBeInTheDocument()
+  );
+});

@@ -7,6 +7,21 @@ import urllib.parse
 
 
 class Sink(BaseHTTPRequestHandler):
+    def do_POST(self):
+        if urllib.parse.urlsplit(self.path).path != "/_bulk":
+            return self.send_error(404)
+        payload = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.headers.get("Content-Encoding") == "gzip":
+            payload = gzip.decompress(payload)
+        with open("/tmp/bulk", "ab") as output:
+            output.write(payload)
+        body = b'{"took":1,"errors":false,"items":[{"index":{"status":201}}]}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_PUT(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
         payload = self.rfile.read(int(self.headers["Content-Length"]))

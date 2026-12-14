@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 
 import { logCollectorDelivery, logCollectorRetention } from '@api/sdk.gen';
@@ -29,7 +29,13 @@ export function DeliveryPanel({
       >
         {open ? 'Hide delivery and retention' : 'View delivery and retention'}
       </button>
-      {open && <LiveDelivery target={target} hostWorker={hostWorker} />}
+      {open && (
+        <LiveDelivery
+          key={target.containerId}
+          target={target}
+          hostWorker={hostWorker}
+        />
+      )}
     </section>
   );
 }
@@ -41,7 +47,35 @@ function LiveDelivery({
   target: Target;
   hostWorker: boolean;
 }) {
+  const last = useRef<LogexportDelivery>();
+  const [waiting, setWaiting] = useState<string[]>([]);
   const query = useQuery({
+    onSuccess: (next) => {
+      const previous = last.current;
+      last.current = next ?? undefined;
+      const ids: string[] = [];
+      if (
+        next?.MetricsAvailable &&
+        previous?.MetricsAvailable &&
+        (next.CheckedAt ?? 0) - (previous.CheckedAt ?? 0) >= 30
+      ) {
+        for (const row of next.Rows ?? []) {
+          const before = previous.Rows?.find(
+            (old) => old.RuleID === row.RuleID
+          );
+          if (
+            row.RuleID &&
+            row.Observed &&
+            row.Buffered &&
+            before?.Observed &&
+            before.Buffered &&
+            before.Sent === row.Sent
+          )
+            ids.push(row.RuleID);
+        }
+      }
+      setWaiting(ids);
+    },
     queryKey: ['vector-delivery', target.environmentId, target.containerId],
     queryFn: async () =>
       (await logCollectorDelivery({ query: target, throwOnError: false }))
@@ -83,7 +117,7 @@ function LiveDelivery({
       )}
       {data && !query.isError && (
         <>
-          <Queues sample={data} />
+          <Queues sample={data} waiting={waiting} />
           {hostWorker && !data.Worker && (
             <p role="alert">
               Host storage worker unavailable. Check the worker on this Docker
@@ -110,7 +144,13 @@ function queueLevel(row: LogexportDeliveryRow) {
   return undefined;
 }
 
-function Queues({ sample }: { sample: LogexportDelivery }) {
+function Queues({
+  sample,
+  waiting,
+}: {
+  sample: LogexportDelivery;
+  waiting: string[];
+}) {
   if (!sample.MetricsAvailable)
     return (
       <p role="alert">
@@ -180,13 +220,21 @@ function Queues({ sample }: { sample: LogexportDelivery }) {
                         Buffer at {Math.floor(level * 100)}%
                       </div>
                     )}
+                    {row.RuleID && waiting.includes(row.RuleID) && (
+                      <div role="alert">
+                        Events remain buffered with no increase in Sent since
+                        the previous sample.{' '}
+                        {row.Kind === 'S3' && 'Check the S3 batch interval. '}{' '}
+                        Verify delivery before maintenance.
+                      </div>
+                    )}
                     {alert && <div role="alert">Check delivery history</div>}
                   </th>
                   {row.Observed ? (
                     <>
                       <td>{row.Sent}</td>
                       <td>
-                        {row.Buffered} events
+                        {row.Buffered} {row.Buffered === 1 ? 'event' : 'events'}
                         {!!row.MaxEvents && <> / {row.MaxEvents}</>}
                         {!!row.MaxBytes && (
                           <div>

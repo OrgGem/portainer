@@ -27,6 +27,8 @@ import (
 type S3Target struct {
 	EnvironmentID                portainer.EndpointID
 	Name, Bucket, Region, Prefix string
+	BatchSeconds                 int `json:",omitempty"`
+	BatchMiB                     int `json:",omitempty"`
 }
 
 var bucketPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$`)
@@ -45,6 +47,9 @@ func ParseCatalog(raw string) ([]S3Target, error) {
 	seen := map[string]bool{}
 	for _, v := range catalog {
 		k := fmt.Sprintf("%d/%s", v.EnvironmentID, strings.ToLower(v.Name))
+		if v.BatchSeconds < 0 || v.BatchSeconds > 300 || v.BatchMiB < 0 || v.BatchMiB > 10 {
+			return nil, ErrInvalid
+		}
 		if seen[k] || v.EnvironmentID < 1 || !label.MatchString(v.Name) || !bucketPattern.MatchString(v.Bucket) || net.ParseIP(v.Bucket) != nil || strings.HasPrefix(v.Bucket, "xn--") || strings.HasSuffix(v.Bucket, "-s3alias") || strings.HasSuffix(v.Bucket, "--x-s3") || !regionPattern.MatchString(v.Region) || len(v.Region) > 63 || len(v.Prefix) > 160 {
 			return nil, ErrInvalid
 		}
@@ -58,6 +63,16 @@ func ParseCatalog(raw string) ([]S3Target, error) {
 	return catalog, nil
 }
 
+// Batch tuning never moves objects or changes approval of the bucket and prefix.
+func (t S3Target) WithDefaults() S3Target {
+	if t.BatchSeconds == 0 {
+		t.BatchSeconds = 300
+	}
+	if t.BatchMiB == 0 {
+		t.BatchMiB = 10
+	}
+	return t
+}
 func (t S3Target) Fingerprint() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%d/%s/%s/%s/%s", t.EnvironmentID, t.Name, t.Bucket, t.Region, t.Prefix))))
 }

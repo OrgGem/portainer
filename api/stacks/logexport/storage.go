@@ -18,10 +18,11 @@ type QueuePolicy struct {
 }
 
 type CollectorStorage struct {
-	HostWorker bool
-	Host       *QueuePolicy `json:",omitempty"`
-	S3         *QueuePolicy `json:",omitempty"`
-	Loki       *QueuePolicy `json:",omitempty"`
+	HostWorker    bool
+	Host          *QueuePolicy `json:",omitempty"`
+	S3            *QueuePolicy `json:",omitempty"`
+	Elasticsearch *QueuePolicy `json:",omitempty"`
+	Loki          *QueuePolicy `json:",omitempty"`
 }
 
 type storageEntry struct {
@@ -36,7 +37,7 @@ func (q *QueuePolicy) valid() bool {
 }
 
 func (s CollectorStorage) valid() bool {
-	return s.Host.valid() && s.Loki.valid() && s.S3.valid() &&
+	return s.Elasticsearch.valid() && s.Host.valid() && s.Loki.valid() && s.S3.valid() &&
 		(!s.HostWorker || s.Host != nil && s.Host.DiskMiB > 0)
 }
 
@@ -83,6 +84,8 @@ func (r CollectorRoute) configureStorage(sink map[string]any, ext string) error 
 	}
 	q := s.Host
 	switch {
+	case r.Elastic != nil:
+		q = s.Elasticsearch
 	case r.Loki != nil:
 		q = s.Loki
 	case r.S3 != nil:

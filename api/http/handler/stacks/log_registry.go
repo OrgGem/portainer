@@ -25,7 +25,10 @@ func hostKey(host string) []byte                  { return []byte("collector-hos
 // Opt-in is for adoption only. Removing a pilot ID never silently reactivates
 // the legacy reader or takes management away from an existing installation.
 func pilotCollector(id portainer.EndpointID) bool {
-	for v := range strings.SplitSeq(os.Getenv("PORTAINER_VECTOR_HOT_RELOAD"), ",") {
+	return listedEnvironment("PORTAINER_VECTOR_HOT_RELOAD", id)
+}
+func listedEnvironment(name string, id portainer.EndpointID) bool {
+	for v := range strings.SplitSeq(os.Getenv(name), ",") {
 		if strings.TrimSpace(v) == strconv.Itoa(int(id)) {
 			return true
 		}

@@ -2052,6 +2052,7 @@ export type LogexportChangeResult = {
 };
 
 export type LogexportCollectorStorage = {
+  Elasticsearch?: LogexportQueuePolicy;
   Host?: LogexportQueuePolicy;
   HostWorker?: boolean;
   Loki?: LogexportQueuePolicy;
@@ -5351,6 +5352,8 @@ export type SslSslUpdatePayload = {
 };
 
 export type StacksCatalogItem = {
+  BatchMiB?: number;
+  BatchSeconds?: number;
   Binding?: string;
   Bucket?: string;
   EnvironmentID?: number;
@@ -5625,6 +5628,7 @@ export type StacksLogCatalog = {
 export type StacksLogEnvironment = {
   Agent?: boolean;
   CollectorEligible?: boolean;
+  Edge?: boolean;
   ID?: number;
   Managed?: boolean;
   Name?: string;
@@ -5636,6 +5640,8 @@ export type StacksLogMappingViews = {
   CollectorEligible?: boolean;
   Config?: LogexportConfig;
   ContainerCount?: number;
+  Edge?: boolean;
+  Elasticsearch?: StacksLogSearchSettings;
   Environments?: Array<StacksLogEnvironment>;
   Global?: boolean;
   ID?: number;

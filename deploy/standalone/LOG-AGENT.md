@@ -1,6 +1,6 @@
 # Một Vector cho mỗi Docker host qua Agent hoặc Local
 
-Áp dụng cho **Docker Standalone trên Linux** với Portainer Agent thông thường. Một Docker daemon chạy một container `portainer-vector` cho tất cả các stack và container được duyệt. Docker Local qua Unix socket mặc định dùng [luồng local](LOG-MAPPINGS.md). Chưa hỗ trợ Edge Agent, Swarm, Kubernetes hoặc Docker TCP trực tiếp.
+Áp dụng cho **Docker Standalone trên Linux** với Portainer Agent thông thường. Một Docker daemon chạy một container `portainer-vector` cho tất cả các stack và container được duyệt. Docker Local qua Unix socket mặc định dùng [luồng local](LOG-MAPPINGS.md). Edge Agent đồng bộ có [chế độ thử nghiệm 11K](LOG-VECTOR-11K.md). Chưa hỗ trợ Edge Async, Swarm, Kubernetes hoặc Docker TCP trực tiếp. Xem thêm [Elasticsearch qua Vector](LOG-ELASTICSEARCH.md).
 
 ## Thử hot reload trên host được chọn
 
@@ -122,7 +122,7 @@ bash deploy/standalone/tests/vector_recovery.sh
 bash deploy/standalone/tests/vector_handoff.sh
 ```
 
-- [Hai daemon](tests/vector_acceptance.sh) dùng Go overlay đổi tên, nhãn và tham chiếu image sang ID đã kiểm vì Docker save/load không giữ digest. Bản build tạm chuyển sink Loki sang loopback và chuyển sink S3 sang [bộ nhận PUT](tests/fixtures/vector_objects.py), dùng thông tin xác thực giả, giảm thời gian gom lô từ 300 xuống 2 giây. Không phát hành binary này. Bài thử không cần tài khoản AWS.
+- [Hai daemon](tests/vector_acceptance.sh) dùng Go overlay đổi tên, nhãn và tham chiếu image sang ID đã kiểm vì Docker save/load không giữ digest. Bản build tạm chuyển sink Loki sang loopback và chuyển sink S3 sang [bộ nhận PUT](tests/fixtures/vector_objects.py), dùng thông tin xác thực giả, đặt BatchSeconds bằng 2 trong danh sách đích thử nghiệm. Agent cũng gửi đến bộ nhận Elasticsearch Bulk giả lập. Không phát hành binary này. Bài thử không cần tài khoản AWS.
 - [Kịch bản](tests/vector_acceptance.py) dùng API Portainer tạo stack PostgreSQL, gửi SQL từ hai client, đọc JSONL, giải nén từng object và so sánh danh sách ID cùng loại lệnh. Truy vấn Loki dùng selector nguồn không lọc theo user để phát hiện cả log App B bị gửi nhầm. Sau đó chạy chính biểu thức panel App A qua datasource Grafana. Bản dashboard tạm dùng ID stack mới.
 - Khi Portainer hoặc Agent offline, **Vector tiếp tục chạy cấu hình đã được xác nhận**. Nhật ký kiểm thử ghi lại revision, bộ đếm reload và SHA trước/sau lệnh dừng chờ. Nếu môi trường đã mất kết nối, chỉ coi thao tác dừng có hiệu lực khi xác nhận được trên host. Hãy tính tới độ trễ này khi thu hồi quyền.
 - [Phục hồi](tests/vector_recovery.sh) kiểm tra riêng rollback, tín hiệu, ACK, thu hồi quyền và restart Vector trên cả hai đường kết nối. [Chuyển đổi Local](tests/vector_handoff.sh) còn tạo tmpfs riêng 4 MiB để kiểm tra việc tạm ngừng và cho phép lại route khi dung lượng đi qua ngưỡng dự trữ. Quota của môi trường đang chạy không thay đổi.

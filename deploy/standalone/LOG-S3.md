@@ -1,5 +1,7 @@
 # Lưu log trên Amazon S3
 
+Với Vector trên từng host Local hoặc Agent, xem [thiết lập S3 ở 11K](LOG-VECTOR-11K.md) để cấu hình kích thước lô và tạo bản nháp Lifecycle.
+
 Phase 8 dành cho Docker Standalone local do Portainer quản lý qua Unix socket. Một nguồn có thể xuất JSONL vào Host và CSV lên S3 bằng hai quy tắc có cùng nguồn, khác đích. Các quy tắc liên tục cho cùng container dùng chung một lần đọc Docker. Mỗi quy tắc có hàng đợi riêng. Mẫu ở [Log mappings](LOG-MAPPINGS.md) quyết định cột, thứ tự, kiểu và cách lọc dữ liệu trước khi gửi.
 
 ## Cấp đích theo environment

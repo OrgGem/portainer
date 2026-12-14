@@ -9,6 +9,8 @@ import { Environment } from './format';
 import styles from './Logs.module.css';
 
 interface Target {
+  BatchSeconds?: number;
+  BatchMiB?: number;
   Name: string;
   Bucket: string;
   Region: string;
@@ -46,8 +48,9 @@ export function S3Panel({
         <div>
           <strong>S3 destinations</strong>
           <p className="text-muted text-sm">
-            Link a destination to an approved bucket. Exports use the server IAM
-            role and gzip compression.
+            Link a destination to an approved bucket. Vector uses the Docker
+            host IAM role for managed collectors and the server role for local
+            writers.
           </p>
         </div>
         <label>
@@ -219,6 +222,21 @@ function BindingEditor({
           <code className="break-all">
             s3://{target.Bucket}/{target.Prefix}/env-{environmentId}/s3-{id}/
           </code>
+          <p>
+            Gzip · up to {target.BatchMiB ?? 10} MiB or{' '}
+            {target.BatchSeconds ?? 300} seconds per batch. Delivery can take
+            longer during retries.
+          </p>
+          {target === current && (
+            <LifecycleDraft
+              key={target.Binding}
+              prefix={
+                target.Prefix + '/env-' + environmentId + '/s3-' + id + '/'
+              }
+              id={id}
+              managed={!!(data.Agent || data.Managed)}
+            />
+          )}
           {target === current ? (
             data.Agent || data.Managed ? (
               <p>
@@ -302,5 +320,82 @@ function Lifecycle({
         </div>
       )}
     </div>
+  );
+}
+
+// A read-only draft avoids replacing unrelated bucket rules or using the
+// Portainer server's IAM identity for a collector on another machine.
+function LifecycleDraft({
+  prefix,
+  id,
+  managed,
+}: {
+  prefix: string;
+  id: string;
+  managed: boolean;
+}) {
+  const [continuous, setContinuous] = useState('');
+  const [manual, setManual] = useState('');
+  const values = managed ? [continuous] : [continuous, manual];
+  const valid = values.every(
+    (v) => !v || (/^[1-9][0-9]{0,3}$/.test(v) && Number(v) <= 3650)
+  );
+  const rules = values.flatMap((value, i) => {
+    if (!value) return [];
+    const kind = i ? 'manual' : 'continuous';
+    return [
+      {
+        ID: 'portainer-' + id + '-' + kind,
+        Status: 'Enabled',
+        Filter: { Prefix: prefix + kind + '/' },
+        Expiration: { Days: Number(value) },
+      },
+    ];
+  });
+  return (
+    <details>
+      <summary>Draft S3 Lifecycle rules</summary>
+      <p>
+        Review and merge these rules with the existing bucket policy in S3. This
+        preview makes no changes. Expiration is asynchronous. Check noncurrent
+        versions and Object Lock separately.
+      </p>
+      <div className="flex flex-wrap gap-3">
+        <label>
+          Continuous log retention (days)
+          <input
+            type="number"
+            min={1}
+            max={3650}
+            className="form-control"
+            value={continuous}
+            onChange={(e) => setContinuous(e.target.value)}
+          />
+        </label>
+        {!managed && (
+          <label>
+            Manual export retention (days)
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              className="form-control"
+              value={manual}
+              onChange={(e) => setManual(e.target.value)}
+            />
+          </label>
+        )}
+      </div>
+      {!valid && (
+        <p role="alert">
+          Enter 1 to 3650 whole days or leave blank to omit a rule.
+        </p>
+      )}
+      {valid && rules.length > 0 && (
+        <pre aria-label="S3 Lifecycle preview">
+          {JSON.stringify({ Rules: rules }, null, 2)}
+        </pre>
+      )}
+    </details>
   );
 }

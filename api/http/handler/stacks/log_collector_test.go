@@ -191,3 +191,25 @@ func TestCollectorInspectReplica(t *testing.T) {
 		require.Empty(t, inspector.errors)
 	}
 }
+
+func TestEdgeCollectorScope(t *testing.T) {
+	h, db, _, ep := managedFixture(t)
+	ep.Type = portainer.EdgeAgentOnDockerEnvironment
+	ep.EdgeID = "edge"
+	t.Setenv("PORTAINER_VECTOR_EDGE", "2")
+	require.False(t, h.logEnvironmentAvailable(ep))
+	t.Setenv("PORTAINER_VECTOR_EDGE", "1")
+	t.Setenv("PORTAINER_VECTOR_HOT_RELOAD", "")
+	require.False(t, h.logEnvironmentAvailable(ep))
+	t.Setenv("PORTAINER_VECTOR_HOT_RELOAD", "1")
+	require.True(t, h.logEnvironmentAvailable(ep))
+	ep.Edge.AsyncMode = true
+	require.False(t, h.logEnvironmentAvailable(ep))
+	ep.Edge.AsyncMode = false
+	ep.EdgeID = ""
+	require.False(t, h.logEnvironmentAvailable(ep))
+	ep.EdgeID = "edge"
+	require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &collectorRegistration{ContainerID: "collector"}))
+	t.Setenv("PORTAINER_VECTOR_EDGE", "")
+	require.True(t, h.logEnvironmentAvailable(ep))
+}

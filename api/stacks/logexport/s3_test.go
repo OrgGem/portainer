@@ -19,7 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var archiveTarget = S3Target{1, "Archive", "test-log-archive", "us-east-1", "prod/test"}
+var archiveTarget = S3Target{EnvironmentID: 1, Name: "Archive", Bucket: "test-log-archive", Region: "us-east-1", Prefix: "prod/test"}
 
 func TestArchiveScope(t *testing.T) {
 	for _, raw := range []string{
@@ -173,4 +173,17 @@ func TestVectorArchive(t *testing.T) {
 		require.NoError(t, z.Close())
 	}
 	require.EqualValues(t, 4, requests.Load())
+}
+
+func TestArchiveBatchPolicy(t *testing.T) {
+	const target = `[{"EnvironmentID":1,"Name":"Archive","Region":"us-east-1","Bucket":"test-log-archive","Prefix":"prod/test",`
+	for _, bad := range []string{`"BatchSeconds":-1`, `"BatchSeconds":301`, `"BatchMiB":11`, `"BatchMiB":-1`, `"BatchSeconds":1.1`, `"AccessKey":"bad"`} {
+		_, err := ParseCatalog(target + bad + "}]")
+		require.ErrorIs(t, err, ErrInvalid)
+	}
+	c, err := ParseCatalog(target + `"BatchSeconds":2,"BatchMiB":1}]`)
+	require.NoError(t, err)
+	require.Equal(t, archiveTarget.Fingerprint(), c[0].Fingerprint())
+	require.Equal(t, map[string]any{"max_bytes": 1 << 20, "timeout_secs": 2}, c[0].vectorConfig(testHost, "jsonl")["batch"])
+	require.Equal(t, map[string]any{"max_bytes": 10 << 20, "timeout_secs": 300}, archiveTarget.vectorConfig(testHost, "jsonl")["batch"])
 }

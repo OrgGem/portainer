@@ -14,6 +14,7 @@ import { changeMapping, RoutingProgress } from './routing';
 import {
   Definition,
   Details,
+  mappingDetails,
   Source,
   presets,
   validate,
@@ -37,8 +38,9 @@ export function LogEditor({
   const query = useQuery({
     queryKey: ['log-mappings', environmentId, 'detail'],
     queryFn: async () =>
-      (await logMappings({ query: { environmentId, detail: 1 } }))
-        .data as Details,
+      mappingDetails(
+        (await logMappings({ query: { environmentId, detail: 1 } })).data
+      ),
     refetchOnWindowFocus: false,
     retry: false,
     cacheTime: 0,
@@ -105,7 +107,9 @@ function Editor({
       collector.data.PendingStop ||
       collector.isFetching);
 
-  const destinations = config.Destinations.filter((d) => d.Kind !== 'Loki');
+  const destinations = config.Destinations.filter(
+    (d) => d.Kind !== 'Loki' && d.Kind !== 'Elasticsearch'
+  );
   const rules = config.Rules.filter(
     (r) =>
       r.SourceID === source.ID &&
@@ -294,7 +298,7 @@ function Editor({
           client.invalidateQueries(['log-mappings', 'inventory']);
         }}
       />
-      {env.Search && <h4>Archive export</h4>}
+      {(env.Search || env.Elasticsearch) && <h4>Archive export</h4>}
       {current && savedRule && env.Global && (
         <HostExport
           editLocked={editLocked}

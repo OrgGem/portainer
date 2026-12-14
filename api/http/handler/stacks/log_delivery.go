@@ -77,7 +77,7 @@ func (h *Handler) collectorProbe(w http.ResponseWriter, r *http.Request, edit bo
 		ep, lookup = tx.Endpoint().Endpoint(portainer.EndpointID(id))
 		return lookup
 	})
-	if err != nil || !logEnvironmentSupported(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+	if err != nil || !h.logEnvironmentAvailable(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Docker Standalone access required", nil)
 	}
 	var req logexport.WorkerChange
@@ -143,7 +143,7 @@ func (h *Handler) collectorProbe(w http.ResponseWriter, r *http.Request, edit bo
 	if !valid() {
 		return unavailable
 	}
-	raw, err := probeLoopback(ctx, d, reg.ContainerID, worker, payload)
+	raw, err := probeLoopback(ctx, d, reg, worker, payload)
 	if edit {
 		var result logexport.WorkerResult
 		ok := err == nil && json.Unmarshal(raw, &result) == nil && result.Applied == req.Confirm && (result.Applied || uuid.Validate(result.PreviewID) == nil) && valid()
@@ -185,7 +185,7 @@ func (h *Handler) collectorProbe(w http.ResponseWriter, r *http.Request, edit bo
 // Use the same Docker API path for Local and Agent. The short-lived helper
 // has no mounts, no Docker socket and only joins the verified network namespace.
 // Pass serialized data as a positional argument, never as shell code.
-func probeLoopback(ctx context.Context, d *client.Client, id string, worker bool, payload []byte) ([]byte, error) {
+func probeLoopback(ctx context.Context, d *client.Client, reg collectorRegistration, worker bool, payload []byte) ([]byte, error) {
 	const metrics = "http://" + logexport.MetricsAddress + "/metrics"
 	const base = "http://" + logexport.WorkerAddress
 	script := "printf '\\n'; wget -Y off -T 4 -qO- " + metrics + " || true"
@@ -195,7 +195,14 @@ func probeLoopback(ctx context.Context, d *client.Client, id string, worker bool
 	if len(payload) > 0 {
 		script = `exec wget -Y off -T 10 -qO- --post-data="$1" ` + base + "/retention"
 	}
-	conf := &container.Config{Image: collectorImage, User: "65532:65532", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", string(payload)}, Labels: map[string]string{"io.portainer.log-export.exclude": "true"}}
+	id, image := reg.ContainerID, reg.InstalledImage
+	if imageVersion(image) == "" {
+		return nil, logexport.ErrInvalid
+	}
+	if image == "" {
+		image = collectorImage
+	}
+	conf := &container.Config{Image: image, User: "65532:65532", Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", string(payload)}, Labels: map[string]string{"io.portainer.log-export.exclude": "true"}}
 	host := &container.HostConfig{NetworkMode: container.NetworkMode("container:" + id), ReadonlyRootfs: true, CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges:true"}, LogConfig: container.LogConfig{Type: "json-file", Config: map[string]string{"max-size": "2m", "max-file": "1"}}}
 	helper, err := d.ContainerCreate(ctx, conf, host, nil, nil, "")
 	if err != nil {

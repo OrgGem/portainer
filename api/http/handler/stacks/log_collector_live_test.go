@@ -20,6 +20,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Exercise the Edge branch of ClientFactory using an isolated Agent as the
+// far side. The control-plane check-in and Chisel transport are separate.
+type labEdgeTunnel struct {
+	portainer.ReverseTunnelService
+	endpoint *portainer.Endpoint
+}
+
+func (s *labEdgeTunnel) TunnelAddr(ep *portainer.Endpoint) (string, error) {
+	if ep.EdgeID != "lab" || ep.ID != s.endpoint.ID {
+		return "", fmt.Errorf("unexpected Edge environment")
+	}
+	return strings.TrimPrefix(s.endpoint.URL, "tcp://"), nil
+}
+
 // Run on a disposable Linux Docker daemon with the pinned image preloaded.
 // Use a fresh Agent on the same daemon for the second transport.
 func TestCollectorLive(t *testing.T) {
@@ -35,7 +49,7 @@ func TestCollectorLive(t *testing.T) {
 	}
 	source := run(t, "run", "--pull=never", "--network=none", "--log-driver=json-file", "--log-opt=max-size=10k", "-d", "alpine:latest", "sleep", "600")
 	t.Cleanup(func() { run(t, "rm", "-f", source) })
-	for _, mode := range []string{"local", "agent"} {
+	for _, mode := range []string{"local", "agent", "edge"} {
 		t.Run(mode, func(t *testing.T) {
 			h, db, _, ep := managedFixture(t)
 			t.Setenv("PORTAINER_VECTOR_HOT_RELOAD", "1")
@@ -44,7 +58,12 @@ func TestCollectorLive(t *testing.T) {
 			ss := crypto.NewECDSAService("")
 			_, _, err := ss.GenerateKeyPair()
 			require.NoError(t, err)
-			h.DockerClientFactory = dc.NewClientFactory(ss, nil)
+			var tunnel portainer.ReverseTunnelService
+			if mode == "edge" {
+				t.Setenv("PORTAINER_VECTOR_EDGE", "1")
+				tunnel = &labEdgeTunnel{endpoint: ep}
+			}
+			h.DockerClientFactory = dc.NewClientFactory(ss, tunnel)
 			reopen := func() *Handler {
 				t.Helper()
 				require.NoError(t, db.Close())
@@ -54,10 +73,10 @@ func TestCollectorLive(t *testing.T) {
 				saved, err := db.Endpoint().Endpoint(ep.ID)
 				require.NoError(t, err)
 				require.Equal(t, ep.URL, saved.URL)
-				return &Handler{DataStore: db, DockerClientFactory: dc.NewClientFactory(ss, nil)}
+				return &Handler{DataStore: db, DockerClientFactory: dc.NewClientFactory(ss, tunnel)}
 			}
 			var agentID string
-			if mode == "agent" {
+			if mode != "local" {
 				// Docker may change an ephemeral mapping on restart. Keep
 				// the endpoint immutable, as required by the registration.
 				listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -68,6 +87,10 @@ func TestCollectorLive(t *testing.T) {
 				agentID = id
 				t.Cleanup(func() { run(t, "rm", "-f", id) })
 				ep.Type = portainer.AgentOnDockerEnvironment
+				if mode == "edge" {
+					ep.Type = portainer.EdgeAgentOnDockerEnvironment
+					ep.EdgeID = "lab"
+				}
 				ep.URL = "tcp://" + run(t, "port", id, "9001/tcp")
 				ep.TLSConfig.TLS, ep.TLSConfig.TLSSkipVerify = true, true
 				require.NoError(t, db.Endpoint().UpdateEndpoint(ep.ID, ep))
@@ -184,7 +207,7 @@ func TestCollectorLive(t *testing.T) {
 					require.False(t, s.PendingStop)
 					t.Logf("offline stop accepted as 202, restored request at revision %d", change.Operation.Revision)
 				} else {
-					change, err = h.commitLogChange(ctx, ep, logDetails{Global: true, logEnvironment: logEnvironment{ID: ep.ID, Managed: true, Agent: mode == "agent"}}, logexport.Change{Action: action, Version: c.Version, SourceID: rule.SourceID, ID: rule.ID, Actor: u.ID}, logSource{})
+					change, err = h.commitLogChange(ctx, ep, logDetails{Global: true, logEnvironment: logEnvironment{ID: ep.ID, Managed: true, Agent: mode != "local"}}, logexport.Change{Action: action, Version: c.Version, SourceID: rule.SourceID, ID: rule.ID, Actor: u.ID}, logSource{})
 					require.NoError(t, err)
 					s = h.manageCollector(ctx, ep, "reconcile", "")
 				}

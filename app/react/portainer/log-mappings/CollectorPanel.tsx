@@ -82,7 +82,8 @@ export function CollectorPanel({
           >
             {environments.map((env) => (
               <option key={env.ID} value={env.ID}>
-                {env.Name} · {env.Agent ? 'Agent' : 'Local'}
+                {env.Name} ·{' '}
+                {env.Edge ? 'Edge Agent' : env.Agent ? 'Agent' : 'Local'}
               </option>
             ))}
           </select>
@@ -477,7 +478,7 @@ function StoragePolicy({ policy }: { policy: LogexportCollectorStorage }) {
     <div className="text-sm">
       <strong>Buffer per active rule</strong>
       <ul>
-        {(['Host', 'S3', 'Loki'] as const).map((kind) => {
+        {(['Host', 'S3', 'Loki', 'Elasticsearch'] as const).map((kind) => {
           const queue = policy[kind];
           if (!queue) return null;
           return (

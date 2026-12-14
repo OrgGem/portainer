@@ -138,3 +138,51 @@ test('copies a service archive filter without altering the archive', async () =>
     },
   });
 });
+
+test('targets only the approved Elasticsearch binding alongside Loki', async () => {
+  const requests: unknown[] = [];
+  server.use(
+    http.put('/api/stacks/log-mappings', async ({ request }) => {
+      requests.push(await request.json());
+      return HttpResponse.json({ ...config, Version: 6 });
+    })
+  );
+  const env = {
+    ID: 3,
+    Name: 'test',
+    Global: true,
+    Managed: true,
+    Offline: false,
+    Config: config,
+    Sources: [source],
+    Search: { Name: 'Loki', Binding: 'loki' },
+    Elasticsearch: { Name: 'Orders', Binding: 'es' },
+  };
+  const saved = vi.fn();
+  const Panel = withTestQueryProvider(() => (
+    <SearchExport env={env} config={config} source={source} saved={saved} />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  expect(screen.getAllByText('Open in Grafana')).toHaveLength(1);
+  await user.selectOptions(screen.getByLabelText('Elasticsearch scope'), 'api');
+  await user.selectOptions(
+    screen.getByLabelText('Elasticsearch input'),
+    'postgres'
+  );
+  await user.click(
+    screen.getByRole('button', { name: 'Start sending to Elasticsearch' })
+  );
+  await waitFor(() => expect(saved).toHaveBeenCalled());
+  expect(requests).toEqual([
+    {
+      Version: 5,
+      SourceID: source.ID,
+      Action: 'start-search',
+      Kind: 'Elasticsearch',
+      Binding: 'es',
+      Definition: { Service: 'api', Parser: 'postgres' },
+    },
+  ]);
+  expect(screen.getByLabelText('Loki input')).toHaveValue('auto');
+});

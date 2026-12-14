@@ -11,42 +11,13 @@ import { PageHeader } from '@@/PageHeader';
 import { Widget, WidgetBody } from '@@/Widget';
 
 import styles from './Logs.module.css';
-import { Environment, Replica, Template, presets } from './format';
+import { mappingInventory, Row, presets } from './format';
 import { CollectorPanel } from './CollectorPanel';
 import { S3Panel } from './S3Panel';
 import { RetentionPanel } from './RetentionPanel';
 import { LogEditor } from './LogEditor';
 import { changeMapping } from './routing';
 
-interface Row {
-  ID: string;
-  SourceID: string;
-  Name: string;
-  Service: string;
-  StackID: number;
-  Environment: Environment;
-  Destination: string;
-  Kind: string;
-  Path: string;
-  Codec: string;
-  TemplateID: string;
-  Version: number;
-  Status: string;
-  SyncState?: string;
-  Enabled: boolean;
-  ConfigVersion: number;
-  ConditionCount?: number;
-  FilterMode?: string;
-  Containers: Replica[];
-}
-interface Inventory {
-  Global?: boolean;
-  Environments: Environment[];
-  Items: Row[];
-  Templates: Template[];
-  Total: number;
-  ContainerCount: number;
-}
 const empty = {
   environmentId: '',
   q: '',
@@ -72,15 +43,17 @@ export function LogMappingsView() {
   const query = useQuery({
     queryKey: ['log-mappings', 'inventory', applied, offset],
     queryFn: async () =>
-      (
-        await logMappings({
-          query: {
-            ...applied,
-            environmentId: Number(applied.environmentId) || undefined,
-            offset,
-          },
-        })
-      ).data as Inventory,
+      mappingInventory(
+        (
+          await logMappings({
+            query: {
+              ...applied,
+              environmentId: Number(applied.environmentId) || undefined,
+              offset,
+            },
+          })
+        ).data
+      ),
     refetchInterval: (data) =>
       data?.Items.some(
         (r) => r.Status === 'Pending stop' || r.SyncState === 'Pending'
@@ -126,7 +99,7 @@ export function LogMappingsView() {
                 <h3>Log export rules</h3>
                 <p>
                   Archive logs on the host or Amazon S3. Send live application
-                  logs to Loki for search in Grafana.
+                  logs to Loki or Elasticsearch.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -292,7 +265,7 @@ export function LogMappingsView() {
                   {
                     key: 'kind',
                     label: 'Storage',
-                    values: ['Host', 'S3', 'Loki'],
+                    values: ['Host', 'S3', 'Loki', 'Elasticsearch'],
                   },
                   {
                     key: 'codec',

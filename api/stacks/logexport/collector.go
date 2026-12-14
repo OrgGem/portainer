@@ -33,6 +33,7 @@ type CollectorRoute struct {
 	EnvironmentID        portainer.EndpointID
 	StackID              portainer.StackID
 	Directory            string
+	Elastic              *ElasticTarget
 	Loki                 *LokiTarget
 	S3                   *S3Target
 }
@@ -58,7 +59,10 @@ func (r CollectorRoute) program() (string, error) {
 		"since": max(r.Rule.EnabledAt, r.Since), "env_id": r.EnvironmentID, "stack_id": r.StackID, "stack_name": m.Stack, "service": svc,
 	}
 	suffix := collectorLoki
-	if r.Loki == nil {
+	if r.Loki != nil && r.Elastic != nil || r.S3 != nil && (r.Elastic != nil || r.Loki != nil) {
+		return "", ErrInvalid
+	}
+	if r.Loki == nil && r.Elastic == nil {
 		if d.Format.Validate() != nil || !slices.Contains([]string{"text", "json", "postgres"}, d.Parser) || len(r.Directory) > 900 {
 			return "", ErrInvalid
 		}
@@ -78,12 +82,19 @@ func (r CollectorRoute) program() (string, error) {
 			params["separator"] = "\t"
 		}
 		suffix = collectorProject
-	} else if !slices.Contains([]string{"auto", "json", "postgres"}, d.Parser) || !r.Loki.AgentCompatible() || r.Loki.EnvironmentID != r.EnvironmentID {
+	} else if !slices.Contains([]string{"auto", "json", "postgres"}, d.Parser) {
+		return "", ErrInvalid
+	} else if r.Elastic != nil {
+		if !r.Elastic.valid() || r.Elastic.EnvironmentID != r.EnvironmentID {
+			return "", ErrInvalid
+		}
+		suffix += "\nrecord.\"@timestamp\" = event_time\nrecord.timestamp = event_time\nrecord.portainer_event_id = uuid_v4()\n. = record\n"
+	} else if !r.Loki.AgentCompatible() || r.Loki.EnvironmentID != r.EnvironmentID {
 		return "", ErrInvalid
 	}
 	end := ""
 	if r.Until != 0 {
-		if r.Until <= max(r.Since, r.Rule.EnabledAt) || r.Loki != nil || r.S3 != nil {
+		if r.Until <= max(r.Since, r.Rule.EnabledAt) || r.Loki != nil || r.Elastic != nil || r.S3 != nil {
 			return "", ErrInvalid
 		}
 		end = fmt.Sprintf("if to_unix_timestamp!(.timestamp, unit: \"nanoseconds\") >= %d { abort }\n", r.Until)
@@ -122,6 +133,8 @@ func CollectorConfig(routes []CollectorRoute) ([]byte, error) {
 		ext := strings.ToLower(r.Rule.Definition.Format.Codec)
 		var sink map[string]any
 		switch {
+		case r.Elastic != nil:
+			sink = r.Elastic.vectorConfig()
 		case r.Loki != nil:
 			sink = r.Loki.vectorConfig()
 		case r.S3 != nil:

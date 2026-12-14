@@ -101,6 +101,14 @@ func (t LokiTarget) Dashboard(stack portainer.StackID, service, container string
 // Loki routing is independent of archive fields and never accepts an arbitrary
 // output path, encoding or extra columns from a client.
 func (c *Config) startSearch(change Change, name string, services []string, global bool) error {
+	kind := change.Kind
+	if kind == "" {
+		kind = "Loki"
+	}
+	if kind != "Loki" && kind != ElasticKind {
+		return ErrInvalid
+	}
+	sameKind := func(r Rule) bool { return c.SearchRule(r) && c.ElasticRule(r) == (kind == ElasticKind) }
 	svc := change.Definition.Service
 	parser := change.Definition.Parser
 	if parser == "" {
@@ -115,9 +123,9 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 	// Do not let a whole-stack fallback silently resume unfiltered delivery
 	// when a service-specific filter stops (or vice versa).
 	for _, r := range c.Rules {
-		if r.EnabledBy != 0 && r.SourceID == change.SourceID && c.SearchRule(r) &&
+		if r.EnabledBy != 0 && r.SourceID == change.SourceID && sameKind(r) &&
 			(svc == "" || r.Definition.Service == "") && (r.Definition.Filter != nil || change.Definition.Filter != nil) {
-			return fmt.Errorf("%w: stop overlapping stack or service Loki exports first", ErrInvalid)
+			return fmt.Errorf("%w: stop overlapping stack or service %s exports first", ErrInvalid, kind)
 		}
 	}
 	if !global || change.Actor <= 0 || change.SourceID == "" || change.Binding == "" || change.ApprovedBinding != change.Binding || !label.MatchString(change.Name) || svc != "" && !slices.Contains(services, svc) {
@@ -125,7 +133,7 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 	}
 	var dest string
 	for _, d := range c.Destinations {
-		if d.Kind == "Loki" && c.SearchBindings[d.ID] == change.Binding {
+		if d.Kind == kind && c.SearchBindings[d.ID] == change.Binding {
 			dest = d.ID
 			break
 		}
@@ -138,18 +146,18 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 			c.SearchBindings = make(map[string]string)
 		}
 		dest = uuid.NewString()
-		c.Destinations = append(c.Destinations, Destination{dest, change.Name, "Loki"})
+		c.Destinations = append(c.Destinations, Destination{dest, change.Name, kind})
 		c.SearchBindings[dest] = change.Binding
 	}
-	definition := Definition{Service: svc, DestinationID: dest, Stream: "both", Parser: parser, Filter: change.Definition.Filter, TemplateID: "loki", Format: Format{Codec: "JSONL"}}
+	definition := Definition{Service: svc, DestinationID: dest, Stream: "both", Parser: parser, Filter: change.Definition.Filter, TemplateID: strings.ToLower(kind), Format: Format{Codec: "JSONL"}}
 	for i, r := range c.Rules {
-		if r.SourceID == change.SourceID && r.Definition.Service == svc && c.SearchRule(r) {
+		if r.SourceID == change.SourceID && r.Definition.Service == svc && sameKind(r) {
 			if r.EnabledBy != 0 {
 				return ErrInvalid
 			}
 			if r.Definition.DestinationID == dest {
 				if r.Definition.Filter != nil && definition.Filter == nil && change.Definition.Parser == "" {
-					return fmt.Errorf("%w: explicitly choose a Loki input to clear a filter", ErrInvalid)
+					return fmt.Errorf("%w: explicitly choose a search input to clear a filter", ErrInvalid)
 				}
 				if !reflect.DeepEqual(r.Definition, definition) {
 					c.Rules[i].Version++

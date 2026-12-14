@@ -23,7 +23,8 @@ grep -q "io.portainer.log-export.$LAB" "$tmp/collector.go"
 # Only the test build redirects network sinks to loopback fixtures in the
 # collector's network namespace. Keep the generated labels, keys and codecs.
 sed -e '/sink = r.Loki.vectorConfig()/a\            sink["endpoint"] = "http://127.0.0.1:3100"
- /sink = r.S3.vectorConfig/a\            sink["endpoint"] = "http://127.0.0.1:9100"; sink["auth"] = map[string]string{"access_key_id":"fixture", "secret_access_key":"fixture"}; sink["batch"].(map[string]any)["timeout_secs"] = 2
+ /sink = r.Elastic.vectorConfig()/a\            sink["endpoints"] = []string{"http://127.0.0.1:9100"}
+ /sink = r.S3.vectorConfig/a\            sink["endpoint"] = "http://127.0.0.1:9100"; sink["auth"] = map[string]string{"access_key_id":"fixture", "secret_access_key":"fixture"}
 ' "$graph" > "$tmp/sinks.go"
 grep -q '127.0.0.1:9100' "$tmp/sinks.go"
 printf '{"Replace":{"%s":"%s/collector.go","%s":"%s/sinks.go"}}' "$src" "$tmp" "$graph" "$tmp" > "$tmp/overlay.json"
@@ -44,7 +45,7 @@ for _ in {1..30}; do
     if remote info >/dev/null 2>&1; then break; fi
     sleep 1
 done
-docker save alpine:latest portainer/agent:2.45.3 timberio/vector:0.63.0-alpine | remote load
+docker save alpine:latest python:3.13-alpine portainer/agent:2.45.3 timberio/vector:0.63.0-alpine | remote load
 test "$image" = "$(remote image inspect timberio/vector:0.63.0-alpine --format '{{.Id}}')"
 remote run -d -p 9002:9001 -v /var/run/docker.sock:/var/run/docker.sock:ro --name transport portainer/agent:2.45.3
 python3 -u deploy/standalone/tests/vector_acceptance.py "$tmp/portainer" "$engine"

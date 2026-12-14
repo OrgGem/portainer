@@ -1,3 +1,4 @@
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
@@ -31,7 +32,7 @@ test('accepts a saved intent without treating it as applied', async () => {
     ID: 'gone',
     Version: 4,
   });
-  expect(result.pending).toEqual(operation);
+  expect(result.pending).toEqual({ ...operation, action: 'stop' });
   expect(result.config).not.toHaveProperty('Operation');
   expect(result.config.Version).toBe(5);
 });
@@ -87,3 +88,52 @@ test('hides pending notice once the correct revision is verified', async () => {
   expect(screen.getByRole('status')).toHaveTextContent('Revision 12 saved');
   await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
 });
+
+test.each(['start', 'start-search', 'stop'] as const)(
+  'handles HTTP 202 %s when the whole collector is paused before ACK',
+  async (action) => {
+    let client: QueryClient;
+    server.use(
+      http.put(url, () =>
+        HttpResponse.json(
+          {
+            Version: 5,
+            Rules: [],
+            Destinations: [],
+            Templates: [],
+            Operation: operation,
+          },
+          { status: 202 }
+        )
+      ),
+      http.get(url + '/collector', () => {
+        return HttpResponse.json({
+          Request: operation,
+          Running: false,
+          Paused: true,
+          SyncState: 'Paused',
+          DesiredRevision: 12,
+          AppliedRevision: 11,
+        });
+      })
+    );
+    const result = await changeMapping(7, {
+      Action: action,
+      ID: 'r',
+      Version: 4,
+    });
+    const Panel = withTestQueryProvider(() => {
+      client = useQueryClient();
+      return <RoutingProgress environmentId={7} request={result.pending!} />;
+    });
+    const view = render(<Panel />);
+    await waitFor(() =>
+      expect(
+        client.getQueryData(['vector-collector', 7, operation.ID])
+      ).toMatchObject({ SyncState: 'Paused', AppliedRevision: 11 })
+    );
+    expect(view.container.textContent?.includes('Waiting for Vector')).toBe(
+      action !== 'stop'
+    );
+  }
+);

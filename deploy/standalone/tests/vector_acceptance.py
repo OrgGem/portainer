@@ -196,7 +196,11 @@ def start_archive(env, source, kind):
     if storage and kind == "Host":
         start_worker(env, dest)
     if kind == "S3":
-        binding = hashlib.sha256(b"1/Lab/pt-test-bucket/us-east-1/lab").hexdigest()
+        catalog = api(maps + f"/s3?environmentId={env}")
+        target = catalog["Targets"][0]
+        assert target["BatchSeconds"] == 2 and target["BatchMiB"] == 1
+        binding = target["Binding"]
+        assert binding == hashlib.sha256(f"{env}/Lab/pt-test-bucket/us-east-1/lab".encode()).hexdigest()
         update(env, "bind-s3", ID=dest, Binding=binding)
     rule = update(env, "save", SourceID=source, Definition=dict(**archive, DestinationID=dest))["Rules"][-1]
     update(env, "start", SourceID=source, ID=rule["ID"])
@@ -207,7 +211,7 @@ def launch(tenant):
     loki = dict(EnvironmentID=1, Name="Review", Endpoint="https://loki.invalid",
                 Tenant=tenant, GrafanaURL="http://localhost:3000",
                 DatasourceUID="pt-loki", DashboardUID="pg-app-a")
-    s3 = dict(EnvironmentID=1, Name="Lab", Bucket="pt-test-bucket", Region="us-east-1", Prefix="lab")
+    s3 = dict(EnvironmentID=1, Name="Lab", Bucket="pt-test-bucket", Region="us-east-1", Prefix="lab", BatchSeconds=2, BatchMiB=1)
     ip = docker("inspect", "-f", "{{.NetworkSettings.Networks.bridge.IPAddress}}", engine)
     policies = []
     if storage:
@@ -220,7 +224,9 @@ def launch(tenant):
         "-v", binary + ":/portainer:ro", "-e", "PORTAINER_VECTOR_HOT_RELOAD=1,2,3",
         "-e", "PORTAINER_VECTOR_STORAGE=" + json.dumps(policies),
         "-e", "PORTAINER_LOG_EXPORT_LOKI_TARGETS=" + json.dumps([loki]),
-        "-e", "PORTAINER_LOG_EXPORT_S3_TARGETS=" + json.dumps([s3]),
+        "-e", "PORTAINER_LOG_EXPORT_ELASTICSEARCH_TARGETS=" + json.dumps([
+            dict(EnvironmentID=2, Name="Lab index", Endpoint="https://logs.example.org", IndexPrefix="orders")]),
+        "-e", "PORTAINER_LOG_EXPORT_S3_TARGETS=" + json.dumps([s3, dict(s3, EnvironmentID=2)]),
         "portainer/portainer-ce:2.45.3", "--http-enabled", "--setup-token", setup)
     return ip
 
@@ -565,7 +571,7 @@ def outage(pg, loki, expected):
     if storage:
         delivery(2, host_dest, 0)
     conf = details(2)["Config"]
-    rule = conf["Rules"][0]
+    rule = next(r for r in conf["Rules"] if r["Definition"]["DestinationID"] == host_dest)
 
     def emit(i):
         line = json.dumps(dict(user="app_a", timestamp="2026-12-03 12:20:20.233 UTC",
@@ -662,6 +668,52 @@ def exercise():
     verify_sinks(pg, source, sink, stack, dest, expected)
 
 
+def agent_archive():
+    """Exercise a second environment, including host-scoped keys and a retry."""
+    fixture = Path(__file__).parent.resolve() / "fixtures/vector_objects.py"
+    receiver = remote("run", "-d", "--network", "container:" + vector,
+                      "python:3.13-alpine", "sleep", "180")
+    docker("cp", str(fixture), engine + ":/tmp/objects.py")
+    remote("cp", "/tmp/objects.py", receiver + ":/sink.py")
+    remote("exec", "-d", receiver, "python", "/sink.py")
+    source = remote("run", "-d", "--network=none", "alpine:latest", "sleep", "180")
+    dest = start_archive(2, "container/" + source, "S3")
+    assert "Elasticsearch" not in details(1)
+    target = details(2)["Elasticsearch"]
+    assert "Endpoint" not in target
+    update(2, "start-search", Kind="Elasticsearch", SourceID="container/" + source,
+           Binding=target["Binding"], Definition=mapping)
+    for app in ("app_b", "app_a"):
+        line = json.dumps(dict(user=app, timestamp="2026-12-03 12:20:20.233 UTC",
+                          error_severity="LOG", message="duration: 1 ms  statement: SELECT 12"))
+        remote("exec", source, "sh", "-c", 'echo "$1" >/proc/1/fd/1', "sh", line)
+    def events():
+        raw = remote("exec", receiver, "sh", "-c", "cat /tmp/events 2>/dev/null || true")
+        return [json.loads(line) for line in raw.splitlines()]
+    first = wait(events)[0]
+    assert first[0] == 503
+    remote("exec", receiver, "rm", "/tmp/block")
+    success = wait(lambda: [e for e in events() if e[0] == 200])
+    assert len(success) == 1 and success[0][1:] == first[1:]
+    _, path, rows = success[0]
+    assert path.startswith(f"/pt-test-bucket/lab/env-2/s3-{dest}/continuous/container-{source}/queries/")
+    assert path.endswith(".jsonl.gz")
+    assert [(r["user"],r["query_string"]) for r in rows] == [("app_a", "SELECT 12")]
+    rule = next(r for r in details(2)["Config"]["Rules"] if r["Definition"]["DestinationID"] == dest)
+    update(2, "stop", SourceID=rule["SourceID"], ID=rule["ID"])
+    def bulk():
+        raw = remote("exec", receiver, "sh", "-c", "cat /tmp/bulk 2>/dev/null || true")
+        return [json.loads(line) for line in raw.splitlines()]
+    meta, doc = wait(bulk)
+    assert meta["index"]["_index"].startswith("orders-env-2-")
+    assert meta["index"]["_id"] and doc["@timestamp"] and doc["container_id"] == source
+    assert doc["user"] == "app_a" and doc["query_string"] == "SELECT 12"
+    rule = next(r for r in details(2)["Config"]["Rules"] if r["Definition"]["TemplateID"] == "elasticsearch")
+    update(2, "stop", SourceID=rule["SourceID"], ID=rule["ID"])
+    print("Agent Elasticsearch verified: scoped index, App A only, bulk ID and timestamp")
+    print("Agent S3 verified: scoped key, App A only, gzip, retry after 503")
+
+
 def cleanup():
     def remove(*args):
         subprocess.run(["docker", *args], stdout=subprocess.DEVNULL, check=False)
@@ -686,6 +738,7 @@ def cleanup():
 if __name__ == "__main__":
     try:
         install()
+        agent_archive()
         exercise()
     finally:
         cleanup()

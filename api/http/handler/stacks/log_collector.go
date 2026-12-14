@@ -39,8 +39,31 @@ const (
 	collectorInterval = 15 * time.Second
 )
 
+func logAgent(ep *portainer.Endpoint) bool {
+	return ep.Type == portainer.AgentOnDockerEnvironment || ep.Type == portainer.EdgeAgentOnDockerEnvironment
+}
+
 func logEnvironmentSupported(ep *portainer.Endpoint) bool {
-	return ep != nil && (ep.Type == portainer.AgentOnDockerEnvironment || ep.Type == portainer.DockerEnvironment && strings.HasPrefix(ep.URL, "unix://"))
+	if ep == nil {
+		return false
+	}
+	if ep.Type == portainer.EdgeAgentOnDockerEnvironment {
+		return ep.EdgeID != "" && !ep.Edge.AsyncMode
+	}
+	return ep.Type == portainer.AgentOnDockerEnvironment || ep.Type == portainer.DockerEnvironment && strings.HasPrefix(ep.URL, "unix://")
+}
+
+// Do not open tunnels during inventory for unrelated Edge environments.
+// Keep existing registrations reachable after removal from the pilot list.
+func (h *Handler) logEnvironmentAvailable(ep *portainer.Endpoint) bool {
+	if !logEnvironmentSupported(ep) {
+		return false
+	}
+	if ep.Type != portainer.EdgeAgentOnDockerEnvironment || (listedEnvironment("PORTAINER_VECTOR_EDGE", ep.ID) && pilotCollector(ep.ID)) {
+		return true
+	}
+	registered, err := logexport.HasCollector(h.DataStore, ep.ID)
+	return err == nil && registered
 }
 
 type collectorRegistration = logexport.CollectorRegistration
@@ -84,7 +107,7 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		return httperror.BadRequest("Invalid environment", nil)
 	}
 	ep, err := h.DataStore.Endpoint().Endpoint(portainer.EndpointID(id))
-	if err != nil || !logEnvironmentSupported(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+	if err != nil || !h.logEnvironmentAvailable(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Docker Standalone access required", nil)
 	}
 	if ep.Type == portainer.DockerEnvironment && !pilotCollector(ep.ID) {
@@ -139,6 +162,12 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 // Only explicitly registered Docker Standalone environments are reconciled.
 // Each host keeps its last applied topology during a control-plane outage.
 func (h *Handler) runCollectors(ctx context.Context) {
+	// A synchronous Edge tunnel may take two check-in periods to open.
+	// Keep that wait out of the Local and regular Agent scheduler.
+	go h.runCollectorGroup(ctx, true)
+	h.runCollectorGroup(ctx, false)
+}
+func (h *Handler) runCollectorGroup(ctx context.Context, edge bool) {
 	timer := time.NewTicker(collectorInterval)
 	defer timer.Stop()
 	for {
@@ -148,7 +177,7 @@ func (h *Handler) runCollectors(ctx context.Context) {
 			var wg sync.WaitGroup
 			for i := range eps {
 				ep := &eps[i]
-				if !logEnvironmentSupported(ep) || ctx.Err() != nil {
+				if (ep.Type == portainer.EdgeAgentOnDockerEnvironment) != edge || !logEnvironmentSupported(ep) || ctx.Err() != nil {
 					continue
 				}
 				reg, err := h.registration(ep.ID)
@@ -293,7 +322,7 @@ func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *por
 				m.Commit = t.stack.CurrentDeploymentInfo.ConfigHash
 			}
 		}
-		routes = append(routes, logexport.CollectorRoute{JSONFileSegmentBytes: jsonFileSegment(v.HostConfig.LogConfig), Storage: reg.Storage, Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Loki: t.search, S3: t.archive})
+		routes = append(routes, logexport.CollectorRoute{JSONFileSegmentBytes: jsonFileSegment(v.HostConfig.LogConfig), Storage: reg.Storage, Rule: t.rule, Meta: m, EnvironmentID: ep.ID, StackID: stackID, Directory: t.directory(), Elastic: t.elastic, Loki: t.search, S3: t.archive})
 	}
 	slices.SortFunc(routes, func(a, b logexport.CollectorRoute) int { return cmp.Compare(routeKey(a), routeKey(b)) })
 	return routes, nil
@@ -496,10 +525,13 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 		if status.LocalExportRoot != "" && (!h.localReady(reg) || checkLocalMount(ctx, d, h.exports.host, reg.LocalExportRoot) != nil) {
 			return fail("Cannot verify the Local export mount")
 		}
-		if reg.ContainerID == "" && ep.Type == portainer.AgentOnDockerEnvironment && h.hasLocalWriter(ctx, info.ID) {
+		if reg.ContainerID == "" && logAgent(ep) && h.hasLocalWriter(ctx, info.ID) {
 			return fail("Verify and stop the existing Local exports before installing Vector through an Agent")
 		}
 		if reg.ContainerID == "" {
+			if ep.Type == portainer.EdgeAgentOnDockerEnvironment && (!h.logEnvironmentAvailable(ep) || !pilotCollector(ep.ID)) {
+				return fail("Enable Edge and hot reload for this environment before installing Vector")
+			}
 			status.Storage, err = logexport.StorageForInstall(os.Getenv("PORTAINER_VECTOR_STORAGE"), ep.ID, info.ID)
 			if err != nil {
 				return fail("Check PORTAINER_VECTOR_STORAGE and its environment and Docker host IDs")

@@ -44,6 +44,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Check Vector image and version consistency
+        run: python3 deploy/standalone/tests/vector_versions.py
       - name: Extract the pinned Vector binary for log export tests
         run: |
           image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343

@@ -29,13 +29,14 @@ type WorkerPolicy struct {
 // StorageWorker is the sole writer on this volume. The lock covers both
 // admission and retention. Nothing in this process requires the Docker API.
 type StorageWorker struct {
-	mu        sync.Mutex
-	host      *Host
-	lock      *os.File
-	policy    WorkerPolicy
-	status    WorkerStatus
-	previews  map[string]retentionPreview
-	overrides map[string]int
+	mu            sync.Mutex
+	host          *Host
+	lock          *os.File
+	syncDirectory func() error
+	policy        WorkerPolicy
+	status        WorkerStatus
+	previews      map[string]retentionPreview
+	overrides     map[string]int
 }
 
 func OpenStorageWorker(dir string, raw []byte, remove bool) (*StorageWorker, error) {
@@ -71,7 +72,7 @@ func OpenStorageWorker(dir string, raw []byte, remove bool) (*StorageWorker, err
 	}
 	h := &Host{root: root, limit: policy.QuotaMiB << 20}
 	h.measure()
-	w := &StorageWorker{overrides: map[string]int{}, host: h, lock: lock, policy: policy, status: WorkerStatus{EnvironmentID: policy.EnvironmentID,
+	w := &StorageWorker{overrides: map[string]int{}, host: h, lock: lock, syncDirectory: lock.Sync, policy: policy, status: WorkerStatus{EnvironmentID: policy.EnvironmentID,
 		LimitBytes: h.limit, DeleteExpired: remove, Retention: map[string]RetentionReport{}}}
 	if err := w.loadOverrides(); err != nil {
 		w.Close()
@@ -151,9 +152,17 @@ func workerDirectory(root *os.Root, dir string) (*os.Root, error) {
 	return parent, nil
 }
 
+func (w *StorageWorker) writableBytes() int64 {
+	remaining := w.host.RemainingBytes()
+	if w.status.ManageRetention {
+		return max(0, remaining-retentionReserve)
+	}
+	return remaining
+}
+
 func (w *StorageWorker) appendLine(name string, line []byte) error {
 	h := w.host
-	if int64(len(line)) > h.RemainingBytes() {
+	if int64(len(line)) > w.writableBytes() {
 		return ErrLimit
 	}
 	var stat unix.Statfs_t
@@ -202,7 +211,7 @@ func (w *StorageWorker) ServeHTTP(out http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/status" {
 		w.mu.Lock()
 		w.status.Days = w.policy.Destinations
-		w.status.RemainingBytes = w.host.RemainingBytes()
+		w.status.RemainingBytes = w.writableBytes()
 		body, err := json.Marshal(w.status)
 		w.mu.Unlock()
 		if err != nil {

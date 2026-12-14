@@ -16120,6 +16120,8 @@ components:
       type: object
     logexport.CollectorStorage:
       properties:
+        Elasticsearch:
+          $ref: "#/components/schemas/logexport.QueuePolicy"
         Host:
           $ref: "#/components/schemas/logexport.QueuePolicy"
         HostWorker:
@@ -20232,6 +20234,10 @@ components:
       type: object
     stacks.catalogItem:
       properties:
+        BatchMiB:
+          type: integer
+        BatchSeconds:
+          type: integer
         Binding:
           type: string
         Bucket:
@@ -20694,6 +20700,8 @@ components:
           type: boolean
         CollectorEligible:
           type: boolean
+        Edge:
+          type: boolean
         ID:
           type: integer
         Managed:
@@ -20713,6 +20721,10 @@ components:
           $ref: "#/components/schemas/logexport.Config"
         ContainerCount:
           type: integer
+        Edge:
+          type: boolean
+        Elasticsearch:
+          $ref: "#/components/schemas/stacks.logSearchSettings"
         Environments:
           items:
             $ref: "#/components/schemas/stacks.logEnvironment"

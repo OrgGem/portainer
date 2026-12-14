@@ -20,6 +20,9 @@ import (
 // Helpers have no socket, network or access to exported logs. The main Vector
 // process only ever mounts /config read-only, including on rootless Docker.
 func newCollectorHelper(ctx context.Context, d *client.Client, conf *container.Config, mounts ...mount.Mount) (string, func(), error) {
+	if imageVersion(conf.Image) == "" {
+		return "", nil, logexport.ErrInvalid
+	}
 	if conf.Image == "" {
 		conf.Image = collectorImage
 	}
@@ -53,9 +56,9 @@ mv /config/candidate.json /config/managed.json`
 // Only the private ACK volume is writable here. Trim before the next
 // activation, after recording the previous counter. Truncating in place keeps
 // any still-open append descriptor attached to the correct file.
-func trimAcknowledgements(ctx context.Context, d *client.Client, volume string) error {
+func trimAcknowledgements(ctx context.Context, d *client.Client, volume, image string) error {
 	const script = `test ! -L "$1" && test -f "$1" && : > "$1"`
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: image,
 		Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", logexport.AckFile},
 	}, mount.Mount{Type: mount.TypeVolume, Source: volume + "-data", Target: "/var/lib/vector"})
 	if err != nil {
@@ -148,8 +151,8 @@ type collectorReader struct {
 	id     string
 }
 
-func openReader(ctx context.Context, d *client.Client, volume string) (collectorReader, func(), error) {
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Cmd: []string{"--version"}},
+func openReader(ctx context.Context, d *client.Client, volume, image string) (collectorReader, func(), error) {
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: image, Cmd: []string{"--version"}},
 		mount.Mount{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config", ReadOnly: true},
 		mount.Mount{Type: mount.TypeVolume, Source: volume + "-data", Target: "/var/lib/vector", ReadOnly: true})
 	return collectorReader{client: d, id: id}, cleanup, err

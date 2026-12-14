@@ -211,3 +211,5 @@ pnpm exec vitest run --maxWorkers=2 app/react/portainer/log-mappings
 | T1 SDK, T2 khác biệt Go/VRL, T3 thiếu test, T4 handler quá nhiều trách nhiệm | Lần lượt 11G.5, 11G.4, test xuyên suốt và CI ở 11G.6, 11G.1                                            |
 
 **Sau 11G** — [11H](LOG-VECTOR-11H.md) thử nghiệm retention và quota tại host, buffer và chính sách nghẽn từng đích. [11I](LOG-VECTOR-11I.md) bổ sung số liệu giao nhận, cảnh báo và chỉnh retention. [11J](LOG-VECTOR-11J.md) triển khai nâng và hạ phiên bản lúc bảo trì, kiểm thử tải và mất kết nối kéo dài trên hai Docker daemon cùng máy. Cần đối chiếu trên các máy tách biệt trước khi mở rộng. Chỉ xem xét Edge Agent và Elasticsearch sau khi các luồng hiện tại đã ổn định.
+
+**Cập nhật sau 11J** — [11K](LOG-VECTOR-11K.md) bổ sung cấu hình S3, xử lý các lỗi đã rà soát và thử Edge đồng bộ có điều kiện. [Phase 12](LOG-ELASTICSEARCH.md) bổ sung Elasticsearch cho collector do Portainer quản lý. Các bước kiểm tra trên dịch vụ thật được nêu trong từng tài liệu.

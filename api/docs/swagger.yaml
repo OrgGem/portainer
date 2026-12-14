@@ -3089,6 +3089,8 @@ definitions:
     type: object
   logexport.CollectorStorage:
     properties:
+      Elasticsearch:
+        $ref: '#/definitions/logexport.QueuePolicy'
       Host:
         $ref: '#/definitions/logexport.QueuePolicy'
       HostWorker:
@@ -7151,6 +7153,10 @@ definitions:
     type: object
   stacks.catalogItem:
     properties:
+      BatchMiB:
+        type: integer
+      BatchSeconds:
+        type: integer
       Binding:
         type: string
       Bucket:
@@ -7607,6 +7613,8 @@ definitions:
         type: boolean
       CollectorEligible:
         type: boolean
+      Edge:
+        type: boolean
       ID:
         type: integer
       Managed:
@@ -7626,6 +7634,10 @@ definitions:
         $ref: '#/definitions/logexport.Config'
       ContainerCount:
         type: integer
+      Edge:
+        type: boolean
+      Elasticsearch:
+        $ref: '#/definitions/stacks.logSearchSettings'
       Environments:
         items:
           $ref: '#/definitions/stacks.logEnvironment'

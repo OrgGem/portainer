@@ -50,3 +50,9 @@ Vector cung cấp một tập chỉ số nội bộ đã lọc qua `127.0.0.1:18
 bash deploy/standalone/tests/logstore_lifecycle.sh
 TEST_VECTOR_STORAGE=1 bash deploy/standalone/tests/vector_acceptance.sh
 ```
+
+## Khi lưu retention bị gián đoạn
+
+Worker bật quản lý retention dành riêng 8 KiB trong quota để thay file chính sách. Nếu không xác nhận được bước ghi bền vững, worker khóa thao tác sửa và xóa theo hạn. Thư mục đánh dấu `.portainer-retention.json.pending` còn tồn tại sẽ chặn khởi động lại.
+
+Dừng worker, sao lưu volume và đối chiếu `.portainer-retention.json` với chính sách đã duyệt gần nhất. Nếu cần, phục hồi bản đã xác nhận. Kiểm tra dung lượng và tình trạng filesystem. Chỉ sau khi xác minh xong, dùng `rmdir` cho đúng thư mục đánh dấu rỗng. Khởi động thử khi tắt `-apply-retention`, xem trước danh sách file hết hạn và xác nhận lại trước khi bật xóa. Nếu chưa rõ chính sách nào hợp lệ, giữ worker dừng và bảo toàn dữ liệu.

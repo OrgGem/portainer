@@ -16,6 +16,10 @@ import (
 // Only an operator-enabled worker accepts edits. The operator owns the
 // allowlist, quota and delete switch. An edit changes days for one UUID.
 const retentionFile = ".portainer-retention.json"
+const pendingRetention = retentionFile + ".pending"
+
+// Up to 64 UUIDs plus JSON overhead, including space for atomic replacement.
+const retentionReserve = 8 << 10
 
 type retentionPreview struct {
 	id     string
@@ -28,6 +32,10 @@ type retentionPreview struct {
 // host allowlist can add a destination. Ignore overrides for retired IDs.
 func (w *StorageWorker) loadOverrides() error {
 	root := w.host.root
+	// Never interpret a possibly uncommitted rename as consent to delete.
+	if _, err := root.Lstat(pendingRetention); !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("incomplete retention change: inspect .portainer-retention.json and .pending before restart")
+	}
 	info, err := root.Lstat(retentionFile)
 	if err == nil {
 		if !info.Mode().IsRegular() || info.Size() > 65536 {
@@ -71,24 +79,40 @@ func (w *StorageWorker) saveDays(id string, days int) error {
 		return err
 	}
 	root := w.host.root
+	if int64(len(body)) > w.host.RemainingBytes() {
+		return ErrLimit
+	}
 	tmp := retentionFile + "." + uuid.NewString()
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
+	defer w.host.measure()
 	defer func() { _ = root.Remove(tmp) }()
 	if _, err = f.Write(body); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
-	if err != nil || closeErr != nil || root.Rename(tmp, retentionFile) != nil {
+	if err != nil || closeErr != nil {
 		return ErrStorage
 	}
+	// The marker must be durable before replacing the old policy. Leave it in
+	// place on any ambiguous failure, including for the next worker process.
+	if root.Mkdir(pendingRetention, 0700) != nil {
+		return ErrStorage
+	}
+	if w.syncDirectory() != nil || root.Rename(tmp, retentionFile) != nil || w.syncDirectory() != nil || root.Remove(pendingRetention) != nil {
+		w.status.DeleteExpired = false
+		w.status.ManageRetention = false
+		clear(w.previews)
+		return ErrStorage
+	}
+	// The policy is durable. A crash before marker removal reaches disk
+	// can only require operator review, never enable an unapproved deletion.
 	w.overrides = overrides
 	w.policy.Destinations[id] = days
 	delete(w.status.Retention, id)
-	w.host.measure()
-	return w.lock.Sync()
+	return nil
 }
 
 func (w *StorageWorker) retentionChange(out http.ResponseWriter, r *http.Request) {

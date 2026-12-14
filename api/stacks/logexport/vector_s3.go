@@ -27,13 +27,14 @@ type Archive struct {
 }
 
 func (t S3Target) vectorConfig(id, ext string) map[string]any {
+	t = t.WithDefaults()
 	return map[string]any{
 		"type": "aws_s3", "inputs": []string{"portainer"}, "bucket": t.Bucket, "region": t.Region,
 		"key_prefix":  t.Root(id) + "continuous/{{ relative }}/",
 		"compression": "gzip", "filename_extension": ext + ".gz", "filename_time_format": "%s", "filename_append_uuid": true,
 		"content_type": ContentType(ext), "content_encoding": "gzip",
 		"encoding": map[string]any{"codec": "text"}, "framing": map[string]any{"method": "newline_delimited"},
-		"batch":       map[string]any{"max_bytes": 10 << 20, "timeout_secs": 300},
+		"batch":       map[string]any{"max_bytes": t.BatchMiB << 20, "timeout_secs": t.BatchSeconds},
 		"buffer":      map[string]any{"type": "memory", "max_events": ArchiveQueueEvents, "when_full": "block"},
 		"request":     map[string]any{"concurrency": 1, "timeout_secs": 30},
 		"healthcheck": map[string]any{"enabled": false},

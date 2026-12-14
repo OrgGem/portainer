@@ -36,12 +36,25 @@ func TestCollectorMountRoundTrip(t *testing.T) {
 // Exercise the actual embedded VRL and compare parsed rows, since Vector
 // quotes all delimited cells whereas encoding/csv quotes only when needed.
 func TestCollectorLocalParity(t *testing.T) {
+	checkLocalParity(t, false)
+}
+
+func TestReviewNumericFilterParity(t *testing.T) {
+	checkLocalParity(t, true)
+}
+
+func checkLocalParity(t *testing.T, numeric bool) {
+	t.Helper()
 	binary := os.Getenv("TEST_VECTOR_BINARY")
 	if binary == "" {
 		t.Skip("set TEST_VECTOR_BINARY")
 	}
 	engine := NewFilterEngine(t.Context(), binary)
-	for _, kind := range []string{"JSONL", "CSV", "TSV", "postgres"} {
+	formats := []string{"JSONL", "CSV", "TSV", "postgres"}
+	if numeric {
+		formats = []string{"JSONL", "CSV"}
+	}
+	for _, kind := range formats {
 		t.Run(kind, func(t *testing.T) {
 			route := testCollectorRoute()
 			def := &route.Rule.Definition
@@ -62,6 +75,10 @@ func TestCollectorLocalParity(t *testing.T) {
 					{"app.password", "password", "string", "", true}, {"timestamp", "time", "timestamp", "", true},
 				}}
 				def.Filter = &Filter{"OR", []Condition{{"app.user", "equals", "a"}, {"app.count", "regex", "^9$"}}}
+				if numeric {
+					raw[1] = strings.Replace(raw[1], `"count":9`, `"count":1000000`, 1)
+					def.Filter.Conditions[1] = Condition{"app.count", "equals", "1000000"}
+				}
 				if kind == "TSV" {
 					def.Filter = &Filter{"AND", []Condition{{"app.user", "equals", "a"}, {"app.ok", "equals", "true"}}}
 				}

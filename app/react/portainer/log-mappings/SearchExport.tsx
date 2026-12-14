@@ -18,30 +18,58 @@ import {
 import styles from './Logs.module.css';
 import { changeMapping, RoutingProgress } from './routing';
 
-export function SearchExport({
-  env,
-  source,
-  config,
-  saved,
-  editLocked,
-}: {
+interface SearchProps {
   env: Details;
   source: Source;
   config: Config;
   saved: (c: Config) => void;
   editLocked?: boolean;
-}) {
+}
+
+export function SearchExport(props: SearchProps) {
+  const { env, source, config, saved, editLocked } = props;
+  return (
+    <>
+      {(['Loki', 'Elasticsearch'] as const).map((kind) => (
+        <SearchPanel
+          key={kind}
+          kind={kind}
+          env={env}
+          source={source}
+          config={config}
+          saved={saved}
+          editLocked={editLocked}
+        />
+      ))}
+    </>
+  );
+}
+
+function SearchPanel({
+  kind,
+  env,
+  source,
+  config,
+  saved,
+  editLocked,
+}: SearchProps & { kind: 'Loki' | 'Elasticsearch' }) {
+  const elastic = kind === 'Elasticsearch';
+  const target = elastic ? env.Elasticsearch : env.Search;
+  const title = elastic ? 'Elasticsearch indexing' : 'Live log search';
   const rules = config.Rules.filter(
     (r) =>
       r.SourceID === source.ID &&
-      config.SearchBindings?.[r.Definition.DestinationID]
+      config.SearchBindings?.[r.Definition.DestinationID] &&
+      (config.Destinations.find((d) => d.ID === r.Definition.DestinationID)
+        ?.Kind ===
+        'Elasticsearch') ===
+        elastic
   );
   const [service, setService] = useState(rules[0]?.Definition.Service || '');
   const selected = rules.find(
     (r) =>
       r.Definition.Service === service &&
-      config.SearchBindings?.[r.Definition.DestinationID] ===
-        env.Search?.Binding
+      config.SearchBindings?.[r.Definition.DestinationID] === target?.Binding
   );
   const [draft, setDraft] = useState<{ parser: string; filter?: LogFilter }>();
   const parser = draft?.parser ?? selected?.Definition.Parser ?? 'auto';
@@ -71,14 +99,15 @@ export function SearchExport({
           SourceID: source.ID,
           Action: action,
           ID: id,
-          Binding: env.Search?.Binding,
+          Binding: target?.Binding,
+          Kind: elastic && action === 'start-search' ? kind : undefined,
           Definition:
             action === 'start-search'
               ? { Service: service, Parser: parser, Filter: filter }
               : undefined,
         });
       } catch (e) {
-        throw parseAxiosError(e, 'Cannot update Loki export');
+        throw parseAxiosError(e, `Cannot update ${kind} export`);
       }
     },
     onSuccess: ({ config: next }) => {
@@ -86,18 +115,18 @@ export function SearchExport({
       saved(next);
     },
   });
-  if (!env.Search && !rules.length) return null;
+  if (!target && !rules.length) return null;
   return (
-    <section aria-label="Live log search" className={styles.retention}>
+    <section aria-label={title} className={styles.retention}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Search size={16} aria-hidden="true" />
-          <strong>Live log search</strong>
+          <strong>{title}</strong>
           <span className={styles.badge}>
-            {env.Search?.Name || 'Target unavailable'}
+            {target?.Name || 'Target unavailable'}
           </span>
         </div>
-        {source.GrafanaURL && (
+        {!elastic && source.GrafanaURL && (
           <a
             className="inline-flex items-center gap-1"
             href={source.GrafanaURL}
@@ -109,15 +138,15 @@ export function SearchExport({
         )}
       </div>
       <p className="text-muted text-sm">
-        Send new stdout and stderr events to Loki. Search filters are
+        Send new stdout and stderr events to {kind}. Search filters are
         independent of archive rules.
       </p>
-      {env.Global && env.Search && (
+      {env.Global && target && (
         <fieldset disabled={update.isLoading} className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-end gap-3">
             {!!source.StackID && (
               <label>
-                Search scope
+                {elastic ? 'Elasticsearch scope' : 'Search scope'}
                 <select
                   className="form-control"
                   value={service}
@@ -135,7 +164,7 @@ export function SearchExport({
               </label>
             )}
             <label>
-              Loki input
+              {kind} input
               <select
                 className="form-control"
                 value={parser}
@@ -180,7 +209,7 @@ export function SearchExport({
           )}
           {!active && parser !== 'auto' && (
             <FilterEditor
-              loki
+              searchTarget={kind}
               filter={filter}
               postgres={parser === 'postgres'}
               change={(next) => setDraft({ parser, filter: next })}
@@ -188,7 +217,7 @@ export function SearchExport({
           )}
           {conflict && (
             <div role="alert">
-              Stop overlapping stack or service Loki exports first.
+              Stop overlapping stack or service {kind} exports first.
             </div>
           )}
           {!active && (
@@ -204,7 +233,7 @@ export function SearchExport({
                 }
                 onClick={() => update.mutate({ action: 'start-search' })}
               >
-                Start sending to Loki
+                Start sending to {kind}
               </button>
               {!filter && (
                 <span className="text-muted text-sm">
@@ -223,7 +252,7 @@ export function SearchExport({
                 (source.StackID ? 'Entire stack' : source.Name)}{' '}
               ·{' '}
               {config.SearchBindings?.[r.Definition.DestinationID] !==
-              env.Search?.Binding
+              target?.Binding
                 ? 'Unlinked'
                 : r.EnabledBy
                   ? 'Enabled'
@@ -243,7 +272,7 @@ export function SearchExport({
                   })
                 }
               >
-                {r.EnabledBy ? 'Stop Loki export' : 'Remove stopped rule'}
+                {r.EnabledBy ? `Stop ${kind} export` : 'Remove stopped rule'}
               </button>
             )}
           </div>
@@ -266,7 +295,7 @@ export function SearchExport({
             </div>
           )}
           {env.Global && (!!r.EnabledBy || env.Managed) && (
-            <SearchStatus environmentId={env.ID} rule={r} />
+            <SearchStatus kind={kind} environmentId={env.ID} rule={r} />
           )}
         </div>
       ))}
@@ -295,14 +324,16 @@ interface Status {
   };
 }
 function SearchStatus({
+  kind,
   environmentId,
   rule,
 }: {
+  kind: string;
   environmentId: number;
   rule: Rule;
 }) {
   const result = useQuery({
-    queryKey: ['log-runtime', environmentId, rule.ID, 'loki'],
+    queryKey: ['log-runtime', environmentId, rule.ID, kind],
     queryFn: async () =>
       (await logRuntime({ query: { environmentId, ruleId: rule.ID } }))
         .data as Status,
@@ -310,7 +341,7 @@ function SearchStatus({
     retry: false,
     cacheTime: 0,
   });
-  if (result.isError) return <div role="alert">Loki status unavailable</div>;
+  if (result.isError) return <div role="alert">{kind} status unavailable</div>;
   const status = result.data;
   if (!status) return null;
   if (!rule.EnabledBy && !status.PendingStop) return null;

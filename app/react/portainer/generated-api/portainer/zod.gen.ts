@@ -1008,6 +1008,7 @@ export const zLogexportQueuePolicy = z.object({
 });
 
 export const zLogexportCollectorStorage = z.object({
+  Elasticsearch: zLogexportQueuePolicy.optional(),
   Host: zLogexportQueuePolicy.optional(),
   HostWorker: z.boolean().optional(),
   Loki: zLogexportQueuePolicy.optional(),
@@ -2810,6 +2811,8 @@ export const zSslSslUpdatePayload = z.object({
 });
 
 export const zStacksCatalogItem = z.object({
+  BatchMiB: z.int().optional(),
+  BatchSeconds: z.int().optional(),
   Binding: z.string().optional(),
   Bucket: z.string().optional(),
   EnvironmentID: z.int().optional(),
@@ -3173,6 +3176,7 @@ export const zStacksLogCatalog = z.object({
 export const zStacksLogEnvironment = z.object({
   Agent: z.boolean().optional(),
   CollectorEligible: z.boolean().optional(),
+  Edge: z.boolean().optional(),
   ID: z.int().optional(),
   Managed: z.boolean().optional(),
   Name: z.string().optional(),
@@ -3226,6 +3230,8 @@ export const zStacksLogMappingViews = z.object({
   CollectorEligible: z.boolean().optional(),
   Config: zLogexportConfig.optional(),
   ContainerCount: z.int().optional(),
+  Edge: z.boolean().optional(),
+  Elasticsearch: zStacksLogSearchSettings.optional(),
   Environments: z.array(zStacksLogEnvironment).optional(),
   Global: z.boolean().optional(),
   ID: z.int().optional(),

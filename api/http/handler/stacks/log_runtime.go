@@ -24,6 +24,7 @@ import (
 var composeServiceName = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$`)
 
 type exportTarget struct {
+	elastic  *logexport.ElasticTarget
 	search   *logexport.LokiTarget
 	archive  *logexport.S3Target
 	writer   *logexport.Archive
@@ -65,6 +66,7 @@ type logRuntime struct {
 	resumeAfter   time.Time
 	lastHostEvent atomic.Int64
 	filters       *logexport.FilterEngine
+	elastic       map[portainer.EndpointID]logexport.ElasticTarget
 	search        map[portainer.EndpointID]logexport.LokiTarget
 	binary        string
 	catalog       []logexport.S3Target
@@ -102,6 +104,10 @@ func (h *Handler) StartLogExports(ctx context.Context) {
 	if searchErr != nil {
 		log.Warn().Msg("Invalid Loki catalog. Search disabled.")
 	}
+	elastic, elasticErr := logexport.ParseElasticsearch(os.Getenv("PORTAINER_LOG_EXPORT_ELASTICSEARCH_TARGETS"))
+	if elasticErr != nil {
+		log.Warn().Msg("Invalid Elasticsearch log export catalog. Elasticsearch disabled.")
+	}
 	var host *logexport.Host
 	if root != "" {
 		host, err = logexport.OpenHost(ctx, root, binary)
@@ -109,11 +115,11 @@ func (h *Handler) StartLogExports(ctx context.Context) {
 			log.Warn().Msg("Host log storage unavailable")
 		}
 	}
-	if host == nil && len(catalog) == 0 && len(search) == 0 {
+	if host == nil && len(catalog) == 0 && len(search) == 0 && len(elastic) == 0 {
 		go h.runCollectors(ctx)
 		return
 	}
-	rt := &logRuntime{filters: logexport.NewFilterEngine(ctx, binary), search: search, binary: binary, catalog: catalog, archives: make(map[string]archiveWorker), ctx: ctx, host: host, wake: make(chan struct{}, 1), slots: make(chan struct{}, 2), status: map[string]runtimeStatus{}}
+	rt := &logRuntime{filters: logexport.NewFilterEngine(ctx, binary), elastic: elastic, search: search, binary: binary, catalog: catalog, archives: make(map[string]archiveWorker), ctx: ctx, host: host, wake: make(chan struct{}, 1), slots: make(chan struct{}, 2), status: map[string]runtimeStatus{}}
 	h.exports = rt
 	go h.runCollectors(ctx)
 	go h.runLogExports(rt)
@@ -136,7 +142,17 @@ func (h *Handler) exportTargets(ctx context.Context, ep *portainer.Endpoint, c l
 	for _, rule := range c.Rules {
 		var archive *logexport.S3Target
 		var search *logexport.LokiTarget
-		if c.SearchRule(rule) {
+		var elastic *logexport.ElasticTarget
+		if c.ElasticRule(rule) {
+			if manual != "" || h.exports == nil {
+				continue
+			}
+			v, ok := h.exports.elastic[ep.ID]
+			if !ok || v.Fingerprint() != c.SearchBindings[rule.Definition.DestinationID] {
+				continue
+			}
+			elastic = &v
+		} else if c.SearchRule(rule) {
 			if manual != "" || h.exports == nil {
 				continue
 			}
@@ -196,7 +212,7 @@ func (h *Handler) exportTargets(ctx context.Context, ep *portainer.Endpoint, c l
 				if manual == "" && !slices.ContainsFunc(items, func(v container.Summary) bool { return v.ID == replica.ID && v.State == "running" }) {
 					continue
 				}
-				out = append(out, exportTarget{search: search, archive: archive, endpoint: ep, rule: rule, replica: replica, stack: stack})
+				out = append(out, exportTarget{elastic: elastic, search: search, archive: archive, endpoint: ep, rule: rule, replica: replica, stack: stack})
 			}
 		}
 	}
@@ -248,6 +264,10 @@ func (t exportTarget) verify(info container.InspectResponse) bool {
 }
 
 func (h *Handler) streamLogs(ctx context.Context, t exportTarget, from, to time.Time, emit func(logexport.Event) error) error {
+	return h.streamWhenReady(ctx, t, from, to, nil, emit)
+}
+
+func (h *Handler) streamWhenReady(ctx context.Context, t exportTarget, from, to time.Time, ready func() error, emit func(logexport.Event) error) error {
 	docker, err := h.DockerClientFactory.CreateClient(t.endpoint, "", nil)
 	if err != nil {
 		return err
@@ -272,6 +292,11 @@ func (h *Handler) streamLogs(ctx context.Context, t exportTarget, from, to time.
 		return err
 	}
 	defer func() { _ = rd.Close() }()
+	if ready != nil {
+		if err := ready(); err != nil {
+			return err
+		}
+	}
 	meta := logexport.Event{ContainerName: t.replica.Name, ContainerID: t.replica.ID, Service: t.replica.Service, Environment: t.endpoint.Name}
 	if t.stack != nil {
 		meta.Stack = t.stack.Name
@@ -314,6 +339,9 @@ func (h *Handler) desiredReaders(rt *logRuntime) map[string]exportTarget {
 			continue
 		}
 		for _, t := range targets {
+			if t.elastic != nil {
+				continue
+			}
 			if len(result) >= 32 {
 				rt.update(t.rule.ID, func(s *runtimeStatus) { s.Live.Problem = "Reader limit reached" })
 				continue
@@ -330,7 +358,7 @@ func (h *Handler) desiredReaders(rt *logRuntime) map[string]exportTarget {
 					continue
 				}
 			}
-			key := fmt.Sprintf("%s/%d/%s/%p", t.rule.ID, t.rule.EnabledAt, t.replica.ID, t.writer)
+			key := feedRouteKey(t)
 			result[key] = t
 		}
 	}

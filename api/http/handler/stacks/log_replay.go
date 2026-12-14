@@ -35,7 +35,7 @@ func (r *logRoute) record(at int64) {
 func (rt *logRuntime) hasReaders(want int) bool {
 	n := 0
 	for _, f := range rt.active {
-		if ended(f.done) {
+		if !ended(f.opened) || ended(f.done) {
 			return false
 		}
 		for _, r := range f.routes {

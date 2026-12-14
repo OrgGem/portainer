@@ -7,7 +7,9 @@ import type {
   LogexportRoutingRequest,
 } from '@api/types.gen';
 
-import { Config } from './format';
+import { mappingConfig } from './format';
+
+type RoutingIntent = LogexportRoutingRequest & { action?: string };
 
 export async function changeMapping(
   environmentId: number,
@@ -21,14 +23,14 @@ export async function changeMapping(
   if (status === 202 && (!Operation?.ID || !Operation.Revision))
     throw new Error('Saved without confirmation. Refresh collector status.');
   return {
-    config: config as Config,
-    pending: status === 202 ? Operation : undefined,
+    config: mappingConfig(config),
+    pending: status === 202 ? { ...Operation, action: body.Action } : undefined,
   };
 }
 
 function confirmed(
   current: LogCollectorResponse | undefined,
-  request: LogexportRoutingRequest
+  request: RoutingIntent
 ) {
   if (
     !current ||
@@ -41,7 +43,8 @@ function confirmed(
     current.Problem
   )
     return false;
-  if (current.SyncState === 'Paused') return current.Paused && !current.Running;
+  if (current.SyncState === 'Paused')
+    return request.action === 'stop' && current.Paused && !current.Running;
   return (
     current.Running &&
     current.SyncState === 'Synced' &&
@@ -55,7 +58,7 @@ export function RoutingProgress({
   request,
 }: {
   environmentId: number;
-  request: LogexportRoutingRequest;
+  request: RoutingIntent;
 }) {
   const status = useQuery({
     queryKey: ['vector-collector', environmentId, request.ID],

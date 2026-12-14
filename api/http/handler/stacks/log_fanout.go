@@ -23,6 +23,9 @@ type logRoute struct {
 
 type logFeed struct {
 	backlogUntil time.Time
+	since        time.Time
+	opened       chan struct{}
+	release      <-chan struct{}
 	stopRead     context.CancelFunc
 	readCtx      context.Context
 	environment  portainer.EndpointID
@@ -31,6 +34,10 @@ type logFeed struct {
 	done         chan struct{}
 	mu           sync.RWMutex
 	routes       map[string]*logRoute
+}
+
+func feedRouteKey(t exportTarget) string {
+	return fmt.Sprintf("%s/%p", replayKey(t), t.writer)
 }
 
 func groupFeeds(wanted map[string]exportTarget) map[string]map[string]exportTarget {
@@ -146,8 +153,12 @@ func (h *Handler) reconcileFeeds(rt *logRuntime, since, backlogUntil time.Time) 
 	active := rt.active
 	wanted := h.desiredReaders(rt)
 	groups := groupFeeds(wanted)
+	retry := make(map[string]time.Time)
 	for key, f := range active {
 		if groups[key] == nil || ended(f.done) {
+			if !ended(f.opened) && !f.backlogUntil.IsZero() {
+				retry[key] = f.since
+			}
 			f.cancel()
 			delete(active, key)
 		}
@@ -158,24 +169,42 @@ func (h *Handler) reconcileFeeds(rt *logRuntime, since, backlogUntil time.Time) 
 			f.reconcile(rt, targets)
 			continue
 		}
-		ctx, cancel := context.WithCancel(rt.ctx)
-		readCtx, stopRead := context.WithCancel(ctx)
-		f := &logFeed{backlogUntil: backlogUntil, ctx: ctx, readCtx: readCtx, stopRead: stopRead, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
-		active[key] = f
-		f.reconcile(rt, targets)
-		for _, t := range targets {
-			t.rule.Definition.Stream = "both"
-			f.environment = t.endpoint.ID
-			rt.workers.Add(1)
-			go func() { defer rt.workers.Add(-1); h.readFeed(f, rt, t, since) }()
-			break
+		start, until := since, backlogUntil
+		if earlier, ok := retry[key]; ok {
+			start, until = earlier, time.Now()
 		}
+		active[key] = h.openFeed(rt, targets, start, until, nil)
 	}
+}
+
+func (h *Handler) openFeed(rt *logRuntime, targets map[string]exportTarget, since, until time.Time, release <-chan struct{}) *logFeed {
+	ctx, cancel := context.WithCancel(rt.ctx)
+	readCtx, stopRead := context.WithCancel(ctx)
+	f := &logFeed{since: since, opened: make(chan struct{}), release: release, backlogUntil: until, ctx: ctx, readCtx: readCtx, stopRead: stopRead, cancel: cancel, done: make(chan struct{}), routes: make(map[string]*logRoute)}
+	f.reconcile(rt, targets)
+	for _, t := range targets {
+		t.rule.Definition.Stream = "both"
+		f.environment = t.endpoint.ID
+		rt.workers.Add(1)
+		go func() { defer rt.workers.Add(-1); h.readFeed(f, rt, t, since) }()
+		break
+	}
+	return f
 }
 
 func (h *Handler) readFeed(f *logFeed, rt *logRuntime, t exportTarget, start time.Time) {
 	defer close(f.done)
-	err := h.streamLogs(f.readCtx, t, start, time.Time{}, func(e logexport.Event) error { return f.distribute(rt, e) })
+	err := h.streamWhenReady(f.readCtx, t, start, time.Time{}, func() error {
+		close(f.opened)
+		if f.release != nil {
+			select {
+			case <-f.release:
+			case <-f.readCtx.Done():
+				return f.readCtx.Err()
+			}
+		}
+		return nil
+	}, func(e logexport.Event) error { return f.distribute(rt, e) })
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, r := range f.routes {

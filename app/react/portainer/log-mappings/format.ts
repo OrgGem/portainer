@@ -1,89 +1,145 @@
-export interface Field {
-  Source: string;
-  Name: string;
-  Type: string;
-  Default: string;
-  Enabled: boolean;
-}
-export interface Format {
-  Codec: string;
-  Separator: string;
+import type {
+  LogexportField,
+  LogexportTemplate,
+  LogexportFormat,
+  LogexportDefinition,
+  LogexportRule,
+  LogexportConfig,
+  LogexportRetentionPolicy,
+  LogexportDestination,
+  LogexportCondition,
+  LogexportFilter,
+  StacksLogEnvironment,
+  StacksLogReplica,
+  StacksLogMappingViews,
+  StacksLogSearchSettings,
+  StacksLogSource,
+  StacksLogRow,
+} from '@api/types.gen';
+
+// The SDK covers multiple views. Require the fields the editor consumes
+// only after discriminating the actual response at the API boundary.
+export type Field = Required<LogexportField>;
+export type Format = Required<Omit<LogexportFormat, 'Fields'>> & {
   Fields: Field[];
-}
-export interface Template {
-  ID: string;
-  Name: string;
-  SourceID: string;
+};
+export type Template = Required<Omit<LogexportTemplate, 'Format'>> & {
   Format: Format;
-}
-export interface FilterCondition {
-  Source: string;
+};
+export type FilterCondition = Required<LogexportCondition> & {
   Operator: 'equals' | 'contains' | 'regex';
-  Value: string;
-}
-export interface LogFilter {
+};
+export type LogFilter = Required<Omit<LogexportFilter, 'Conditions'>> & {
   Mode: 'AND' | 'OR';
   Conditions: FilterCondition[];
-}
-export interface Definition {
-  Filter?: LogFilter;
-  Service: string;
-  DestinationID: string;
-  Path: string;
-  Stream: string;
-  Parser: string;
-  TemplateID: string;
-  Format: Format;
-}
-export interface Rule {
+};
+export type Definition = Required<
+  Omit<LogexportDefinition, 'Filter' | 'Format'>
+> & { Filter?: LogFilter; Format: Format };
+export type Rule = Required<
+  Omit<LogexportRule, 'Definition' | 'Previous' | 'EnabledBy' | 'EnabledAt'>
+> & {
   EnabledBy?: number;
-  ID: string;
-  SourceID: string;
-  SourceName: string;
-  Version: number;
   Definition: Definition;
   Previous: Definition | null;
-}
-export interface RetentionPolicy {
-  ContinuousDays: number;
-  ManualDays: number;
-}
-export interface Config {
-  SearchBindings?: Record<string, string>;
-  S3Bindings?: Record<string, string>;
+};
+export type RetentionPolicy = Required<LogexportRetentionPolicy>;
+export type Config = Pick<LogexportConfig, 'S3Bindings' | 'SearchBindings'> & {
   Retention?: Record<string, RetentionPolicy>;
   Version: number;
   Rules: Rule[];
   Templates: Template[];
-  Destinations: { ID: string; Name: string; Kind: string }[];
-}
-export interface Replica {
-  ID: string;
-  Name: string;
-  Service: string;
-}
-export interface Source {
+  Destinations: Required<LogexportDestination>[];
+};
+export type Replica = Required<StacksLogReplica>;
+export type Source = Required<
+  Omit<StacksLogSource, 'Containers' | 'GrafanaURL'>
+> & {
   GrafanaURL?: string;
-  ID: string;
-  Name: string;
-  StackID: number;
-  Services: string[];
   Containers: Replica[];
-}
-export interface Environment {
-  Agent?: boolean;
-  Managed?: boolean;
-  SharedHost?: boolean;
-  CollectorEligible?: boolean;
-  ID: number;
-  Name: string;
-}
-export interface Details extends Environment {
-  Search?: { Name: string; Binding: string };
+};
+export type Environment = StacksLogEnvironment & { ID: number; Name: string };
+export type Details = Environment & {
+  Elasticsearch?: Required<StacksLogSearchSettings>;
+  Search?: Required<StacksLogSearchSettings>;
   Global: boolean;
   Offline: boolean;
   Sources: Source[];
   Config: Config;
+};
+export type Row = Required<
+  Omit<
+    StacksLogRow,
+    'ConditionCount' | 'FilterMode' | 'SyncState' | 'Environment' | 'Containers'
+  >
+> &
+  Pick<StacksLogRow, 'ConditionCount' | 'FilterMode' | 'SyncState'> & {
+    Environment: Environment;
+    Containers: Replica[];
+  };
+type Inventory = Pick<StacksLogMappingViews, 'Global'> & {
+  Environments: Environment[];
+  Items: Row[];
+  Templates: Template[];
+  Total: number;
+  ContainerCount: number;
+};
+
+function isConfig(data?: LogexportConfig): data is Config {
+  return (
+    !!data &&
+    Number.isInteger(data.Version) &&
+    Array.isArray(data.Destinations) &&
+    Array.isArray(data.Templates) &&
+    Array.isArray(data.Rules) &&
+    data.Rules.every(
+      (rule) =>
+        rule.ID &&
+        rule.Definition?.DestinationID &&
+        rule.Definition.Format &&
+        (data.SearchBindings?.[rule.Definition.DestinationID] ||
+          Array.isArray(rule.Definition.Format.Fields))
+    )
+  );
+}
+export function mappingConfig(data: LogexportConfig) {
+  if (!isConfig(data)) throw new Error('Invalid log mapping response');
+  return data;
+}
+function isDetails(data: StacksLogMappingViews): data is Details {
+  return (
+    !!data.ID &&
+    !!data.Name &&
+    isConfig(data.Config) &&
+    Array.isArray(data.Sources) &&
+    data.Sources.every(
+      (s) => s.ID && Array.isArray(s.Containers) && Array.isArray(s.Services)
+    ) &&
+    [data.Search, data.Elasticsearch].every(
+      (target) => !target || (target.Name && target.Binding)
+    )
+  );
+}
+export function mappingDetails(data: StacksLogMappingViews) {
+  if (!isDetails(data)) throw new Error('Missing log mapping details');
+  return data;
+}
+function isInventory(data: StacksLogMappingViews): data is Inventory {
+  return (
+    Array.isArray(data.Environments) &&
+    Array.isArray(data.Templates) &&
+    Number.isInteger(data.Total) &&
+    Number.isInteger(data.ContainerCount) &&
+    Array.isArray(data.Items) &&
+    data.Items.every(
+      (item) =>
+        item.ID && item.Environment?.ID && Array.isArray(item.Containers)
+    )
+  );
+}
+export function mappingInventory(data: StacksLogMappingViews) {
+  if (!isInventory(data)) throw new Error('Missing log mapping inventory');
+  return data;
 }
 
 export const metadata: Record<string, unknown> = {

@@ -162,3 +162,81 @@ func TestStorageWorkerManagedRetention(t *testing.T) {
 	w.Sweep(t.Context(), now.AddDate(0, 0, 20))
 	require.FileExists(t, file)
 }
+
+func TestReviewRetentionSyncError(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	w, err := OpenStorageWorker(root, []byte(workerPolicy), true)
+	require.NoError(t, err)
+	w.EnableRetentionManagement()
+	require.NoError(t, w.saveDays(testHost, 30))
+	require.Equal(t, 204, workerWrite(w, workerFile, "test"))
+	now := time.Now().UTC()
+	then := now.AddDate(0, 0, -6)
+	file := filesystem.JoinPaths(root, workerFile)
+	require.NoError(t, os.Chtimes(file, then, then))
+	change := WorkerChange{EnvironmentID: 1, DestinationID: testHost, Days: 1}
+	post := func() *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		b, err := json.Marshal(change)
+		require.NoError(t, err)
+		w.ServeHTTP(rec, httptest.NewRequest("POST", "/retention", strings.NewReader(string(b))))
+		return rec
+	}
+	var preview WorkerResult
+	require.NoError(t, json.Unmarshal(post().Body.Bytes(), &preview))
+	change.PreviewID, change.Confirm = preview.PreviewID, true
+	// Fail the final fsync after rename. A restart will see the new JSON
+	// and the durable pending marker and must refuse destructive recovery.
+	calls := 0
+	w.syncDirectory = func() error {
+		calls++
+		if calls == 2 {
+			return ErrStorage
+		}
+		return w.lock.Sync()
+	}
+	res := post()
+	require.Equal(t, 2, calls)
+	raw, err := os.ReadFile(filesystem.JoinPaths(root, retentionFile))
+	require.NoError(t, err)
+	var renamed WorkerPolicy
+	require.NoError(t, json.Unmarshal(raw, &renamed))
+	require.Equal(t, 1, renamed.Destinations[testHost])
+	require.Equal(t, 500, res.Code)
+	w.Sweep(t.Context(), now)
+	t.Logf("confirm HTTP=%d, days=%d, removed=%d", res.Code, w.policy.Destinations[testHost], w.status.Retention[testHost].Removed.Files)
+	require.FileExists(t, file)
+	require.Equal(t, 30, w.policy.Destinations[testHost])
+	require.False(t, w.status.DeleteExpired)
+	w.Close()
+	_, err = OpenStorageWorker(root, []byte(workerPolicy), true)
+	require.ErrorContains(t, err, "incomplete retention change")
+}
+
+func TestReviewQuotaMetadata(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	w, err := OpenStorageWorker(root, []byte(workerPolicy), false)
+	require.NoError(t, err)
+	defer w.Close()
+	require.Equal(t, 204, workerWrite(w, workerFile, strings.Repeat("a", 1<<20-1)))
+	require.Zero(t, w.host.RemainingBytes())
+	require.ErrorIs(t, w.saveDays(testHost, 2), ErrLimit)
+	require.NoFileExists(t, filesystem.JoinPaths(root, retentionFile))
+	require.Equal(t, 1, w.policy.Destinations[testHost])
+}
+
+func TestRetentionReserveAllowsEditsAtCapacity(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	w, err := OpenStorageWorker(root, []byte(workerPolicy), true)
+	require.NoError(t, err)
+	defer w.Close()
+	w.EnableRetentionManagement()
+	require.Equal(t, 204, workerWrite(w, workerFile, strings.Repeat("a", (1<<20)-retentionReserve-1)))
+	require.Equal(t, 503, workerWrite(w, workerFile, "extra"))
+	require.NoError(t, w.saveDays(testHost, 30))
+	require.NoError(t, w.saveDays(testHost, 0))
+	require.Positive(t, w.host.RemainingBytes())
+}

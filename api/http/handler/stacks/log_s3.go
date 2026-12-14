@@ -64,7 +64,7 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		return httperror.BadRequest("Invalid environment", nil)
 	}
 	ep, err := h.DataStore.Endpoint().Endpoint(portainer.EndpointID(id))
-	if err != nil || !logEnvironmentSupported(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+	if err != nil || !h.logEnvironmentAvailable(ep) || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Docker access required", nil)
 	}
 	c, err := logexport.Read(h.DataStore, ep.ID)
@@ -80,10 +80,10 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		return httperror.InternalServerError("Cannot verify collector", err)
 	}
 	if r.Method == http.MethodGet {
-		data := logCatalog{ep.Type == portainer.AgentOnDockerEnvironment, registered, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
+		data := logCatalog{logAgent(ep), registered, c.Version, []catalogItem{}, []logexport.Destination{}, c.S3Bindings, map[string]bool{}}
 		for _, t := range catalog {
 			if t.EnvironmentID == ep.ID {
-				data.Targets = append(data.Targets, catalogItem{t, t.Fingerprint()})
+				data.Targets = append(data.Targets, catalogItem{t.WithDefaults(), t.Fingerprint()})
 			}
 		}
 		for _, d := range c.Destinations {
@@ -98,7 +98,7 @@ func (h *Handler) logS3API(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		}
 		return response.JSON(w, data)
 	}
-	if ep.Type == portainer.AgentOnDockerEnvironment || registered {
+	if logAgent(ep) || registered {
 		return httperror.BadRequest("Inspect the bucket using the Docker host IAM role", nil)
 	}
 	dest := r.URL.Query().Get("destinationId")

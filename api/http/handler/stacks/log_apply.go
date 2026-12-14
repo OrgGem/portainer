@@ -450,7 +450,7 @@ func (t *dockerApply) close() {
 }
 func (t *dockerApply) stage(ctx context.Context, body []byte, rules []logexport.Rule) error {
 	if t.reader.trim {
-		if err := trimAcknowledgements(ctx, t.d, t.reg.Volume); err != nil {
+		if err := trimAcknowledgements(ctx, t.d, t.reg.Volume, t.reg.InstalledImage); err != nil {
 			return err
 		}
 		t.reader.trim = false
@@ -460,7 +460,7 @@ func (t *dockerApply) stage(ctx context.Context, body []byte, rules []logexport.
 func (t *dockerApply) read(ctx context.Context, path string) ([]byte, error) {
 	if t.cleanup == nil {
 		var err error
-		t.reader, t.cleanup, err = openReader(ctx, t.d, t.reg.Volume)
+		t.reader, t.cleanup, err = openReader(ctx, t.d, t.reg.Volume, t.reg.InstalledImage)
 		if err != nil {
 			return nil, err
 		}

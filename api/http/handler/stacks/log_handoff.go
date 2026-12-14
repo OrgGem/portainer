@@ -185,7 +185,7 @@ func (h *Handler) localRoutes(s *collectorStatus, routes []logexport.CollectorRo
 	}
 	s.QuotaSuspended = false
 	for i := range routes {
-		if routes[i].Loki != nil || routes[i].S3 != nil {
+		if routes[i].Elastic != nil || routes[i].Loki != nil || routes[i].S3 != nil {
 			s.QuotaSuspended = true
 			return nil
 		}
@@ -328,20 +328,84 @@ func (h *Handler) revertLocal(ctx context.Context, d *client.Client, ep *portain
 		s.Problem = "Cannot resume the planned return safely. Check Host storage and retained history before a manual stop and return"
 		return s
 	}
+	// Hold every Docker stream behind a gate until ownership changes. If
+	// opening a stream fails, the paused registration still owns ReturnAt,
+	// including across a server restart. No partial readers can write yet.
+	release := make(chan struct{})
+	prepared := make(map[string]*logFeed)
+	committed := false
+	defer func() {
+		if !committed {
+			for _, f := range prepared {
+				f.cancel()
+			}
+		}
+	}()
+	if s.ReturnAt > 0 {
+		if len(rt.active) != 0 {
+			s.Problem = "Local readers are already active"
+			return s
+		}
+		cfg, err := logexport.Read(h.DataStore, ep.ID)
+		if err != nil {
+			s.Problem = "Cannot verify Host rules"
+			return s
+		}
+		targets, err := h.exportTargets(ctx, ep, cfg, "")
+		if err != nil || len(targets) != len(s.ActiveRoutes) {
+			s.Problem = "Host routes changed during return"
+			return s
+		}
+		wanted := make(map[string]exportTarget)
+		for _, t := range targets {
+			if t.elastic != nil || t.archive != nil || t.search != nil || !slices.Contains(s.ActiveRoutes, replayKey(t)) {
+				s.Problem = "Host approval or source changed during return"
+				return s
+			}
+			wanted[feedRouteKey(t)] = t
+		}
+		if len(wanted) != len(s.ActiveRoutes) {
+			s.Problem = "Cannot identify every Host route"
+			return s
+		}
+		wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		for key, group := range groupFeeds(wanted) {
+			for {
+				f := h.openFeed(rt, group, time.Unix(0, s.ReturnAt), time.Now(), release)
+				prepared[key] = f
+				select {
+				case <-f.opened:
+				case <-f.done:
+					f.cancel()
+					select {
+					case <-time.After(250 * time.Millisecond):
+						continue
+					case <-wait.Done():
+					}
+				case <-wait.Done():
+				}
+				if wait.Err() != nil || !ended(f.opened) || ended(f.done) {
+					s.Problem = "Cannot open all Docker streams. Vector remains paused at the return boundary"
+					return s
+				}
+				break
+			}
+		}
+	}
 	if d.ContainerRemove(ctx, s.ContainerID, container.RemoveOptions{}) != nil || h.unregisterCollector(ep.ID, s.collectorRegistration) != nil {
 		s.Problem = "Cannot release the collector. Built-in readers remain disabled"
 		return s
 	}
 	rt.resumeAfter = time.Now()
 	if s.ReturnAt > 0 {
-		// Start each fresh Docker reader at the inclusive boundary before
-		// releasing the supervisor. Docker supplies the backlog and follows
-		// with the same stream, so there is no replay-to-live gap.
-		h.reconcileFeeds(rt, time.Unix(0, s.ReturnAt), rt.resumeAfter)
-		if !rt.hasReaders(len(s.ActiveRoutes)) {
-			return collectorStatus{LocalPilot: true, Problem: "Vector was removed but some Host readers could not resume. Verify the sources and compare retained Docker history"}
+		rt.active = prepared
+		for _, f := range prepared {
+			f.backlogUntil = rt.resumeAfter
 		}
 	}
+	committed = true
+	close(release)
 	rt.refresh()
 	return collectorStatus{collectorRegistration: collectorRegistration{HostID: s.HostID}, LocalPilot: true}
 }

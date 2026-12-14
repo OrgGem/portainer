@@ -31,6 +31,7 @@ type logSource struct {
 	Containers []logReplica
 }
 type logEnvironment struct {
+	Edge              bool `json:",omitempty"`
 	SharedHost        bool `json:",omitempty"`
 	Agent             bool `json:",omitempty"`
 	CollectorEligible bool `json:",omitempty"`
@@ -40,10 +41,11 @@ type logEnvironment struct {
 }
 type logSearchSettings struct{ Name, Binding string }
 type logDetails struct {
-	pendingStops []string
-	syncState    string
-	Search       *logSearchSettings `json:",omitempty"`
-	catalog      []logexport.S3Target
+	pendingStops  []string
+	syncState     string
+	Elasticsearch *logSearchSettings `json:",omitempty"`
+	Search        *logSearchSettings `json:",omitempty"`
+	catalog       []logexport.S3Target
 	logEnvironment
 	Global, Offline bool
 	Sources         []logSource
@@ -178,9 +180,14 @@ func (e logDetails) rows() []logRow {
 			row.Status = "Missing source"
 		case len(row.Containers) == 0:
 			row.Status = "No replicas"
-		case dest.Kind == "Loki":
+		case dest.Kind == "Loki" || dest.Kind == logexport.ElasticKind:
 			row.Path = "Live search"
-			if e.Search == nil || e.Config.SearchBindings[dest.ID] != e.Search.Binding {
+			settings := e.Search
+			if dest.Kind == logexport.ElasticKind {
+				settings = e.Elasticsearch
+				row.Path = "Elasticsearch"
+			}
+			if settings == nil || e.Config.SearchBindings[dest.ID] != settings.Binding {
 				row.Status = "Unlinked"
 			} else if r.EnabledBy != 0 {
 				row.Status = "Enabled"
@@ -252,13 +259,13 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 	distinct := map[string]bool{}
 	for i := range endpoints {
 		ep := &endpoints[i]
-		if !logEnvironmentSupported(ep) || detail && int(ep.ID) != envID {
+		if !h.logEnvironmentAvailable(ep) || detail && int(ep.ID) != envID {
 			continue
 		}
 		if h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil || !security.ScopedEnvironmentAdmin(ctx, ep.ID) {
 			continue
 		}
-		env := logEnvironment{ID: ep.ID, Name: ep.Name, Agent: ep.Type == portainer.AgentOnDockerEnvironment}
+		env := logEnvironment{ID: ep.ID, Name: ep.Name, Agent: logAgent(ep), Edge: ep.Type == portainer.EdgeAgentOnDockerEnvironment}
 		reg, err := h.registration(ep.ID)
 		if err != nil {
 			return httperror.InternalServerError("Cannot verify collector", err)
@@ -283,6 +290,9 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		e := logDetails{logEnvironment: env, Global: ctx.IsAdmin, Offline: offline, Config: config, Sources: logSources(ep.ID, stacks, containers, detail)}
 		if h.exports != nil {
 			e.catalog = h.exports.catalog
+			if t, ok := h.exports.elastic[ep.ID]; ok && e.Managed && reg.LocalExportRoot == "" {
+				e.Elasticsearch = &logSearchSettings{t.Name, t.Fingerprint()}
+			}
 			if t, ok := h.exports.search[ep.ID]; ok && reg.LocalExportRoot == "" && (!e.Managed || t.AgentCompatible()) {
 				e.Search = &logSearchSettings{t.Name, t.Fingerprint()}
 				if detail {
@@ -399,8 +409,12 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			}
 		}
 		if change.Action == "start-search" {
-			if e.Search == nil || e.Search.Binding != change.Binding || h.exports == nil || !e.Managed && h.exports.binary == "" || e.Offline {
-				return httperror.Conflict("Check the approved Loki target, Docker and Vector", nil)
+			settings := e.Search
+			if change.Kind == logexport.ElasticKind {
+				settings = e.Elasticsearch
+			}
+			if settings == nil || settings.Binding != change.Binding || h.exports == nil || !e.Managed && h.exports.binary == "" || e.Offline {
+				return httperror.Conflict("Check the approved search target, Docker and Vector", nil)
 			}
 			h.exports.archiveMu.Lock()
 			full := h.exports.writerCount(true) >= maxArchives
@@ -408,8 +422,8 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			if !e.Managed && full {
 				return httperror.Conflict("Four active Loki writers already in use", nil)
 			}
-			change.Name = e.Search.Name
-			change.ApprovedBinding = e.Search.Binding
+			change.Name = settings.Name
+			change.ApprovedBinding = settings.Binding
 		}
 		if change.Action == "start" {
 			i := slices.IndexFunc(e.Config.Rules, func(rule logexport.Rule) bool {

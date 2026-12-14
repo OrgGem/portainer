@@ -67,3 +67,56 @@ test('links only the selected catalog fingerprint and checks Lifecycle on reques
     await screen.findByText(/manual\/ · Current 7 days · Noncurrent 14 days/)
   ).toBeInTheDocument();
 });
+
+test('drafts only a scoped continuous lifecycle for a managed Agent', async () => {
+  server.use(
+    http.get('/api/stacks/log-mappings/s3', () =>
+      HttpResponse.json({
+        Agent: true,
+        Managed: true,
+        Version: 1,
+        Destinations: [{ ID: 'd', Name: 'Archive' }],
+        Bindings: { d: 'hash' },
+        Active: {},
+        Targets: [
+          {
+            Name: 'Bucket',
+            Bucket: 'approved',
+            Region: 'us-east-1',
+            Prefix: 'service',
+            Binding: 'hash',
+            BatchMiB: 1,
+            BatchSeconds: 2,
+          },
+        ],
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <S3Panel environments={[{ ID: 2, Name: 'Agent' }]} initial="2" />
+  ));
+  render(<Panel />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByText('Draft S3 Lifecycle rules'));
+  expect(screen.getByText(/up to 1 MiB or 2 seconds/)).toBeInTheDocument();
+  expect(screen.queryByText('Check Lifecycle')).not.toBeInTheDocument();
+  expect(
+    screen.queryByLabelText(/Manual export retention/)
+  ).not.toBeInTheDocument();
+  const days = screen.getByLabelText(/Continuous log retention/);
+  await user.type(days, '4000');
+  expect(screen.getByRole('alert')).toBeInTheDocument();
+  await user.clear(days);
+  await user.type(days, '30');
+  const preview = screen.getByLabelText('S3 Lifecycle preview');
+  expect(JSON.parse(preview.textContent || '')).toEqual({
+    Rules: [
+      {
+        ID: 'portainer-d-continuous',
+        Status: 'Enabled',
+        Filter: { Prefix: 'service/env-2/s3-d/continuous/' },
+        Expiration: { Days: 30 },
+      },
+    ],
+  });
+});

@@ -5,7 +5,7 @@ import { FilterCondition, LogFilter, validateFilter } from './format';
 interface Props {
   filter?: LogFilter;
   postgres: boolean;
-  loki?: boolean;
+  searchTarget?: 'Loki' | 'Elasticsearch';
   change: (filter?: LogFilter) => void;
 }
 
@@ -13,7 +13,7 @@ export function FilterEditor({
   filter,
   postgres,
   change,
-  loki = false,
+  searchTarget,
 }: Props) {
   const rows = filter?.Conditions || [];
   const mode = filter?.Mode || 'AND';
@@ -49,15 +49,15 @@ export function FilterEditor({
 
   return (
     <section
-      aria-label={loki ? 'Loki JSON filter' : 'JSON filter'}
+      aria-label={searchTarget ? `${searchTarget} JSON filter` : 'JSON filter'}
       className="space-y-3 rounded-lg border border-solid border-gray-4 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <strong>JSON filter</strong>
           <div className="text-muted text-sm">
-            {loki
-              ? 'Only matching events are sent to Loki. Stop the export to edit its filter.'
+            {searchTarget
+              ? `Only matching events are sent to ${searchTarget}. Stop the export to edit its filter.`
               : rows.length
                 ? 'Applies before field selection to continuous export and Export now.'
                 : 'Export all eligible events or filter by JSON fields.'}
@@ -97,7 +97,7 @@ export function FilterEditor({
             <input
               className="form-control"
               aria-label={`Filter field ${i + 1}`}
-              list={loki ? undefined : 'filter-source-keys'}
+              list={searchTarget ? undefined : 'filter-source-keys'}
               placeholder="app.application_name"
               value={c.Source}
               onChange={(e) => update(i, { Source: e.target.value })}
