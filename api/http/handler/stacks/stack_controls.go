@@ -114,6 +114,10 @@ func (h *Handler) stackAccess(action portainer.StackAction, next httperror.Logge
 }
 
 func (h *Handler) loadControlledStack(r *http.Request) (*portainer.Stack, *portainer.Endpoint, *portainer.ResourceControl, *security.RestrictedRequestContext, *httperror.HandlerError) {
+	return h.loadFileStack(r, true)
+}
+
+func (h *Handler) loadFileStack(r *http.Request, requireManagement bool) (*portainer.Stack, *portainer.Endpoint, *portainer.ResourceControl, *security.RestrictedRequestContext, *httperror.HandlerError) {
 	id, err := request.RetrieveNumericRouteVariableValue(r, "id")
 	if err != nil {
 		return nil, nil, nil, nil, httperror.BadRequest("Invalid stack ID", err)
@@ -133,12 +137,14 @@ func (h *Handler) loadControlledStack(r *http.Request) (*portainer.Stack, *porta
 	if err := h.requestBouncer.AuthorizedEndpointOperation(r, endpoint); err != nil {
 		return nil, nil, nil, nil, httperror.Forbidden("Environment access denied", err)
 	}
-	canManage, err := h.userCanManageStacks(ctx, endpoint)
-	if err != nil {
-		return nil, nil, nil, nil, httperror.InternalServerError("Unable to check stack management", err)
-	}
-	if !canManage {
-		return nil, nil, nil, nil, httperror.Forbidden("Stack management is disabled for regular users", nil)
+	if requireManagement {
+		canManage, err := h.userCanManageStacks(ctx, endpoint)
+		if err != nil {
+			return nil, nil, nil, nil, httperror.InternalServerError("Unable to check stack management", err)
+		}
+		if !canManage {
+			return nil, nil, nil, nil, httperror.Forbidden("Stack management is disabled for regular users", nil)
+		}
 	}
 	control, err := h.DataStore.ResourceControl().ResourceControlByResourceIDAndType(stackutils.ResourceControlID(stack.EndpointID, stack.Name), portainer.StackResourceControl)
 	if err != nil {
@@ -183,29 +189,15 @@ func (h *Handler) stackControlsGet(w http.ResponseWriter, r *http.Request) *http
 	if herr != nil {
 		return herr
 	}
-	result := stackControlsResponse{Configuration: stack.Configuration, Permissions: []portainer.StackAction{}}
+	result := stackControlsResponse{Configuration: stack.Configuration}
 	if control != nil {
 		result.Policy = control.StackPolicy
 	}
-	var rolePolicy *portainer.StandaloneRolePolicy
-	var err error
-	if !ctx.IsAdmin && ctx.StandaloneRole != "" {
-		rolePolicy, err = authorization.ReadStandalonePolicy(h.DataStore, ctx.StandaloneRole)
-		if err != nil {
-			return httperror.InternalServerError("Unable to read role policy", err)
-		}
+	permissions, err := h.stackPermissions(ctx, stack, control)
+	if err != nil {
+		return httperror.InternalServerError("Unable to read role policy", err)
 	}
-	for _, action := range stackActions {
-		if rolePolicy != nil && !authorization.RoleFeatureAllowed(rolePolicy, ctx.StandaloneRole, "stacks.view", authorization.StackActionFeature(action)) {
-			continue
-		}
-		if !ctx.IsAdmin && !authorization.StandaloneStackActionAllowed(ctx.StandaloneRole, action) {
-			continue
-		}
-		if security.ScopedEnvironmentAdmin(ctx, stack.EndpointID) || result.Policy == nil || authorization.UserCanPerformStackAction(ctx.UserID, authorization.TeamIDs(ctx.UserMemberships), control, action) {
-			result.Permissions = append(result.Permissions, action)
-		}
-	}
+	result.Permissions = permissions
 	services, err := stackconfig.Services(stack)
 	if err != nil {
 		return httperror.InternalServerError("Unable to read Compose services", err)
@@ -218,6 +210,30 @@ func (h *Handler) stackControlsGet(w http.ResponseWriter, r *http.Request) *http
 		result.ConfigurationUnavailable = err.Error()
 	}
 	return response.JSON(w, result)
+}
+
+func (h *Handler) stackPermissions(ctx *security.RestrictedRequestContext, stack *portainer.Stack, control *portainer.ResourceControl) ([]portainer.StackAction, error) {
+	permissions := []portainer.StackAction{}
+	var rolePolicy *portainer.StandaloneRolePolicy
+	var err error
+	if !ctx.IsAdmin && ctx.StandaloneRole != "" {
+		rolePolicy, err = authorization.ReadStandalonePolicy(h.DataStore, ctx.StandaloneRole)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, action := range stackActions {
+		if rolePolicy != nil && !authorization.RoleFeatureAllowed(rolePolicy, ctx.StandaloneRole, "stacks.view", authorization.StackActionFeature(action)) {
+			continue
+		}
+		if !ctx.IsAdmin && !authorization.StandaloneStackActionAllowed(ctx.StandaloneRole, action) {
+			continue
+		}
+		if security.ScopedEnvironmentAdmin(ctx, stack.EndpointID) || control == nil || control.StackPolicy == nil || authorization.UserCanPerformStackAction(ctx.UserID, authorization.TeamIDs(ctx.UserMemberships), control, action) {
+			permissions = append(permissions, action)
+		}
+	}
+	return permissions, nil
 }
 
 func (h *Handler) stackPolicyUpdate(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {

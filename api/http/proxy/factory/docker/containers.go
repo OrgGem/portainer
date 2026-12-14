@@ -285,19 +285,26 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 		return nil, err
 	}
 
-	if !isAdminOrEndpointAdmin {
-		securitySettings, err := transport.fetchEndpointSecuritySettings()
-		if err != nil {
-			return nil, err
-		}
-
+	var partialContainer PartialContainer
+	if tokenData.Role != portainer.AdministratorRole {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
 			return nil, err
 		}
 
-		partialContainer := &PartialContainer{}
-		if err := json.Unmarshal(body, partialContainer); err != nil {
+		if err := json.Unmarshal(body, &partialContainer); err != nil {
+			return nil, err
+		}
+
+		request.Body = io.NopCloser(bytes.NewReader(body))
+		host := partialContainer.HostConfig
+		if slices.ContainsFunc(referencedVolumeNames(host.Binds, host.Mounts), docker.IsManagedLogCollectorVolume) {
+			return forbiddenResponse, ErrBindMountsForbidden
+		}
+	}
+	if !isAdminOrEndpointAdmin {
+		securitySettings, err := transport.fetchEndpointSecuritySettings()
+		if err != nil {
 			return nil, err
 		}
 
@@ -341,7 +348,6 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 			}
 		}
 
-		request.Body = io.NopCloser(bytes.NewBuffer(body))
 	}
 
 	response, err := transport.executeDockerRequest(request)

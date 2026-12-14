@@ -113,6 +113,13 @@ func TestVectorFilterDecisions(t *testing.T) {
 	d.Filter = &Filter{"AND", []Condition{{"app.name", "equals", `${HOME} " || true`}}}
 	_, err := d.EncodeWithFilter(Event{Message: `{"name":"${HOME} \" || true"}`}, engine)
 	require.NoError(t, err)
+	d.Filter = &Filter{"AND", []Condition{{"app.name", "regex", "^$"}}}
+	for _, raw := range []string{`{}`, `{"name":null}`} {
+		_, err = d.EncodeWithFilter(Event{Message: raw}, engine)
+		require.ErrorIs(t, err, ErrFiltered)
+	}
+	_, err = d.EncodeWithFilter(Event{Message: `{"name":""}`}, engine)
+	require.NoError(t, err)
 	d.Filter = &Filter{"OR", []Condition{{"app.name", "equals", "yes"}, {"app.name", "regex", "["}}}
 	_, err = d.EncodeWithFilter(Event{Message: `{"name":"yes"}`}, engine)
 	require.ErrorIs(t, err, ErrInvalid)

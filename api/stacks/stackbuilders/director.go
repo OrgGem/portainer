@@ -113,14 +113,16 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 	defer cancel()
 
 	var initialEvent *runs.Event
-	if initial, err := dataStore.Stack().Read(stackID); err == nil && initial.WorkflowID != 0 && initial.Type == portainer.DockerComposeStack && !initial.FromAppTemplate {
+	if initial, err := dataStore.Stack().Read(stackID); err == nil && initial.Type == portainer.DockerComposeStack && (initial.WorkflowID == 0 || !initial.FromAppTemplate) {
 		event := runs.New("create", initial.CreatedBy)
-		if wf, err := dataStore.Workflow().Read(initial.WorkflowID); err == nil {
-			for _, a := range wf.Artifacts {
-				if a.StackID == initial.ID && len(a.Files) > 0 {
-					file := a.Files[0]
-					event.Commit, event.SourceID, event.Ref = file.Hash, file.SourceID, file.Ref
-					break
+		if initial.WorkflowID != 0 {
+			if wf, err := dataStore.Workflow().Read(initial.WorkflowID); err == nil {
+				for _, a := range wf.Artifacts {
+					if a.StackID == initial.ID && len(a.Files) > 0 {
+						file := a.Files[0]
+						event.Commit, event.SourceID, event.Ref = file.Hash, file.SourceID, file.Ref
+						break
+					}
 				}
 			}
 		}
@@ -153,7 +155,7 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 		return
 	}
 
-	if stack.WorkflowID != 0 && stack.Type == portainer.DockerComposeStack && !stack.FromAppTemplate {
+	if stack.Type == portainer.DockerComposeStack && (stack.WorkflowID == 0 || !stack.FromAppTemplate) {
 		var event runs.Event
 		if initialEvent != nil {
 			event = *initialEvent

@@ -135,6 +135,9 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 		}
 
 		if !options.ConfigOnly {
+			if err := validateReviewedBuilds(project, options.WorkingDir, libstack.BuildReviewFromContext(ctx)); err != nil {
+				return err
+			}
 			cleanup, err := c.build(ctx, cli, composeService, project)
 			if err != nil {
 				return fmt.Errorf("compose build operation failed: %w", err)
@@ -255,7 +258,7 @@ func (c *ComposeDeployer) Remove(ctx context.Context, projectName string, filePa
 // Pull pulls images
 func (c *ComposeDeployer) Pull(ctx context.Context, filePaths []string, options libstack.Options) error {
 	if err := c.withComposeService(ctx, filePaths, options, func(composeService api.Compose, project *types.Project) error {
-		return composeService.Pull(ctx, project, api.PullOptions{})
+		return composeService.Pull(ctx, project, api.PullOptions{IgnoreBuildable: libstack.BuildReviewFromContext(ctx) != nil})
 	}); err != nil {
 		return fmt.Errorf("compose pull operation failed: %w", err)
 	}

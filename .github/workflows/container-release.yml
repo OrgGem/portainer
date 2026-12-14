@@ -54,6 +54,13 @@ jobs:
           docker cp "$id:/usr/local/bin/vector" "$RUNNER_TEMP/vector"
           "$RUNNER_TEMP/vector" --version
           echo "TEST_VECTOR_BINARY=$RUNNER_TEMP/vector" >> "$GITHUB_ENV"
+      - name: Verify logstore quota and retention across Vector versions
+        env:
+          TEST_VECTOR_IMAGES: '1'
+        run: |
+          previous=$(sed -n 's/^previous=//p' deploy/standalone/logstore/run.sh)
+          docker pull "$previous"
+          bash deploy/standalone/tests/logstore_lifecycle.sh
       - name: Test standalone controls, appearance, and logs
         env:
           CGO_ENABLED: '0'

@@ -26,6 +26,7 @@ import (
 	"github.com/docker/docker/errdefs"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/pkg/libstack"
 	"github.com/rs/zerolog/log"
 )
 
@@ -514,6 +515,12 @@ func buildAndPinImages(ctx context.Context, cli *command.DockerCli, service api.
 		}
 		if built.ID == "" {
 			return nil, fmt.Errorf("built image %s has no immutable ID", tags[name])
+		}
+		if review := libstack.BuildReviewFromContext(ctx); review != nil {
+			if review.ImageIDs == nil {
+				review.ImageIDs = make(map[string]string)
+			}
+			review.ImageIDs[name] = built.ID
 		}
 		s.Image = built.ID
 		s.Build, s.PullPolicy = nil, types.PullPolicyNever

@@ -233,7 +233,7 @@ func (h *Handler) beginLocal(ctx context.Context, d *client.Client, ep *portaine
 		return s
 	}
 	img := resolveCollectorImage(requestedImage)
-	reg := collectorRegistration{HostID: s.HostID, Volume: "portainer-vector-" + uuid.NewString(), LocalExportRoot: os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT"),
+	reg := collectorRegistration{Runtime: s.Runtime, HostID: s.HostID, Volume: "portainer-vector-" + uuid.NewString(), LocalExportRoot: os.Getenv("PORTAINER_LOG_EXPORT_HOST_ROOT"),
 		Migration: localDraining, LocalLimit: report.LimitBytes, LocalVersion: report.Version, HotReload: true, InstalledImage: img}
 	id, err := h.createCollectorImage(ctx, d, ep.ID, reg)
 	if err != nil {

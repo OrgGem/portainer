@@ -77,6 +77,7 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	h.Handle("/stacks/log-mappings/collector", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorAction))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/collector/delivery", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorDelivery))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/collector/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorRetention))).Methods(http.MethodPost)
+	h.Handle("/stacks/log-mappings/sample", bouncer.AdminAccess(httperror.LoggerHandler(h.logSample))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logRuntimeAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logExportNow))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionAPI))).Methods(http.MethodGet)
@@ -98,6 +99,8 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 		bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.stackDeleteKubernetesByName))).Methods(http.MethodDelete)
 	h.Handle("/stacks/{id}",
 		bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackEdit, h.stackUpdate))).Methods(http.MethodPut)
+	h.Handle("/stacks/{id}/deployments", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.fileDeployments))).Methods(http.MethodGet)
+	h.Handle("/stacks/{id}/redeploy", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackDeploy, h.redeployFileStack))).Methods(http.MethodPost)
 	h.Handle("/stacks/{id}/git/deployments", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.gitDeployments))).Methods(http.MethodGet)
 	h.Handle("/stacks/{id}/git/review", bouncer.AdminAccess(h.stackAccess(portainer.StackEdit, h.gitReview))).Methods(http.MethodPost)
 	h.Handle("/stacks/{id}/git",
@@ -115,6 +118,7 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	h.Handle("/stacks/webhooks/{webhookID}",
 		bouncer.PublicAccess(httperror.LoggerHandler(h.webhookInvoke))).Methods(http.MethodPost)
 
+	h.Handle("/stacks/{id}/traffic-proposals", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackEdit, h.trafficProposals))).Methods(http.MethodGet, http.MethodPost)
 	h.Handle("/stacks/{id}/controls", bouncer.AuthenticatedAccess(h.stackAccess(portainer.StackView, h.stackControlsGet))).Methods(http.MethodGet)
 	h.Handle("/stacks/{id}/policy", bouncer.AdminAccess(h.stackAccess(portainer.StackView, h.stackPolicyUpdate))).Methods(http.MethodPut)
 	h.Handle("/stacks/{id}/configurations/targets", bouncer.AdminAccess(h.stackAccess(portainer.StackView, h.stackConfigTargets))).Methods(http.MethodPut)

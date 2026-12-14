@@ -26,6 +26,20 @@ function setup(canReview: boolean) {
         ID: 'preview-id',
         Total: 1,
         Files: [{ Path: 'api/compose.yml', Action: 'changed' }],
+        Services: [
+          {
+            Name: 'api',
+            Action: 'unchanged',
+            Build: { Context: 'src', Dockerfile: 'src/Dockerfile' },
+          },
+          {
+            Name: 'worker',
+            Action: 'added',
+            Build: { Context: '.', Dockerfile: 'Dockerfile.worker' },
+            After: 'team/worker:dev',
+          },
+          { Name: 'db', Action: 'added', After: 'postgres:17' },
+        ],
         Expires: 2000000000,
       });
     })
@@ -49,6 +63,12 @@ test('previews the file list and submits only the one-time approval ID', async (
     await screen.findByRole('button', { name: 'Check changes' })
   );
   expect(await screen.findByText('api/compose.yml')).toBeVisible();
+  expect(screen.getByText(/Rebuild on deployment/)).toBeVisible();
+  expect(screen.getByText('src/Dockerfile')).toBeVisible();
+  expect(screen.getByText('src')).toBeVisible();
+  expect(screen.getByText('Dockerfile.worker')).toBeVisible();
+  expect(screen.getByText('Output image')).toHaveTextContent('team/worker:dev');
+  expect(screen.getByText('Candidate image')).toHaveTextContent('postgres:17');
   await user.click(
     screen.getByRole('button', { name: /Approve and deploy abc123456789/ })
   );
@@ -254,3 +274,44 @@ test('keeps save enabled on signed CI staging stacks where PromoteFrom is 0', as
     })
   );
 });
+
+test.each([false, true])(
+  'the admin can change approval on just the selected Agent stack (initially %s)',
+  async (enabled) => {
+    const user = userEvent.setup();
+    const changes: unknown[] = [];
+    server.use(
+      http.get('/api/stacks/73/git/deployments', () =>
+        HttpResponse.json({
+          Agent: true,
+          CanReview: true,
+          ApprovalRequired: enabled,
+          Events: [],
+          Total: 0,
+        })
+      ),
+      http.post('/api/stacks/73/git/review', async ({ request }) => {
+        changes.push(await request.json());
+        return new HttpResponse(null, { status: 204 });
+      })
+    );
+    const Wrapped = withTestQueryProvider(Deployments);
+    render(<Wrapped stackId={73} />);
+    await screen.findByText('Docker Agent');
+    await user.click(screen.getByText('Review settings'));
+    const toggle = screen.getByRole('checkbox', {
+      name: 'Require manual approval',
+    });
+    expect(toggle).toHaveProperty('checked', enabled);
+    expect(changes).toHaveLength(0);
+    await user.click(toggle);
+    await user.click(
+      screen.getByRole('button', { name: 'Save review settings' })
+    );
+    await waitFor(() =>
+      expect(changes).toEqual([
+        expect.objectContaining({ Action: 'settings', Enabled: !enabled }),
+      ])
+    );
+  }
+);

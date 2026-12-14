@@ -12,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/datastore"
 	dockerclient "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/filesystem"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/testhelpers"
 	"github.com/portainer/portainer/api/stacks/deployments"
@@ -123,6 +124,11 @@ func TestStackStart_StartSuccess_StackStatusSetToActive(t *testing.T) {
 	assert.Equal(t, portainer.StackStatusActive, updated.Status)
 	require.Len(t, updated.DeploymentStatus, 1)
 	assert.Equal(t, portainer.StackStatusActive, updated.DeploymentStatus[0].Status)
+	j, err := runs.Read(store, stack)
+	require.NoError(t, err)
+	require.Len(t, j.Events, 1)
+	require.Equal(t, "start", j.Events[0].Trigger)
+	require.Equal(t, "success", j.Events[0].Status)
 }
 
 func TestStackStart_StartFailure_StackStatusSetToError(t *testing.T) {
@@ -149,6 +155,11 @@ func TestStackStart_StartFailure_StackStatusSetToError(t *testing.T) {
 	lastEntry := updated.DeploymentStatus[0]
 	assert.Equal(t, portainer.StackStatusError, lastEntry.Status)
 	assert.Equal(t, deployErr.Error(), lastEntry.Message)
+	j, err := runs.Read(store, stack)
+	require.NoError(t, err)
+	require.Len(t, j.Events, 1)
+	require.Equal(t, "failed", j.Events[0].Status)
+	require.NotContains(t, j.Events[0].Reason, deployErr.Error())
 }
 
 func TestStackStart_NonAdminRestrictedCompose_IsRejectedWithoutErrorStatus(t *testing.T) {

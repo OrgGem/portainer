@@ -1092,6 +1092,12 @@ export const zLogexportRule = z.object({
   Version: z.int().optional(),
 });
 
+export const zLogexportSample = z.object({
+  Fields: z.record(z.string(), z.unknown()).optional(),
+  Limited: z.boolean().optional(),
+  Parser: z.string().optional(),
+});
+
 export const zLogexportTemplate = z.object({
   Format: zLogexportFormat.optional(),
   ID: z.string().optional(),
@@ -2662,6 +2668,26 @@ export const zPortainerEdgeGroup = z.object({
   TagIds: z.array(z.int()).optional(),
 });
 
+export const zRuntimeoptionsMount = z.object({
+  ReadOnly: z.boolean().optional(),
+  Source: z.string().optional(),
+  Target: z.string().optional(),
+  Type: z.string().optional(),
+});
+
+export const zRuntimeoptionsVariable = z.object({
+  Keep: z.boolean().optional(),
+  Name: z.string().optional(),
+  Value: z.string().optional(),
+});
+
+export const zRuntimeoptionsOptions = z.object({
+  Env: z.array(zRuntimeoptionsVariable).optional(),
+  Mounts: z.array(zRuntimeoptionsMount).optional(),
+  Network: z.string().optional(),
+  NetworkID: z.string().optional(),
+});
+
 export const zS3BackupConfiguration = z.object({
   bucketName: z.string().optional(),
   dailyTime: z.string().optional(),
@@ -3197,6 +3223,7 @@ export const zStacksCollectorStatus = z.object({
     })
     .optional(),
   Running: z.boolean().optional(),
+  Runtime: zRuntimeoptionsOptions.optional(),
   StartedAt: z.string().optional(),
   StoppingRules: z.array(z.string()).nullish(),
   Storage: zLogexportCollectorStorage.optional(),
@@ -3250,6 +3277,18 @@ export const zStacksLogRow = z.object({
   SyncState: z.string().optional(),
   TemplateID: z.string().optional(),
   Version: z.int().optional(),
+});
+
+export const zStacksLogSampleRequest = z.object({
+  ContainerID: z.string().optional(),
+  Parser: z.string().optional(),
+  SourceID: z.string().optional(),
+  Stream: z.string().optional(),
+});
+
+export const zStacksLogSampleResponse = z.object({
+  Samples: z.array(zLogexportSample).optional(),
+  Skipped: z.int().optional(),
 });
 
 export const zStacksLogSearchSettings = z.object({
@@ -8632,6 +8671,11 @@ export const zLogCollectorQuery = z.object({
  */
 export const zLogCollectorResponse = zStacksCollectorStatus;
 
+/**
+ * Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings.
+ */
+export const zLogCollectorActionBody = zRuntimeoptionsOptions;
+
 export const zLogCollectorActionQuery = z.object({
   environmentId: z.int(),
   hostId: z.string(),
@@ -8650,6 +8694,7 @@ export const zLogCollectorActionQuery = z.object({
     'revert',
     'upgrade',
     'downgrade',
+    'configure',
   ]),
 });
 
@@ -8763,6 +8808,20 @@ export const zLogS3InspectQuery = z.object({
  * Success
  */
 export const zLogS3InspectResponse = zLogexportLifecycleStatus;
+
+/**
+ * Source, container, stream and input format
+ */
+export const zLogSampleBody = zStacksLogSampleRequest;
+
+export const zLogSampleQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * Detected fields, newest event first
+ */
+export const zLogSampleResponse = zStacksLogSampleResponse;
 
 export const zStackDeleteKubernetesByNamePath = z.object({
   name: z.string(),

@@ -2213,6 +2213,14 @@ export type LogexportRule = {
   Version?: number;
 };
 
+export type LogexportSample = {
+  Fields?: {
+    [key: string]: unknown;
+  };
+  Limited?: boolean;
+  Parser?: string;
+};
+
 export type LogexportTemplate = {
   Format?: LogexportFormat;
   ID?: string;
@@ -5031,6 +5039,26 @@ export type RoarRoarPortainerEndpointId = {
   [key: string]: unknown;
 };
 
+export type RuntimeoptionsMount = {
+  ReadOnly?: boolean;
+  Source?: string;
+  Target?: string;
+  Type?: string;
+};
+
+export type RuntimeoptionsOptions = {
+  Env?: Array<RuntimeoptionsVariable>;
+  Mounts?: Array<RuntimeoptionsMount>;
+  Network?: string;
+  NetworkID?: string;
+};
+
+export type RuntimeoptionsVariable = {
+  Keep?: boolean;
+  Name?: string;
+  Value?: string;
+};
+
 export type S3BackupConfiguration = {
   bucketName?: string;
   dailyTime?: string;
@@ -5425,6 +5453,7 @@ export type StacksCollectorStatus = {
   RetryAfter?: number;
   ReturnAt?: number;
   Running?: boolean;
+  Runtime?: RuntimeoptionsOptions;
   StartedAt?: string;
   StoppingRules?: Array<string> | null;
   Storage?: LogexportCollectorStorage;
@@ -5684,6 +5713,18 @@ export type StacksLogRow = {
   SyncState?: string;
   TemplateID?: string;
   Version?: number;
+};
+
+export type StacksLogSampleRequest = {
+  ContainerID?: string;
+  Parser?: string;
+  SourceID?: string;
+  Stream?: string;
+};
+
+export type StacksLogSampleResponse = {
+  Samples?: Array<LogexportSample>;
+  Skipped?: number;
 };
 
 export type StacksLogSearchSettings = {
@@ -24645,7 +24686,10 @@ export type LogCollectorResponse =
   LogCollectorResponses[keyof LogCollectorResponses];
 
 export type LogCollectorActionData = {
-  body?: never;
+  /**
+   * Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings.
+   */
+  body?: RuntimeoptionsOptions;
   path?: never;
   query: {
     /**
@@ -24657,7 +24701,7 @@ export type LogCollectorActionData = {
      */
     hostId: string;
     /**
-     * Required for upgrade and downgrade. Full ID of the paused collector.
+     * Required for configure, upgrade and downgrade. Full ID of the paused collector.
      */
     containerId?: string;
     /**
@@ -24679,7 +24723,8 @@ export type LogCollectorActionData = {
       | 'return'
       | 'revert'
       | 'upgrade'
-      | 'downgrade';
+      | 'downgrade'
+      | 'configure';
   };
   url: '/stacks/log-mappings/collector';
 };
@@ -25104,6 +25149,45 @@ export type LogS3InspectResponses = {
 
 export type LogS3InspectResponse =
   LogS3InspectResponses[keyof LogS3InspectResponses];
+
+export type LogSampleData = {
+  /**
+   * Source, container, stream and input format
+   */
+  body: StacksLogSampleRequest;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/sample';
+};
+
+export type LogSampleErrors = {
+  /**
+   * Invalid sample request
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Source changed or logs unavailable
+   */
+  409: unknown;
+};
+
+export type LogSampleResponses = {
+  /**
+   * Detected fields, newest event first
+   */
+  200: StacksLogSampleResponse;
+};
+
+export type LogSampleResponse = LogSampleResponses[keyof LogSampleResponses];
 
 export type StackDeleteKubernetesByNameData = {
   body?: never;

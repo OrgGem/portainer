@@ -2,6 +2,16 @@
 
 Áp dụng cho **Docker Standalone trên Linux** với Portainer Agent thông thường. Một Docker daemon chạy một container `portainer-vector` cho tất cả các stack và container được duyệt. Docker Local qua Unix socket mặc định dùng [luồng local](LOG-MAPPINGS.md). Edge Agent đồng bộ có [chế độ thử nghiệm 11K](LOG-VECTOR-11K.md). Chưa hỗ trợ Edge Async, Swarm, Kubernetes hoặc Docker TCP trực tiếp. Xem thêm [Elasticsearch qua Vector](LOG-ELASTICSEARCH.md).
 
+## Mount, biến môi trường và mạng của Vector
+
+Global Admin mở **Log mappings → Collectors**, chọn môi trường rồi mở **Container settings** trước khi cài Vector. Nếu bỏ qua, Docker dùng mạng mặc định và Portainer giữ các mount có sẵn.
+
+- **Docker network** chọn một mạng bridge local trên Docker host. Dùng **Refresh resources** để tải lại danh sách. Nếu xóa rồi tạo lại network cùng tên, hãy chọn lại vì Portainer kiểm tra cả ID.
+- **Add mount** chọn volume đã có hoặc nhập đường dẫn tuyệt đối đã tồn tại trên host chạy Docker, ví dụ `/srv/shared`. Nhập đường dẫn bên trong container, ví dụ `/mnt/shared`. Mặc định chỉ đọc. Tối đa 16 mount bổ sung. Không ghi đè `/config`, `/exports`, `/var/lib/vector` hoặc socket Docker. Đích xuất log vẫn do rule và cấu hình lưu trữ quản lý.
+- **Add variable** hoặc **Import .env** nhận tối đa 64 biến. File tối đa 32 KiB, mỗi dòng theo dạng `NAME=value`. Bỏ qua dòng trống và dòng chú thích bắt đầu bằng `#`. Giá trị giữ nguyên dấu nháy và ký hiệu `$`. Portainer lưu giá trị trong DB và Docker inspect có thể đọc được. Chỉ dùng cho dữ liệu không nhạy cảm. Khi sửa, để nguyên ô **Saved** để giữ giá trị.
+
+**Start Vector** dùng lại thiết lập đã lưu. Để sửa trên collector dùng volume riêng, dừng các rule xuất log, đồng bộ cấu hình trống thành công rồi chọn **Stop Vector → Container settings → Save container settings**. Portainer thay và kiểm tra container rồi để ở trạng thái tạm dừng. Chọn **Start Vector** và bật lại các rule cần thiết. Dữ liệu phát sinh trong lúc dừng có thể bị bỏ lỡ. Luồng chuyển Local đang dùng thư mục xuất Host không hỗ trợ thay container tại đây. Gỡ collector vẫn giữ các volume và mạng người dùng đã chọn.
+
 ## Thử hot reload trên host được chọn
 
 Trên **Portainer Server**, khai báo `PORTAINER_VECTOR_HOT_RELOAD=2,7` với các ID environment thử nghiệm, sau đó khởi động lại server. ID trong ví dụ cần thay bằng ID thực tế. Không đặt biến này trên Agent.

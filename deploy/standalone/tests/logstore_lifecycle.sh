@@ -41,10 +41,13 @@ check() {
   echo "Worker did not report $1 bytes remaining" >&2
   return 1
 }
-check 1048576
+# Quota of 1 MiB minus the 8 KiB reserved by -manage-retention.
+writable=$(( (1 << 20) - (8 << 10) ))
+check "$writable"
 docker exec "$id" wget -Y off -qO- --post-data=probe \
   "$base/write/env-1/host-$dest/stack-1/logs/db/rule-6ba7b810-9dad-41d1-80b4-00c04fd430c8/v1/2025/01/01/00.jsonl"
-check 1048570
+after_probe=$((writable - 6)) # probe and newline
+check "$after_probe"
 if "$run" "$id" init; then echo "Reinitialization should have failed" >&2; exit 1; fi
 # The saved override must survive a replacement worker process. Include the
 # policy metadata in the same private volume's byte budget.
@@ -55,7 +58,7 @@ print(json.dumps(dict(json.loads(sys.argv[1]), Confirm=True, PreviewID=json.load
 docker exec "$id" wget -Y off -qO- --post-data="$confirm" "$base/retention" | grep -q '"Applied":true'
 remaining=$(docker exec "$id" wget -Y off -qO- "$base/status" | python3 -c 'import json,sys
 print(json.load(sys.stdin)["RemainingBytes"])')
-test "$remaining" -lt 1048570
+test "$remaining" -lt "$after_probe"
 docker stop -t 1 "$id" >/dev/null
 sleep 8
 docker start "$id" >/dev/null

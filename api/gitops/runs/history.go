@@ -1,4 +1,4 @@
-// Package runs records bounded, structured Git deployment events. Never store
+// Package runs records bounded, structured Compose deployment events. Never store
 // command output, repository URLs, env values or raw errors in the journal.
 package runs
 
@@ -86,7 +86,7 @@ func Update(db dataservices.DataStore, s *portainer.Stack, f func(*Journal) erro
 }
 
 func Delete(db dataservices.DataStore, s *portainer.Stack) error {
-	if s == nil || s.Type != portainer.DockerComposeStack || s.WorkflowID == 0 {
+	if s == nil || s.Type != portainer.DockerComposeStack {
 		return nil
 	}
 	return db.Connection().UpdateTx(func(tx portainer.Transaction) error {
@@ -140,12 +140,12 @@ func (j *Journal) Put(e Event) {
 }
 
 func Record(db dataservices.DataStore, s *portainer.Stack, e Event, status, reason string) {
-	if s.Type != portainer.DockerComposeStack || s.WorkflowID == 0 {
+	if s.Type != portainer.DockerComposeStack {
 		return
 	}
 	e.Status, e.Reason = status, reason
 	if err := Update(db, s, func(j *Journal) error { j.Put(e); return nil }); err != nil {
-		log.Error().Err(err).Int("stack_id", int(s.ID)).Msg("Unable to record Git operation")
+		log.Error().Err(err).Int("stack_id", int(s.ID)).Msg("Unable to record deployment operation")
 	}
 }
 
@@ -198,14 +198,14 @@ func release(id portainer.StackID, l *entry) {
 // Recover runs once before the API accepts requests. Never resume an interrupted
 // deployment automatically, as Compose may have already changed containers.
 func Recover(db dataservices.DataStore) error {
-	stacks, err := db.Stack().ReadAll(func(s portainer.Stack) bool { return s.WorkflowID != 0 && s.Type == portainer.DockerComposeStack })
+	stacks, err := db.Stack().ReadAll(func(s portainer.Stack) bool { return s.Type == portainer.DockerComposeStack })
 	if err != nil {
 		return err
 	}
 	for _, s := range stacks {
 		j, err := Read(db, &s)
 		if err != nil {
-			log.Warn().Err(err).Int("stack_id", int(s.ID)).Msg("Unable to read Git operation journal during recovery")
+			log.Warn().Err(err).Int("stack_id", int(s.ID)).Msg("Unable to read deployment journal during recovery")
 			continue
 		}
 		if j.LastAttempt != nil && j.LastAttempt.Status == "running" {

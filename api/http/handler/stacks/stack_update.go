@@ -156,7 +156,11 @@ func (handler *Handler) stackUpdate(w http.ResponseWriter, r *http.Request) *htt
 		log.Warn().Err(err).Msg("source scheduler reconcile failed after stack update")
 	}
 
-	go stackDeploy(handler.DataStore, stack.ID, deploymentConfig, postDeploy)
+	if stack.Type == portainer.DockerComposeStack && stack.WorkflowID == 0 {
+		handler.queueFileDeployment(stack, deploymentConfig, postDeploy, "update")
+	} else {
+		go stackDeploy(handler.DataStore, stack.ID, deploymentConfig, postDeploy)
+	}
 
 	return handler.writeRoleStackResponse(w, r, stack, nil)
 }
@@ -429,7 +433,7 @@ func (handler *Handler) updateSwarmStack(tx dataservices.DataStoreTx, r *http.Re
 	return swarmDeploymentConfig, postDeploy, nil
 }
 
-func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, stackDeploymentConfig deployments.StackDeploymentConfiger, postDeploy postDeployFunc) {
+func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, stackDeploymentConfig deployments.StackDeploymentConfiger, postDeploy postDeployFunc) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -448,7 +452,7 @@ func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, st
 			Int("stack_id", int(stackID)).
 			Str("context", "stackDeploy").
 			Msg("Failed to determine stack status before async deployment")
-		return
+		return err
 	}
 
 	var deployErr error
@@ -476,7 +480,7 @@ func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, st
 					Int("stack_id", int(stackID)).
 					Str("context", "stackDeploy").
 					Msg("Failed to update stack status before async deployment")
-				return
+				return err
 			}
 		}
 	}
@@ -506,8 +510,9 @@ func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, st
 			Int("stack_id", int(stackID)).
 			Str("context", "stackDeploy").
 			Msg("Failed to update stack status after async deployment")
-		return
+		return err
 	}
+	return deployErr
 }
 
 // stackDeployInline must be called with no transaction held, and with the stack's status already

@@ -8,6 +8,12 @@ import type {
 } from '@api/types.gen';
 import { logCollector, logCollectorAction } from '@api/sdk.gen';
 
+import {
+  ContainerSettings,
+  type ContainerOptions,
+  SettingsSummary,
+  settingsError,
+} from '@/react/portainer/managed-containers/ContainerSettings';
 import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { DeliveryPanel } from './DeliveryPanel';
@@ -15,6 +21,7 @@ import { Environment } from './format';
 import styles from './Logs.module.css';
 
 const actions = {
+  configure: 'Save container settings',
   upgrade: 'Upgrade to 0.63.0',
   downgrade: 'Downgrade to 0.62.0',
   'change-image': 'Change image',
@@ -33,6 +40,8 @@ type Action = LogCollectorActionData['query']['action'];
 type PendingAction = Action | 'change-image';
 
 const confirmation: Record<PendingAction, string> = {
+  configure:
+    'Replace the paused Vector container with these settings. Managed volumes stay on this host. After verification, use Start Vector to resume.',
   upgrade:
     'Replace the paused collector with Vector 0.63.0. Verify all pending exports have drained. The volumes stay on this host and the new collector stays paused.',
   downgrade:
@@ -103,6 +112,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   const [check, setCheck] = useState<LogCollectorResponse>();
   const [pending, confirm] = useState<PendingAction>();
   const [selectedImage, setSelectedImage] = useState('');
+  const [runtime, setRuntime] = useState<ContainerOptions>();
   const trimmedImage = selectedImage.trim();
   const imageInvalid =
     trimmedImage !== '' &&
@@ -137,11 +147,19 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           action === 'change-image';
         return (
           await logCollectorAction({
+            body:
+              action === 'install' ||
+              action === 'migrate' ||
+              action === 'preflight' ||
+              action === 'configure'
+                ? runtime
+                : undefined,
             query: {
               environmentId,
               action: apiAction,
               hostId: data.HostID,
               containerId:
+                action === 'configure' ||
                 action === 'upgrade' ||
                 action === 'downgrade' ||
                 action === 'change-image'
@@ -159,6 +177,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     onSuccess: (state, action) => {
       setCheck(action === 'preflight' ? state : undefined);
       if (action === 'preflight') return;
+      setRuntime(undefined);
       if (
         action === 'install' ||
         action === 'migrate' ||
@@ -199,7 +218,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   const available: PendingAction[] = [];
   const canPickInstallImage = Boolean(
     (data.HostID && !data.ContainerID && !data.Problem) ||
-      (data.ContainerID && data.Missing && !data.ImageChange)
+    (data.ContainerID && data.Missing && !data.ImageChange)
   );
   if (data.HostID && !data.ContainerID && !data.Problem) {
     if (data.LocalPilot) {
@@ -227,7 +246,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         ) {
           if (data.ImageVersion === '0.62.0') available.push('upgrade');
           if (data.ImageVersion === '0.63.0') available.push('downgrade');
-          available.push('change-image');
+          available.push('change-image', 'configure');
         }
         available.push('remove');
       }
@@ -464,6 +483,45 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           onChange={handleImageChange}
         />
       )}
+      {canPickInstallImage || available.includes('configure') ? (
+        <>
+          <ContainerSettings
+            service="Vector"
+            environmentId={environmentId}
+            value={runtime ?? data.Runtime}
+            disabled={change.isLoading || !!pending}
+            onChange={(next) => {
+              setCheck(undefined);
+              setRuntime(next);
+            }}
+          />
+          {runtime && (
+            <button
+              className="btn btn-link"
+              type="button"
+              disabled={change.isLoading || !!pending}
+              onClick={() => {
+                setRuntime(undefined);
+                setCheck(undefined);
+              }}
+            >
+              Discard container changes
+            </button>
+          )}
+        </>
+      ) : (
+        data.ContainerID && (
+          <>
+            <SettingsSummary options={data.Runtime} />
+            {!data.LocalExportRoot && (
+              <p className="text-sm">
+                To change container settings, stop all rules, sync the idle
+                configuration and pause Vector.
+              </p>
+            )}
+          </>
+        )
+      )}
       <div className="flex flex-wrap gap-2">
         {available.map((a) => (
           <button
@@ -472,6 +530,11 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             disabled={
               change.isLoading ||
               !!pending ||
+              (a === 'configure' && !runtime) ||
+              (!!runtime &&
+                available.includes('configure') &&
+                a !== 'configure') ||
+              (!!runtime && !!settingsError(runtime)) ||
               ((a === 'install' || a === 'preflight' || a === 'migrate') &&
                 imageInvalid)
             }
@@ -530,7 +593,8 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               onChange={handleImageChange}
             />
           )}
-          {(pending === 'upgrade' ||
+          {(pending === 'configure' ||
+            pending === 'upgrade' ||
             pending === 'downgrade' ||
             pending === 'change-image') &&
             data.Storage?.HostWorker && (

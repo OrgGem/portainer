@@ -1,24 +1,83 @@
 # Triển khai Git Compose có phê duyệt
 
-## Bật thử trên một stack
+## Deployments trên Docker Local và Agent
 
-1. Chọn một stack Compose từ Git trên Docker Standalone qua Unix socket. Dùng một file Compose, một container cho mỗi service, image đã build và ghim bằng `@sha256:` kèm 64 ký tự hex. Nên khai báo healthcheck cho từng service. Dùng dữ liệu staging và xác nhận lần deploy đầu tiên đã thành công.
+Chọn **Stacks → tên stack → Deployments**. Với stack do Portainer quản lý, tab này cũng có thể mở từ liên kết deployment của dịch vụ trong **Traffic**.
+
+- Stack Git dùng quy trình phê duyệt bên dưới. Quyền xem Git Source và thiết lập phê duyệt vẫn áp dụng.
+- Stack tạo bằng Editor hoặc upload Compose hiển thị các lần tạo, cập nhật, start và redeploy kể từ khi nâng cấp. Mỗi stack giữ tối đa 100 sự kiện, mỗi trang 10 sự kiện. Giao diện làm mới sau 30 giây hoặc khi chọn **Refresh**. Trạng thái đã lưu vẫn đọc được khi mất kết nối.
+- Với stack Compose đang hoạt động trên Docker Standalone qua Unix socket hoặc Agent thông thường, người có quyền Deploy có thể chọn **Redeploy stack**. Xác nhận sẽ tạo lại container theo file và biến môi trường đã lưu. Có thể gián đoạn dịch vụ và mất dữ liệu nằm ngoài volume. Portainer không ép kéo lại image hoặc xóa service ngoài cấu hình. Compose vẫn tuân theo pull policy trong file.
+- Kết quả thành công của redeploy Compose xác nhận Compose hoàn tất và Docker daemon trả về cùng ID. Kiểm tra health của ứng dụng trong **Containers**. Nếu Agent mất kết nối giữa chừng, kiểm tra trạng thái thực tế trước khi thao tác tiếp.
+- **View deployment logs** mở Grafana theo môi trường, stack và khoảng thời gian của lần deploy khi có cấu hình Loki phù hợp và quyền quản trị môi trường. Với Agent, Loki cần HTTPS, địa chỉ truy cập được từ host và không dùng tệp token trên Portainer Server.
+
+Stack external hoặc orphaned cần được Portainer quản lý trước. Tính năng này không chuyển file bind mount của **Configuration & permissions** sang host khác.
+
+## Bật thử trên một stack Git
+
+1. Chọn một stack Compose từ Git trên Docker Standalone qua Unix socket hoặc Portainer Agent thông thường. Dùng một file Compose, một container cho mỗi service. Chọn `build:` để build từ Dockerfile trong repo hoặc `image:` với tên hợp lệ như `nginx`, `nginx:latest` hoặc `ghcr.io/org/app:ci-42-1`. Có thể ghim bằng `@sha256:` nếu muốn. Nên khai báo healthcheck cho từng service. Dùng dữ liệu staging và xác nhận lần deploy đầu tiên đã thành công.
 2. Vào **Workflows → tên workflow → Deployments** hoặc **Stacks → tên stack → Deployments**. Lịch sử cần quyền xem stack, môi trường và Git Source. Chỉ quản trị viên Portainer có quyền quản lý stack và truy cập nguồn mới được thay đổi thiết lập, xem trước hoặc duyệt.
 3. Bật **Review settings → Require manual approval**. Tính năng mặc định tắt. Lịch chạy và webhook chỉ phát hiện thay đổi khi bật. Tắt các lịch cập nhật của stack và Git Source cùng webhook trước khi bỏ yêu cầu duyệt.
 4. **Watched paths** nhận đường dẫn tương đối, phân cách bằng dấu phẩy, ví dụ `apps/backend, shared`. Để trống để xét cả repo. File Compose và .env liên quan luôn được xét. Với env_file, mounts hay đầu vào chia sẻ chưa phân giải, Portainer xét cả repo để tránh bỏ sót. Không hỗ trợ glob. Danh sách hiển thị tối đa 100 file.
 5. **Check changes** lấy bản Git riêng, so sánh file, service và image với thư mục triển khai hiện tại. Không cập nhật hash và không chạy Compose. Hãy xem diff đầy đủ trong Git trước khi duyệt, đặc biệt với quyền container, mạng, volume, dữ liệu và biến môi trường.
-6. **Approve and deploy** dùng ID một lần, có hiệu lực 15 phút. Bản xem trước mới thay thế bản cũ của cùng stack, trừ trường hợp giữ lượt duyệt đầu tiên ở Phase 5. Nếu nhánh hoặc cấu hình đổi, xem lại bản mới. Build tại host, image dùng tag đơn thuần, nhiều file Compose, include, extends, profiles, provider và cấu hình deploy hoặc scale chưa được hỗ trợ trong chế độ duyệt.
+6. **Approve and deploy** dùng ID một lần, có hiệu lực 15 phút. Bản xem trước mới thay thế bản cũ của cùng stack, trừ trường hợp giữ lượt duyệt đầu tiên ở Phase 5. Nếu nhánh hoặc cấu hình đổi, xem lại bản mới. Nhiều file Compose, include, extends, profiles, provider và cấu hình deploy hoặc scale chưa được hỗ trợ trong chế độ duyệt.
 
-Sau khi Compose hoàn tất, Portainer kiểm tra trong tối đa 90 giây. Service phải chạy đúng image đã ghim. Nếu có healthcheck thì cần đạt healthy. Với service thiếu healthcheck, lịch sử ghi rõ chỉ xác nhận running. Lịch sử giữ tối đa 100 hoạt động gần nhất, mỗi trang 10 dòng. Kết quả thành công trước được giữ riêng.
+**Tag có thể thay đổi.** Docker Local và Agent đều chấp nhận image không có digest. Portainer cảnh báo khi xem trước vì registry có thể đổi nội dung của tag sau khi duyệt hoặc sau khi deploy staging. Nên đặt tag riêng cho từng lần build. Việc đẩy image mới lên cùng tag không làm thay đổi Git và không tự kích hoạt triển khai khi Git không có thay đổi.
+
+Sau khi Compose hoàn tất, Portainer kiểm tra trong tối đa 90 giây. Với service dùng image có sẵn, tên image trong cấu hình container phải khớp với trường `image:` đã duyệt. Với service có `build:`, ID image của container phải khớp với kết quả build của lần deploy này. Nếu có healthcheck thì cần đạt healthy. Với service thiếu healthcheck, lịch sử ghi rõ chỉ xác nhận running. Lịch sử giữ tối đa 100 hoạt động gần nhất, mỗi trang 10 dòng. Kết quả thành công trước được giữ riêng.
 
 **Khi lỗi**, kiểm tra dịch vụ và dữ liệu thực tế. Việc phục hồi thư mục cũ không hoàn tác các container hoặc volume đã thay đổi. Sau khi xử lý nguyên nhân, bấm **Check changes → Retry** nếu SHA vẫn khớp. Nếu Portainer bị ngắt giữa chừng, kiểm tra cả thư mục dự phòng `.previous-<id>` trước khi thử lại. Không tự động rollback dữ liệu hoặc chạy lại khi khởi động.
+
+## Build trực tiếp từ Dockerfile khi cần duyệt
+
+Bật **Require manual approval** cho stack Git trên Docker Local hoặc Docker Agent. Có thể yêu cầu hai quản trị viên duyệt. Trong **Check changes**, mỗi service cần build hiện đường dẫn Dockerfile, build context theo gốc repo và tên image đầu ra nếu có. Bước xem trước không chạy build. Portainer xét toàn bộ repo để phát hiện cả thay đổi trong mã nguồn khi file Compose giữ nguyên.
+
+Ví dụ với file Compose ở thư mục gốc của repo
+
+```yaml
+services:
+  app:
+    build: .
+  worker:
+    image: team/worker:dev
+    build:
+      context: ./worker
+      dockerfile: Containerfile
+      target: runtime
+      args:
+        MODE: production
+  cache:
+    image: redis:alpine
+```
+
+- Có thể chỉ giữ service `app` và đặt `Dockerfile` cạnh file Compose. Dockerfile dùng `FROM alpine:latest` hoặc image nền phù hợp. Không bắt buộc chỉ định digest.
+- `context` tính từ thư mục chứa file Compose. `dockerfile` tính từ context, mặc định là `Dockerfile`. Dùng đường dẫn tương đối cố định, trỏ tới thư mục và file có sẵn trong cùng checkout. Mỗi service dùng một context. Chưa hỗ trợ context từ xa, đường dẫn qua biến, `dockerfile_inline`, `additional_contexts`, `build.ssh`, `build.secrets`, `cache_from` hoặc `cache_to` trong chế độ duyệt.
+- Khi chọn **Approve and deploy**, Portainer kiểm tra lại commit và host Agent, kéo image có sẵn của `cache` rồi build `app` và `worker` qua [Compose build policy](../BUILD-POLICY.md) trên Docker host đích. Không cần đăng sẵn image lên registry. `image:` đi kèm `build:` là tag đầu ra, không dùng digest cho tag này. Docker vẫn có thể cần tải image nền.
+- Rà soát Dockerfile, build args và `.dockerignore` trước khi duyệt. Bản xem trước không hiển thị giá trị build args. Tránh đưa bí mật vào build context. Nếu build lỗi trước khi Compose thay container, kiểm tra lỗi, sửa code hoặc cấu hình Docker rồi tạo bản xem trước mới.
+- **Require a signed CI result** và **Promote from staging stack ID** xác minh danh sách image do CI phát hành. Các chính sách này vẫn yêu cầu image đã build sẵn, kể cả khi service có cả `image:` và `build:`.
+
+## Phase 13 · Webhook và phê duyệt trên Agent
+
+**Thiết lập theo từng stack.** Mặc định **Require manual approval** tắt, kể cả khi stack khác dùng chung Git Source đã bật. Khi tắt, các quyền, chính sách, lịch và webhook hiện hữu tiếp tục áp dụng. Admin có thể dùng **Check changes** để xem trước. Khi bật, deploy từ Git cần duyệt. Lưu thay đổi thiết lập sẽ hủy bản xem trước đang chờ.
+
+**Docker Agent.** Dùng Agent kết nối trực tiếp tới Docker Standalone. Edge Agent, Kubernetes, Docker TCP trực tiếp và Swarm nằm ngoài phạm vi. Portainer Server thực hiện checkout, sau đó chạy Compose và kiểm tra dịch vụ qua Agent. Giao diện hiển thị **Docker Agent**. Mỗi lần bật duyệt, tạo bản xem trước hoặc duyệt cần Agent online. Portainer kiểm tra địa chỉ và ID Docker daemon khi duyệt, kiểm tra lại trước khi triển khai và đối chiếu daemon khi xác nhận dịch vụ. Nếu host thay đổi, kiểm tra host đích và tạo preview mới. Nếu mất kết nối trong khi Compose đang chạy, đối chiếu trạng thái thực tế trước khi thử lại. Vẫn đọc được lịch sử khi Agent offline.
+
+**Webhook stack.** Gửi POST dạng JSON với trường `ref` như `refs/heads/main`. Khi có nhánh theo dõi rõ ràng, một push sang nhánh khác được ghi `skipped` với lý do `Push to another branch` trước khi tải Git. Portainer chỉ checkout ref từ Git Source của stack. Với tag, trigger thủ công, payload không giải được ref hoặc JSON trên 1 MiB, Portainer tiếp tục kiểm tra nguồn như trước. Phản hồi thành công khi nhận webhook chưa xác nhận deploy thành công.
+
+Khi một lượt đang xử lý, Portainer bỏ qua bản gửi lại trùng ID của lượt đang chạy hoặc đang chờ, dựa vào `X-GitHub-Delivery`, `X-Gitlab-Event-UUID` hoặc `X-Gitlab-Webhook-UUID`. Các push tiếp theo của cùng stack được gộp thành tối đa một lượt chờ kiểm tra đầu nhánh mới nhất. Hàng đợi nằm trong bộ nhớ của một Portainer Server. Sau khi hoàn tất hoặc khởi động lại, webhook cùng ID có thể được kiểm tra lại. Kiểm tra lịch sử nếu có gián đoạn, nhất là khi dùng Force redeployment.
+
+### Kiểm tra trên môi trường thử
+
+1. Dùng hai Git stack A và B trên cùng Agent. Bật duyệt ở A và giữ mặc định ở B. Gửi webhook của nhánh khác, kiểm tra lý do bỏ qua trong **Deployments**.
+2. Push vào nhánh chính và gửi webhook cho cả hai. A chỉ phát hiện thay đổi. B cập nhật nếu được phép. Kiểm tra SHA đang chạy trên từng stack.
+3. Mở bản xem trước A, tạo commit mới rồi thử duyệt bản cũ. Yêu cầu phải bị từ chối. Xem lại và duyệt bản mới, xác nhận kết quả healthcheck. Một ID đã dùng không triển khai được lần thứ hai.
+4. Dừng Agent thử nghiệm và kiểm tra việc chặn xem trước trong khi lịch sử vẫn đọc được. Kết nối lại và kiểm tra **Check changes**.
 
 ## GitHub Actions và GHCR cho repo ứng dụng
 
 [staging.yml](staging.yml) là mẫu cho repo ứng dụng có nhánh main, lệnh `make test`, Dockerfile ở thư mục gốc và một service tên `app`. Workflow này nằm ngoài thư mục workflow của Portainer. Chỉ bật ở repo staging sau khi rà soát quyền Actions của tổ chức.
 
 - Đặt mẫu vào `.github/workflows/staging.yml` của ứng dụng. Chép [pin.py](pin.py) vào `deploy/staging/` cạnh file `compose.yaml` do CI quản lý. Script dùng PyYAML để ghi lại toàn bộ file và có thể làm mất chú thích. Tránh dùng với YAML có tag tùy chỉnh.
-- Job test chạy trước khi build. Job publish đẩy image lên GHCR và trả digest. Job propose chỉ cập nhật file staging qua PR. Cần cho phép Actions tạo PR. Kiểm tra quy tắc branch protection vì PR tạo bởi GITHUB_TOKEN có thể không kích hoạt workflow tiếp theo. Hủy PR đã lỗi thời khi có bản mới.
+- Job test chạy trước khi build. Job publish đẩy image lên GHCR với tag `ci-<run ID>-<attempt>` và trả về tên image kèm tag. Nếu dùng workflow cũ, `pin.py` vẫn chấp nhận `DIGEST` dạng `sha256:` kèm 64 ký tự hex. Có thể bỏ biến này khi `IMAGE` đã chứa tag. Job propose chỉ cập nhật file staging qua PR. Cần cho phép Actions tạo PR. Kiểm tra quy tắc branch protection vì PR tạo bởi GITHUB_TOKEN có thể không kích hoạt workflow tiếp theo. Hủy PR đã lỗi thời khi có bản mới.
 - Cấu hình Git Source đọc nhánh main, đường dẫn `deploy/staging/compose.yaml`. Với package riêng tư, cấp quyền kéo image qua registry hiện có. Portainer không cần quyền ghi Git. Merge PR chỉ cập nhật cấu hình mong muốn. Bước duyệt trong Portainer vẫn bắt buộc khi bật.
 - Trường Compose `x-portainer-ci` chứa `repository`, `commit` và `run` ở dạng chuỗi. Portainer hiển thị SHA ứng dụng và liên kết GitHub Actions riêng với SHA cấu hình. Với cấu hình mặc định, đây là thông tin do repo khai báo. Bật kiểm tra chữ ký để yêu cầu bằng chứng của CI.
 
@@ -26,9 +85,9 @@ Sau khi Compose hoàn tất, Portainer kiểm tra trong tối đa 90 giây. Serv
 
 Trong **Review settings**, bật **Require manual approval** và **Require a signed CI result**. Cấu hình tên repo ứng dụng như `org/app`, workflow như `.github/workflows/staging.yml@refs/heads/main` và khóa công khai Ed25519 dạng raw 32 byte mã hóa base64. Không đưa khóa riêng vào Portainer, Compose hay Git.
 
-Mẫu workflow đọc khóa ký riêng dạng raw 32 byte mã hóa base64 từ Actions secret `CI_SIGNING_KEY` trong bước ghi digest. Giới hạn khóa cho workflow tin cậy, bảo vệ nhánh main và kiểm soát thay đổi đối với cả workflow lẫn script ký. Mẫu cho phép tạo PR không có chữ ký khi chưa cấu hình khóa. Stack bật kiểm tra sẽ chặn bản đó.
+Mẫu workflow đọc khóa ký riêng dạng raw 32 byte mã hóa base64 từ Actions secret `CI_SIGNING_KEY` trong bước ghi thông tin image. Giới hạn khóa cho workflow tin cậy, bảo vệ nhánh main và kiểm soát thay đổi đối với cả workflow lẫn script ký. Mẫu cho phép tạo PR không có chữ ký khi chưa cấu hình khóa. Stack bật kiểm tra sẽ chặn bản đó.
 
-Chữ ký bao phủ repo ứng dụng, workflow kèm nhánh, SHA ứng dụng, ID lần chạy, kết quả `success` và danh sách `service=image@sha256:…` đã sắp xếp. Portainer tự tính lại danh sách từ Compose khi xem trước và khi duyệt. Mẫu Python chỉ ký một service `app`. Nếu nhiều service, CI phải kiểm tra tất cả image trước khi ký theo cùng định dạng.
+Chữ ký bao phủ repo ứng dụng, workflow kèm nhánh, SHA ứng dụng, ID lần chạy, kết quả `success` và danh sách `service=image` đã sắp xếp. Giá trị image phải giữ nguyên như trong Compose, gồm cả tag hoặc digest nếu có. Với tag, chữ ký chỉ xác nhận tên và tag đã ký. Để xác nhận cùng nội dung image qua các môi trường, hãy dùng digest. Portainer tự tính lại danh sách từ Compose khi xem trước và khi duyệt. Mẫu Python chỉ ký một service `app`. Nếu nhiều service, CI phải kiểm tra tất cả image trước khi ký theo cùng định dạng.
 
 **Giới hạn tin cậy.** Portainer xác minh chữ ký của hệ thống CI mà quản trị viên đã chọn. Portainer không truy vấn GitHub để đối chiếu trạng thái hiện thời của workflow hoặc xác minh danh tính người ký bằng OIDC. Chữ ký không bao phủ các biến, mount và lệnh của container. Luôn duyệt diff cấu hình Git riêng. Một bản build đã ký trước đó có thể được đề xuất lại.
 
@@ -40,7 +99,7 @@ Thời hạn 15 phút tính từ lúc tạo preview. Người thứ hai xem lạ
 
 ## Phase 6 — Promotion qua Git
 
-Tạo hai stack Git Compose riêng, cùng Docker Standalone local. Chọn cấu hình riêng cho từng stack, ví dụ `deploy/staging/compose.yaml` và `deploy/production/compose.yaml`. Chọn đúng thư mục theo dõi, tách port, network và dữ liệu. Cấu hình hai stack cùng repo ứng dụng, workflow và khóa công khai. Để trống **Promote from staging stack ID** trên staging. Điền ID của staging vào trường này trên stack đích. Không hỗ trợ chuỗi nhiều cấp hay nhiều Docker host.
+Tạo hai stack Git Compose riêng, cùng một môi trường Docker Standalone qua Local hoặc Agent. Chọn cấu hình riêng cho từng stack, ví dụ `deploy/staging/compose.yaml` và `deploy/production/compose.yaml`. Chọn đúng thư mục theo dõi, tách port, network và dữ liệu. Cấu hình hai stack cùng repo ứng dụng, workflow và khóa công khai. Để trống **Promote from staging stack ID** trên staging. Điền ID của staging vào trường này trên stack đích. Không hỗ trợ chuỗi nhiều cấp hay nhiều Docker host.
 
 1. Merge PR staging. Duyệt và triển khai staging thành công bằng quy trình kiểm tra chữ ký.
 2. Trong repo cấu hình, chạy `python3 promote.py deploy/staging/compose.yaml deploy/production/compose.yaml` bằng [promote.py](promote.py). Script chép image và metadata CI vào file đích, giữ cấu hình riêng của môi trường. Cũng như pin.py, nó ghi lại YAML và có thể làm mất chú thích. Xem lại thay đổi, mở và merge PR theo quy trình của repo.
@@ -56,6 +115,8 @@ Các script Python cần PyYAML và cryptography. Từ thư mục gốc Portaine
 
 | Phương thức | Đường dẫn | Dữ liệu |
 |---|---|---|
+| GET | `/api/stacks/{id}/deployments?offset=0` | Lịch sử Compose, trạng thái, `CanRedeploy` và `Version` hiện tại |
+| POST | `/api/stacks/{id}/redeploy` | Gửi `{"Version":"<Version từ GET>"}`. HTTP 202 xác nhận tiếp nhận. Theo dõi ID sự kiện trong lịch sử để biết kết quả. HTTP 409 yêu cầu kiểm tra host hoặc tải lại trạng thái. |
 | GET | `/api/stacks/{id}/git/deployments?offset=0` | Lịch sử, SHA gần nhất, trạng thái và quyền thao tác |
 | POST | `/api/stacks/{id}/git/review` | `{"Action":"settings","Enabled":true,"Paths":["apps/backend"]}` |
 | POST | Cùng đường dẫn | `{"Action":"preview"}` |

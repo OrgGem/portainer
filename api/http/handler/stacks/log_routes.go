@@ -47,9 +47,11 @@ func (h *Handler) logMappingUpdate(w http.ResponseWriter, r *http.Request) *http
 // @produce json
 // @param environmentId query int true "Docker environment ID"
 // @param hostId query string true "Confirmed Docker daemon ID"
-// @param containerId query string false "Required for upgrade and downgrade. Full ID of the paused collector."
+// @accept json
+// @param body body runtimeoptions.Options false "Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings."
+// @param containerId query string false "Required for configure, upgrade and downgrade. Full ID of the paused collector."
 // @param image query string false "Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade."
-// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert,upgrade,downgrade)
+// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert,upgrade,downgrade,configure)
 // @success 200 {object} collectorStatus "Success"
 // @failure 400 "Invalid request"
 // @failure 403 "Access denied"

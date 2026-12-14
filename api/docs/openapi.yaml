@@ -10566,12 +10566,14 @@ paths:
           required: true
           schema:
             type: string
-        - description: Required for upgrade and downgrade. Full ID of the paused collector.
+        - description: Required for configure, upgrade and downgrade. Full ID of the
+            paused collector.
           in: query
           name: containerId
           schema:
             type: string
-        - description: Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade.
+        - description: Optional Vector image reference (local tag or remote image to pull)
+            for install, preflight, migrate, or upgrade.
           in: query
           name: image
           schema:
@@ -10595,6 +10597,14 @@ paths:
               - revert
               - upgrade
               - downgrade
+              - configure
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/runtimeoptions.Options"
+        description: Additional mounts, environment and bridge network for install,
+          preflight, migrate or configure. Omit to retain saved settings.
       responses:
         "200":
           description: Success
@@ -10949,6 +10959,44 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Read S3 lifecycle using the server IAM role
+      tags:
+        - stacks
+  /stacks/log-mappings/sample:
+    post:
+      description: Global administrators can preview up to 20 recent events of a
+        verified source without saving or exporting them.
+      operationId: LogSample
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/stacks.logSampleRequest"
+        description: Source, container, stream and input format
+        required: true
+      responses:
+        "200":
+          description: Detected fields, newest event first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stacks.logSampleResponse"
+        "400":
+          description: Invalid sample request
+        "403":
+          description: Access denied
+        "409":
+          description: Source changed or logs unavailable
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Read recent Docker logs for the log mapping editor
       tags:
         - stacks
   "/stacks/name/{name}":
@@ -16414,6 +16462,16 @@ components:
         Version:
           type: integer
       type: object
+    logexport.Sample:
+      properties:
+        Fields:
+          additionalProperties: {}
+          type: object
+        Limited:
+          type: boolean
+        Parser:
+          type: string
+      type: object
     logexport.Template:
       properties:
         Format:
@@ -19785,6 +19843,41 @@ components:
       type: object
     roar.Roar-portainer_EndpointID:
       type: object
+    runtimeoptions.Mount:
+      properties:
+        ReadOnly:
+          type: boolean
+        Source:
+          type: string
+        Target:
+          type: string
+        Type:
+          type: string
+      type: object
+    runtimeoptions.Options:
+      properties:
+        Env:
+          items:
+            $ref: "#/components/schemas/runtimeoptions.Variable"
+          type: array
+        Mounts:
+          items:
+            $ref: "#/components/schemas/runtimeoptions.Mount"
+          type: array
+        Network:
+          type: string
+        NetworkID:
+          type: string
+      type: object
+    runtimeoptions.Variable:
+      properties:
+        Keep:
+          type: boolean
+        Name:
+          type: string
+        Value:
+          type: string
+      type: object
     s3backup.Configuration:
       properties:
         bucketName:
@@ -20400,6 +20493,8 @@ components:
           type: integer
         Running:
           type: boolean
+        Runtime:
+          $ref: "#/components/schemas/runtimeoptions.Options"
         StartedAt:
           type: string
         StoppingRules:
@@ -20824,6 +20919,26 @@ components:
         TemplateID:
           type: string
         Version:
+          type: integer
+      type: object
+    stacks.logSampleRequest:
+      properties:
+        ContainerID:
+          type: string
+        Parser:
+          type: string
+        SourceID:
+          type: string
+        Stream:
+          type: string
+      type: object
+    stacks.logSampleResponse:
+      properties:
+        Samples:
+          items:
+            $ref: "#/components/schemas/logexport.Sample"
+          type: array
+        Skipped:
           type: integer
       type: object
     stacks.logSearchSettings:

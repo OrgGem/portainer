@@ -19,6 +19,8 @@ var ErrStandaloneRoleDenied = errors.New("operation is not permitted by the Dock
 // Match both router stages without confusing /docker/{id} helper endpoints.
 var standaloneDockerPrefix = regexp.MustCompile(`^/(?:endpoints/)?[0-9]+/(?:agent/)?docker(?:/|$)`)
 
+var fileStackRedeploy = regexp.MustCompile(`^/stacks/[0-9]+/redeploy$`)
+
 // Resource-control IDs do not carry an environment ID. Scoped users therefore
 // leave ownership administration to global administrators instead of applying
 // an unscoped write using permissions from a different environment.
@@ -157,7 +159,7 @@ func StandaloneRoleAllowsRequest(role portainer.StandaloneRole, r *http.Request,
 		if r.Method != http.MethodPost {
 			return false
 		}
-		return strings.HasSuffix(p, "/start") || strings.HasSuffix(p, "/stop") || strings.HasSuffix(p, "/configurations") || strings.HasSuffix(p, "/apply") || strings.HasSuffix(p, "/rollback")
+		return fileStackRedeploy.MatchString(p) || strings.HasSuffix(p, "/start") || strings.HasSuffix(p, "/stop") || strings.HasSuffix(p, "/configurations") || strings.HasSuffix(p, "/apply") || strings.HasSuffix(p, "/rollback")
 	}
 	return false
 }

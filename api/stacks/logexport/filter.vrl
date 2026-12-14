@@ -1,20 +1,21 @@
 match_all = .mode == "AND"
 keep = match_all
 valid = match_all || .mode == "OR"
-for_each(array!(.tests)) -> |_i, item| {
+for_each(tests) -> |_i, item| {
   match_ok = false
   value = string!(item.value)
+  input, input_err = string(item.input)
   if item.op == "regex" {
     pattern, err = to_regex(value)
     if err != null {
       valid = false
-    } else if is_string(item.input) {
-      match_ok = match(string!(item.input), pattern)
+    } else if input_err == null {
+      match_ok = match(input, pattern)
     }
   } else if item.op == "equals" {
     match_ok = item.input == value
   } else if item.op == "contains" {
-    match_ok = is_string(item.input) && contains(string!(item.input), value)
+    match_ok = input_err == null && contains(input, value)
   } else {
     valid = false
   }

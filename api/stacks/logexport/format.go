@@ -99,18 +99,7 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	var message any = e.Message
-	if app != nil {
-		message = app["message"]
-	}
-	metadata := map[string]any{"timestamp": e.Time.UTC().Format(time.RFC3339Nano), "environment": e.Environment, "container_name": e.ContainerName, "container_id": e.ContainerID, "stream": e.Stream, "message": message, "level": app["level"]}
-	if e.Stack != "" {
-		metadata["stack"] = e.Stack
-		metadata["service"] = e.Service
-	}
-	if e.Commit != "" {
-		metadata["git_commit"] = e.Commit
-	}
+	metadata := eventMetadata(e, app)
 	values := map[string]any{}
 	var cells []string
 	size := 0
@@ -157,7 +146,13 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 // The auto parser is reserved for unfiltered, mixed text/JSON Loki streams.
 func (d Definition) filteredInput(e Event, engine *FilterEngine) (map[string]any, error) {
 	var app map[string]any
-	if d.Parser == "json" || d.Parser == "postgres" {
+	if d.Parser == "access" {
+		var err error
+		app, err = accessFields(e.Message)
+		if err != nil {
+			return nil, err
+		}
+	} else if d.Parser == "json" || d.Parser == "postgres" {
 		if tail, err := json.Parse([]byte(e.Message), &app, json.UseInt64); err != nil || len(tail) != 0 || app == nil {
 			return nil, ErrMalformed
 		}
@@ -173,4 +168,20 @@ func (d Definition) filteredInput(e Event, engine *FilterEngine) (map[string]any
 		}
 	}
 	return app, nil
+}
+
+func eventMetadata(e Event, app map[string]any) map[string]any {
+	var message any = e.Message
+	if app != nil {
+		message = app["message"]
+	}
+	metadata := map[string]any{"timestamp": e.Time.UTC().Format(time.RFC3339Nano), "environment": e.Environment, "container_name": e.ContainerName, "container_id": e.ContainerID, "stream": e.Stream, "message": message, "level": app["level"]}
+	if e.Stack != "" {
+		metadata["stack"] = e.Stack
+		metadata["service"] = e.Service
+	}
+	if e.Commit != "" {
+		metadata["git_commit"] = e.Commit
+	}
+	return metadata
 }

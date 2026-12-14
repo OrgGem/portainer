@@ -25,17 +25,20 @@ def sign(document, workflow, signing_key):
 
 
 def pin(compose, image, digest, repository, commit, run, workflow="", signing_key=""):
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    if digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         raise ValueError("Expected a SHA-256 registry digest")
-    if image != "ghcr.io/" + repository.lower():
+    name, separator, tag = image.partition(":")
+    if name != "ghcr.io/" + repository.lower():
         raise ValueError("Unexpected registry or repository")
+    if separator and not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", tag):
+        raise ValueError("Invalid image tag")
     if not re.fullmatch("[0-9a-f]{40}", commit) or not re.fullmatch("[1-9][0-9]{0,18}", run):
         raise ValueError("Invalid revision or build number")
     document = yaml.safe_load(compose.read_text())
     service = document["services"]["app"]
     if "build" in service:
         raise ValueError("Staging must use prebuilt images")
-    service["image"] = f"{image}@{digest}"
+    service["image"] = f"{image}@{digest}" if digest else image
     document["x-portainer-ci"] = {"repository": repository, "commit": commit, "run": run}
     if signing_key:
         sign(document, workflow, signing_key)
@@ -44,6 +47,6 @@ def pin(compose, image, digest, repository, commit, run, workflow="", signing_ke
 
 if __name__ == "__main__":
     pin(Path(__file__).with_name("compose.yaml"), os.environ["IMAGE"],
-        os.environ["DIGEST"], os.environ["GITHUB_REPOSITORY"],
+        os.environ.get("DIGEST", ""), os.environ["GITHUB_REPOSITORY"],
         os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"],
         os.environ.get("GITHUB_WORKFLOW_REF", ""), os.environ.get("CI_SIGNING_KEY", ""))

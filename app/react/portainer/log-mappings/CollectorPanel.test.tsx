@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 
@@ -582,4 +582,102 @@ test('shows reused image on Missing reinstall and resets preflight when image ch
     'registry.local/vector:0.64.0-alpine'
   );
   expect(screen.queryByRole('button', { name: 'Switch to Vector' })).toBeNull();
+});
+
+test('updates a paused collector using only resources from its Agent and preserves masked variables', async () => {
+  const user = userEvent.setup();
+  const url = '/api/stacks/log-mappings/collector';
+  const state = {
+    HostID: 'host',
+    ContainerID: 'paused',
+    Paused: true,
+    SyncState: 'Paused',
+    DesiredRevision: 3,
+    AppliedRevision: 3,
+    Runtime: { Env: [{ Name: 'ZONE', Keep: true }] },
+  };
+  const posted: unknown[] = [];
+  server.use(
+    http.get(url, () => HttpResponse.json(state)),
+    http.get('/api/endpoints/2/docker/networks', () =>
+      HttpResponse.json([
+        { Name: 'gateway', Id: 'bridge-id', Scope: 'local', Driver: 'bridge' },
+        { Name: 'host', Id: 'host-id', Scope: 'local', Driver: 'host' },
+        {
+          Name: 'portainer-ingress-pt-app',
+          Id: 'owned',
+          Scope: 'local',
+          Driver: 'bridge',
+        },
+      ])
+    ),
+    http.get('/api/endpoints/2/docker/volumes', () =>
+      HttpResponse.json({
+        Volumes: [{ Name: 'app-data' }, { Name: 'portainer-vector-private' }],
+      })
+    ),
+    http.post(url, async ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      posted.push([
+        params.get('action'),
+        params.get('containerId'),
+        await request.json(),
+      ]);
+      return HttpResponse.json(state);
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  await user.click(
+    await screen.findByRole('button', { name: 'Container settings' })
+  );
+  await screen.findByRole('option', { name: 'gateway' });
+  expect(screen.queryByRole('option', { name: 'host' })).toBeNull();
+  expect(screen.queryByText('portainer-ingress-pt-app')).toBeNull();
+  await user.selectOptions(
+    screen.getByLabelText('Docker network'),
+    'bridge-id'
+  );
+  await user.click(screen.getByText('+ Add mount'));
+  const save = screen.getByRole('button', { name: 'Save container settings' });
+  expect(save).toBeDisabled();
+  expect(
+    screen.queryByRole('option', { name: 'portainer-vector-private' })
+  ).toBeNull();
+  await user.selectOptions(screen.getByLabelText('Volume'), 'app-data');
+  await user.type(screen.getByLabelText('Container path'), '/mnt/data');
+  await user.click(screen.getByText('+ Add variable'));
+  await user.type(screen.getAllByLabelText('Variable name')[1], 'TZ');
+  await user.type(screen.getAllByLabelText('Value')[1], 'UTC');
+  expect(screen.getByRole('button', { name: 'Start Vector' })).toBeDisabled();
+  await user.click(save);
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted).toEqual([
+    [
+      'configure',
+      'paused',
+      {
+        Network: 'gateway',
+        NetworkID: 'bridge-id',
+        Mounts: [
+          {
+            Type: 'volume',
+            Source: 'app-data',
+            Target: '/mnt/data',
+            ReadOnly: true,
+          },
+        ],
+        Env: [
+          { Name: 'ZONE', Keep: true },
+          { Name: 'TZ', Value: 'UTC' },
+        ],
+      },
+    ],
+  ]);
 });

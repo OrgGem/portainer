@@ -57,6 +57,23 @@ func TestSignedRelease(t *testing.T) {
 	}
 }
 
+func TestSignedTagsBindTheExactServiceReference(t *testing.T) {
+	public, secret, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	policy := portainer.GitReviewPolicy{PublicKey: base64.StdEncoding.EncodeToString(public), Repository: "example/app", Workflow: ".github/workflows/staging.yml@refs/heads/main"}
+	sha := strings.Repeat("a", 40)
+	const image = "ghcr.io/example/app:ci-42"
+	payload := "portainer-ci-v1\nexample/app\n" + policy.Workflow + "\n" + sha + "\n42\nsuccess\napp=" + image + "\n"
+	fields := map[string]any{"repository": policy.Repository, "workflow": policy.Workflow, "run": "42", "commit": sha, "result": "success",
+		"signature": base64.StdEncoding.EncodeToString(ed25519.Sign(secret, []byte(payload)))}
+	for _, ref := range []string{image, "ghcr.io/example/app:ci-43", "ghcr.io/example/app"} {
+		p := Preview{CI: buildInfo(fields), Services: []ServiceChange{{Name: "app", After: ref}}}
+		p.verifyBuild(policy, fields)
+		require.Equal(t, ref == image, p.CI.Verified, ref)
+		require.Equal(t, ref == image, p.Blocked == "", ref)
+	}
+}
+
 func TestPromotionRequiresLastVerifiedSuccess(t *testing.T) {
 	s := &portainer.Stack{ID: 9, Status: portainer.StackStatusActive, CurrentDeploymentInfo: &portainer.StackDeploymentInfo{ConfigHash: "staging"}}
 	run := &Event{ID: "1", Status: "success", Commit: "staging", CI: &BuildInfo{Verified: true, Release: "authenticated"}}

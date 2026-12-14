@@ -63,7 +63,7 @@ func (r CollectorRoute) program() (string, error) {
 		return "", ErrInvalid
 	}
 	if r.Loki == nil && r.Elastic == nil {
-		if d.Format.Validate() != nil || !slices.Contains([]string{"text", "json", "postgres"}, d.Parser) || len(r.Directory) > 900 {
+		if d.Format.Validate() != nil || !slices.Contains([]string{"text", "json", "postgres", "access"}, d.Parser) || len(r.Directory) > 900 {
 			return "", ErrInvalid
 		}
 		for part := range strings.SplitSeq(r.Directory, "/") {
@@ -104,7 +104,7 @@ func (r CollectorRoute) program() (string, error) {
 		return "", err
 	}
 	// Keep even quotes, template markers and regex literals out of VRL source.
-	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + collectorInput + filterProgram +
+	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + strings.Replace(collectorInput, "__ACCESS_PATTERN__", accessPattern, 1) + filterProgram +
 		"if .keep != true || .valid != true { abort }\n}\n" + suffix, nil
 }
 

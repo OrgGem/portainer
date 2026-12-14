@@ -7,11 +7,30 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
+	"github.com/portainer/portainer/pkg/libstack"
 	"github.com/stretchr/testify/require"
 )
+
+func TestReviewedImageMatchesBuildResult(t *testing.T) {
+	svc := runs.ServiceChange{Name: "api", After: "app:latest", Build: &libstack.BuildSource{Context: ".", Dockerfile: "Dockerfile"}}
+	detail := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{Image: "sha256:built"}, Config: &container.Config{Image: "app:latest"}}
+	images := map[string]string{"api": "sha256:built"}
+	require.False(t, reviewedImageMatches(svc, nil, detail))
+	require.True(t, reviewedImageMatches(svc, images, detail))
+	svc.After = ""
+	require.True(t, reviewedImageMatches(svc, images, detail))
+	detail.Image = "sha256:different"
+	svc.After = "app:latest"
+	require.False(t, reviewedImageMatches(svc, images, detail))
+	svc.Build = nil
+	require.True(t, reviewedImageMatches(svc, nil, detail))
+	detail.Config.Image = "app:other"
+	require.False(t, reviewedImageMatches(svc, nil, detail))
+}
 
 func TestGitReviewRoutes(t *testing.T) {
 	h, db, s, _, ep := setupGitStackUpdateTest(t, &mockStackGitService{})

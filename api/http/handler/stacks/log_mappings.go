@@ -42,6 +42,8 @@ type logEnvironment struct {
 }
 type logSearchSettings struct{ Name, Binding string }
 type logDetails struct {
+	running       map[string]bool
+	applied       map[string]bool
 	pendingStops  []string
 	syncState     string
 	Elasticsearch *logSearchSettings `json:",omitempty"`
@@ -212,9 +214,42 @@ func (e logDetails) rows() []logRow {
 		case r.EnabledBy != 0:
 			row.Status = "Enabled"
 		}
+		if row.Status == "Enabled" && e.running != nil {
+			row.Status = e.routingStatus(r, row.Containers)
+		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// Compare the current candidates against the last acknowledged route set.
+// Stopped replicas remain available to historical exports. Inventory never
+// grants routing permission or rebinds standalone rules by container name.
+func (e logDetails) routingStatus(rule logexport.Rule, replicas []logReplica) string {
+	prefix := fmt.Sprintf("%s/%d/", rule.ID, rule.EnabledAt)
+	desired, matched, applied := 0, 0, 0
+	for _, r := range replicas {
+		if e.running[r.ID] {
+			desired++
+			if e.applied[prefix+r.ID] {
+				matched++
+			}
+		}
+	}
+	if desired == 0 {
+		return "Source unavailable"
+	}
+	if e.applied != nil {
+		for key := range e.applied {
+			if strings.HasPrefix(key, prefix) {
+				applied++
+			}
+		}
+		if desired != matched || applied != matched {
+			return "Mapping outdated"
+		}
+	}
+	return "Enabled"
 }
 
 // @id LogMappings
@@ -331,6 +366,10 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		if detail {
 			return response.JSON(w, e)
 		}
+		e.running = make(map[string]bool, len(containers))
+		for _, item := range containers {
+			e.running[item.ID] = item.State == "running"
+		}
 		if registered {
 			reg, err := h.registration(ep.ID)
 			if err != nil {
@@ -338,11 +377,17 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			}
 			e.pendingStops = reg.StoppingRules
 			e.syncState = reg.SyncState
+			if reg.HotReload && reg.AppliedRevision != 0 && !reg.Paused && !reg.QuotaSuspended {
+				e.applied = make(map[string]bool, len(reg.ActiveRoutes))
+				for _, key := range reg.ActiveRoutes {
+					e.applied[key] = true
+				}
+			}
 			if offline {
 				e.syncState = "Offline"
 			}
 		}
-		templateNames := map[string]string{"postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
+		templateNames := map[string]string{"haproxy": "HAProxy access", "access": "Nginx / Apache access", "postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
 		for _, t := range config.Templates {
 			templateNames[t.ID] = t.Name
 		}

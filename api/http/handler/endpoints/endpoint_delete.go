@@ -150,6 +150,9 @@ func (handler *Handler) deleteEndpoint(tx dataservices.DataStoreTx, endpointID p
 	}
 
 	// Check inside the write transaction, before any filesystem or proxy cleanup.
+	if registered, err := tx.Endpoint().HasTrafficGateway(endpointID); err != nil || registered {
+		return httperror.Conflict("Remove the traffic gateway before deleting the environment", err)
+	}
 	if registered, err := tx.Endpoint().HasLogCollector(endpointID); err != nil {
 		return httperror.InternalServerError("Cannot verify collector registration", err)
 	} else if registered {

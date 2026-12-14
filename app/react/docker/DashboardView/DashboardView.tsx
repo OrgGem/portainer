@@ -11,7 +11,8 @@ import {
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { isAgentEnvironment } from '@/react/portainer/environments/utils';
 import { useCurrentEnvironment } from '@/react/hooks/useCurrentEnvironment';
-import { useIsEnvironmentAdmin } from '@/react/hooks/useUser';
+import { TrafficSummary } from '@/react/portainer/traffic/TrafficSummary';
+import { useIsPureAdmin, useIsEnvironmentAdmin } from '@/react/hooks/useUser';
 
 import { PageHeader } from '@@/PageHeader';
 import { DashboardGrid } from '@@/DashboardItem/DashboardGrid';
@@ -28,6 +29,7 @@ import { useDashboard } from './useDashboard';
 
 export function DashboardView() {
   const envId = useEnvironmentId();
+  const admin = useIsPureAdmin();
   const envQuery = useCurrentEnvironment();
   const isEnvAdminQuery = useIsEnvironmentAdmin();
   const isSwarmManager = useIsSwarmManager(envId);
@@ -49,6 +51,9 @@ export function DashboardView() {
       <div className="mx-4 space-y-6">
         <InfoPanels isAgent={isAgentEnvironment(env.Type)} />
 
+        {admin && !isStandalone && (env.Type === 1 || env.Type === 2) && (
+          <TrafficSummary id={envId} />
+        )}
         <DashboardGrid>
           {isStacksVisible && (
             <DashboardItem

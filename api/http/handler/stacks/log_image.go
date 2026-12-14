@@ -11,6 +11,7 @@ import (
 	"github.com/docker/docker/client"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/runtimeoptions"
 	"github.com/portainer/portainer/api/stacks/logexport"
 )
 
@@ -69,6 +70,8 @@ func maintenanceTarget(reg collectorRegistration, cfg logexport.Config, action, 
 		return ""
 	}
 	switch {
+	case action == "configure":
+		return current
 	case action == "upgrade" && current == previousImage:
 		return collectorImage
 	case action == "downgrade" && current == collectorImage:
@@ -77,13 +80,13 @@ func maintenanceTarget(reg collectorRegistration, cfg logexport.Config, action, 
 	return ""
 }
 
-func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, s collectorStatus, action, requestedImage string) collectorStatus {
+func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, env portainer.EndpointID, s collectorStatus, action, requestedImage string, options *runtimeoptions.Options) collectorStatus {
 	cfg, err := logexport.Read(h.DataStore, env)
 	old := s.collectorRegistration
 	ref := maintenanceTarget(old, cfg, action, requestedImage)
 	idle, buildErr := logexport.CollectorConfig(nil)
 	if err != nil || buildErr != nil || ref == "" || digestOf(idle) != old.Digest {
-		s.Problem = "Stop all rules, sync an idle configuration and pause Vector before changing versions"
+		s.Problem = "Stop all rules, sync an idle configuration and pause Vector before changing versions or settings"
 		return s
 	}
 	if ensureImageWithAuth(ctx, d, h.DataStore, ref) != nil {
@@ -116,7 +119,7 @@ func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, e
 		reg.ImageChange = nil
 		s.collectorRegistration = reg
 		if reg.ContainerID == change.FromID {
-			s.Problem = "Vector image change not confirmed. The original collector is paused"
+			s.Problem = "Vector replacement not confirmed. The original collector is paused"
 		}
 		return s
 	}
@@ -126,6 +129,7 @@ func (h *Handler) replaceCollectorImage(ctx context.Context, d *client.Client, e
 	next := s
 	next.ImageChange = change
 	next.InstalledImage = ref
+	next.Runtime = options
 	next.ContainerID, err = h.createCollectorImage(ctx, d, env, next.collectorRegistration)
 	if err != nil {
 		return finish()

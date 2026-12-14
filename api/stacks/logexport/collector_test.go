@@ -1,6 +1,7 @@
 package logexport
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"strconv"
@@ -57,10 +58,23 @@ func TestVectorCollector(t *testing.T) {
 	if bin == "" {
 		t.Skip("set TEST_VECTOR_BINARY to Vector 0.63")
 	}
-	for _, kind := range []string{"idle", "host", "loki", "s3", "csv"} {
+	for _, kind := range []string{"idle", "host", "loki", "s3", "csv", "regex", "access", "haproxy"} {
 		t.Run(kind, func(t *testing.T) {
 			r := testCollectorRoute()
 			switch kind {
+			case "regex":
+				r.Rule.Definition.Filter.Conditions = []Condition{{"app.user", "regex", "^app_a$"}, {"app.query_string", "contains", "SELECT"}}
+			case "access", "haproxy":
+				r.Rule.Definition.Parser = "access"
+				if kind == "haproxy" {
+					r.Rule.Definition.Parser = "json"
+				}
+				r.Rule.Definition.Filter.Conditions = []Condition{{"app.client_ip", "regex", `^203[.]0[.]113[.]8$`}}
+				r.Rule.Definition.Format.Fields = []Field{
+					{Source: "app.client_ip", Name: "client_ip", Type: "string", Enabled: true},
+					{Source: "app.status", Name: "status", Type: "integer", Enabled: true},
+					{Source: "app.path", Name: "path", Type: "string", Enabled: true},
+				}
 			case "loki":
 				r.Loki = &LokiTarget{Endpoint: "https://example.org", EnvironmentID: 2, Tenant: "tenant"}
 			case "s3":
@@ -78,6 +92,7 @@ func TestVectorCollector(t *testing.T) {
 			require.NoError(t, os.WriteFile(file, cfg, 0600))
 			out, err := exec.Command(bin, "validate", "--no-environment", file).CombinedOutput()
 			require.NoError(t, err, string(out))
+			require.NotContains(t, string(out), "E620")
 			if kind == "idle" {
 				return
 			}
@@ -85,13 +100,16 @@ func TestVectorCollector(t *testing.T) {
 			require.NoError(t, err)
 			body, err := json.Marshal(map[string]any{
 				"sources":    map[string]any{"input": map[string]any{"type": "stdin", "decoding": map[string]string{"codec": "json"}}},
-				"transforms": map[string]any{"check": map[string]any{"type": "remap", "inputs": []string{"input"}, "source": ".timestamp = now()\n" + program, "drop_on_error": true, "drop_on_abort": true}},
+				"transforms": map[string]any{"check": map[string]any{"type": "remap", "inputs": []string{"input"}, "source": program, "drop_on_error": true, "drop_on_abort": true}},
 				"sinks":      map[string]any{"out": map[string]any{"type": "console", "inputs": []string{"check"}, "encoding": map[string]string{"codec": "text"}}},
 			})
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(file, body, 0600))
 			cmd := exec.Command(bin, "--config", file, "--threads", "1")
-			cmd.Env = []string{"VECTOR_LOG=error"}
+			// Run the actual transform and keep compiler diagnostics separate from events.
+			var diagnostics bytes.Buffer
+			cmd.Stderr = &diagnostics
+			cmd.Env = []string{"VECTOR_LOG=warn"}
 			var input strings.Builder
 			for _, user := range []string{"app_a", "app_b", "wrong_container", "malformed"} {
 				id := r.Meta.ContainerID
@@ -100,15 +118,32 @@ func TestVectorCollector(t *testing.T) {
 					user = "app_a"
 				}
 				msg := `{"user":"` + user + `","timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","private":"omit","message":"duration: 0.4 ms  statement: SELECT 1"}`
+				if kind == "haproxy" {
+					msg = `{"client_ip":"203.0.113.8","method":"GET","path":"/orders","status":200,"bytes":642,"duration_ms":12,"target":"7/111/web","backend":"be_1"}`
+					if user == "app_b" {
+						msg = strings.Replace(msg, "203.0.113.8", "203.0.113.10", 1)
+					}
+				}
+				if kind == "access" {
+					msg = accessExample
+					if user == "app_b" {
+						msg = strings.Replace(msg, "203.0.113.8", "203.0.113.10", 1)
+					}
+				}
 				if user == "malformed" {
 					msg = "{"
 				}
 				require.NoError(t, json.NewEncoder(&input).Encode(map[string]any{"container_id": id, "stream": "stderr", "message": msg}))
 			}
 			cmd.Stdin = strings.NewReader(input.String())
-			out, err = cmd.CombinedOutput()
-			require.NoError(t, err, string(out))
+			out, err = cmd.Output()
+			require.NoError(t, err, diagnostics.String())
+			require.NotContains(t, diagnostics.String(), "E620")
 			require.Equal(t, 1, strings.Count(string(out), "\n"), string(out))
+			if kind == "access" || kind == "haproxy" {
+				require.JSONEq(t, `{"client_ip":"203.0.113.8","status":200,"path":"/orders"}`, string(out))
+				return
+			}
 			require.Contains(t, string(out), "app_a")
 			require.Contains(t, string(out), "SELECT 1")
 			require.Contains(t, string(out), "success")

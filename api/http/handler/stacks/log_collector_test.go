@@ -259,27 +259,27 @@ func TestListVectorImagesAndCustomOwnership(t *testing.T) {
 	}
 	parsedPrivate, err := images.ParseImage(images.ParseImageOptions{Name: "other.internal/infra/vector:0.63.0"})
 	require.NoError(t, err)
-	require.Nil(t, matchCollectorRegistry(parsedPrivate, regs))
+	require.Nil(t, images.MatchManagedRegistry(parsedPrivate, regs))
 
 	parsedSubstring, err := images.ParseImage(images.ParseImageOptions{Name: "evil-reg.internal:5000/infra/vector:0.63.0"})
 	require.NoError(t, err)
-	require.Nil(t, matchCollectorRegistry(parsedSubstring, regs))
+	require.Nil(t, images.MatchManagedRegistry(parsedSubstring, regs))
 
 	parsedExact, err := images.ParseImage(images.ParseImageOptions{Name: "reg.internal:5000/infra/vector:0.63.0"})
 	require.NoError(t, err)
-	matched := matchCollectorRegistry(parsedExact, regs)
+	matched := images.MatchManagedRegistry(parsedExact, regs)
 	require.NotNil(t, matched)
 	require.Equal(t, portainer.RegistryID(2), matched.ID)
 
 	parsedECR, err := images.ParseImage(images.ParseImageOptions{Name: "123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/vector:0.63.0"})
 	require.NoError(t, err)
-	matched = matchCollectorRegistry(parsedECR, regs)
+	matched = images.MatchManagedRegistry(parsedECR, regs)
 	require.NotNil(t, matched)
 	require.Equal(t, portainer.RegistryID(3), matched.ID)
 
 	parsedHub, err := images.ParseImage(images.ParseImageOptions{Name: "timberio/vector:0.63.0-alpine"})
 	require.NoError(t, err)
-	matched = matchCollectorRegistry(parsedHub, regs)
+	matched = images.MatchManagedRegistry(parsedHub, regs)
 	require.NotNil(t, matched)
 	require.Equal(t, portainer.RegistryID(1), matched.ID)
 

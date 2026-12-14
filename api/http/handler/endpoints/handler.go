@@ -52,6 +52,12 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 		resourceMetrics: resourcemetrics.NewCache(),
 	}
 
+	h.Handle("/endpoints/{id}/traffic/operations/{operationID}", bouncer.AdminAccess(httperror.LoggerHandler(h.trafficAPI))).Methods(http.MethodGet)
+	for path, methods := range map[string][]string{
+		"gateway|images|stats|revisions|summary": {"GET"}, "routes": {"GET", "PUT"}, "gateway/actions|preview|apply|rollback": {"POST"},
+	} {
+		h.Handle("/endpoints/{id}/traffic/{resource:"+path+"}", bouncer.AdminAccess(httperror.LoggerHandler(h.trafficAPI))).Methods(methods...)
+	}
 	h.Handle("/endpoints",
 		bouncer.AdminAccess(httperror.LoggerHandler(h.endpointCreate))).Methods(http.MethodPost)
 	h.Handle("/endpoints/{id}/settings",

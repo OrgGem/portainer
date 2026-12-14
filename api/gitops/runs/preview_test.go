@@ -50,10 +50,44 @@ func TestPreviewScopeAndRedaction(t *testing.T) {
 	write(next, s.EntryPoint, "services:\n  worker:\n    image: example:latest\n")
 	p, err = Compare(s, next, "new")
 	require.NoError(t, err)
-	require.NotEmpty(t, p.Blocked)
+	require.Empty(t, p.Blocked)
+	require.Equal(t, "example:latest", p.Services[0].After)
+	require.Contains(t, strings.Join(p.Warnings, " "), "mutable")
 	require.NoError(t, os.Symlink(old, filesystem.JoinPaths(next, "escape")))
 	_, err = Compare(s, next, "new")
 	require.Error(t, err)
+}
+
+func TestReviewImageReferences(t *testing.T) {
+	for _, tc := range []struct {
+		image   string
+		allowed bool
+	}{
+		{"alpine", true},
+		{"nginx:latest", true},
+		{"registry.example:5000/team/api:release-42", true},
+		{"example/app@sha256:" + strings.Repeat("a", 64), true},
+		{"example/app:v1@sha256:" + strings.Repeat("a", 64), true},
+		{"", false},
+		{"bad image", false},
+		{"$IMAGE", false},
+		{"example/app@sha256:1234", false},
+	} {
+		t.Run(tc.image, func(t *testing.T) {
+			var p Preview
+			p.inspect(composeFile{}, composeFile{Services: map[string]map[string]any{"app": {"image": tc.image}}}, t.TempDir(), "compose.yaml")
+			require.Equal(t, tc.allowed, p.Blocked == "", p.Blocked)
+			if tc.allowed {
+				require.Equal(t, tc.image, p.Services[0].After)
+				require.Equal(t, !strings.Contains(tc.image, "@"), len(p.Warnings) > 0)
+			}
+		})
+	}
+	for _, field := range []string{"extends", "profiles", "provider", "deploy", "scale"} {
+		var p Preview
+		p.inspect(composeFile{}, composeFile{Services: map[string]map[string]any{"app": {"image": "app:dev", field: "value"}}}, t.TempDir(), "compose.yaml")
+		require.NotEmpty(t, p.Blocked, field)
+	}
 }
 
 func TestReviewFingerprint(t *testing.T) {
@@ -102,7 +136,7 @@ func TestCIClaim(t *testing.T) {
 	c, err := parseFile(dir, "compose.yaml")
 	require.NoError(t, err)
 	p := Preview{Commit: "config"}
-	p.inspect(c, c)
+	p.inspect(c, c, dir, "compose.yaml")
 	require.Equal(t, &BuildInfo{Repository: "example/app", Commit: commit, Run: "456"}, p.CI)
 	require.Equal(t, "config", p.Commit)
 	bad := map[string]any{"repository": "https://example.org", "commit": commit, "run": "123"}

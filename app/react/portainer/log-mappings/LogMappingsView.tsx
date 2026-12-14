@@ -68,9 +68,12 @@ export function LogMappingsView() {
       ),
     refetchInterval: (data) =>
       data?.Items.some(
-        (r) => r.Status === 'Pending stop' || r.SyncState === 'Pending'
+        (r) =>
+          r.Status === 'Pending stop' ||
+          r.SyncState === 'Pending' ||
+          r.Status === 'Mapping outdated'
       )
-        ? 4000
+        ? 30000
         : false,
     retry: false,
     cacheTime: 0,
@@ -93,16 +96,18 @@ export function LogMappingsView() {
   return (
     <>
       <PageHeader title="Log mappings" breadcrumbs={['Log mappings']} />
-      {params.containerId && Number.isInteger(editorEnvId) && editorEnvId > 0 && (
-        <Widget>
-          <WidgetBody>
-            <LogEditor
-              environmentId={editorEnvId}
-              containerId={String(params.containerId)}
-            />
-          </WidgetBody>
-        </Widget>
-      )}
+      {params.containerId &&
+        Number.isInteger(editorEnvId) &&
+        editorEnvId > 0 && (
+          <Widget>
+            <WidgetBody>
+              <LogEditor
+                environmentId={editorEnvId}
+                containerId={String(params.containerId)}
+              />
+            </WidgetBody>
+          </Widget>
+        )}
       <Widget>
         <WidgetBody>
           <div className="space-y-5">
@@ -292,6 +297,8 @@ export function LogMappingsView() {
                       'Draft',
                       'Enabled',
                       'No replicas',
+                      'Source unavailable',
+                      'Mapping outdated',
                       'Missing source',
                       'Unverified',
                       'Unlinked',
@@ -449,6 +456,18 @@ export function LogMappingsView() {
                           </td>
                           <td>
                             <span className={styles.badge}>{row.Status}</span>
+                            {row.Status === 'Source unavailable' && (
+                              <div className="text-sm">
+                                No matching container is running.
+                              </div>
+                            )}
+                            {row.Status === 'Mapping outdated' && (
+                              <div className="text-sm">
+                                Running replicas differ from the last confirmed
+                                Vector routes. Check collector sync and
+                                capacity.
+                              </div>
+                            )}
                             {row.SyncState && (
                               <div className="text-sm">
                                 Configuration {row.SyncState} · Delivery unknown
@@ -459,6 +478,8 @@ export function LogMappingsView() {
                                 (row.Enabled &&
                                   [
                                     'No replicas',
+                                    'Source unavailable',
+                                    'Mapping outdated',
                                     'Unverified',
                                     'Unlinked',
                                   ].includes(row.Status))) && (

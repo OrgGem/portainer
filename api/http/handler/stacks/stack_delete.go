@@ -14,6 +14,7 @@ import (
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/stackutils"
+	"github.com/portainer/portainer/api/traffic"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
@@ -113,6 +114,13 @@ func (handler *Handler) stackDelete(w http.ResponseWriter, r *http.Request) *htt
 		return httperror.Forbidden(errMsg, errors.New(errMsg))
 	}
 
+	if stack.Type == portainer.DockerComposeStack {
+		unlock := traffic.Lock(endpoint.ID)
+		defer unlock()
+		if err := traffic.CanDelete(handler.DataStore.Connection(), endpoint.ID, stack.ID); err != nil {
+			return httperror.Conflict(err.Error(), nil)
+		}
+	}
 	if err := handler.teardownService.RemoveResources(r.Context(), securityContext.UserID, stack, endpoint); err != nil {
 		return httperror.InternalServerError(err.Error(), err)
 	}
@@ -135,7 +143,7 @@ func (handler *Handler) stackDelete(w http.ResponseWriter, r *http.Request) *htt
 	}
 
 	if err := runs.Delete(handler.DataStore, stack); err != nil {
-		log.Warn().Err(err).Int("stack_id", int(stack.ID)).Msg("unable to remove Git deployment journal after stack deletion")
+		log.Warn().Err(err).Int("stack_id", int(stack.ID)).Msg("unable to remove deployment journal after stack deletion")
 	}
 
 	if err := handler.teardownService.RemoveFiles(stack); err != nil {

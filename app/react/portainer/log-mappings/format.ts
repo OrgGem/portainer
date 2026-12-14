@@ -154,8 +154,25 @@ export const metadata: Record<string, unknown> = {
   level: 'info',
   git_commit: 'e7182eb7b50f',
 };
+export const gatewayExample = JSON.stringify(
+  {
+    client_ip: '203.0.113.8',
+    method: 'GET',
+    path: '/orders',
+    status: 200,
+    bytes: 642,
+    duration_ms: 12,
+    target: '7/111/web',
+    backend: 'be_ae23252c11be450b',
+  },
+  null,
+  2
+);
 export const example = JSON.stringify(
   {
+    client: { ip: '203.0.113.8' },
+    message: 'Order processed',
+    level: 'info',
     http: { method: 'POST', path: '/orders', status: 201 },
     duration_ms: 42.7,
     success: true,
@@ -164,7 +181,7 @@ export const example = JSON.stringify(
   null,
   2
 );
-function validKey(key: string) {
+export function validKey(key: string) {
   return (
     /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key) &&
     !['constructor', 'prototype', '__proto__'].includes(key)
@@ -185,11 +202,19 @@ export function readSample(input: string) {
     });
   }
   walk(JSON.parse(input), 'app', 1);
+  data.message = data['app.message'] ?? null;
+  data.level = data['app.level'] ?? null;
   return data;
 }
 export function field(Source: string, value?: unknown): Field {
   let Type = 'string';
   if (Source === 'timestamp' || Source === 'app.datetime') Type = 'timestamp';
+  else if (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T/.test(value) &&
+    convert(value, 'timestamp')
+  )
+    Type = 'timestamp';
   else if (typeof value === 'number')
     Type = Number.isSafeInteger(value) ? 'integer' : 'number';
   else if (typeof value === 'boolean') Type = 'boolean';
@@ -207,7 +232,7 @@ function preset(
   Codec: string,
   keys: string
 ): Template {
-  const data = readSample(example);
+  const data = readSample(ID === 'haproxy' ? gatewayExample : example);
   return {
     ID,
     Name,
@@ -251,11 +276,37 @@ export const presets = [
     'JSONL',
     'app.datetime app.event_action app.query_string app.status app.user'
   ),
+  {
+    ID: 'access',
+    Name: 'Nginx / Apache access',
+    SourceID: '',
+    Format: {
+      Codec: 'JSONL',
+      Separator: ',',
+      Fields: [
+        'timestamp',
+        'app.client_ip',
+        'app.method',
+        'app.path',
+        'app.status',
+        'app.bytes',
+      ].map((k) =>
+        field(k, k === 'app.status' || k === 'app.bytes' ? 0 : undefined)
+      ),
+    },
+  },
+  preset(
+    'haproxy',
+    'HAProxy access',
+    'JSONL',
+    'timestamp app.client_ip app.method app.path app.status app.bytes app.duration_ms app.target app.backend'
+  ),
 ];
 
 export const postgresExample = JSON.stringify(
   {
     timestamp: '2026-12-13 07:30:53.157 UTC',
+    remote_host: '203.0.113.10',
     dbname: 'review',
     user: 'app_a',
     application_name: 'app-a',
@@ -269,7 +320,11 @@ export const postgresExample = JSON.stringify(
 );
 
 export function readPostgresSample(input: string) {
-  const data = readSample(input);
+  return projectPostgres(readSample(input));
+}
+
+export function projectPostgres(input: Record<string, unknown>) {
+  const data = { ...input };
   const time = String(data['app.timestamp']);
   const sql =
     data['app.error_severity'] === 'ERROR'
@@ -326,13 +381,24 @@ export function validateFilter(filter?: LogFilter) {
   return '';
 }
 
+export const sensitivePath =
+  /password|passwd|token|secret|authorization|api[_-]?key|cookie|private[_-]?key/i;
+
+export function redactValue(value: string) {
+  return value.replace(
+    /\b(password|passwd|[\w-]*token|secret|authorization|api[_-]?key|cookie|private[_-]?key)["']?\s*[:=]\s*.*/gi,
+    '$1=[REDACTED]'
+  );
+}
+
 // Never evaluate user-supplied regular expressions on the browser thread.
 export function sampleDecision(
   filter: LogFilter,
   data: Record<string, unknown>
 ) {
   const results = filter.Conditions.map(({ Source, Operator, Value }) => {
-    const input = data[Source];
+    const raw = data[Source];
+    const input = typeof raw === 'string' ? redactValue(raw) : raw;
     if (input === undefined || input === null) return false;
     if (Operator === 'regex') return undefined;
     return Operator === 'equals'
@@ -346,7 +412,7 @@ export function sampleDecision(
 function convert(value: unknown, type: string) {
   if (value === undefined || value === null) return null;
   const s = String(value);
-  if (type === 'string') return s;
+  if (type === 'string') return redactValue(s);
   if (type === 'boolean')
     return ['true', 'false'].includes(s) ? s === 'true' : null;
   if (type === 'timestamp')
@@ -361,11 +427,11 @@ function convert(value: unknown, type: string) {
     ? n
     : null;
 }
-function cell(value: unknown, sep: string) {
+function cell(value: unknown, sep: string, managed: boolean) {
   let s = String(value ?? '');
   if (typeof value === 'string' && /^(?:[\r\t\n]|\s*[=+\-@])/.test(s))
     s = `'${s}`;
-  return s.includes(sep) || /["\r\n]/.test(s)
+  return managed || s.includes(sep) || /["\r\n]/.test(s)
     ? `"${s.replace(/"/g, '""')}"`
     : s;
 }
@@ -396,12 +462,15 @@ export function validate(format: Format) {
 export function preview(
   format: Format,
   data: Record<string, unknown>,
-  pretty: boolean
+  pretty: boolean,
+  managed = false
 ) {
   const fields = format.Fields.filter((f) => f.Enabled);
   const names = fields.map((f) => f.Name);
   let missing = 0;
   const values = fields.map((f) => {
+    if (sensitivePath.test(f.Source))
+      return f.Type === 'string' ? '[REDACTED]' : null;
     const value = convert(data[f.Source], f.Type);
     if (value !== null) return value;
     missing += 1;
@@ -415,6 +484,6 @@ export function preview(
           null,
           pretty ? 2 : 0
         )
-      : values.map((v) => cell(v, sep)).join(sep);
+      : values.map((v) => cell(v, sep, managed)).join(sep);
   return { output, missing, names, values };
 }

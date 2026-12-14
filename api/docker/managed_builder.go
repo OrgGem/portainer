@@ -40,5 +40,9 @@ func IsManagedLogCollector(c container.InspectResponse) bool {
 // IsManagedLogCollectorVolume matches the private export, config and data
 // volumes owned by Portainer-managed Vector collectors.
 func IsManagedLogCollectorVolume(name string) bool {
-	return strings.HasPrefix(name, "portainer-vector-")
+	return strings.HasPrefix(name, "portainer-vector-") || strings.HasPrefix(name, "portainer-traffic-")
+}
+
+func IsManagedGateway(c container.InspectResponse) bool {
+	return c.Config != nil && c.Config.Labels["io.portainer.traffic.owner"] != ""
 }

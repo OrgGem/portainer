@@ -1,0 +1,343 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { HttpResponse } from 'msw';
+
+import { http, server } from '@/setup-tests/server';
+import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
+import { withTestRouter } from '@/react/test-utils/withRouter';
+
+import { StackProposal } from './StackProposal';
+import { TrafficSummary } from './TrafficSummary';
+import { TrafficPanel } from './TrafficView';
+
+const base = '/api/endpoints/2/traffic';
+function renderPanel() {
+  const Panel = withTestQueryProvider(
+    withTestRouter(() => <TrafficPanel id={2} />)
+  );
+  return render(<Panel />);
+}
+
+test('requires a fresh compatibility check after changing the target port', async () => {
+  const user = userEvent.setup();
+  const calls: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'agent',
+        Generation: 0,
+        Pair: {},
+        Applied: {},
+        Status: 'Not installed',
+      })
+    ),
+    http.get(base + '/images', () => HttpResponse.json({ Images: [] })),
+    http.post(base + '/gateway/actions', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({
+        Pair: { ProxyID: 'sha256:one', APIID: 'sha256:two' },
+      });
+    })
+  );
+  renderPanel();
+  await user.type(await screen.findByLabelText('LAN IPv4 address'), '10.0.0.8');
+  const check = screen.getByRole('button', { name: 'Check compatibility' });
+  await user.click(check);
+  expect(
+    await screen.findByRole('button', { name: 'Install HAProxy' })
+  ).toBeEnabled();
+  expect(calls).toEqual([
+    expect.objectContaining({
+      Action: 'preflight',
+      HostID: 'agent',
+      Generation: 0,
+    }),
+  ]);
+  await user.clear(screen.getByLabelText('HTTP host port'));
+  expect(screen.queryByRole('button', { name: 'Install HAProxy' })).toBeNull();
+});
+
+test('shows backend degradation independently of configuration sync', async () => {
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        Pair: { Token: 'one', Address: '10.0.0.8', Port: 8080 },
+        Status: 'Synced',
+        Running: true,
+        Sources: [
+          {
+            ID: '1/1/api',
+            StackID: 1,
+            Stack: 'shop',
+            Service: 'api',
+            Replicas: 1,
+            Ready: true,
+          },
+        ],
+        Applied: {
+          Number: 1,
+          Routes: [
+            { Source: '1/1/api', Host: 'demo.test', Path: '/', Port: 80 },
+          ],
+        },
+        Health: {
+          'demo.test/': { Healthy: 0, Sessions: 0, Total: 10, Errors: 3 },
+        },
+      })
+    )
+  );
+  renderPanel();
+  expect(await screen.findByText('Synced')).toBeVisible();
+  expect(screen.getByText(/Degraded.*3 HTTP 5xx/)).toBeVisible();
+  await userEvent.setup().click(screen.getByText(/demo\.test\//));
+  expect(screen.getByText(/Deployments/)).toBeVisible();
+  expect(screen.getByRole('combobox', { name: 'Refresh' })).toHaveValue('30');
+});
+
+test('selects a same-stack canary and sends only the certificate identifier', async () => {
+  const user = userEvent.setup();
+  const source = { Stack: 'shop', StackID: 7, Ready: true, Replicas: 1 };
+  const requests: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'docker',
+        Generation: 5,
+        Pair: { Token: 'gateway', HTTPSPort: 8443 },
+        Running: true,
+        Status: 'Synced',
+        Sources: [
+          { ...source, ID: '7/1/web', Service: 'web' },
+          { ...source, ID: '7/1/next', Service: 'next' },
+          { ...source, ID: '8/1/api', StackID: 8, Service: 'other' },
+        ],
+        Certificates: [
+          {
+            ID: 'public-digest',
+            Name: 'site.pem',
+            Names: ['demo.test'],
+            Expires: 1800000000,
+            Expiring: true,
+          },
+        ],
+        Applied: { Number: 3, Routes: [] },
+      })
+    ),
+    http.post(base + '/preview', async ({ request }) => {
+      requests.push(await request.json());
+      return HttpResponse.json({
+        Preview: 'bind :8443 ssl',
+        Candidate: { Deployments: { '7/1/web': 'abc' } },
+      });
+    })
+  );
+  renderPanel();
+  await user.click(await screen.findByRole('button', { name: '+ Add route' }));
+  await user.type(screen.getByLabelText('Hostname'), 'demo.test');
+  const selector = screen.getByLabelText('Canary service');
+  expect(selector).not.toHaveTextContent('other');
+  await user.selectOptions(selector, '7/1/next');
+  await user.click(screen.getByText('Drain primary'));
+  expect(screen.getByText('0% primary · 100% canary')).toBeVisible();
+  await user.selectOptions(
+    screen.getByLabelText('TLS certificate'),
+    'public-digest'
+  );
+  expect(screen.getByText(/Certificate expires/)).toBeVisible();
+  await user.click(screen.getByLabelText('Write JSON access logs'));
+  await user.click(screen.getByText('Review configuration'));
+  expect(await screen.findByText('Apply routes')).toBeVisible();
+  expect(requests).toEqual([
+    expect.objectContaining({
+      Routes: [
+        expect.objectContaining({
+          Source: '7/1/web',
+          Certificate: 'public-digest',
+          Redirect: true,
+          Canary: '7/1/next',
+          CanaryPercent: 100,
+          AccessLog: true,
+        }),
+      ],
+    }),
+  ]);
+  expect(JSON.stringify(requests)).not.toContain('site.pem');
+  await user.click(screen.getByText('Drain canary'));
+  expect(screen.queryByText('Apply routes')).toBeNull();
+});
+
+test('requires an explicit review and confirmation before approving a stack request', async () => {
+  const user = userEvent.setup();
+  const route = {
+    Source: '7/1/web',
+    Host: 'demo.test',
+    Path: '/',
+    Port: 80,
+    Limit: 0,
+    Window: 10,
+    Timeout: 30,
+    Methods: '',
+    Check: '',
+    Allow: '',
+    Deny: '',
+    Balance: 'roundrobin',
+  };
+  const writes: unknown[] = [];
+  const gateway = {
+    HostID: 'docker',
+    Generation: 9,
+    Pair: { Token: 'gateway' },
+    Running: true,
+    Status: 'Synced',
+    Applied: { Number: 2, Routes: [] },
+    Proposals: [{ ID: 'review', Author: 4, StackID: 7, Base: 2, Route: route }],
+  };
+  server.use(
+    http.get(base + '/gateway', () => HttpResponse.json(gateway)),
+    http.post(base + '/preview', () =>
+      HttpResponse.json({
+        Preview: 'validated candidate',
+        Candidate: { Routes: [route], Deployments: { '7/1/web': 'commit' } },
+      })
+    ),
+    http.post(base + '/apply', async ({ request }) => {
+      writes.push(await request.json());
+      return HttpResponse.json(gateway);
+    })
+  );
+  renderPanel();
+  await user.click(await screen.findByText('Review request'));
+  await user.click(await screen.findByText('Approve and apply'));
+  expect(screen.getByLabelText('Hostname')).toBeDisabled();
+  expect(writes).toHaveLength(0);
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  await screen.findByText('Operation completed.');
+  expect(writes[0]).toMatchObject({
+    ProposalID: 'review',
+    Deployments: { '7/1/web': 'commit' },
+    Generation: 9,
+  });
+});
+
+test('a stack author submits just a service suggestion and sees its pending status', async () => {
+  const user = userEvent.setup();
+  const url = '/api/stacks/7/traffic-proposals';
+  const changes: unknown[] = [];
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        Services: ['web'],
+        Pending: changes.map((Route) => ({ ID: 'review', Route })),
+      })
+    ),
+    http.post(url, async ({ request }) => {
+      changes.push(await request.json());
+      return HttpResponse.json({});
+    })
+  );
+  const Panel = withTestQueryProvider(() => <StackProposal stackId={7} />);
+  render(<Panel />);
+  await user.selectOptions(await screen.findByLabelText('Service'), 'web');
+  await user.type(screen.getByLabelText('Hostname'), 'shop.test');
+  await user.click(screen.getByRole('button', { name: 'Submit for review' }));
+  expect(await screen.findByText(/Awaiting review · shop\.test/)).toBeVisible();
+  expect(changes).toEqual([
+    { Service: 'web', Host: 'shop.test', Path: '/', Port: 8080 },
+  ]);
+  expect(screen.queryByText('Apply routes')).toBeNull();
+});
+
+test.each(['Synced', 'Unknown'])(
+  'dashboard shows only verified counters when the gateway is %s',
+  async (Status) => {
+    server.use(
+      http.get(base + '/summary', () =>
+        HttpResponse.json({
+          Installed: true,
+          Status,
+          Routes: 2,
+          Degraded: 1,
+          Sessions: 4,
+          Errors: 9,
+        })
+      )
+    );
+    const Panel = withTestQueryProvider(
+      withTestRouter(() => <TrafficSummary id={2} />)
+    );
+    render(<Panel />);
+    expect(await screen.findByText('HAProxy · ' + Status)).toBeVisible();
+    expect(screen.getByText('2 active routes')).toBeVisible();
+    const expected = Status === 'Synced' ? 1 : 0;
+    expect(screen.queryAllByText('1 degraded')).toHaveLength(expected);
+    expect(screen.queryAllByText('9 HTTP 5xx')).toHaveLength(expected);
+  }
+);
+
+test('checks the selected host mount and literal .env values again after a change', async () => {
+  const user = userEvent.setup();
+  const requests: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'agent',
+        Generation: 0,
+        Pair: {},
+        Applied: {},
+        Status: 'Not installed',
+      })
+    ),
+    http.get(base + '/images', () => HttpResponse.json({ Images: [] })),
+    http.get('/api/endpoints/2/docker/networks', () => HttpResponse.json([])),
+    http.get('/api/endpoints/2/docker/volumes', () =>
+      HttpResponse.json({ Volumes: [] })
+    ),
+    http.post(base + '/gateway/actions', async ({ request }) => {
+      requests.push(await request.json());
+      return HttpResponse.json({
+        Pair: { ProxyID: 'sha256:one', APIID: 'sha256:two' },
+      });
+    })
+  );
+  renderPanel();
+  await user.type(await screen.findByLabelText('LAN IPv4 address'), '10.0.0.8');
+  await user.click(screen.getByText('Container settings'));
+  await user.click(screen.getByText('+ Add mount'));
+  await user.selectOptions(screen.getByLabelText('Mount type'), 'bind');
+  const check = screen.getByRole('button', { name: 'Check compatibility' });
+  expect(check).toBeDisabled();
+  await user.type(screen.getByLabelText('Host path'), '/srv/app');
+  await user.type(screen.getByLabelText('Container path'), '/mnt/app');
+  const content = '# gateway\r\nAPP_NAME=a=b\r\nREGION=$ZONE\r\n';
+  const file = new File([content], '.env');
+  Object.defineProperty(file, 'text', { value: async () => content });
+  await user.upload(screen.getByLabelText('Import .env'), file);
+  await screen.findByDisplayValue('APP_NAME');
+  await user.click(check);
+  expect(
+    await screen.findByRole('button', { name: 'Install HAProxy' })
+  ).toBeEnabled();
+  expect(requests).toMatchObject([
+    {
+      Action: 'preflight',
+      Gateway: {
+        Runtime: {
+          Mounts: [
+            {
+              Type: 'bind',
+              Source: '/srv/app',
+              Target: '/mnt/app',
+              ReadOnly: true,
+            },
+          ],
+          Env: [
+            { Name: 'APP_NAME', Value: 'a=b' },
+            { Name: 'REGION', Value: '$ZONE' },
+          ],
+        },
+      },
+    },
+  ]);
+  await user.click(screen.getByLabelText('Read-only'));
+  expect(screen.queryByRole('button', { name: 'Install HAProxy' })).toBeNull();
+});

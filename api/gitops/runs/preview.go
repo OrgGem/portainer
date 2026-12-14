@@ -18,12 +18,16 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/filesystem"
 	gittypes "github.com/portainer/portainer/api/git/types"
+	"github.com/portainer/portainer/pkg/libstack"
 	"github.com/segmentio/encoding/json"
 	"go.yaml.in/yaml/v3"
 )
 
 type Change struct{ Path, Action string }
-type ServiceChange struct{ Name, Action, Before, After string }
+type ServiceChange struct {
+	Name, Action, Before, After string
+	Build                       *libstack.BuildSource `json:",omitempty"`
+}
 type Preview struct {
 	ID, Commit  string
 	EndorsedBy  string
@@ -121,18 +125,16 @@ func parseFile(root, name string) (composeFile, error) {
 	return c, nil
 }
 
-func pinned(image string) bool {
-	ref, err := reference.ParseNormalizedNamed(image)
-	if err != nil {
-		return false
-	}
-	d, ok := ref.(reference.Digested)
-	return ok && d.Digest().Algorithm() == "sha256"
+// Validate Docker syntax but keep the exact Compose spelling for CI signatures
+// and for comparison with the running container's Config.Image.
+func validImageReference(image string) bool {
+	_, err := reference.ParseNormalizedNamed(image)
+	return err == nil
 }
 
 func imageName(service map[string]any) string {
 	image, _ := service["image"].(string)
-	if _, err := reference.ParseNormalizedNamed(image); err != nil {
+	if !validImageReference(image) {
 		return ""
 	}
 	return image
@@ -169,7 +171,7 @@ func buildInfo(value any) *BuildInfo {
 	return &BuildInfo{Repository: repo, Commit: commit, Run: run}
 }
 
-func (p *Preview) inspect(old, next composeFile) {
+func (p *Preview) inspect(old, next composeFile, root, entry string) {
 	p.CI = buildInfo(next.CI)
 	if next.CI != nil && p.CI == nil {
 		p.Warnings = append(p.Warnings, "Invalid CI metadata ignored.")
@@ -193,17 +195,38 @@ func (p *Preview) inspect(old, next composeFile) {
 		nextNames = append(nextNames, name)
 	}
 	slices.Sort(nextNames)
+	mutable := false
+	builds := make(map[string]*libstack.BuildSource)
 	for _, name := range nextNames {
 		svc := next.Services[name]
 		if svc["deploy"] != nil || svc["scale"] != nil {
 			p.Blocked = "Review requires one container per service. Deployment and scale overrides are unsupported."
 		}
-		if !pinned(imageName(svc)) || svc["build"] != nil || svc["extends"] != nil || svc["profiles"] != nil || svc["provider"] != nil {
-			p.Blocked = "Use prebuilt images pinned by @sha256 digest. Builds, extends, profiles and providers require separate review."
+		image := imageName(svc)
+		if svc["extends"] != nil || svc["profiles"] != nil || svc["provider"] != nil {
+			p.Blocked = "Extends, profiles and providers require separate review."
+		} else if svc["build"] != nil {
+			if source := buildSource(root, entry, svc["build"]); source == nil {
+				p.Blocked = "Service " + name + " requires an existing Dockerfile and a single build context in this Git checkout. Use literal relative paths without external build inputs."
+			} else if svc["image"] != nil && (image == "" || strings.Contains(image, "@")) {
+				p.Blocked = "Use a valid output image name or tag without a digest for " + name + ", or omit image."
+			} else {
+				builds[name] = source
+			}
+		} else if image == "" {
+			p.Blocked = "Provide a valid image reference or Dockerfile build for " + name + "."
+		} else if !strings.Contains(image, "@") {
+			mutable = true
 		}
 		if !reflect.DeepEqual(old.Services[name]["volumes"], svc["volumes"]) || !reflect.DeepEqual(old.Services[name]["networks"], svc["networks"]) {
 			p.Warnings = append(p.Warnings, "Check mounts and networks for "+name+".")
 		}
+	}
+	if mutable {
+		p.Warnings = append(p.Warnings, "Image tags are mutable. A tag can point to different content between review, deployment and promotion. CI signatures cover the image reference.")
+	}
+	if len(builds) > 0 {
+		p.Warnings = append(p.Warnings, "Approval will build services on the target Docker host from this checkout. Review Dockerfiles, build arguments and base images before approving.")
 	}
 	allNames := make([]string, 0, len(names))
 	for name := range names {
@@ -222,7 +245,7 @@ func (p *Preview) inspect(old, next composeFile) {
 		case reflect.DeepEqual(a, b):
 			action = "unchanged"
 		}
-		p.Services = append(p.Services, ServiceChange{name, action, imageName(a), imageName(b)})
+		p.Services = append(p.Services, ServiceChange{Name: name, Action: action, Before: imageName(a), After: imageName(b), Build: builds[name]})
 	}
 }
 
@@ -276,7 +299,7 @@ func Compare(s *portainer.Stack, dir, sha string) (Preview, error) {
 	if err != nil {
 		p.Blocked = "Unable to read a single Compose document at the stack entry point."
 	} else {
-		p.inspect(old, next)
+		p.inspect(old, next, dir, s.EntryPoint)
 		if policy := s.GitReviewPolicy; policy != nil && policy.PublicKey != "" && p.Blocked == "" {
 			p.verifyBuild(*policy, next.CI)
 		}

@@ -162,7 +162,7 @@ function Editor({
   const replica = source.Containers.find(
     (c) => !draft.Service || draft.Service === c.Service
   );
-  const requiresJSON =
+  const requiresStructuredInput =
     draft.Parser === 'text' &&
     (!!draft.Filter ||
       format.Fields.some((f) => f.Enabled && f.Source.startsWith('app.')));
@@ -483,6 +483,7 @@ function Editor({
             <option value="text">Plain text</option>
             <option value="json">JSON</option>
             <option value="postgres">PostgreSQL jsonlog</option>
+            <option value="access">Nginx / Apache access</option>
           </select>
         </label>
         <label>
@@ -498,14 +499,16 @@ function Editor({
                   TemplateID: t.ID,
                   Format: t.Format,
                   Parser:
-                    t.ID === 'postgres'
-                      ? 'postgres'
-                      : draft.Parser === 'text' &&
-                          t.Format.Fields.some((f) =>
-                            f.Source.startsWith('app.')
-                          )
+                    t.ID === 'access' || t.ID === 'postgres'
+                      ? t.ID
+                      : t.ID === 'http' || t.ID === 'haproxy'
                         ? 'json'
-                        : draft.Parser,
+                        : draft.Parser === 'text' &&
+                            t.Format.Fields.some((f) =>
+                              f.Source.startsWith('app.')
+                            )
+                          ? 'json'
+                          : draft.Parser,
                 });
             }}
           >
@@ -574,8 +577,16 @@ function Editor({
           </p>
         )
       )}
-      {requiresJSON && (
-        <div role="alert">Select JSON input to use app.* fields.</div>
+      {requiresStructuredInput && (
+        <div role="alert">
+          Select JSON, PostgreSQL or access log input to use app.* fields.
+        </div>
+      )}
+      {draft.Parser === 'access' && (
+        <p className="text-muted text-sm">
+          Use Common or Combined access logs beginning with an IP. Query
+          parameters are excluded from app.path. Unrecognized lines are skipped.
+        </p>
       )}
       {draft.Parser === 'postgres' && (
         <p className="text-muted text-sm">
@@ -587,13 +598,31 @@ function Editor({
       {(draft.Parser !== 'text' || draft.Filter) && (
         <FilterEditor
           filter={draft.Filter}
+          access={draft.Parser === 'access'}
           postgres={draft.Parser === 'postgres'}
           change={(Filter) => setDraft({ ...draft, Filter })}
         />
       )}
       <FieldEditor
-        key={draft.Parser}
-        postgres={draft.Parser === 'postgres'}
+        key={[env.ID, source.ID, selected, draft.Service, draft.Stream].join(
+          '/'
+        )}
+        parser={draft.Parser}
+        templateId={draft.TemplateID}
+        managed={!!env.Managed}
+        changeParser={(Parser) => setDraft({ ...draft, Parser })}
+        target={
+          env.Global
+            ? {
+                environmentId: env.ID,
+                sourceId: source.ID,
+                stream: draft.Stream,
+                replicas: source.Containers.filter(
+                  (c) => !draft.Service || draft.Service === c.Service
+                ),
+              }
+            : undefined
+        }
         filter={draft.Filter}
         context={{
           environment: env.Name,
@@ -604,7 +633,6 @@ function Editor({
           stream: draft.Stream === 'stderr' ? 'stderr' : 'stdout',
         }}
         format={format}
-        json={draft.Parser !== 'text'}
         change={(Format) => setDraft({ ...draft, Format })}
       />
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -673,7 +701,7 @@ function Editor({
               !!current?.EnabledBy ||
               !!validate(format) ||
               !!validateFilter(draft.Filter) ||
-              requiresJSON ||
+              requiresStructuredInput ||
               !target ||
               invalidPath ||
               duplicate ||

@@ -52,7 +52,7 @@ func (h *Handler) reviewSettings(w http.ResponseWriter, r *http.Request, t *revi
 	return response.Empty(w)
 }
 
-// A staging stack is independently authorized on the same local Docker host.
+// A staging stack is independently authorized on the same Docker environment.
 // Promotion chains and cycles are not supported.
 func (h *Handler) staging(r *http.Request, t *reviewTarget) (*portainer.Stack, *httperror.HandlerError) {
 	policy := t.stack.GitReviewPolicy

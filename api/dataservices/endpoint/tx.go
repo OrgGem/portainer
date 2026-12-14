@@ -40,7 +40,7 @@ func (service ServiceTx) HasLogCollector(id portainer.EndpointID) (bool, error) 
 func (service ServiceTx) UpdateEndpoint(ID portainer.EndpointID, endpoint *portainer.Endpoint) error {
 	identifier := service.service.connection.ConvertToKey(int(ID))
 
-	if registered, err := service.HasLogCollector(ID); err != nil {
+	if registered, err := service.hasInfrastructure(ID); err != nil {
 		return err
 	} else if registered {
 		current, err := service.Endpoint(ID)
@@ -72,7 +72,7 @@ func (service ServiceTx) UpdateEndpoint(ID portainer.EndpointID, endpoint *porta
 func (service ServiceTx) DeleteEndpoint(ID portainer.EndpointID) error {
 	identifier := service.service.connection.ConvertToKey(int(ID))
 
-	if registered, err := service.HasLogCollector(ID); err != nil {
+	if registered, err := service.hasInfrastructure(ID); err != nil {
 		return err
 	} else if registered {
 		return dataservices.ErrCollectorRegistered
@@ -171,4 +171,14 @@ func (service ServiceTx) EndpointsByTeamID(teamID portainer.TeamID) ([]portainer
 // GetNextIdentifier returns the next identifier for an environment(endpoint).
 func (service ServiceTx) GetNextIdentifier() int {
 	return service.tx.GetNextIdentifier(BucketName)
+}
+
+func (service ServiceTx) HasTrafficGateway(id portainer.EndpointID) (bool, error) {
+	return service.tx.KeyExists(portainer.TrafficBucket, portainer.TrafficKey(id))
+}
+func (service ServiceTx) hasInfrastructure(id portainer.EndpointID) (bool, error) {
+	if found, err := service.HasTrafficGateway(id); found || err != nil {
+		return found, err
+	}
+	return service.HasLogCollector(id)
 }

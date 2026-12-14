@@ -44,8 +44,15 @@ interface Run {
   Actor: string;
   Trigger: string;
 }
-interface Page {
+export interface HistoryPage {
+  Agent?: boolean;
+  LastSuccess?: Run;
+  LastAttempt?: Run;
+  Events: Run[] | null;
+  Total: number;
   GrafanaLinks?: Record<string, string>;
+}
+interface Page extends HistoryPage {
   Policy?: Policy;
   AwaitingReview?: string;
   Deployed: string;
@@ -53,10 +60,6 @@ interface Page {
   ApprovalRequired: boolean;
   WatchPaths: string[] | null;
   LastDetected?: Run;
-  LastSuccess?: Run;
-  LastAttempt?: Run;
-  Events: Run[] | null;
-  Total: number;
 }
 interface Preview {
   EndorsedBy?: string;
@@ -70,7 +73,13 @@ interface Preview {
   Blocked: string;
   Files: { Path: string; Action: string }[] | null;
   Services:
-    | { Name: string; Action: string; Before: string; After: string }[]
+    | {
+        Name: string;
+        Action: string;
+        Before: string;
+        After: string;
+        Build?: { Context: string; Dockerfile: string };
+      }[]
     | null;
   Warnings: string[] | null;
 }
@@ -89,7 +98,8 @@ export function Deployments({ stackId }: { stackId: number }) {
     queryFn: async () =>
       (await axios.get<Page>(`${base}/deployments`, { params: { offset } }))
         .data,
-    refetchInterval: 10000,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: false,
   });
   const action = useMutation({
     mutationFn: async (input: Request) => {
@@ -128,6 +138,7 @@ export function Deployments({ stackId }: { stackId: number }) {
           <GitCommit size={18} /> Git deployments
         </h3>
         <span className="flex items-center gap-2 text-sm">
+          {data.Agent && <span>Docker Agent</span>}
           <ShieldCheck size={16} />
           {data.ApprovalRequired
             ? 'Manual approval required'
@@ -211,6 +222,29 @@ export function Deployments({ stackId }: { stackId: number }) {
           )}
         </div>
       )}
+      <DeploymentHistory
+        data={data}
+        offset={offset}
+        setOffset={setOffset}
+        git
+      />
+    </section>
+  );
+}
+
+export function DeploymentHistory({
+  data,
+  offset,
+  setOffset,
+  git = false,
+}: {
+  data: HistoryPage;
+  offset: number;
+  setOffset: (value: number) => void;
+  git?: boolean;
+}) {
+  return (
+    <>
       <div className="flex items-center justify-between">
         <h4 className="m-0 flex items-center gap-2 text-sm font-semibold">
           <History size={16} /> Deployment history
@@ -218,7 +252,11 @@ export function Deployments({ stackId }: { stackId: number }) {
         <span className="text-xs">Latest {data.Total} of up to 100 runs</span>
       </div>
       {!data.Events?.length ? (
-        <p>No Git operations recorded yet.</p>
+        <p>
+          {git
+            ? 'No Git operations recorded yet.'
+            : 'No Compose deployments recorded yet. New deployments will appear here.'}
+        </p>
       ) : (
         <div className="overflow-x-auto">
           <table className="table-hover table text-sm">
@@ -226,7 +264,7 @@ export function Deployments({ stackId }: { stackId: number }) {
               <tr>
                 <th>Started</th>
                 <th>Trigger / actor</th>
-                <th>Revision</th>
+                {git && <th>Revision</th>}
                 <th>Result</th>
                 <th>Activity</th>
               </tr>
@@ -247,13 +285,15 @@ export function Deployments({ stackId }: { stackId: number }) {
                       </div>
                     )}
                   </td>
-                  <td>
-                    <code title={event.Commit}>
-                      {event.Commit?.slice(0, 12) || '—'}
-                    </code>{' '}
-                    {event.Ref}
-                    {event.CI && <BuildLink ci={event.CI} />}
-                  </td>
+                  {git && (
+                    <td>
+                      <code title={event.Commit}>
+                        {event.Commit?.slice(0, 12) || '—'}
+                      </code>{' '}
+                      {event.Ref}
+                      {event.CI && <BuildLink ci={event.CI} />}
+                    </td>
+                  )}
                   <td>
                     <Result status={event.Status} />
                   </td>
@@ -303,7 +343,7 @@ export function Deployments({ stackId }: { stackId: number }) {
           </Button>
         </div>
       )}
-    </section>
+    </>
   );
 }
 
@@ -416,9 +456,16 @@ function Settings({
           Require manual approval
         </label>
         <p>
-          Schedules and webhooks only detect updates while approval is enabled.
-          Disable automatic updates before turning approval off.
+          This setting applies only to this stack. When enabled, schedules and
+          webhooks detect changes and wait for approval. Disable automatic
+          updates on the stack and Git source before turning approval off.
         </p>
+        {data.Agent && (
+          <p>
+            Approval requires an online Docker Standalone Agent. If the Docker
+            host changes, check changes again before deploying.
+          </p>
+        )}
         <label className="block">
           Watched paths
           <input
@@ -604,15 +651,25 @@ function Changes({
       )}
       {preview.Services?.map((svc) => (
         <div key={svc.Name} className="break-all text-sm">
-          <strong>{svc.Name}</strong> · {svc.Action}
+          <strong>{svc.Name}</strong> ·{' '}
+          {svc.Build && svc.Action === 'unchanged'
+            ? 'Rebuild on deployment'
+            : svc.Action}
           {svc.Before && svc.Before !== svc.After && (
             <div>
               Previous image <code>{svc.Before}</code>
             </div>
           )}
+          {svc.Build && (
+            <div>
+              Build from <code>{svc.Build.Dockerfile}</code> · Context{' '}
+              <code>{svc.Build.Context}</code>
+            </div>
+          )}
           {svc.After && (
             <div>
-              Candidate image <code>{svc.After}</code>
+              {svc.Build ? 'Output image' : 'Candidate image'}{' '}
+              <code>{svc.After}</code>
             </div>
           )}
         </div>

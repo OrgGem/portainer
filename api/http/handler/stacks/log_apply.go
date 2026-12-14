@@ -473,7 +473,8 @@ func (t *dockerApply) process(ctx context.Context) (string, error) {
 		return "", logexport.ErrInvalid
 	}
 	v, err := t.d.ContainerInspect(ctx, t.reg.ContainerID)
-	if err != nil || !ownsCollector(v, t.reg, t.ep) || !v.State.Running || v.State.Restarting || v.State.Paused || v.State.StartedAt == "" {
+	if err != nil || !ownsCollector(v, t.reg, t.ep) || !t.reg.Runtime.Matches(v) ||
+		!v.State.Running || v.State.Restarting || v.State.Paused || v.State.StartedAt == "" {
 		return "", logexport.ErrInvalid
 	}
 	return v.State.StartedAt, nil

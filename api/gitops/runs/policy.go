@@ -37,7 +37,7 @@ func signedPayload(ci BuildInfo, workflow string, services []ServiceChange) []by
 		if svc.Action == "removed" {
 			continue
 		}
-		if !serviceName.MatchString(svc.Name) || !pinned(svc.After) {
+		if svc.Build != nil || !serviceName.MatchString(svc.Name) || !validImageReference(svc.After) {
 			return nil
 		}
 		images = append(images, svc.Name+"="+svc.After)
@@ -50,6 +50,10 @@ func signedPayload(ci BuildInfo, workflow string, services []ServiceChange) []by
 }
 
 func (p *Preview) verifyBuild(policy portainer.GitReviewPolicy, raw any) {
+	if slices.ContainsFunc(p.Services, func(s ServiceChange) bool { return s.Build != nil }) {
+		p.Blocked = "Signed CI and staging promotion require prebuilt images. For Dockerfile builds use manual approval without requiring a signed CI result."
+		return
+	}
 	fields, _ := raw.(map[string]any)
 	workflow, _ := fields["workflow"].(string)
 	signature, _ := fields["signature"].(string)
@@ -61,7 +65,7 @@ func (p *Preview) verifyBuild(policy portainer.GitReviewPolicy, raw any) {
 	sig, err := base64.StdEncoding.Strict().DecodeString(signature)
 	payload := signedPayload(*p.CI, workflow, p.Services)
 	if err != nil || payload == nil || !ed25519.Verify(key, payload, sig) {
-		p.Blocked = "Invalid CI signature. Check the build, service names and image digests."
+		p.Blocked = "Invalid CI signature. Check the build, service names and image references."
 		return
 	}
 	p.CI.Verified = true

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Home, KeyRound, ScrollText } from 'lucide-react';
+import { Network, Home, KeyRound, ScrollText } from 'lucide-react';
 
 import { useIsEdgeAdmin, useIsPureAdmin } from '@/react/hooks/useUser';
 import { useIsCurrentUserTeamLeader } from '@/portainer/users/queries';
@@ -50,7 +50,10 @@ function InnerSidebar() {
         )}
         aria-label="Main"
       >
-        <Header logo={LogoURL} brandName={settingsQuery.data.Appearance?.Branding.Name} />
+        <Header
+          logo={LogoURL}
+          brandName={settingsQuery.data.Appearance?.Branding.Name}
+        />
         {/* negative margin + padding -> scrollbar won't hide the content */}
         <div
           className={clsx(
@@ -83,6 +86,14 @@ function InnerSidebar() {
               data-cy="portainerSidebar-log-mappings"
             />
 
+            {isPureAdmin && (
+              <SidebarItem
+                to="portainer.traffic"
+                icon={Network}
+                label="Traffic"
+                data-cy="portainerSidebar-traffic"
+              />
+            )}
             <AppDeliverySidebar />
 
             {isAdmin && <EdgeComputeSidebar />}

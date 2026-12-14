@@ -18,6 +18,7 @@ import (
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/response"
+	"github.com/portainer/portainer/pkg/libstack"
 )
 
 // The stack mutation lock is held until both the checkout and the database
@@ -45,9 +46,19 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 			installed = true
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			defer cancel()
+			review := &libstack.BuildReview{Sources: make(map[string]libstack.BuildSource)}
+			for _, svc := range services {
+				if svc.Build != nil {
+					review.Sources[svc.Name] = *svc.Build
+				}
+			}
+			ctx = libstack.WithBuildReview(ctx, review)
 			reason = "Compose deployment failed. Check running services before retrying."
+			if len(review.Sources) > 0 {
+				reason = "Compose build or deployment failed. Check the Dockerfile, build policy and running services before retrying."
+			}
 			if err = config.Deploy(ctx); err == nil {
-				reason, err = h.waitReviewed(ctx, t, services)
+				reason, err = h.waitReviewed(ctx, t, services, review.ImageIDs)
 			}
 		}
 	}
@@ -102,7 +113,19 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	return response.Empty(w)
 }
 
-func (h *Handler) waitReviewed(ctx context.Context, t *reviewTarget, services []runs.ServiceChange) (string, error) {
+func reviewedImageMatches(svc runs.ServiceChange, images map[string]string, detail container.InspectResponse) bool {
+	if svc.Build != nil {
+		return detail.ContainerJSONBase != nil && images[svc.Name] != "" && detail.Image == images[svc.Name]
+	}
+	return detail.Config != nil && svc.After != "" && detail.Config.Image == svc.After
+}
+
+func (h *Handler) waitReviewed(ctx context.Context, t *reviewTarget, services []runs.ServiceChange, images map[string]string) (string, error) {
+	for _, svc := range services {
+		if svc.Build != nil && images[svc.Name] == "" {
+			return "Unable to verify the built image. Inspect running services.", errors.New("missing reviewed build result")
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	client, err := h.DockerClientFactory.CreateClient(t.endpoint, "", nil)
@@ -110,6 +133,12 @@ func (h *Handler) waitReviewed(ctx context.Context, t *reviewTarget, services []
 		return "Unable to connect to Docker to verify the deployment", err
 	}
 	defer func() { _ = client.Close() }()
+	if t.endpoint.Type == portainer.AgentOnDockerEnvironment {
+		info, err := client.Info(ctx)
+		if err != nil || t.agentHost == "" || info.ID != t.agentHost || info.Swarm.LocalNodeState != "inactive" {
+			return "Unable to confirm the approved Docker host after deployment. Inspect running services.", errors.New("agent host unavailable or changed")
+		}
+	}
 	project := t.stack.Name
 	if h.ComposeStackManager != nil {
 		project = h.ComposeStackManager.NormalizeStackName(t.stack.Name)
@@ -137,7 +166,7 @@ func (h *Handler) waitReviewed(ctx context.Context, t *reviewTarget, services []
 					continue
 				}
 				detail, err := client.ContainerInspect(ctx, c.ID)
-				if err != nil || detail.State == nil || !detail.State.Running || detail.State.Restarting || detail.State.Paused || detail.Config == nil || detail.Config.Image != svc.After {
+				if err != nil || detail.ContainerJSONBase == nil || detail.State == nil || !detail.State.Running || detail.State.Restarting || detail.State.Paused || !reviewedImageMatches(svc, images, detail) {
 					ready = false
 					continue
 				}

@@ -2,12 +2,12 @@ package stacks
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
@@ -33,10 +33,22 @@ type reviewTarget struct {
 	cfg       *gittypes.RepoConfig
 	sourceID  portainer.SourceID
 	scheduled bool
+	agentHost string
 }
 
-func localDocker(endpoint *portainer.Endpoint) bool {
-	return endpoint.Type == portainer.DockerEnvironment && strings.HasPrefix(endpoint.URL, "unix://")
+// Bind an Agent approval to the actual Docker daemon, not just a reusable
+// environment ID. Fetching history and disabling approval work while offline.
+func (h *Handler) reviewFingerprint(ctx context.Context, t *reviewTarget) (string, error) {
+	fingerprint, err := runs.Fingerprint(t.stack, t.cfg, t.sourceID)
+	if err != nil || t.endpoint.Type != portainer.AgentOnDockerEnvironment {
+		return fingerprint, err
+	}
+	host, err := h.standaloneHost(ctx, t.endpoint)
+	if err != nil {
+		return "", err
+	}
+	t.agentHost = host
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fingerprint+"\x00"+t.endpoint.URL+"\x00"+host))), nil
 }
 
 func (h *Handler) reviewTarget(r *http.Request) (*reviewTarget, *httperror.HandlerError) {
@@ -80,8 +92,8 @@ func (h *Handler) reviewStack(r *http.Request, id portainer.StackID) (*reviewTar
 		if ok, err := h.userCanManageStacks(user, endpoint); err != nil || !ok {
 			return nil, httperror.Forbidden("Stack management denied", err)
 		}
-		if !localDocker(endpoint) {
-			return nil, httperror.BadRequest("Review requires local Docker Standalone", nil)
+		if !standaloneDeploymentSupported(endpoint) {
+			return nil, httperror.BadRequest("Review requires Docker Standalone via Local or Agent", nil)
 		}
 		if s.Status == portainer.StackStatusDeploying {
 			return nil, httperror.Conflict("Stack deployment in progress", nil)
@@ -110,17 +122,15 @@ func (h *Handler) reviewStack(r *http.Request, id portainer.StackID) (*reviewTar
 	return t, nil
 }
 
-type deploymentPage struct {
-	GrafanaLinks                           map[string]string          `json:",omitempty"`
-	Policy                                 *portainer.GitReviewPolicy `json:",omitempty"`
-	AwaitingReview                         string                     `json:",omitempty"`
-	Events                                 []runs.Event
-	Total                                  int
-	LastDetected, LastAttempt, LastSuccess *runs.Event
-	ApprovalRequired                       bool
-	WatchPaths                             []string
-	CanReview                              bool
-	Deployed                               string
+type gitDeploymentPage struct {
+	deploymentPage
+	Policy           *portainer.GitReviewPolicy `json:",omitempty"`
+	AwaitingReview   string                     `json:",omitempty"`
+	LastDetected     *runs.Event
+	ApprovalRequired bool
+	WatchPaths       []string
+	CanReview        bool
+	Deployed         string
 }
 
 func (h *Handler) gitDeployments(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
@@ -132,24 +142,10 @@ func (h *Handler) gitDeployments(w http.ResponseWriter, r *http.Request) *httper
 	if err != nil {
 		return httperror.InternalServerError("Cannot read deployment history", err)
 	}
-	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-	offset = max(0, min(offset, len(j.Events)))
-	page := deploymentPage{
-		Events: j.Events[offset:min(offset+10, len(j.Events))],
-		Total:  len(j.Events), LastDetected: j.LastDetected, LastAttempt: j.LastAttempt,
-		LastSuccess: j.LastSuccess, ApprovalRequired: t.stack.GitApprovalRequired,
-		WatchPaths: t.stack.GitWatchPaths, CanReview: t.user.IsAdmin && localDocker(t.endpoint),
-	}
-	if h.exports != nil && security.ScopedEnvironmentAdmin(t.user, t.endpoint.ID) && localDocker(t.endpoint) {
-		if target, ok := h.exports.search[t.endpoint.ID]; ok {
-			page.GrafanaLinks = make(map[string]string)
-			for _, event := range page.Events {
-				if event.Started > 0 && (event.Status == "running" || event.Status == "success" || event.Status == "failed") {
-					page.GrafanaLinks[event.ID] = target.Dashboard(t.stack.ID, "", "", event.Started, event.Finished)
-				}
-			}
-		}
-	}
+	page := gitDeploymentPage{deploymentPage: h.historyPage(r, t.endpoint, t.stack, t.user, j), LastDetected: j.LastDetected}
+	page.ApprovalRequired = t.stack.GitApprovalRequired
+	page.WatchPaths = t.stack.GitWatchPaths
+	page.CanReview = t.user.IsAdmin && standaloneDeploymentSupported(t.endpoint)
 	if page.CanReview {
 		page.Policy = t.stack.GitReviewPolicy
 		if j.Pending != nil && j.Pending.Expires > time.Now().Unix() {
@@ -191,6 +187,11 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	event.Ref, event.SourceID = t.cfg.ReferenceName, t.sourceID
 	switch req.Action {
 	case "settings":
+		if req.Enabled != nil && *req.Enabled && t.endpoint.Type == portainer.AgentOnDockerEnvironment {
+			if _, err := h.reviewFingerprint(r.Context(), t); err != nil {
+				return httperror.Conflict("Connect the Agent to a Docker Standalone host before enabling approval", nil)
+			}
+		}
 		return h.reviewSettings(w, r, t, req, event)
 	case "preview", "endorse", "reject", "approve", "retry":
 	default:
@@ -199,8 +200,11 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	if s.ProjectPath == "" || !filepath.IsLocal(s.EntryPoint) || t.cfg.ConfigFilePath != s.EntryPoint {
 		return httperror.Conflict("Check the stack entry point", nil)
 	}
-	fingerprint, err := runs.Fingerprint(s, t.cfg, t.sourceID)
+	fingerprint, err := h.reviewFingerprint(r.Context(), t)
 	if err != nil {
+		if t.endpoint.Type == portainer.AgentOnDockerEnvironment {
+			return httperror.Conflict("Cannot verify the Docker Standalone Agent. Reconnect and check changes again.", nil)
+		}
 		return httperror.InternalServerError("Cannot identify stack version", err)
 	}
 	var candidate *runs.Candidate
@@ -290,7 +294,7 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	if e != nil {
 		return e
 	}
-	current, err := runs.Fingerprint(live.stack, live.cfg, live.sourceID)
+	current, err := h.reviewFingerprint(r.Context(), live)
 	if err != nil || current != fingerprint || live.endpoint.URL != t.endpoint.URL {
 		runs.Record(h.DataStore, s, event, "blocked", "Stack changed during checkout")
 		return httperror.Conflict("Stack changed during checkout. Review again.", nil)

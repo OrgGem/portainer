@@ -5,6 +5,7 @@ import { FilterCondition, LogFilter, validateFilter } from './format';
 interface Props {
   filter?: LogFilter;
   postgres: boolean;
+  access?: boolean;
   searchTarget?: 'Loki' | 'Elasticsearch';
   change: (filter?: LogFilter) => void;
 }
@@ -12,6 +13,7 @@ interface Props {
 export function FilterEditor({
   filter,
   postgres,
+  access,
   change,
   searchTarget,
 }: Props) {
@@ -37,7 +39,11 @@ export function FilterEditor({
           'app.event_action',
           'app.status',
         ].find((s) => !rows.some((c) => c.Source === s))
-      : undefined;
+      : access
+        ? ['app.client_ip', 'app.method', 'app.status'].find(
+            (s) => !rows.some((c) => c.Source === s)
+          )
+        : undefined;
     change({
       Mode: mode,
       Conditions: [
@@ -49,18 +55,24 @@ export function FilterEditor({
 
   return (
     <section
-      aria-label={searchTarget ? `${searchTarget} JSON filter` : 'JSON filter'}
+      aria-label={
+        searchTarget
+          ? `${searchTarget} JSON filter`
+          : access
+            ? 'Access log filter'
+            : 'JSON filter'
+      }
       className="space-y-3 rounded-lg border border-solid border-gray-4 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <strong>JSON filter</strong>
+          <strong>{access ? 'Access log filter' : 'JSON filter'}</strong>
           <div className="text-muted text-sm">
             {searchTarget
               ? `Only matching events are sent to ${searchTarget}. Stop the export to edit its filter.`
               : rows.length
                 ? 'Applies before field selection to continuous export and Export now.'
-                : 'Export all eligible events or filter by JSON fields.'}
+                : 'Export all eligible events or filter by structured fields.'}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -93,12 +105,12 @@ export function FilterEditor({
       {rows.map((c, i) => (
         <div key={i} className="flex flex-wrap items-end gap-3">
           <label className="min-w-[180px] flex-1">
-            JSON field
+            {access ? 'Access field' : 'JSON field'}
             <input
               className="form-control"
               aria-label={`Filter field ${i + 1}`}
               list={searchTarget ? undefined : 'filter-source-keys'}
-              placeholder="app.application_name"
+              placeholder={access ? 'app.client_ip' : 'app.application_name'}
               value={c.Source}
               onChange={(e) => update(i, { Source: e.target.value })}
             />

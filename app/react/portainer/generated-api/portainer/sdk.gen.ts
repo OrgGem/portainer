@@ -618,6 +618,9 @@ import type {
   LogS3InspectData,
   LogS3InspectErrors,
   LogS3InspectResponses,
+  LogSampleData,
+  LogSampleErrors,
+  LogSampleResponses,
   MotdData,
   MotdResponses,
   PatchKubernetesDeploymentData,
@@ -1339,6 +1342,7 @@ import {
   zKubernetesNamespacesToggleSystemResponse,
   zLdapCheckBody,
   zLdapCheckResponse,
+  zLogCollectorActionBody,
   zLogCollectorActionQuery,
   zLogCollectorActionResponse,
   zLogCollectorDeliveryQuery,
@@ -1371,6 +1375,9 @@ import {
   zLogS3CatalogResponse,
   zLogS3InspectQuery,
   zLogS3InspectResponse,
+  zLogSampleBody,
+  zLogSampleQuery,
+  zLogSampleResponse,
   zMotdResponse,
   zPatchKubernetesDeploymentBody,
   zPatchKubernetesDeploymentPath,
@@ -10686,7 +10693,7 @@ export const logCollectorAction = <ThrowOnError extends boolean = true>(
     requestValidator: async (data) =>
       await z
         .object({
-          body: z.never().optional(),
+          body: zLogCollectorActionBody.optional(),
           path: z.never().optional(),
           query: zLogCollectorActionQuery,
         })
@@ -10700,6 +10707,10 @@ export const logCollectorAction = <ThrowOnError extends boolean = true>(
     ],
     url: '/stacks/log-mappings/collector',
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**
@@ -11019,6 +11030,42 @@ export const logS3Inspect = <ThrowOnError extends boolean = true>(
     ],
     url: '/stacks/log-mappings/s3',
     ...options,
+  });
+
+/**
+ * Read recent Docker logs for the log mapping editor
+ *
+ * Global administrators can preview up to 20 recent events of a verified source without saving or exporting them.
+ */
+export const logSample = <ThrowOnError extends boolean = true>(
+  options: Options<LogSampleData, ThrowOnError>
+): RequestResult<LogSampleResponses, LogSampleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LogSampleResponses,
+    LogSampleErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogSampleBody,
+          path: z.never().optional(),
+          query: zLogSampleQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogSampleResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/sample',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**

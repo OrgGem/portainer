@@ -161,6 +161,12 @@ func TestDecorateContainerCreationOperation_BindMounts(t *testing.T) {
 	err = resp.Body.Close()
 	require.NoError(t, err)
 
+	req = makeRequest(userToken, map[string]any{"HostConfig": map[string]any{"Mounts": []map[string]any{{"Type": "volume", "Source": "portainer-traffic-example-ctl", "Target": "/private"}}}})
+	resp, err = transport.decorateContainerCreationOperation(req, containerObjectIdentifier, portainer.ContainerResourceControl)
+	require.ErrorIs(t, err, ErrBindMountsForbidden)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
+
 	// HostConfig.Binds with an absolute path is blocked for regular users
 	req = makeRequest(userToken, map[string]any{
 		"HostConfig": map[string]any{

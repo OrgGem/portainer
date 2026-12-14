@@ -1,0 +1,225 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { vi } from 'vitest';
+
+import { server } from '@/setup-tests/server';
+import { withTestRouter } from '@/react/test-utils/withRouter';
+import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
+
+import { field, preview, validate, presets, gatewayExample } from './format';
+import { LogEditor } from './LogEditor';
+import { clientAddress, includeFields, parseSamples } from './samples';
+
+vi.mock('@/portainer/services/notifications', () => ({
+  notifySuccess: vi.fn(),
+}));
+
+test('detects nested IP fields, avoids duplicate names and reuses disabled rows', () => {
+  const { Samples, Skipped } = parseSamples(
+    '{"client":{"ip":"203.0.113.8"},"remote_addr":"203.0.113.9","token":"omit","list":[1],"meta":{"status":200},"status":201}\ninvalid',
+    'json'
+  );
+  expect(Skipped).toBe(1);
+  const event = Samples[0];
+  expect(event.Limited).toBe(true);
+  expect(event.Fields).not.toHaveProperty(['app.token']);
+  expect(event.Fields).not.toHaveProperty(['app.list']);
+  expect(clientAddress('app.client.ip')).toBe(true);
+  expect(clientAddress('app.x_forwarded_for')).toBe(false);
+  const initial = [{ ...field('app.status'), Name: 'code', Enabled: false }];
+  const added = includeFields(
+    initial,
+    [
+      'app.client.ip',
+      'app.remote_addr',
+      'app.status',
+      'app.meta.status',
+      'app.token',
+    ],
+    event
+  );
+  expect(added.map((f) => f.Name)).toEqual([
+    'code',
+    'client_ip',
+    'remote_addr',
+    'status',
+  ]);
+  expect(added[0].Enabled).toBe(true);
+  expect(includeFields(added, ['app.client.ip'], event)).toEqual(added);
+  expect(validate({ Codec: 'JSONL', Separator: ',', Fields: added })).toBe('');
+});
+
+test('detects Common / Combined logs and previews typed status without query parameters', () => {
+  const { Samples } = parseSamples(
+    '2001:db8::1 - - [14/Dec/2026:10:21:36 +0000] "GET /orders?token=omit HTTP/1.1" 200 642 "-" "Example"',
+    'text'
+  );
+  const event = Samples[0];
+  expect(event.Parser).toBe('access');
+  const Fields = includeFields(
+    [],
+    ['app.client_ip', 'app.status', 'app.path'],
+    event
+  );
+  const result = preview(
+    { Codec: 'JSONL', Separator: ',', Fields },
+    event.Fields,
+    false
+  );
+  expect(JSON.parse(result.output)).toEqual({
+    client_ip: '2001:db8::1',
+    status: 200,
+    path: '/orders',
+  });
+  expect(JSON.stringify(event)).not.toContain('omit');
+});
+
+test('reads once on demand, maps the selected event and saves only the definition', async () => {
+  const id = 'a'.repeat(64);
+  const config = {
+    Version: 7,
+    Destinations: [{ ID: 'dest', Kind: 'Host', Name: 'local' }],
+    Rules: [],
+    Templates: [],
+  };
+  const reads: unknown[] = [];
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/api/stacks/log-mappings', () =>
+      HttpResponse.json({
+        ID: 7,
+        Name: 'Production',
+        Global: true,
+        Sources: [
+          {
+            ID: 'stack/12/99',
+            StackID: 12,
+            Name: 'shop',
+            Services: ['api'],
+            Containers: [{ ID: id, Name: 'api-1', Service: 'api' }],
+          },
+        ],
+        Config: config,
+      })
+    ),
+    http.get('/api/stacks/log-mappings/runtime', () =>
+      HttpResponse.json({
+        HostReady: true,
+        VectorRunning: false,
+        Job: {},
+        Live: {},
+      })
+    ),
+    http.post('/api/stacks/log-mappings/sample', async ({ request }) => {
+      reads.push([
+        new URL(request.url).searchParams.get('environmentId'),
+        await request.json(),
+      ]);
+      return HttpResponse.json({
+        Samples: ['203.0.113.8', '203.0.113.25'].map((ip) => ({
+          Parser: 'json',
+          Fields: {
+            'app.client.ip': ip,
+            'app.http.status': 201,
+            timestamp: '2026-12-14T09:33:11Z',
+          },
+          Limited: false,
+        })),
+        Skipped: 0,
+      });
+    }),
+    http.put('/api/stacks/log-mappings', async ({ request }) => {
+      const change = (await request.json()) as {
+        Definition: unknown;
+        SourceID: string;
+      };
+      writes.push(change);
+      return HttpResponse.json({
+        ...config,
+        Version: 8,
+        Rules: [
+          {
+            ID: 'rule',
+            Version: 1,
+            Definition: change.Definition,
+            SourceID: change.SourceID,
+          },
+        ],
+      });
+    })
+  );
+  const Component = withTestQueryProvider(
+    withTestRouter(() => <LogEditor environmentId={7} stackId={12} />)
+  );
+  render(<Component />);
+  const user = userEvent.setup();
+  function button(name: string) {
+    return screen.getByRole('button', { name });
+  }
+  await user.selectOptions(await screen.findByLabelText('Service'), 'api');
+  await user.click(button('Paste logs'));
+  await user.click(screen.getByLabelText('Sample logs'));
+  await user.paste('{"remote_addr":"192.0.2.1"}');
+  expect(button('Use json input')).toBeVisible();
+  expect(reads).toHaveLength(0);
+  await user.click(button('Read recent logs'));
+  await user.click(
+    await screen.findByRole('button', { name: 'Use json input' })
+  );
+  await user.type(screen.getByLabelText('Find detected fields'), 'ip');
+  expect(
+    screen.queryByRole('button', { name: 'Add app.http.status' })
+  ).not.toBeInTheDocument();
+  await user.click(button('Add app.client.ip'));
+  expect(button('Add app.client.ip')).toBeDisabled();
+  expect(screen.getByText(/"client_ip": "203.0.113.8"/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Sample event'), '1');
+  expect(screen.getByText(/"client_ip": "203.0.113.25"/)).toBeVisible();
+  expect(reads).toEqual([
+    [
+      '7',
+      {
+        ContainerID: id,
+        SourceID: 'stack/12/99',
+        Stream: 'both',
+        Parser: 'text',
+      },
+    ],
+  ]);
+  await user.click(button('Save draft rule'));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({
+    Definition: {
+      Parser: 'json',
+      Service: 'api',
+      Format: {
+        Fields: expect.arrayContaining([
+          expect.objectContaining({
+            Source: 'app.client.ip',
+            Name: 'client_ip',
+          }),
+        ]),
+      },
+    },
+  });
+  expect(JSON.stringify(writes)).not.toMatch(
+    /203\.0\.113|192\.0\.2|2026-12-14|Samples/
+  );
+});
+
+test('the HAProxy template keeps status and bytes numeric and the target service visible', () => {
+  const template = presets.find((t) => t.ID === 'haproxy');
+  expect(template).toBeDefined();
+  if (!template) return;
+  const data = parseSamples(gatewayExample, 'json').Samples[0].Fields;
+  const result = preview(template.Format, data, false, true);
+  expect(result.missing).toBe(0);
+  expect(JSON.parse(result.output)).toMatchObject({
+    client_ip: '203.0.113.8',
+    status: 200,
+    bytes: 642,
+    duration_ms: 12,
+    target: '7/111/web',
+  });
+});

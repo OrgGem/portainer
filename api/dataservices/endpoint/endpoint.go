@@ -38,6 +38,9 @@ func NewService(connection portainer.Connection) (*Service, error) {
 	if err := connection.SetServiceName(portainer.LogExportBucket); err != nil {
 		return nil, err
 	}
+	if err := connection.SetServiceName(portainer.TrafficBucket); err != nil {
+		return nil, err
+	}
 	s := &Service{
 		connection: connection,
 		idxEdgeID:  make(map[string]portainer.EndpointID),
@@ -201,4 +204,8 @@ func (service *Service) GetNextIdentifier() int {
 	}
 
 	return identifier
+}
+
+func (service *Service) HasTrafficGateway(id portainer.EndpointID) (bool, error) {
+	return service.connection.KeyExists(portainer.TrafficBucket, portainer.TrafficKey(id))
 }

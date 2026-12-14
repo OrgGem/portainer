@@ -2,8 +2,11 @@ package stacks
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/stacks/deployments"
@@ -44,7 +47,12 @@ func (handler *Handler) webhookInvoke(w http.ResponseWriter, r *http.Request) *h
 		return httperror.Conflict("Unable to update stack", errors.New("Stack deployment is already in progress"))
 	}
 
-	if err = deployments.RedeployWhenChanged(context.TODO(), stack.ID, handler.StackDeployer, handler.DataStore, handler.GitService, handler.FileService); err != nil {
+	push, err := readGitPush(r)
+	if err != nil {
+		return httperror.BadRequest("Cannot read webhook payload", err)
+	}
+	push.WebhookID = webhookID.String()
+	if err = deployments.RedeployFromWebhook(context.Background(), stack.ID, handler.StackDeployer, handler.DataStore, handler.GitService, handler.FileService, push); err != nil {
 		var StackAuthorMissingErr *deployments.StackAuthorMissingErr
 		if errors.As(err, &StackAuthorMissingErr) {
 			return httperror.Conflict("Autoupdate for the stack isn't available", err)
@@ -68,4 +76,32 @@ func retrieveUUIDRouteVariableValue(r *http.Request, name string) (uuid.UUID, er
 	}
 
 	return uid, nil
+}
+
+// Legacy callers can send an empty body, arbitrary text or a tag event.
+// Only a recognized JSON ref can suppress a refresh. Bound the amount read
+// from large pushes and fall back to checking the configured source.
+func readGitPush(r *http.Request) (deployments.GitPush, error) {
+	var push deployments.GitPush
+	for _, key := range []string{"X-GitHub-Delivery", "X-Gitlab-Event-UUID", "X-Gitlab-Webhook-UUID"} {
+		if id := strings.TrimSpace(r.Header.Get(key)); id != "" && len(id) <= 128 {
+			push.DeliveryID = key + ":" + id
+			break
+		}
+	}
+	const limit = 1 << 20
+	if r.Body == nil || r.ContentLength > limit {
+		return push, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if err != nil {
+		return push, err
+	}
+	var event struct {
+		Ref string `json:"ref"`
+	}
+	if len(body) <= limit && json.Unmarshal(body, &event) == nil && len(event.Ref) <= 1024 && !strings.ContainsAny(event.Ref, " \r\n\t") {
+		push.Ref = event.Ref
+	}
+	return push, nil
 }

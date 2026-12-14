@@ -3,11 +3,15 @@ import { Edit2, List, Settings, History } from 'lucide-react';
 import _ from 'lodash';
 import { useMemo } from 'react';
 
+import { FileDeployments } from '@/react/portainer/gitops/deployments/FileDeployments';
 import { Deployments } from '@/react/portainer/gitops/deployments/Deployments';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { Stack, StackType } from '@/react/common/stacks/types';
 import { useStackFile } from '@/react/common/stacks/queries/useStackFile';
 import { isGitConfigDiverged } from '@/react/portainer/gitops/utils';
+import { useIsPureAdmin } from '@/react/hooks/useUser';
+import { StackProposal } from '@/react/portainer/traffic/StackProposal';
+import { TrafficPanel } from '@/react/portainer/traffic/TrafficView';
 import { LogEditor } from '@/react/portainer/log-mappings/LogEditor';
 import { StackVaultTab } from '@/react/portainer/vault-mappings/StackVaultTab';
 
@@ -56,6 +60,7 @@ export function StackDetails({
   const canEdit = useStackAction(stack, 'edit');
   const canDeploy = useStackAction(stack, 'deploy');
   const envId = useEnvironmentId();
+  const trafficAdmin = useIsPureAdmin();
   const containerNamesQuery = useContainers(envId, {
     select: (containers) =>
       containers.flatMap((c) => c.Names).map((n) => _.trimStart(n, '/')),
@@ -167,8 +172,7 @@ export function StackDetails({
     }
     if (
       stack?.Type === StackType.DockerCompose &&
-      stack.GitConfig &&
-      !stack.FromAppTemplate &&
+      (!stack.GitConfig || !stack.FromAppTemplate) &&
       !isOrphaned &&
       !isExternal
     ) {
@@ -179,7 +183,16 @@ export function StackDetails({
         widget: (
           <Widget>
             <WidgetBody>
-              <Deployments key={stack.Id} stackId={stack.Id} />
+              {stack.GitConfig ? (
+                <Deployments key={stack.Id} stackId={stack.Id} />
+              ) : (
+                <FileDeployments
+                  key={stack.Id}
+                  stackId={stack.Id}
+                  stackName={stack.Name}
+                  canDeploy={canDeploy}
+                />
+              )}
             </WidgetBody>
           </Widget>
         ),
@@ -199,8 +212,26 @@ export function StackDetails({
         ),
       });
     }
+    if (
+      (trafficAdmin || (canEdit && canDeploy)) &&
+      stack?.Type === StackType.DockerCompose &&
+      !isExternal &&
+      !isOrphaned
+    ) {
+      result.push({
+        name: 'Traffic',
+        icon: List,
+        selectedTabParam: 'traffic',
+        widget: trafficAdmin ? (
+          <TrafficPanel key={stack.Id} id={envId} stackId={stack.Id} />
+        ) : (
+          <StackProposal key={stack.Id} stackId={stack.Id} />
+        ),
+      });
+    }
     return result;
   }, [
+    trafficAdmin,
     envId,
     canEdit,
     canDeploy,

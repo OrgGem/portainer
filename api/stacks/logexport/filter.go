@@ -36,8 +36,8 @@ func (d Definition) ValidateFilter() error {
 	if f == nil {
 		return nil
 	}
-	if d.Parser != "json" && d.Parser != "postgres" {
-		return fmt.Errorf("%w: filters require JSON input", ErrInvalid)
+	if d.Parser != "json" && d.Parser != "postgres" && d.Parser != "access" {
+		return fmt.Errorf("%w: filters require structured input", ErrInvalid)
 	}
 	if (f.Mode != "AND" && f.Mode != "OR") || len(f.Conditions) < 1 || len(f.Conditions) > 8 {
 		return fmt.Errorf("%w: choose AND or OR and 1 to 8 conditions", ErrInvalid)
@@ -136,10 +136,13 @@ func (e *FilterEngine) start() (*filterProcess, error) {
 			_ = os.RemoveAll(dir)
 		}
 	}()
+	// Only the standalone evaluator reads an untyped array from stdin.
+	// The managed collector builds its own local tests array.
+	const input = "tests = array!(.tests)\n"
 	config := map[string]any{
 		"data_dir":   dir,
 		"sources":    map[string]any{"input": map[string]any{"type": "stdin", "decoding": map[string]string{"codec": "json"}, "max_length": 4 << 20}},
-		"transforms": map[string]any{"decide": map[string]any{"type": "remap", "inputs": []string{"input"}, "source": filterProgram, "drop_on_error": true, "drop_on_abort": true}},
+		"transforms": map[string]any{"decide": map[string]any{"type": "remap", "inputs": []string{"input"}, "source": input + filterProgram, "drop_on_error": true, "drop_on_abort": true}},
 		"sinks":      map[string]any{"decisions": map[string]any{"type": "console", "inputs": []string{"decide"}, "target": "stdout", "encoding": map[string]string{"codec": "json"}}},
 	}
 	body, err := json.Marshal(config)

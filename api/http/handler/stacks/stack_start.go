@@ -10,6 +10,7 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
+	"github.com/portainer/portainer/api/gitops/runs"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/deployments"
@@ -129,7 +130,16 @@ func (handler *Handler) stackStart(w http.ResponseWriter, r *http.Request) *http
 		return httperror.Forbidden("Stack files are not allowed for this user", err)
 	}
 
+	recordStart := stack.Type == portainer.DockerComposeStack && stack.WorkflowID == 0 && stack.EndpointID == endpoint.ID
+	var event runs.Event
+	if recordStart {
+		event = runs.New("start", securityContext.User.Username)
+		runs.Record(handler.DataStore, stack, event, "running", "Starting Compose stack")
+	}
 	if err := handler.startStack(context.TODO(), securityContext.UserID, stack, endpoint, securityContext); err != nil {
+		if recordStart {
+			runs.Record(handler.DataStore, stack, event, "failed", "Stack start failed. Check running services.")
+		}
 		stack.Status = portainer.StackStatusError
 		stack.DeploymentStatus = append(stack.DeploymentStatus, portainer.StackDeploymentStatus{
 			Status:  portainer.StackStatusError,
@@ -162,6 +172,13 @@ func (handler *Handler) stackStart(w http.ResponseWriter, r *http.Request) *http
 		return nil
 	})
 
+	if recordStart {
+		if err == nil {
+			runs.Record(handler.DataStore, stack, event, "success", "Compose stack started")
+		} else {
+			runs.Record(handler.DataStore, stack, event, "failed", "Could not save stack status. Check running services.")
+		}
+	}
 	return handler.writeRoleStackResponse(w, r, stack, err)
 }
 

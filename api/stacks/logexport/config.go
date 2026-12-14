@@ -213,7 +213,7 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 		if i >= 0 && c.SearchRule(c.Rules[i]) || c.SearchBindings[d.DestinationID] != "" {
 			return ErrInvalid
 		}
-		if d.Service != "" && !slices.Contains(services, d.Service) || !slices.Contains([]string{"both", "stdout", "stderr"}, d.Stream) || !slices.Contains([]string{"text", "json", "postgres"}, d.Parser) || len(d.Path) > 256 {
+		if d.Service != "" && !slices.Contains(services, d.Service) || !slices.Contains([]string{"both", "stdout", "stderr"}, d.Stream) || !slices.Contains([]string{"text", "json", "postgres", "access"}, d.Parser) || len(d.Path) > 256 {
 			return ErrInvalid
 		}
 		for p := range strings.SplitSeq(d.Path, "/") {
@@ -224,7 +224,7 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 		if !slices.ContainsFunc(c.Destinations, func(t Destination) bool { return t.ID == d.DestinationID }) {
 			return ErrInvalid
 		}
-		if !slices.Contains([]string{"application", "http", "compact", "deployment", "tabular", "postgres"}, d.TemplateID) && !slices.ContainsFunc(c.Templates, func(t Template) bool { return t.SourceID == src && t.ID == d.TemplateID }) {
+		if !slices.Contains([]string{"application", "http", "compact", "deployment", "tabular", "postgres", "access", "haproxy"}, d.TemplateID) && !slices.ContainsFunc(c.Templates, func(t Template) bool { return t.SourceID == src && t.ID == d.TemplateID }) {
 			return ErrInvalid
 		}
 		if err := d.ValidateFilter(); err != nil {
@@ -234,7 +234,7 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 			return err
 		}
 		if d.Parser == "text" && slices.ContainsFunc(d.Format.Fields, func(f Field) bool { return f.Enabled && strings.HasPrefix(f.Source, "app.") }) {
-			return fmt.Errorf("%w: app fields require JSON input", ErrInvalid)
+			return fmt.Errorf("%w: app fields require structured input", ErrInvalid)
 		}
 		for _, r := range c.Rules {
 			if r.SourceID == src && r.ID != change.ID && r.Definition.DestinationID == d.DestinationID && r.Definition.Service == d.Service {

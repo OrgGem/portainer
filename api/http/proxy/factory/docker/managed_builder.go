@@ -26,7 +26,7 @@ func (t *Transport) executeRestrictedContainerRequest(r *http.Request, id string
 		if err != nil {
 			return nil, err
 		}
-		if dockertypes.IsManagedComposeBuilder(item) || dockertypes.IsManagedLogCollector(item) {
+		if dockertypes.IsManagedComposeBuilder(item) || dockertypes.IsManagedLogCollector(item) || dockertypes.IsManagedGateway(item) {
 			return utils.WriteAccessDeniedResponse()
 		}
 	}

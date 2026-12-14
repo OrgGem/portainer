@@ -302,13 +302,7 @@ func (h *Handler) streamWhenReady(ctx context.Context, t exportTarget, from, to 
 			return err
 		}
 	}
-	meta := logexport.Event{ContainerName: t.replica.Name, ContainerID: t.replica.ID, Service: t.replica.Service, Environment: t.endpoint.Name}
-	if t.stack != nil {
-		meta.Stack = t.stack.Name
-		if t.stack.CurrentDeploymentInfo != nil && info.Config.Labels["org.opencontainers.image.revision"] == t.stack.CurrentDeploymentInfo.ConfigHash {
-			meta.Commit = t.stack.CurrentDeploymentInfo.ConfigHash
-		}
-	}
+	meta := t.eventMetadata(info)
 	return logexport.ReadLogs(rd, info.Config.Tty, meta, func(e logexport.Event) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -368,4 +362,15 @@ func (h *Handler) desiredReaders(rt *logRuntime) map[string]exportTarget {
 		}
 	}
 	return result
+}
+
+func (t exportTarget) eventMetadata(info container.InspectResponse) logexport.Event {
+	meta := logexport.Event{ContainerName: t.replica.Name, ContainerID: t.replica.ID, Service: t.replica.Service, Environment: t.endpoint.Name}
+	if t.stack != nil {
+		meta.Stack = t.stack.Name
+		if t.stack.CurrentDeploymentInfo != nil && info.Config.Labels["org.opencontainers.image.revision"] == t.stack.CurrentDeploymentInfo.ConfigHash {
+			meta.Commit = t.stack.CurrentDeploymentInfo.ConfigHash
+		}
+	}
+	return meta
 }

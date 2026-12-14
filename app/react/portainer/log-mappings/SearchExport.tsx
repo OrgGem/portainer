@@ -82,6 +82,7 @@ function SearchPanel({
       r.SourceID === source.ID &&
       !config.SearchBindings?.[r.Definition.DestinationID] &&
       r.Definition.Filter &&
+      r.Definition.Parser !== 'access' &&
       (r.Definition.Service === service || !r.Definition.Service)
   );
   const active = rules.some(
@@ -297,9 +298,10 @@ function SearchPanel({
               </div>
             </div>
           )}
-          {env.Global && (!!r.EnabledBy || (env.Managed && pendingStop !== false)) && (
-            <SearchStatus kind={kind} environmentId={env.ID} rule={r} />
-          )}
+          {env.Global &&
+            (!!r.EnabledBy || (env.Managed && pendingStop !== false)) && (
+              <SearchStatus kind={kind} environmentId={env.ID} rule={r} />
+            )}
         </div>
       ))}
       {update.data?.pending && (

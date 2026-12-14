@@ -10,7 +10,10 @@ meta = object!(cfg.meta)
 meta.stream = stream
 meta.timestamp = format_timestamp!(event_time, format: "%+", timezone: "UTC")
 meta.message = raw
-if cfg.parser != "text" {
+if cfg.parser == "access" {
+  app = parse_regex!(raw, r'__ACCESS_PATTERN__')
+  meta.message = null
+} else if cfg.parser != "text" {
   parsed = parse_json(raw) ?? null
   if is_object(parsed) {
     app = object!(parsed)
@@ -39,13 +42,14 @@ if cfg.parser == "postgres" {
 meta.app = app
 redact = r'(?i)\b(password|passwd|[\w-]*token|secret|authorization|api[_-]?key|cookie|private[_-]?key)["\x27]?\s*[:=]\s*.*'
 if is_object(cfg.filter) {
-  . = {"mode": cfg.filter.Mode, "tests": []}
-  for_each(array!(cfg.filter.Conditions)) -> |_idx, c| {
+  . = {"mode": cfg.filter.Mode}
+  # Build the complete array here so VRL can infer the element types.
+  tests = map_values(array!(cfg.filter.Conditions)) -> |c| {
     operand = get!(meta, split(string!(c.Source), "."))
     value = null
     if operand != null {
       value = to_string(operand) ?? null
       if is_string(value) { value = replace!(value, redact, "$1=[REDACTED]") }
     }
-    .tests = push(.tests, {"op": c.Operator, "value": c.Value, "input": value})
+    {"op": c.Operator, "value": c.Value, "input": value}
   }
