@@ -1,7 +1,7 @@
 name: portainer-custom
 services:
   portainer:
-    image: ${PORTAINER_IMAGE:-portainer-custom:2.45.3}
+    image: ${PORTAINER_IMAGE:-portainer-custom:2.45.5}
     build:
       context: ../..
       dockerfile: deploy/standalone/Dockerfile
