@@ -46,6 +46,13 @@ jobs:
           cache: true
       - name: Check Vector image and version consistency
         run: python3 deploy/standalone/tests/vector_versions.py
+      - name: Test GitOps release signing and verification helper
+        run: |
+          if ! /usr/bin/python3 -c 'import yaml, cryptography' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y python3-yaml python3-cryptography
+          fi
+          /usr/bin/python3 -B -m unittest discover -s deploy/standalone/gitops -v
       - name: Extract the pinned Vector binary for log export tests
         run: |
           image=timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
@@ -67,8 +74,10 @@ jobs:
         run: |
           go test -mod=readonly -p 2 -count=1 -timeout=10m \
             ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/gitops/runs \
-            ./pkg/authorization ./pkg/libstack/compose \
-            ./api/docker/resourcemetrics ./api/stacks/stackconfig \
+            ./api/traffic ./api/cmd/traffic-helper \
+            ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
+            ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
+            ./api/stacks/stackconfig \
             ./api/stacks/logexport ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/http/handler/auth ./api/http/handler/useractivity \
             ./api/http/handler/docker/... ./api/http/handler/roles \
@@ -105,6 +114,7 @@ jobs:
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
             app/react/portainer/logs app/react/portainer/log-mappings \
+            app/react/portainer/traffic \
             app/react/portainer/gitops/deployments \
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \

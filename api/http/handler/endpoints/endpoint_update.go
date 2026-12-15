@@ -114,15 +114,14 @@ func (handler *Handler) endpointUpdate(w http.ResponseWriter, r *http.Request) *
 	}
 
 	if payload.URL != nil && *payload.URL != endpoint.URL {
-		var registered bool
+		var infraErr *httperror.HandlerError
 		if err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
-			var err error
-			registered, err = tx.Endpoint().HasLogCollector(endpoint.ID)
-			return err
+			infraErr = checkEndpointInfrastructure(tx, endpoint.ID, "updating")
+			return nil
 		}); err != nil {
-			return httperror.InternalServerError("Cannot verify collector registration", err)
-		} else if registered {
-			return httperror.Conflict(dataservices.ErrCollectorRegistered.Error(), nil)
+			return httperror.InternalServerError("Cannot verify environment infrastructure", err)
+		} else if infraErr != nil {
+			return infraErr
 		}
 		endpoint.URL = *payload.URL
 		updateEndpointProxy = true
@@ -393,4 +392,18 @@ func shouldReloadTLSConfiguration(endpoint *portainer.Endpoint, payload *endpoin
 	}
 
 	return payload.TLSSkipClientVerify != nil && !*payload.TLSSkipClientVerify
+}
+
+func checkEndpointInfrastructure(tx dataservices.DataStoreTx, endpointID portainer.EndpointID, action string) *httperror.HandlerError {
+	if registered, err := tx.Endpoint().HasTrafficGateway(endpointID); err != nil {
+		return httperror.InternalServerError("Cannot verify traffic gateway registration", err)
+	} else if registered {
+		return httperror.Conflict("Remove the traffic gateway before "+action+" the environment", nil)
+	}
+	if registered, err := tx.Endpoint().HasLogCollector(endpointID); err != nil {
+		return httperror.InternalServerError("Cannot verify collector registration", err)
+	} else if registered {
+		return httperror.Conflict(dataservices.ErrCollectorRegistered.Error(), nil)
+	}
+	return nil
 }

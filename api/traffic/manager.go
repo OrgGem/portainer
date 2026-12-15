@@ -131,8 +131,10 @@ func (e engine) store(s *State, remove bool) error {
 			return errors.New("Docker host already managed by another environment")
 		}
 		if remove {
-			if err := tx.UpdateObject(portainer.TrafficBucket, []byte("archive/"+s.HostID), s.History); err != nil {
-				return err
+			if len(s.History) > 0 {
+				if err := tx.UpdateObject(portainer.TrafficBucket, []byte("archive/"+s.HostID), s.History); err != nil {
+					return err
+				}
 			}
 			if err := tx.DeleteObject(portainer.TrafficBucket, claim); err != nil {
 				return err
@@ -264,7 +266,7 @@ func (e engine) apply(v *View, rev Revision, accepted chan<- string) error {
 	if err = e.stageCertificates(v.Pair, rev, false); err != nil {
 		return err
 	}
-	if err = e.connect(v.Pair, rev.Routes, v.Sources); err != nil {
+	if err = e.connect(v.Pair, rev.Routes, v.Sources, false); err != nil {
 		_ = e.detachUnused(v.Pair, v.Applied.Routes)
 		return err
 	}
@@ -414,9 +416,12 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 	if req.HostID != info.ID || req.Generation != s.Generation {
 		return v, errors.New("host or gateway changed, refresh first")
 	}
-	v.Generation++
 	v.OperationID = uuid.NewString()
-	record(&v.State, actor, req.Action, v.OperationID, "Requested")
+	mutating := req.Action != "preview" && req.Action != "preflight"
+	if mutating {
+		v.Generation++
+		record(&v.State, actor, req.Action, v.OperationID, "Requested")
+	}
 	if req.ProposalID != "" && (req.Action == "apply" || req.Action == "preview") {
 		req.Routes, err = e.review(s, req.ProposalID, actor)
 		if err != nil {
@@ -469,10 +474,7 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		rev.HTTPSPort = p.HTTPSPort
 		if req.Action == "preflight" {
 			defer func() {
-				clean, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				e.Context = clean
-				_ = e.cleanup(p)
+				_ = e.cleanupDetached(p)
 			}()
 			r, err := e.boot(&p, rev, false)
 			if err != nil {
@@ -504,7 +506,7 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		}
 		r, err := e.boot(&v.Pair, rev, true)
 		if err != nil {
-			if cleanupErr := e.cleanup(v.Pair); cleanupErr == nil {
+			if cleanupErr := e.cleanupDetached(v.Pair); cleanupErr == nil {
 				_ = e.store(&v.State, true)
 			} else {
 				_ = e.store(&v.State, false)

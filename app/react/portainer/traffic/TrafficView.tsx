@@ -128,7 +128,7 @@ type Status = {
   Preview: string;
   Images: string[] | null;
 };
-type Env = { Id: number; Name: string; Type: number };
+type Env = { Id: number; Name: string; Type: number; URL?: string };
 const defaults: Gateway = {
   Address: '',
   HTTPSPort: 0,
@@ -164,16 +164,33 @@ function changes(before: Route[], after: Route[]) {
   return lines.join('\n') || 'No changes';
 }
 
+function parseEnvId(raw: unknown) {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}
+
 export function TrafficView() {
   const admin = useIsPureAdmin();
   const { params } = useCurrentStateAndParams();
-  const [env, setEnv] = useState(Number(params.environmentId) || 0);
+  const paramEnv = parseEnvId(params.environmentId);
+  const [selected, setSelected] = useState<{ param: number; env: number }>({
+    param: paramEnv,
+    env: paramEnv,
+  });
+  const env = selected.param === paramEnv ? selected.env : paramEnv;
+  function setEnv(next: number) {
+    setSelected({ param: paramEnv, env: next });
+  }
   const envs = useQuery({
     queryKey: ['traffic', 'targets'],
     queryFn: async () =>
       (
         await axios.get<Env[]>('endpoints', { params: { limit: 0 } })
-      ).data.filter((e) => e.Type === 1 || e.Type === 2),
+      ).data.filter(
+        (e) =>
+          e.Type === 2 ||
+          (e.Type === 1 && Boolean(e.URL?.startsWith('unix://')))
+      ),
     enabled: admin,
   });
   if (!admin) return <p>Administrator access required.</p>;
@@ -343,6 +360,7 @@ export function TrafficPanel({
     fail('');
     notify('');
     ask(undefined);
+    if (action === 'preflight') check(undefined);
     active.current = true;
     try {
       const v = (
@@ -395,6 +413,15 @@ export function TrafficPanel({
       );
     } catch (err) {
       const reason = parseAxiosError(err as Error).message;
+      if (['preflight', 'install', 'change-images'].includes(action))
+        check(undefined);
+      if (action === 'apply') {
+        if (proposal) reset();
+        else {
+          setPreview('');
+          setPins(undefined);
+        }
+      }
       active.current = false;
       await refresh();
       fail(reason);
@@ -411,6 +438,7 @@ export function TrafficPanel({
         className={['stop', 'remove'].includes(a) ? styles.danger : undefined}
         key={a}
         type="button"
+        disabled={busy}
         onClick={() => ask({ action: a, revision })}
       >
         {label}
@@ -481,6 +509,7 @@ export function TrafficPanel({
                 {data.Status !== 'Stopped' && action('Stop components', 'stop')}
                 {action('Repair', 'repair')}
                 <button
+                  disabled={busy}
                   onClick={() => {
                     update(data.Pair);
                     check(undefined);

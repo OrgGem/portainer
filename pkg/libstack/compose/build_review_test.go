@@ -2,6 +2,9 @@ package compose
 
 import (
 	"context"
+	"net"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,4 +102,74 @@ func TestReviewedBuildsMatchResolvedProject(t *testing.T) {
 	delete(project.Services, "worker")
 	require.Error(t, validateReviewedBuilds(project, root, review))
 	require.NoError(t, validateReviewedBuilds(project, root, nil))
+}
+
+// Mandatory Test #8: Reviewed Dockerfile build succeeds with relative --data path on both Local and Agent.
+func TestReviewedRelativeDataPathLocalAndAgent(t *testing.T) {
+	base := t.TempDir()
+	t.Chdir(base)
+
+	relWorkingDir := filepath.Join(".", "data", "compose", "1")
+	require.NoError(t, os.MkdirAll(filepath.Join(relWorkingDir, "src"), 0700))
+	require.NoError(t, os.MkdirAll(filepath.Join(relWorkingDir, "docker"), 0700))
+	composeFile := createFile(t, relWorkingDir, "compose.yaml", `services:
+  app:
+    build:
+      context: ./src
+      dockerfile: ../docker/App.Dockerfile
+    image: team/app:rel
+`)
+	createFile(t, filepath.Join(relWorkingDir, "docker"), "App.Dockerfile", "FROM scratch\n")
+
+	runCase := func(t *testing.T, host string, images *fakeDockerImages) {
+		t.Helper()
+		service := &reviewCompose{}
+		d := NewComposeDeployer()
+		d.createComposeServiceFn = func(command.Cli, ...composeapi.Option) api.Compose { return service }
+		d.GetBuildPolicy = func() (portainer.ComposeBuildPolicy, error) {
+			return portainer.ComposeBuildPolicy{UseLegacyBuild: true}, nil
+		}
+		opts := libstack.Options{
+			ProjectName: "rel-review",
+			WorkingDir:  relWorkingDir,
+			Host:        host,
+		}
+		review := &libstack.BuildReview{
+			Sources: map[string]libstack.BuildSource{
+				"app": {Context: "src", Dockerfile: "docker/App.Dockerfile"},
+			},
+		}
+		ctx := libstack.WithBuildReview(t.Context(), review)
+		require.NoError(t, d.Pull(ctx, []string{composeFile}, opts))
+		require.True(t, service.pull.IgnoreBuildable)
+		require.NoError(t, d.Deploy(ctx, []string{composeFile}, libstack.DeployOptions{Options: opts}))
+		require.True(t, service.called)
+		require.NotEmpty(t, review.ImageIDs["app"])
+		require.Equal(t, images.imageIDs[service.buildImage], review.ImageIDs["app"])
+		require.Equal(t, review.ImageIDs["app"], service.started["app"].Image)
+
+		// Mismatched Dockerfile must still be rejected even with relative WorkingDir.
+		badReview := &libstack.BuildReview{
+			Sources: map[string]libstack.BuildSource{
+				"app": {Context: "src", Dockerfile: "src/Dockerfile"},
+			},
+		}
+		require.Error(t, d.Deploy(libstack.WithBuildReview(t.Context(), badReview), []string{composeFile}, libstack.DeployOptions{Options: opts}))
+	}
+
+	t.Run("AgentTCP", func(t *testing.T) {
+		server, images := newFakeDockerImageServer(t)
+		runCase(t, "tcp://"+strings.TrimPrefix(server.URL, "http://"), images)
+	})
+
+	t.Run("LocalUnix", func(t *testing.T) {
+		tcpServer, images := newFakeDockerImageServer(t)
+		sock := filepath.Join(t.TempDir(), "docker.sock")
+		ln, err := net.Listen("unix", sock)
+		require.NoError(t, err)
+		unixSrv := &http.Server{Handler: tcpServer.Config.Handler}
+		go func() { _ = unixSrv.Serve(ln) }()
+		t.Cleanup(func() { _ = unixSrv.Close() })
+		runCase(t, "unix://"+sock, images)
+	})
 }

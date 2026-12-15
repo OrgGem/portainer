@@ -302,3 +302,41 @@ func Test_endpointPut_TLSRejectedForEdgeEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestEndpointUpdateBlocksURLChangeWithTrafficGatewayBeforeSideEffects(t *testing.T) {
+	_, store := datastore.MustNewTestStore(t, true, true)
+	h := NewHandler(testhelpers.NewTestRequestBouncer())
+	h.DataStore = store
+	// ProxyManager intentionally left nil: if endpointUpdate reached ProxyManager
+	// mutation before rejecting the URL change, this test would panic.
+	endpointID := portainer.EndpointID(store.Endpoint().GetNextIdentifier())
+	require.NoError(t, store.Endpoint().Create(&portainer.Endpoint{
+		ID:   endpointID,
+		Name: "agent-gateway",
+		Type: portainer.AgentOnDockerEnvironment,
+		URL:  "tcp://agent-old:9001",
+	}))
+	require.NoError(t, store.Connection().UpdateObject(portainer.TrafficBucket, portainer.TrafficKey(endpointID), map[string]string{"HostID": "host-1"}))
+
+	hasInfra, err := store.Endpoint().HasInfrastructure(endpointID)
+	require.NoError(t, err)
+	require.True(t, hasInfra)
+
+	newURL := "tcp://agent-new:9001"
+	payload := &endpointUpdatePayload{URL: &newURL, TagIDs: []portainer.TagID{99}}
+	bodyJSON, err := json.Marshal(payload)
+	require.NoError(t, err)
+
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/endpoints/%d", endpointID), bytes.NewBuffer(bodyJSON))
+	req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: 1, Username: "admin", Role: portainer.AdministratorRole}))
+	req.Header.Set("Content-Type", "application/json")
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	require.Equal(t, http.StatusConflict, rr.Code, rr.Body.String())
+	stored, err := store.Endpoint().Endpoint(endpointID)
+	require.NoError(t, err)
+	require.Equal(t, "tcp://agent-old:9001", stored.URL)
+	require.Empty(t, stored.TagIDs)
+}

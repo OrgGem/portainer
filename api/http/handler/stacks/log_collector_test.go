@@ -1,9 +1,16 @@
 package stacks
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
+	"net"
+	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/containerd/errdefs"
@@ -11,7 +18,9 @@ import (
 	"github.com/docker/docker/api/types/image"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	dc "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/docker/images"
+	"github.com/portainer/portainer/api/docker/runtimeoptions"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	"github.com/stretchr/testify/require"
 )
@@ -293,4 +302,122 @@ func TestListVectorImagesAndCustomOwnership(t *testing.T) {
 	require.True(t, ownsCollector(v, reg, 1))
 	v.Config.Image = "other"
 	require.False(t, ownsCollector(v, reg, 1))
+}
+
+// Mandatory Test #6 (Backend): Paused Vector collector with runtime drift keeps Paused state for recovery.
+func TestCollectorPausedRuntimeDriftPreservesRecoveryStatus(t *testing.T) {
+	h, db, _, ep := managedFixture(t)
+	t.Setenv("PORTAINER_VECTOR_LOCAL_PILOT", "1")
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ep.URL = "unix://" + sock
+	require.NoError(t, db.Endpoint().UpdateEndpoint(ep.ID, ep))
+	h.DockerClientFactory = dc.NewClientFactory(nil, nil)
+
+	reg := collectorRegistration{
+		HostID:          "host-drift",
+		ContainerID:     "vec-paused-1",
+		InstalledImage:  collectorImage,
+		Volume:          "owned-vol",
+		Paused:          true,
+		SyncState:       "Paused",
+		AppliedRevision: 2,
+		DesiredRevision: 2,
+		Runtime: &runtimeoptions.Options{
+			Env: []runtimeoptions.Variable{{Name: "ZONE", Value: "prod"}},
+		},
+	}
+	require.NoError(t, db.Connection().UpdateObject(logexport.Bucket, collectorKey(ep.ID), &reg))
+
+	l, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("API-Version", "1.45")
+		w.Header().Set("Content-Type", "application/json")
+		p := r.URL.Path
+		switch {
+		case strings.HasSuffix(p, "/_ping"):
+			_, _ = w.Write([]byte("OK"))
+		case strings.HasSuffix(p, "/info"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ID":     "host-drift",
+				"OSType": "linux",
+				"Swarm":  map[string]any{"LocalNodeState": "inactive"},
+			})
+		case strings.HasSuffix(p, "/images/json"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"RepoTags": []string{"timberio/vector:0.63.0-alpine"}},
+			})
+		case strings.HasSuffix(p, "/containers/"+collectorName+"/json"):
+			// Stopped & owned, but has an unexpected DRIFT=1 env var violating empty Runtime options.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id":    "vec-paused-1",
+				"Name":  "/" + collectorName,
+				"State": map[string]any{"Running": false, "Restarting": false, "Paused": false},
+				"Config": map[string]any{
+					"Image":  collectorImage,
+					"Env":    []string{"DRIFT=1"},
+					"Labels": map[string]string{collectorLabel: "1"},
+				},
+				"HostConfig": map[string]any{
+					"NetworkMode": "bridge",
+				},
+				"Mounts": []map[string]any{
+					{"Destination": "/config", "Name": "owned-vol-config", "RW": false},
+					{"Destination": "/var/lib/vector", "Name": "owned-vol-data", "RW": true},
+					{"Destination": "/exports", "Name": "owned-vol", "RW": true},
+				},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "not found"})
+		}
+	})}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	status := h.manageCollectorWithImage(t.Context(), ep, "status", "", "", "", nil)
+	require.True(t, status.Paused)
+	require.False(t, status.Running)
+	require.Equal(t, "Paused", status.SyncState, "paused collector with runtime drift must retain Paused SyncState for recovery")
+	require.Contains(t, status.Problem, "Vector container settings changed")
+	require.Contains(t, status.AvailableImages, "timberio/vector:0.63.0-alpine")
+
+	// Start and upgrade must remain blocked until drift is resolved via configure or remove.
+	started := h.manageCollectorWithImage(t.Context(), ep, "start", "host-drift", "", "", nil)
+	require.Contains(t, started.Problem, "Vector container settings changed")
+	upgraded := h.manageCollectorWithImage(t.Context(), ep, "upgrade", "host-drift", "vec-paused-1", "", nil)
+	require.Contains(t, upgraded.Problem, "Vector container settings changed")
+}
+
+// L2: Chunked / HTTP2 POST with ContentLength == -1 and empty body must not be rejected with 400.
+func TestCollectorChunkedEmptyPostBodyAccepted(t *testing.T) {
+	h, db, _, ep := managedFixture(t)
+	h.DockerClientFactory = nil
+	ep.Type = portainer.AgentOnDockerEnvironment
+	ep.URL = "tcp://host:9001"
+	require.NoError(t, db.Endpoint().UpdateEndpoint(ep.ID, ep))
+
+	// Empty chunked POST to stop must NOT return 400 "Invalid collector container settings".
+	reqStop := operatorRequest(http.MethodPost, "/stacks/log-mappings/collector?environmentId=1&action=stop&hostId=host-1", "", true)
+	reqStop.Body = io.NopCloser(bytes.NewReader(nil))
+	reqStop.ContentLength = -1
+	wStop := httptest.NewRecorder()
+	h.ServeHTTP(wStop, reqStop)
+	require.NotEqual(t, http.StatusBadRequest, wStop.Code, wStop.Body.String())
+
+	// Empty chunked POST to install must NOT return 400.
+	reqInstall := operatorRequest(http.MethodPost, "/stacks/log-mappings/collector?environmentId=1&action=install&hostId=host-1", "", true)
+	reqInstall.Body = io.NopCloser(bytes.NewReader(nil))
+	reqInstall.ContentLength = -1
+	wInstall := httptest.NewRecorder()
+	h.ServeHTTP(wInstall, reqInstall)
+	require.NotEqual(t, http.StatusBadRequest, wInstall.Code, wInstall.Body.String())
+
+	// Non-empty chunked POST to stop MUST still return 400.
+	reqBad := operatorRequest(http.MethodPost, "/stacks/log-mappings/collector?environmentId=1&action=stop&hostId=host-1", "", true)
+	reqBad.Body = io.NopCloser(bytes.NewReader([]byte(`{}`)))
+	reqBad.ContentLength = -1
+	wBad := httptest.NewRecorder()
+	h.ServeHTTP(wBad, reqBad)
+	require.Equal(t, http.StatusBadRequest, wBad.Code)
 }

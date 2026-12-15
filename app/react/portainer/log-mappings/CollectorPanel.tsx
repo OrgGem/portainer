@@ -152,7 +152,8 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               action === 'migrate' ||
               action === 'preflight' ||
               action === 'configure'
-                ? runtime
+                ? (runtime ??
+                  (action === 'configure' ? data.Runtime ?? {} : undefined))
                 : undefined,
             query: {
               environmentId,
@@ -231,9 +232,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   } else if (data.ContainerID && data.Missing) available.push('install');
   else if (data.ContainerID) {
     if (data.Paused && !data.Running && data.SyncState === 'Paused') {
-      available.push('start');
-      if (data.LocalExportRoot) available.push('revert');
-      else if (!data.BlockingRules?.length) {
+      if (!data.Problem) available.push('start');
+      if (data.LocalExportRoot) {
+        if (!data.Problem) available.push('revert');
+      } else if (!data.BlockingRules?.length) {
         if (
           !data.Offline &&
           !data.PendingStop &&
@@ -244,9 +246,12 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           data.AppliedRevision &&
           data.AppliedRevision === data.DesiredRevision
         ) {
-          if (data.ImageVersion === '0.62.0') available.push('upgrade');
-          if (data.ImageVersion === '0.63.0') available.push('downgrade');
-          available.push('change-image', 'configure');
+          if (!data.Problem) {
+            if (data.ImageVersion === '0.62.0') available.push('upgrade');
+            if (data.ImageVersion === '0.63.0') available.push('downgrade');
+            available.push('change-image');
+          }
+          available.push('configure');
         }
         available.push('remove');
       }
@@ -530,7 +535,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             disabled={
               change.isLoading ||
               !!pending ||
-              (a === 'configure' && !runtime) ||
+              (a === 'configure' && !runtime && !data.Problem) ||
               (!!runtime &&
                 available.includes('configure') &&
                 a !== 'configure') ||
@@ -608,7 +613,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             className="btn btn-primary"
             disabled={
               change.isLoading ||
-              imageInvalid ||
+              ((pending === 'install' ||
+                pending === 'migrate' ||
+                pending === 'change-image') &&
+                imageInvalid) ||
               (pending === 'change-image' &&
                 (!trimmedImage || trimmedImage === data.InstalledImage))
             }
@@ -620,7 +628,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             type="button"
             className="btn btn-link"
             disabled={change.isLoading}
-            onClick={() => confirm(undefined)}
+            onClick={() => {
+              if (pending === 'change-image') setSelectedImage('');
+              confirm(undefined);
+            }}
           >
             Cancel
           </button>

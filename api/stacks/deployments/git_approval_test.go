@@ -21,7 +21,11 @@ func TestApprovalDetectsWithoutDeploy(t *testing.T) {
 				stack.AutoUpdate = &portainer.AutoUpdateSettings{Webhook: "test"}
 			}
 			require.NoError(t, db.Stack().Update(id, stack))
-			require.NoError(t, RedeployWhenChanged(t.Context(), id, nil, db, testhelpers.NewGitService(nil, "newHash"), nil))
+			if trigger == "webhook" {
+				require.NoError(t, RedeployFromWebhook(t.Context(), id, nil, db, testhelpers.NewGitService(nil, "newHash"), nil, GitPush{WebhookID: "test"}))
+			} else {
+				require.NoError(t, RedeployWhenChanged(t.Context(), id, nil, db, testhelpers.NewGitService(nil, "newHash"), nil))
+			}
 			require.Eventually(t, func() bool {
 				j, err := runs.Read(db, stack)
 				return err == nil && j.LastDetected != nil && j.LastDetected.Commit == "newHash" && j.LastDetected.Trigger == trigger && j.LastAttempt == nil

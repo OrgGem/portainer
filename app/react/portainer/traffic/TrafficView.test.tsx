@@ -5,10 +5,11 @@ import { HttpResponse } from 'msw';
 import { http, server } from '@/setup-tests/server';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
 import { withTestRouter } from '@/react/test-utils/withRouter';
+import { withUserProvider } from '@/react/test-utils/withUserProvider';
 
 import { StackProposal } from './StackProposal';
 import { TrafficSummary } from './TrafficSummary';
-import { TrafficPanel } from './TrafficView';
+import { TrafficPanel, TrafficView } from './TrafficView';
 
 const base = '/api/endpoints/2/traffic';
 function renderPanel() {
@@ -340,4 +341,125 @@ test('checks the selected host mount and literal .env values again after a chang
   ]);
   await user.click(screen.getByLabelText('Read-only'));
   expect(screen.queryByRole('button', { name: 'Install HAProxy' })).toBeNull();
+});
+
+test('clears stale preflight receipt and proposal preview after failed actions', async () => {
+  const user = userEvent.setup();
+  let preflightCount = 0;
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'agent',
+        Generation: 0,
+        Pair: {},
+        Applied: {},
+        Status: 'Not installed',
+      })
+    ),
+    http.get(base + '/images', () => HttpResponse.json({ Images: [] })),
+    http.get('/api/endpoints/2/docker/networks', () => HttpResponse.json([])),
+    http.get('/api/endpoints/2/docker/volumes', () =>
+      HttpResponse.json({ Volumes: [] })
+    ),
+    http.post(base + '/gateway/actions', () => {
+      preflightCount += 1;
+      if (preflightCount === 1) {
+        return HttpResponse.json({
+          Pair: { ProxyID: 'sha256:one', APIID: 'sha256:two' },
+        });
+      }
+      return HttpResponse.json(
+        { message: 'incompatible image pair' },
+        { status: 400 }
+      );
+    })
+  );
+  const { unmount } = renderPanel();
+  await user.type(await screen.findByLabelText('LAN IPv4 address'), '10.0.0.8');
+  await user.click(screen.getByRole('button', { name: 'Check compatibility' }));
+  expect(
+    await screen.findByRole('button', { name: 'Install HAProxy' })
+  ).toBeEnabled();
+  await user.click(screen.getByRole('button', { name: 'Check compatibility' }));
+  expect(
+    await screen.findByText('incompatible image pair')
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Install HAProxy' })).toBeNull();
+  unmount();
+
+  const route = {
+    Host: 'shop.test',
+    Path: '/',
+    Source: '7/1/web',
+    Port: 8080,
+    Balance: 'roundrobin',
+    Timeout: 30,
+    Window: 10,
+  };
+  const gateway = {
+    HostID: 'agent',
+    Generation: 9,
+    Status: 'Synced',
+    Running: true,
+    Pair: { Token: 't', Address: '10.0.0.8', Port: 8080 },
+    Applied: { Number: 3, Routes: [] },
+    Sources: [
+      { ID: '7/1/web', Stack: 'shop', StackID: 7, Service: 'web', Ready: true },
+    ],
+    Proposals: [
+      {
+        ID: 'review-err',
+        StackID: 7,
+        Author: 11,
+        Base: 3,
+        Commit: 'commit123456',
+        Route: route,
+      },
+    ],
+  };
+  server.use(
+    http.get(base + '/gateway', () => HttpResponse.json(gateway)),
+    http.post(base + '/preview', () =>
+      HttpResponse.json({
+        Preview: 'frontend ingress',
+        Candidate: { Routes: [route], Deployments: { '7/1/web': 'commit' } },
+      })
+    ),
+    http.post(base + '/apply', () =>
+      HttpResponse.json({ message: 'apply rejected' }, { status: 409 })
+    )
+  );
+  renderPanel();
+  await user.click(await screen.findByText('Review request'));
+  await user.click(await screen.findByText('Approve and apply'));
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(await screen.findByText('apply rejected')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Review request' })
+  ).toBeEnabled();
+});
+
+test('TrafficView excludes remote TCP Docker endpoints and keeps Local Unix and Agent targets', async () => {
+  server.use(
+    http.get('/api/endpoints', () =>
+      HttpResponse.json([
+        { Id: 1, Name: 'Local', Type: 1, URL: 'unix:///var/run/docker.sock' },
+        { Id: 2, Name: 'RemoteTCP', Type: 1, URL: 'tcp://10.0.0.5:2375' },
+        { Id: 3, Name: 'Agent', Type: 2, URL: 'tcp://10.0.0.6:9001' },
+        { Id: 4, Name: 'Edge', Type: 4, URL: '' },
+      ])
+    )
+  );
+  const View = withUserProvider(
+    withTestQueryProvider(withTestRouter(() => <TrafficView />))
+  );
+  render(<View />);
+  expect(
+    await screen.findByRole('option', { name: 'Local · Local' })
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('option', { name: 'Agent · Agent' })
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: /RemoteTCP/ })).toBeNull();
+  expect(screen.queryByRole('option', { name: /Edge/ })).toBeNull();
 });

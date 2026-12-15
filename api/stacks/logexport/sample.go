@@ -34,6 +34,7 @@ type Sample struct {
 }
 
 func SampleEvent(e Event, parser string) (Sample, error) {
+	requested := parser
 	if parser == "text" {
 		switch {
 		case strings.HasPrefix(strings.TrimSpace(e.Message), "{"):
@@ -45,7 +46,12 @@ func SampleEvent(e Event, parser string) (Sample, error) {
 	d := Definition{Parser: parser}
 	app, err := d.filteredInput(e, nil)
 	if err != nil {
-		return Sample{}, err
+		if requested == "text" && parser == "json" {
+			parser = "text"
+			app = nil
+		} else {
+			return Sample{}, err
+		}
 	}
 	result := Sample{Parser: parser, Fields: map[string]any{}}
 	add := func(path string, v any) {

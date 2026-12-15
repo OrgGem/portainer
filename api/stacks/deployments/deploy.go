@@ -64,8 +64,9 @@ func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer
 	if push.WebhookID != "" && (stack.AutoUpdate == nil || !strings.EqualFold(stack.AutoUpdate.Webhook, push.WebhookID)) {
 		return errors.New("stack webhook changed")
 	}
+	isWebhook := push.WebhookID != ""
 	trigger := "schedule"
-	if stack.AutoUpdate != nil && stack.AutoUpdate.Webhook != "" {
+	if isWebhook {
 		trigger = "webhook"
 	}
 	if stack.Status == portainer.StackStatusInactive {
@@ -86,7 +87,7 @@ func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer
 	}
 
 	// Webhook
-	if stack.AutoUpdate != nil && stack.AutoUpdate.Webhook != "" {
+	if isWebhook {
 		return redeployWhenChanged(ctx, stack, deployer, datastore, gitService, fileService, true, push)
 	}
 

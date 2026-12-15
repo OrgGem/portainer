@@ -681,3 +681,98 @@ test('updates a paused collector using only resources from its Agent and preserv
     ],
   ]);
 });
+
+test('keeps configure and remove recovery actions usable when a paused collector has runtime drift', async () => {
+  const user = userEvent.setup();
+  const url = '/api/stacks/log-mappings/collector';
+  const posted: unknown[] = [];
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        HostID: 'host',
+        ContainerID: 'paused-drifted',
+        Paused: true,
+        Running: false,
+        SyncState: 'Paused',
+        DesiredRevision: 2,
+        AppliedRevision: 2,
+        Problem:
+          'Vector container settings changed. Check the container mounts, environment and network',
+        Runtime: { Env: [{ Name: 'ZONE', Keep: true }] },
+      })
+    ),
+    http.get('/api/endpoints/2/docker/networks', () => HttpResponse.json([])),
+    http.get('/api/endpoints/2/docker/volumes', () =>
+      HttpResponse.json({ Volumes: [] })
+    ),
+    http.post(url, async ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      posted.push([params.get('action'), await request.json()]);
+      return HttpResponse.json({
+        HostID: 'host',
+        ContainerID: 'paused-fixed',
+        Paused: true,
+        Running: false,
+        SyncState: 'Paused',
+        DesiredRevision: 2,
+        AppliedRevision: 2,
+      });
+    })
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  expect(
+    await screen.findByText(/Vector container settings changed/)
+  ).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Start Vector' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Change image' })).toBeNull();
+  expect(
+    screen.getByRole('button', { name: 'Remove collector' })
+  ).toBeEnabled();
+  const save = screen.getByRole('button', { name: 'Save container settings' });
+  expect(save).toBeEnabled();
+  await user.click(save);
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(posted).toHaveLength(1));
+  expect(posted).toEqual([
+    ['configure', { Env: [{ Name: 'ZONE', Keep: true }] }],
+  ]);
+});
+
+test('canceling an invalid change-image input does not block confirming another collector action', async () => {
+  const user = userEvent.setup();
+  const url = '/api/stacks/log-mappings/collector';
+  server.use(
+    http.get(url, () =>
+      HttpResponse.json({
+        HostID: 'host',
+        ContainerID: 'paused-1',
+        InstalledImage: 'timberio/vector:0.63.0-alpine',
+        ImageVersion: '0.63.0',
+        Paused: true,
+        Running: false,
+        SyncState: 'Paused',
+        DesiredRevision: 1,
+        AppliedRevision: 1,
+      })
+    )
+  );
+  const Panel = withTestQueryProvider(() => (
+    <CollectorPanel
+      environments={[{ ID: 2, Name: 'Remote', Agent: true }]}
+      initial="2"
+    />
+  ));
+  render(<Panel />);
+  await user.click(await screen.findByRole('button', { name: 'Change image' }));
+  await user.type(screen.getByLabelText('Vector image'), 'invalid image');
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: 'Start Vector' }));
+  expect(screen.getByRole('button', { name: 'Confirm' })).toBeEnabled();
+});

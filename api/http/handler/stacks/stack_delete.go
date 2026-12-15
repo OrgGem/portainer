@@ -113,6 +113,9 @@ func (handler *Handler) stackDelete(w http.ResponseWriter, r *http.Request) *htt
 		errMsg := "stack deletion is disabled for non-admin users"
 		return httperror.Forbidden(errMsg, errors.New(errMsg))
 	}
+	if stack.Status == portainer.StackStatusDeploying {
+		return httperror.Conflict("Unable to remove stack", errors.New("Stack deployment is already in progress"))
+	}
 
 	if stack.Type == portainer.DockerComposeStack {
 		unlock := traffic.Lock(endpoint.ID)

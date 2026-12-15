@@ -49,6 +49,7 @@ type Handler struct {
 	SourceScheduler         *scheduling.SourceScheduler
 	StackDeployer           deployments.StackDeployer
 	teardownService         teardown.Service
+	deployLocks             sync.Map
 }
 
 func stackExistsError(name string) *httperror.HandlerError {

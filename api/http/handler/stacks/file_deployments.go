@@ -131,14 +131,22 @@ func (h *Handler) queueFileDeployment(stack *portainer.Stack, config deployments
 	s := *stack
 	event := runs.New(trigger, s.UpdatedBy)
 	runs.Record(h.DataStore, &s, event, "running", "Applying Compose configuration")
+	deployUnlock, ok := h.tryLockStackDeploy(s.ID)
 	go func() {
-		unlock := runs.Lock(s.ID)
-		defer unlock()
-		if err := stackDeploy(h.DataStore, s.ID, config, postDeploy); err != nil {
-			runs.Record(h.DataStore, &s, event, "failed", "Deployment failed. Check running services.")
-			return
+		if !ok {
+			mu := h.deployLock(s.ID)
+			mu.Lock()
+			deployUnlock = mu.Unlock
 		}
-		runs.Record(h.DataStore, &s, event, "success", "Compose deployment completed")
+		err := stackDeploy(h.DataStore, s.ID, config, postDeploy)
+		unlock := runs.Lock(s.ID)
+		if err != nil {
+			runs.Record(h.DataStore, &s, event, "failed", "Deployment failed. Check running services.")
+		} else {
+			runs.Record(h.DataStore, &s, event, "success", "Compose deployment completed")
+		}
+		deployUnlock()
+		unlock()
 	}()
 	return event
 }

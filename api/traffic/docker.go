@@ -107,6 +107,10 @@ func (e engine) sources() ([]Source, error) {
 			// Docker's list response may omit network aliases.
 			if !slices.Contains(n.Aliases, t.Alias) {
 				v, err := e.ContainerInspect(e.Context, row.ID)
+				if errdefs.IsNotFound(err) {
+					t.Replicas--
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
@@ -121,7 +125,9 @@ func (e engine) sources() ([]Source, error) {
 			}
 		}
 		for _, v := range services {
-			out = append(out, *v)
+			if v.Replicas > 0 {
+				out = append(out, *v)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b Source) int { return strings.Compare(a.ID, b.ID) })
@@ -156,7 +162,23 @@ func (e engine) detachUnused(p Pair, routes []Route) error {
 	return nil
 }
 
-func (e engine) connect(p Pair, routes []Route, sources []Source) error {
+func routeTargetRequirements(r Route) (needPrimary, needCanary bool) {
+	if r.Disabled || r.Maintenance {
+		return false, false
+	}
+	if r.Canary == "" {
+		return true, false
+	}
+	if r.CanaryPercent <= 0 {
+		return true, false
+	}
+	if r.CanaryPercent >= 100 {
+		return false, true
+	}
+	return true, true
+}
+
+func (e engine) connect(p Pair, routes []Route, sources []Source, recovery bool) error {
 	v, err := e.ContainerInspect(e.Context, p.Proxy)
 	if err != nil {
 		return err
@@ -166,27 +188,49 @@ func (e engine) connect(p Pair, routes []Route, sources []Source) error {
 	}
 	attached := map[string]bool{}
 	for _, n := range v.NetworkSettings.Networks {
-		attached[n.NetworkID] = true
+		if n != nil && n.NetworkID != "" {
+			attached[n.NetworkID] = true
+		}
 	}
 	for _, r := range routes {
 		if r.Disabled {
 			continue
 		}
-		for _, source := range []string{r.Source, r.Canary} {
-			if source == "" {
+		needPrimary, needCanary := routeTargetRequirements(r)
+		if !recovery {
+			if needPrimary && slices.IndexFunc(sources, func(s Source) bool { return s.ID == r.Source && s.Ready }) < 0 {
+				return fmt.Errorf("service %s needs its ingress network and alias (1–16 replicas)", r.Source)
+			}
+			if needCanary && slices.IndexFunc(sources, func(s Source) bool { return s.ID == r.Canary && s.Ready }) < 0 {
+				return fmt.Errorf("service %s needs its ingress network and alias (1–16 replicas)", r.Canary)
+			}
+		}
+		netID := ""
+		for _, candidate := range []string{r.Source, r.Canary} {
+			if candidate == "" {
 				continue
 			}
-			i := slices.IndexFunc(sources, func(s Source) bool { return s.ID == source && s.Ready })
-			if i < 0 {
-				return fmt.Errorf("service %s needs its ingress network and alias (1–16 replicas)", source)
+			if i := slices.IndexFunc(sources, func(s Source) bool { return s.ID == candidate && s.NetworkID != "" }); i >= 0 {
+				netID = sources[i].NetworkID
+				break
 			}
-			id := sources[i].NetworkID
-			if !attached[id] {
-				if err := e.NetworkConnect(e.Context, id, p.Proxy, &network.EndpointSettings{}); err != nil {
-					return err
+		}
+		if netID == "" {
+			netName := ingressNetwork(stackPart(r.Source))
+			info, inspectErr := e.NetworkInspect(e.Context, netName, network.InspectOptions{})
+			if inspectErr != nil {
+				if errdefs.IsNotFound(inspectErr) && (recovery || (!needPrimary && !needCanary)) {
+					continue
 				}
-				attached[id] = true
+				return inspectErr
 			}
+			netID = info.ID
+		}
+		if !attached[netID] {
+			if err := e.NetworkConnect(e.Context, netID, p.Proxy, &network.EndpointSettings{}); err != nil {
+				return err
+			}
+			attached[netID] = true
 		}
 	}
 	return nil
@@ -368,7 +412,7 @@ func (e engine) binaryHash(id string) (string, error) {
 	return fmt.Sprintf("%x", digest.Sum(nil)), nil
 }
 
-func (e engine) boot(p *Pair, rev Revision, live bool) (report, error) {
+func (e engine) boot(p *Pair, rev Revision, live bool, beforeStart ...func(Pair) error) (report, error) {
 	var r report
 	cfg, err := Render(rev)
 	if err != nil {
@@ -388,6 +432,13 @@ func (e engine) boot(p *Pair, rev Revision, live bool) (report, error) {
 	p.Proxy, err = e.create(*p, "proxy", p.ProxyID, []string{"/usr/sbin/haproxy", "-W", "-db", "-S", "/bridge/master.sock", "-f", "/conf/haproxy.cfg"}, p.mounts(false, false), nil, live)
 	if err != nil {
 		return r, err
+	}
+	for _, fn := range beforeStart {
+		if fn != nil {
+			if err = fn(*p); err != nil {
+				return r, err
+			}
+		}
 	}
 	if err = e.start(p.Proxy); err != nil {
 		return r, err
@@ -521,6 +572,13 @@ func (e engine) cleanup(p Pair) error {
 	return nil
 }
 
+func (e engine) cleanupDetached(p Pair) error {
+	clean, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	e.Context = clean
+	return e.cleanup(p)
+}
+
 // replace stages a new pair with private volumes. Keep the stopped pair intact
 // until the replacement's file and worker have been checked and committed.
 func (e engine) replace(v *View, p Pair) error {
@@ -544,12 +602,11 @@ func (e engine) replace(v *View, p Pair) error {
 	if err := e.store(&v.State, false); err != nil {
 		return err
 	}
-	r, err := e.boot(&p, v.Applied, true)
-	if err == nil {
-		err = e.connect(p, v.Applied.Routes, v.Sources)
-	}
+	r, err := e.boot(&p, v.Applied, true, func(staged Pair) error {
+		return e.connect(staged, v.Applied.Routes, v.Sources, true)
+	})
 	if err != nil {
-		if e.cleanup(p) == nil {
+		if e.cleanupDetached(p) == nil {
 			v.Retiring = nil
 			_ = e.store(&v.State, false)
 		}
@@ -561,11 +618,13 @@ func (e engine) replace(v *View, p Pair) error {
 	v.Status = "Synced"
 	v.Reload = ""
 	v.Running = true
+	v.Health = r.Health
+	samples.Store(p.Token, sample{at: time.Now(), result: r})
 	if err = e.store(&v.State, false); err != nil {
 		return err
 	}
 	samples.Delete(old.Token)
-	if err = e.cleanup(old); err != nil {
+	if err = e.cleanupDetached(old); err != nil {
 		return err
 	}
 	v.Retiring = nil

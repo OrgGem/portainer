@@ -1,9 +1,11 @@
 package stacks
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"slices"
@@ -127,9 +129,16 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade", "configure"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
-		if r.Body != nil && r.ContentLength != 0 {
-			if !slices.Contains([]string{"install", "preflight", "migrate", "configure"}, action) || decodeControlPayload(w, r, &options, 65536) != nil || options == nil {
+		if r.Body != nil {
+			raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
+			if readErr != nil {
 				return httperror.BadRequest("Invalid collector container settings", nil)
+			}
+			if len(bytes.TrimSpace(raw)) > 0 {
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				if !slices.Contains([]string{"install", "preflight", "migrate", "configure"}, action) || decodeControlPayload(w, r, &options, 65536) != nil || options == nil {
+					return httperror.BadRequest("Invalid collector container settings", nil)
+				}
 			}
 		}
 		if action == "configure" && options == nil {
@@ -418,6 +427,7 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 	lock := h.collectorLock(ep.ID)
 	lock.Lock()
 	defer lock.Unlock()
+	verifiedPausedDrift := false
 	defer func() {
 		if action == "status" {
 			if status.Problem == "" {
@@ -426,7 +436,7 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		} else if action == "reconcile" || status.Problem == "" {
 			lock.problem = status.Problem
 		}
-		if status.Problem != "" && (status.SyncState == "Synced" || status.SyncState == "Paused") {
+		if status.Problem != "" && (status.SyncState == "Synced" || (status.SyncState == "Paused" && !verifiedPausedDrift)) {
 			status.SyncState = "Unverified"
 		}
 	}()
@@ -515,7 +525,8 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 			return fail("Check for an existing or renamed Vector collector on this Docker host")
 		}
 	}
-	if !missing && !reg.Runtime.Matches(v) && action != "stop" && action != "remove" && action != "configure" {
+	runtimeDrift := !missing && !reg.Runtime.Matches(v)
+	if runtimeDrift && action != "stop" && action != "remove" && action != "configure" && action != "status" {
 		return fail("Vector container settings changed. Check the container mounts, environment and network")
 	}
 	if slices.Contains([]string{"install", "preflight", "migrate", "configure", "upgrade", "downgrade", "start"}, action) {
@@ -588,6 +599,12 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		}
 		if status.LastError != "" {
 			status.Problem = status.LastError
+		}
+		if runtimeDrift {
+			status.Problem = "Vector container settings changed. Check the container mounts, environment and network"
+			if status.Paused && !status.Running && status.SyncState == "Paused" {
+				verifiedPausedDrift = true
+			}
 		}
 		if missing && reg.ContainerID != "" {
 			status.Missing = true

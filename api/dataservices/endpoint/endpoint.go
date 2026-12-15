@@ -209,3 +209,10 @@ func (service *Service) GetNextIdentifier() int {
 func (service *Service) HasTrafficGateway(id portainer.EndpointID) (bool, error) {
 	return service.connection.KeyExists(portainer.TrafficBucket, portainer.TrafficKey(id))
 }
+
+func (service *Service) HasInfrastructure(id portainer.EndpointID) (bool, error) {
+	if found, err := service.HasTrafficGateway(id); found || err != nil {
+		return found, err
+	}
+	return service.HasLogCollector(id)
+}

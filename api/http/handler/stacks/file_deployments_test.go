@@ -155,3 +155,86 @@ func TestOperatorFileRedeployRoute(t *testing.T) {
 		require.False(t, security.StandaloneRoleAllowsRequest(portainer.StandaloneReadOnly, r, false))
 	}
 }
+
+func TestConcurrentUpdateAndDeleteRejectedImmediatelyDuringFileDeploy(t *testing.T) {
+	h, store, s, ep := managedFixture(t)
+	_, agent := mockDeploymentAgent(t, h, ep)
+	defer agent.Close()
+	require.NoError(t, store.User().Create(&portainer.User{Username: "first", Role: portainer.StandardUserRole}))
+	require.NoError(t, store.User().Create(&portainer.User{ID: 2, Username: "operator", Role: portainer.AdministratorRole}))
+	var err error
+	h.FileService, err = filesystem.NewService(t.TempDir(), "")
+	require.NoError(t, err)
+
+	req := func(method, path, body string) *httptest.ResponseRecorder {
+		r := operatorRequest(method, path, body, true)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	w := req(http.MethodGet, "/stacks/1/deployments", "")
+	require.Equal(t, http.StatusOK, w.Code)
+	var first fileDeploymentPage
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &first))
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	h.StackDeployer = &redeployProbe{apply: func(portainer.EndpointID, bool, bool, bool) {
+		close(started)
+		<-release
+	}}
+
+	redeployResp := req(http.MethodPost, "/stacks/1/redeploy", fmt.Sprintf(`{"Version":%q}`, first.Version))
+	require.Equal(t, http.StatusAccepted, redeployResp.Code, redeployResp.Body.String())
+
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background deployment never started")
+	}
+
+	// Concurrent update, redeploy, and delete must return 409 immediately via TryLock
+	// without blocking until deployment finishes.
+	assertImmediate409 := func(name, method, path, body string) {
+		t.Helper()
+		done := make(chan int, 1)
+		go func() {
+			done <- req(method, path, body).Code
+		}()
+		select {
+		case code := <-done:
+			require.Equal(t, http.StatusConflict, code, name)
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("%s blocked instead of returning immediate 409 Conflict", name)
+		}
+	}
+	assertImmediate409("concurrent update", http.MethodPut, "/stacks/1?endpointId=1", `{"StackFileContent":"services:\n  web:\n    image: alpine:latest\n"}`)
+	assertImmediate409("concurrent redeploy", http.MethodPost, "/stacks/1/redeploy", fmt.Sprintf(`{"Version":%q}`, first.Version))
+	assertImmediate409("concurrent delete", http.MethodDelete, "/stacks/1?endpointId=1", "")
+
+	close(release)
+	require.Eventually(t, func() bool {
+		j, err := runs.Read(store, s)
+		return err == nil && j.LastAttempt != nil && j.LastAttempt.Status == "success"
+	}, 3*time.Second, 15*time.Millisecond)
+	live, err := store.Stack().Read(s.ID)
+	require.NoError(t, err)
+	require.Equal(t, portainer.StackStatusActive, live.Status)
+}
+
+func TestWebhookInvokeQueuesInsteadOf409WhileDeploying(t *testing.T) {
+	h, store, s, _ := managedFixture(t)
+	s.Status = portainer.StackStatusDeploying
+	s.AutoUpdate = &portainer.AutoUpdateSettings{Webhook: "11111111-2222-3333-4444-555555555555"}
+	require.NoError(t, store.Stack().Update(s.ID, s))
+
+	// A webhook arriving while stack.Status==Deploying must pass through to
+	// RedeployFromWebhook (not fail prematurely with 409 before the queue).
+	// Pushing a non-matching branch or valid webhook should not return 409 from webhookInvoke.
+	r := httptest.NewRequest(http.MethodPost, "/stacks/webhooks/11111111-2222-3333-4444-555555555555", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	require.NotEqual(t, http.StatusConflict, w.Code, "webhookInvoke should not reject Deploying stack before webhookQueue")
+}

@@ -33,7 +33,7 @@ while read -r lib; do
   dest=/lib/x86_64-linux-gnu
   [[ "$lib" == /lib64/* ]] && dest=/lib64
   install -D -m 755 "$lib" "$root$dest/$(basename "$lib")"
-done < <(awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// {print $1}' "$work/libs")
+done < <(awk '$2 == "=>" && $3 ~ /^\// {print $3} $1 ~ /^\// && $1 !~ /:$/ && $2 ~ /^\(0x/ {print $1}' "$work/libs")
 
 CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags='-s -w' -o "$work/tool/helper" ./api/cmd/traffic-helper
 image() {

@@ -18,7 +18,11 @@ import { PageHeader } from '@@/PageHeader';
 import { DashboardGrid } from '@@/DashboardItem/DashboardGrid';
 import { DashboardItem } from '@@/DashboardItem';
 
-import { useIsSwarm, useIsSwarmManager } from '../proxy/queries/useInfo';
+import {
+  useIsStandalone,
+  useIsSwarm,
+  useIsSwarmManager,
+} from '../proxy/queries/useInfo';
 
 import { NonAgentSwarmInfo } from './NonAgentSwarmInfo';
 import { ClusterAgentInfo } from './ClusterAgentInfo';
@@ -34,6 +38,7 @@ export function DashboardView() {
   const isEnvAdminQuery = useIsEnvironmentAdmin();
   const isSwarmManager = useIsSwarmManager(envId);
   const isStandalone = useIsSwarm(envId);
+  const isDockerStandalone = useIsStandalone(envId);
   const dashboardStatsQuery = useDashboard(envId);
 
   if (!envQuery.data || !dashboardStatsQuery.data) {
@@ -51,9 +56,12 @@ export function DashboardView() {
       <div className="mx-4 space-y-6">
         <InfoPanels isAgent={isAgentEnvironment(env.Type)} />
 
-        {admin && !isStandalone && (env.Type === 1 || env.Type === 2) && (
-          <TrafficSummary id={envId} />
-        )}
+        {admin &&
+          isDockerStandalone &&
+          (env.Type === 2 ||
+            (env.Type === 1 && Boolean(env.URL?.startsWith('unix://')))) && (
+            <TrafficSummary id={envId} />
+          )}
         <DashboardGrid>
           {isStacksVisible && (
             <DashboardItem

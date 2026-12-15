@@ -34,6 +34,17 @@ func TestRoutes(t *testing.T) {
 	require.NotContains(t, cfg, "off.test")
 	require.Error(t, validate([]Route{base, base}))
 	require.NoError(t, validate([]Route{base, disabled}))
+	for _, badMarker := range []string{"", "rev 1", "rev1\nbackend evil"} {
+		_, err := Render(Revision{Marker: badMarker, Routes: []Route{base}})
+		require.Error(t, err)
+	}
+	httpsRoute := base
+	httpsRoute.Certificate = strings.Repeat("a", 64)
+	httpsRoute.Redirect = true
+	httpsCfg, err := Render(Revision{Marker: "rev-https", HTTPSPort: 8443, Routes: []Route{httpsRoute}})
+	require.NoError(t, err)
+	require.Contains(t, httpsCfg, "location https://demo.test:8443%[pathq] code 308")
+	require.NotContains(t, httpsCfg, "%[url]")
 	for _, change := range []func(*Route){
 		func(r *Route) { r.Host = "other.test\nbackend evil" },
 		func(r *Route) { r.Path = "/a/" },

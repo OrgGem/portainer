@@ -42,6 +42,9 @@ func (h *Handler) stackAccess(action portainer.StackAction, next httperror.Logge
 			if r.Context().Err() != nil {
 				return httperror.BadRequest("Request cancelled", r.Context().Err())
 			}
+			if h.isStackDeploying(portainer.StackID(id)) {
+				return httperror.Conflict("Stack deployment is already in progress", errors.New("Stack deployment is already in progress"))
+			}
 		}
 		stack, err := h.DataStore.Stack().Read(portainer.StackID(id))
 		if h.DataStore.IsErrObjectNotFound(err) {

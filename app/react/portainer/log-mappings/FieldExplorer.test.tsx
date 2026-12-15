@@ -75,6 +75,18 @@ test('detects Common / Combined logs and previews typed status without query par
   expect(JSON.stringify(event)).not.toContain('omit');
 });
 
+test('falls back to plain text when a text sample starts with { but is not valid JSON', () => {
+  const plain = parseSamples('{worker-1} started', 'text');
+  expect(plain.Skipped).toBe(0);
+  expect(plain.Samples).toHaveLength(1);
+  expect(plain.Samples[0].Parser).toBe('text');
+  expect(plain.Samples[0].Fields.message).toBe('{worker-1} started');
+
+  const strictJson = parseSamples('{worker-1} started', 'json');
+  expect(strictJson.Samples).toHaveLength(0);
+  expect(strictJson.Skipped).toBe(1);
+});
+
 test('reads once on demand, maps the selected event and saves only the definition', async () => {
   const id = 'a'.repeat(64);
   const config = {

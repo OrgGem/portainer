@@ -64,10 +64,12 @@ func TestReviewBuildsFromCheckout(t *testing.T) {
 func TestReviewBuildSourceValidation(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "Dockerfile"), []byte("FROM scratch\n"), 0600))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "github.com", "org", "repo"), 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "github.com", "org", "repo", "Dockerfile"), []byte("FROM scratch\n"), 0600))
 	for _, raw := range []any{".", "./", map[string]any{}, map[string]any{"dockerfile": "Dockerfile"}} {
 		require.Equal(t, &libstack.BuildSource{Context: ".", Dockerfile: "Dockerfile"}, buildSource(root, "compose.yml", raw))
 	}
-	for _, raw := range []any{"", "/tmp", "..", "https://example.org/context", "$CONTEXT", "missing", "Dockerfile", true,
+	for _, raw := range []any{"", "/tmp", "..", "https://example.org/context", "github.com/org/repo", "git@github.com/org/repo", "$CONTEXT", "missing", "Dockerfile", true,
 		map[string]any{"context": false}, map[string]any{"dockerfile": "../Dockerfile"}, map[string]any{"dockerfile": "/Dockerfile"},
 		map[string]any{"dockerfile": "missing"}, map[string]any{"dockerfile": "."}, map[string]any{"dockerfile_inline": "FROM scratch"},
 		map[string]any{"additional_contexts": map[string]any{"src": ".."}}, map[string]any{"ssh": []string{"default"}},

@@ -499,6 +499,9 @@ angular
         name: 'portainer.traffic',
         url: '/traffic?environmentId',
         views: { 'content@': { component: 'trafficView' } },
+        data: {
+          access: AccessHeaders.Admin,
+        },
       });
       $stateRegistryProvider.register({
         name: 'portainer.logMappings',

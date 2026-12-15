@@ -34,7 +34,7 @@ func buildSource(root, entry string, raw any) *libstack.BuildSource {
 	}
 
 	resolve := func(base, name string, dir bool) string {
-		if name == "" || path.IsAbs(name) || strings.HasPrefix(name, "~") || strings.ContainsAny(name, ":\\$\x00\r\n") {
+		if name == "" || path.IsAbs(name) || strings.HasPrefix(name, "~") || strings.HasPrefix(name, "github.com/") || strings.HasPrefix(name, "git@") || strings.ContainsAny(name, ":\\$\x00\r\n") {
 			return ""
 		}
 		rel := path.Join(base, name)

@@ -47,3 +47,21 @@ func TestSampleDiscovery(t *testing.T) {
 	_, err = SampleEvent(Event{Message: `{"message":"not a statement"}`}, "postgres")
 	require.ErrorIs(t, err, ErrFiltered)
 }
+
+func TestSamplePlainTextLeadingBraceFallback(t *testing.T) {
+	// Plain text starting with '{' must fall back to text when JSON parsing fails.
+	plain, err := SampleEvent(Event{ContainerID: "c1", Message: "{worker-1} started"}, "text")
+	require.NoError(t, err)
+	require.Equal(t, "text", plain.Parser)
+	require.Equal(t, "{worker-1} started", plain.Fields["message"])
+
+	// Explicit JSON parser still rejects malformed JSON.
+	_, err = SampleEvent(Event{ContainerID: "c1", Message: "{worker-1} started"}, "json")
+	require.ErrorIs(t, err, ErrMalformed)
+
+	// Valid JSON under Plain text still auto-detects as json.
+	auto, err := SampleEvent(Event{ContainerID: "c1", Message: `{"level":"info","message":"ready"}`}, "text")
+	require.NoError(t, err)
+	require.Equal(t, "json", auto.Parser)
+	require.Equal(t, "ready", auto.Fields["message"])
+}

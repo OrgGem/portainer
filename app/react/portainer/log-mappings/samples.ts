@@ -38,6 +38,11 @@ const access =
 
 function sampleLine(line: string, parser: string): LogSample | null {
   const base = { ...metadata, level: null, message: null };
+  const textSample: LogSample = {
+    Parser: 'text',
+    Limited: false,
+    Fields: { ...base, message: redactValue(line) },
+  };
   if (parser === 'text' || parser === 'access') {
     const parts = access.exec(line);
     if (parts) {
@@ -57,15 +62,17 @@ function sampleLine(line: string, parser: string): LogSample | null {
       };
     }
     if (parser === 'access') return null;
-    if (!line.trimStart().startsWith('{'))
-      return {
-        Parser: 'text',
-        Limited: false,
-        Fields: { ...base, message: redactValue(line) },
-      };
+    if (!line.trimStart().startsWith('{')) return textSample;
   }
-  const obj: unknown = JSON.parse(line);
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  let obj: unknown;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return parser === 'text' ? textSample : null;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return parser === 'text' ? textSample : null;
+  }
   const fields: Record<string, unknown> = { ...base };
   let limited = false;
   let count = 0;

@@ -41,6 +41,7 @@ var domain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9](
 var pathPattern = regexp.MustCompile(`^/[a-zA-Z0-9/_~.-]{0,240}$`)
 var methodPattern = regexp.MustCompile(`^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS)$`)
 var sourcePattern = regexp.MustCompile(`^[0-9]+/[0-9]+/[A-Za-z0-9._-]+$`)
+var markerPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 func alias(source string) string { return fmt.Sprintf("pt-%x", sha256.Sum256([]byte(source)))[:23] }
 func backend(r Route) string {
@@ -84,6 +85,9 @@ func validate(routes []Route) error {
 }
 
 func Render(rev Revision) (string, error) {
+	if !markerPattern.MatchString(rev.Marker) {
+		return "", fmt.Errorf("invalid revision marker")
+	}
 	if err := validate(rev.Routes); err != nil {
 		return "", err
 	}
@@ -150,7 +154,7 @@ frontend ingress
 			if r.Certificate != "" {
 				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc } !{ ssl_fc_sni -i %s }\n", name, r.Host)
 				if r.Redirect {
-					fmt.Fprintf(&b, "  http-request redirect location https://%s:%d%%[url] code 308 if h_%s !{ ssl_fc }\n", r.Host, rev.HTTPSPort, name)
+					fmt.Fprintf(&b, "  http-request redirect location https://%s:%d%%[pathq] code 308 if h_%s !{ ssl_fc }\n", r.Host, rev.HTTPSPort, name)
 				}
 			} else {
 				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc }\n", name)

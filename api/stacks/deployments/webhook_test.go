@@ -1,6 +1,8 @@
 package deployments
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,4 +79,108 @@ func TestWebhookFiltersBeforeGitAndRetainsApproval(t *testing.T) {
 		j, err := runs.Read(db, s)
 		return err == nil && j.LastDetected != nil && j.LastDetected.Commit == "verified" && j.LastAttempt == nil
 	}, time.Second, 10*time.Millisecond)
+}
+
+func TestScheduledPollOnWebhookStackUsesScheduleTrigger(t *testing.T) {
+	db, id := setupRedeployStore(t, portainer.DockerComposeStack, 173)
+	s, err := db.Stack().Read(id)
+	require.NoError(t, err)
+	s.GitApprovalRequired = true
+	s.AutoUpdate = &portainer.AutoUpdateSettings{Webhook: "hook-123"}
+	require.NoError(t, db.Stack().Update(id, s))
+
+	// Scheduled poll on a stack that also has a webhook must execute synchronously
+	// with Trigger=="schedule" instead of entering the async webhook queue.
+	require.NoError(t, RedeployWhenChanged(t.Context(), id, nil, db, testhelpers.NewGitService(nil, "scheduled-sha"), nil))
+	j, err := runs.Read(db, s)
+	require.NoError(t, err)
+	require.NotNil(t, j.LastDetected)
+	require.Equal(t, "scheduled-sha", j.LastDetected.Commit)
+	require.Equal(t, "schedule", j.LastDetected.Trigger)
+}
+
+type blockingDeployer struct {
+	StackDeployer
+	started   chan string
+	release   chan struct{}
+	deployed  []string
+	callCount atomic.Int32
+}
+
+func (b *blockingDeployer) DeployComposeStack(_ context.Context, stack *portainer.Stack, _ *portainer.Endpoint, _ []portainer.Registry, _, _, _ bool) error {
+	commit := ""
+	if stack.CurrentDeploymentInfo != nil {
+		commit = stack.CurrentDeploymentInfo.ConfigHash
+	}
+	b.deployed = append(b.deployed, commit)
+	if b.callCount.Add(1) == 1 {
+		b.started <- commit
+		<-b.release
+	}
+	return nil
+}
+
+type rotatingGitService struct {
+	portainer.GitService
+	head atomic.Pointer[string]
+}
+
+func (g *rotatingGitService) LatestCommitID(_ context.Context, _, _, _, _ string, _ bool) (string, error) {
+	if p := g.head.Load(); p != nil {
+		return *p, nil
+	}
+	return "", nil
+}
+
+func (g *rotatingGitService) CloneRepository(_ context.Context, _, _, _, _, _ string, _ bool) error {
+	return nil
+}
+
+func TestSequentialWebhooksCoalesceDuringActiveDeploy(t *testing.T) {
+	db, id := setupRedeployStore(t, portainer.DockerComposeStack, 175)
+	s, err := db.Stack().Read(id)
+	require.NoError(t, err)
+	s.AutoUpdate = &portainer.AutoUpdateSettings{Webhook: "coalesce-hook"}
+	require.NoError(t, db.Stack().Update(id, s))
+
+	gitSvc := &rotatingGitService{GitService: testhelpers.NewGitService(nil, "")}
+	commitA, commitB, commitC := "commit-A", "commit-B", "commit-C"
+	gitSvc.head.Store(&commitA)
+
+	deployer := &blockingDeployer{
+		started: make(chan string, 1),
+		release: make(chan struct{}),
+	}
+
+	// Push A starts deploying and blocks inside DeployComposeStack (status=Deploying).
+	require.NoError(t, RedeployFromWebhook(t.Context(), id, deployer, db, gitSvc, nil, GitPush{WebhookID: "coalesce-hook", DeliveryID: "del-A"}))
+	select {
+	case got := <-deployer.started:
+		require.Equal(t, commitA, got)
+	case <-time.After(3 * time.Second):
+		t.Fatal("first webhook deploy never started")
+	}
+
+	live, err := db.Stack().Read(id)
+	require.NoError(t, err)
+	require.Equal(t, portainer.StackStatusDeploying, live.Status)
+
+	// Push B arrives while A is deploying -> queued as pending.
+	gitSvc.head.Store(&commitB)
+	require.NoError(t, RedeployFromWebhook(t.Context(), id, deployer, db, gitSvc, nil, GitPush{WebhookID: "coalesce-hook", DeliveryID: "del-B"}))
+	// Push C arrives while A is still deploying -> replaces pending B.
+	gitSvc.head.Store(&commitC)
+	require.NoError(t, RedeployFromWebhook(t.Context(), id, deployer, db, gitSvc, nil, GitPush{WebhookID: "coalesce-hook", DeliveryID: "del-C"}))
+	// Duplicate delivery of C is deduplicated.
+	require.NoError(t, RedeployFromWebhook(t.Context(), id, deployer, db, gitSvc, nil, GitPush{WebhookID: "coalesce-hook", DeliveryID: "del-C"}))
+
+	// Release Deploy A -> trailing refresh runs once for commit C (skipping superseded B).
+	close(deployer.release)
+	require.Eventually(t, func() bool {
+		st, err := db.Stack().Read(id)
+		return err == nil && st.Status == portainer.StackStatusActive && st.CurrentDeploymentInfo != nil && st.CurrentDeploymentInfo.ConfigHash == commitC
+	}, 3*time.Second, 15*time.Millisecond)
+
+	require.Equal(t, int32(2), deployer.callCount.Load())
+	require.Equal(t, []string{commitA, commitC}, deployer.deployed)
 }

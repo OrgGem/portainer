@@ -134,6 +134,7 @@ type (
 		DeleteEndpoint(ID portainer.EndpointID) error
 		HasTrafficGateway(ID portainer.EndpointID) (bool, error)
 		HasLogCollector(ID portainer.EndpointID) (bool, error)
+		HasInfrastructure(ID portainer.EndpointID) (bool, error)
 		GetNextIdentifier() int
 		BucketName() string
 	}
