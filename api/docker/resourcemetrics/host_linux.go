@@ -53,7 +53,11 @@ func HostFilesystem(root, source string) *Metric {
 	if unix.Fstatfs(int(f.Fd()), &s) != nil || s.Blocks == 0 {
 		return nil
 	}
-	m := Metric{Used: Number(float64(s.Blocks-s.Bfree) * float64(s.Bsize)), Total: Number(float64(s.Blocks) * float64(s.Bsize)), Unit: "bytes", Basis: "shared host filesystem; not a volume quota"}
+	var usedBlocks uint64
+	if s.Blocks >= s.Bfree {
+		usedBlocks = s.Blocks - s.Bfree
+	}
+	m := Metric{Used: Number(float64(usedBlocks) * float64(s.Bsize)), Total: Number(float64(s.Blocks) * float64(s.Bsize)), Unit: "bytes", Basis: "shared host filesystem; not a volume quota"}
 	return &m
 }
 
@@ -196,7 +200,7 @@ func hostMounts(root, data string) []Mount {
 		if capacity := HostFilesystem(root, target); capacity != nil {
 			mounts = append(mounts, Mount{device: left[2], Target: target, Name: unescape.Replace(right[1]), Type: fs, ReadOnly: strings.Contains(","+left[5]+",", ",ro,"), Data: *capacity})
 		}
-		if len(mounts) >= 128 {
+		if len(mounts) >= 1024 {
 			break
 		}
 	}

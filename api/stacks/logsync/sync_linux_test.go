@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func testJob() Job {
@@ -193,4 +194,42 @@ func TestRejectUnsafeLocations(t *testing.T) {
 	require.NoError(t, os.Symlink(seg, filepath.Join(filepath.Dir(seg), "02.jsonl")))
 	require.ErrorContains(t, run(), "regular")
 	require.NoFileExists(t, filepath.Join(dst, "app_a_20261215.jsonl"))
+}
+
+func TestSyncSucceedsWhileArchiveRootLockedByLogstore(t *testing.T) {
+	src, dst, write := dirs(t)
+	write("15/00.jsonl", "{\"ok\":true}\n")
+	// Simulate HostWorker (logstore) holding LOCK_EX on the archive root directory.
+	lockDir, err := os.Open(src)
+	require.NoError(t, err)
+	defer lockDir.Close()
+	require.NoError(t, unix.Flock(int(lockDir.Fd()), unix.LOCK_EX|unix.LOCK_NB))
+	defer unix.Flock(int(lockDir.Fd()), unix.LOCK_UN)
+
+	j := testJob()
+	res, err := j.Run(src, dst, "2026-12-15", now)
+	require.NoError(t, err)
+	require.Equal(t, "Published", res.Status)
+	require.EqualValues(t, 1, res.Rows)
+}
+
+func TestRuleVersionConflictAndIntervalEmptyAt(t *testing.T) {
+	src, dst, write := dirs(t)
+	write("15/00.jsonl", "1\n")
+	j := testJob()
+	j.EveryMinutes = 15
+	j.At = ""
+	require.NoError(t, j.Validate())
+	_, err := j.Run(src, dst, "2026-12-15", now)
+	require.NoError(t, err)
+
+	// Same rule bumped from v2 to v3 should return ErrRuleVersion.
+	j.Directory = strings.TrimSuffix(j.Directory, "/v2") + "/v3"
+	_, err = j.Run(src, dst, "2026-12-15", now)
+	require.ErrorIs(t, err, ErrRuleVersion)
+
+	// Daily schedule (EveryMinutes=0) still requires HH:MM in At.
+	j.EveryMinutes = 0
+	j.At = ""
+	require.ErrorContains(t, j.Validate(), "HH:MM")
 }

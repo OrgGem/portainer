@@ -1,9 +1,11 @@
 package docker
 
 import (
+	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
 	dockertypes "github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/http/proxy/factory/utils"
+	"github.com/portainer/portainer/api/http/security"
 	"net/http"
 	"strings"
 )
@@ -26,7 +28,45 @@ func (t *Transport) executeRestrictedContainerRequest(r *http.Request, id string
 		if err != nil {
 			return nil, err
 		}
-		if dockertypes.IsManagedComposeBuilder(item) || dockertypes.IsManagedLogCollector(item) || dockertypes.IsManagedGateway(item) {
+		if dockertypes.IsManagedInfrastructureContainer(item) {
+			return utils.WriteAccessDeniedResponse()
+		}
+	}
+	return t.executeDockerRequest(r)
+}
+
+// pruneContainersOperation prevents scoped environment admins from pruning
+// stopped managed infrastructure containers (such as paused Vector collectors,
+// daily log sync workers, or traffic gateways).
+func (t *Transport) pruneContainersOperation(r *http.Request) (*http.Response, error) {
+	tokenData, err := security.RetrieveTokenData(r)
+	if err != nil {
+		return nil, err
+	}
+	if tokenData.Role == portainer.AdministratorRole {
+		return t.executeDockerRequest(r)
+	}
+	access, err := t.standaloneAccess(r)
+	if err != nil {
+		return nil, err
+	}
+	if !access.EnvironmentAdmin() {
+		return utils.WriteAccessDeniedResponse()
+	}
+	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+	list, err := cli.ContainerList(r.Context(), container.ListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range list {
+		if item.State == "running" || item.State == "restarting" {
+			continue
+		}
+		if dockertypes.IsManagedInfrastructureSummary(item) {
 			return utils.WriteAccessDeniedResponse()
 		}
 	}

@@ -1,3 +1,5 @@
 FROM portainer/portainer-ce:2.45.5
+ARG LOGSYNC_IMAGE=orggem/portainer-logsync:local
+ENV PORTAINER_LOG_SYNC_IMAGE=$LOGSYNC_IMAGE
 COPY dist/portainer /portainer
 COPY dist/public /public

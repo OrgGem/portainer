@@ -63,6 +63,14 @@ func (s Settings) Location() *time.Location {
 	return time.UTC
 }
 
+// ErrArchiveExpired indicates that archive segments previously used to publish
+// a daily file have expired or shrank; the published daily file is preserved.
+var ErrArchiveExpired = errors.New("archive segments expired or shrank, previous daily file preserved")
+
+// ErrRuleVersion indicates that an existing daily file was published by a
+// different version of the same export rule.
+var ErrRuleVersion = errors.New("daily file already belongs to another version of this rule; choose a new directory or filename pattern")
+
 func (s Settings) Validate(codec string) error {
 	if !s.Left.valid() || !s.Right.valid() {
 		return errors.New("choose trim modes and provide literal characters for custom trim")
@@ -70,13 +78,15 @@ func (s Settings) Validate(codec string) error {
 	if s.Timezone != "Asia/Ho_Chi_Minh" && s.Timezone != "UTC" {
 		return errors.New("unsupported timezone")
 	}
-	if t, e := time.Parse("15:04", s.At); e != nil || s.At != t.Format("15:04") {
-		return errors.New("use HH:MM for the daily schedule")
-	}
 	switch s.EveryMinutes {
 	case 0, 15, 60, 360:
 	default:
 		return errors.New("invalid sync interval")
+	}
+	if s.EveryMinutes == 0 || s.At != "" {
+		if t, e := time.Parse("15:04", s.At); e != nil || s.At != t.Format("15:04") {
+			return errors.New("use HH:MM for the daily schedule")
+		}
 	}
 	switch codec {
 	case "JSONL", "CSV", "TSV":

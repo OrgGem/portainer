@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Box, Maximize, Minus, Network, Plus, Server } from 'lucide-react';
 
 import { Edge, kinds, Resource } from './graph';
@@ -6,7 +6,8 @@ import styles from './NetworkMap.module.css';
 
 const card = 174;
 const middle = 66;
-const lane = 2 * card + middle + 52;
+const margin = 40;
+const lane = 2 * card + middle + margin * 2;
 const gap = 86;
 const step = 72;
 const top = 100;
@@ -18,6 +19,7 @@ function layout(nodes: Resource[]) {
     new Map(nodes.map((n) => [n.host.Id, n.host])).values()
   );
   const positions = new Map<Resource, Position>();
+  const ordered: Resource[] = [];
   let rows = 0;
   hosts.forEach((host, index) => {
     const members = nodes.filter((n) => n.host.Id === host.Id);
@@ -25,13 +27,16 @@ function layout(nodes: Resource[]) {
     const containers = members.filter((n) => n.kind === 'container');
     const count = Math.max(networks.length, containers.length);
     rows = Math.max(rows, count);
-    [networks, containers].forEach((column, side) => {
-      const left = side === index % 2;
+    const columns =
+      index % 2 === 0 ? [networks, containers] : [containers, networks];
+    columns.forEach((column, colIdx) => {
+      const left = colIdx === 0;
       column
         .sort((a, b) => a.name.localeCompare(b.name))
         .forEach((node, i) => {
+          ordered.push(node);
           positions.set(node, {
-            x: index * (lane + gap) + 26 + (left ? 0 : card + middle),
+            x: index * (lane + gap) + margin + (left ? 0 : card + middle),
             y: top + step * (((i + 0.5) * count) / column.length),
             left,
             lane: index,
@@ -42,7 +47,8 @@ function layout(nodes: Resource[]) {
   return {
     hosts,
     positions,
-    width: hosts.length * (lane + gap) - gap,
+    ordered,
+    width: Math.max(lane, hosts.length * (lane + gap) - gap),
     height: top + rows * step + 14,
   };
 }
@@ -78,11 +84,18 @@ export type GraphProps = {
 };
 
 export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
-  const { hosts, positions, width, height } = layout(nodes);
-  const related = new Set(
-    edges
-      .filter((e) => selected === e.from || selected === e.to)
-      .flatMap((e) => [e.from, e.to])
+  const { hosts, positions, ordered, width, height } = useMemo(
+    () => layout(nodes),
+    [nodes]
+  );
+  const related = useMemo(
+    () =>
+      new Set(
+        edges
+          .filter((e) => selected === e.from || selected === e.to)
+          .flatMap((e) => [e.from, e.to])
+      ),
+    [edges, selected]
   );
   const [scale, setScale] = useState<number | 'auto' | 'fit'>('auto');
   const [fit, setFit] = useState(1);
@@ -94,7 +107,9 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
     const observer = new ResizeObserver(([entry]) => {
       const box = entry.contentRect;
       if (box.width && box.height)
-        setFit(Math.min(1, box.width / width, box.height / height));
+        setFit(
+          Math.max(0.2, Math.min(1, box.width / width, box.height / height))
+        );
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -102,7 +117,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
   const zoom =
     typeof scale === 'number'
       ? scale
-      : Math.max(fit, scale === 'auto' ? 0.7 : 0);
+      : Math.max(fit, scale === 'auto' ? 0.7 : 0.2);
   const active = selected && positions.get(selected);
   useEffect(() => {
     const el = viewport.current;
@@ -131,6 +146,12 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
           )
             return;
           const el = event.currentTarget;
+          const rect = el.getBoundingClientRect();
+          if (
+            event.clientX >= rect.left + el.clientWidth ||
+            event.clientY >= rect.top + el.clientHeight
+          )
+            return;
           el.setPointerCapture(event.pointerId);
           drag.current = {
             x: event.clientX + el.scrollLeft,
@@ -208,7 +229,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
                 );
               })}
             </svg>
-            {nodes.map((node) => {
+            {ordered.map((node) => {
               const pos = positions.get(node);
               if (!pos) return null;
               const isNetwork = node.kind === 'network';
@@ -248,8 +269,8 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
         <button
           type="button"
           aria-label="Zoom out"
-          disabled={zoom <= 0.4}
-          onClick={() => setScale(Math.max(0.4, zoom - 0.1))}
+          disabled={zoom <= 0.2}
+          onClick={() => setScale(Math.max(0.2, zoom - 0.1))}
         >
           <Minus size={15} />
         </button>

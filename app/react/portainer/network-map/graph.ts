@@ -113,6 +113,10 @@ export function inventory(
   });
   const byName = indexBy(nodes, (n) => n.name);
 
+  const containersById = new Map<string, Resource>();
+  const containersByName = new Map<string, Resource[]>();
+  const sharedNamespaces: Array<{ from: Resource; target: string }> = [];
+
   containers.forEach((c) => {
     if (!c.Id) return;
     const labels = c.Labels || {};
@@ -147,25 +151,44 @@ export function inventory(
       running: c.State === 'running',
     };
     add(node, labels);
+    containersById.set(c.Id, node);
+    const sameName = containersByName.get(name) || [];
+    sameName.push(node);
+    containersByName.set(name, sameName);
     if (project) {
-      labels['com.docker.compose.depends_on']?.split(',').forEach((entry) => {
-        const dep = entry.trim().split(':')[0];
-        if (dep)
-          references.push({
-            from: node,
-            address: `${host.Id}/${project}/${dep}`,
-            kind: 'dependency',
-          });
+      const deps = new Set(
+        labels['com.docker.compose.depends_on']
+          ?.split(',')
+          .map((entry) => entry.trim().split(':')[0])
+          .filter(Boolean)
+      );
+      deps.forEach((dep) => {
+        references.push({
+          from: node,
+          address: `${host.Id}/${project}/${dep}`,
+          kind: 'dependency',
+        });
       });
+    }
+    const networkMode = c.HostConfig?.NetworkMode;
+    if (networkMode?.startsWith('container:')) {
+      const target = networkMode.slice('container:'.length).trim();
+      if (target) {
+        sharedNamespaces.push({ from: node, target });
+      }
     }
     Object.entries(c.NetworkSettings?.Networks || {}).forEach(
       ([network, endpoint]) => {
         const candidates = byName.get(network);
+        const scoped =
+          candidates && candidates.length > 1 && node.nodeName
+            ? candidates.filter((n) => n.nodeName === node.nodeName)
+            : candidates;
         // Never fall back to a name if Docker provided an unmatched ID.
         const target = endpoint?.NetworkID
           ? byId.get(endpoint.NetworkID)
-          : candidates?.length === 1
-            ? candidates[0]
+          : scoped?.length === 1
+            ? scoped[0]
             : undefined;
         if (!target) {
           missing += 1;
@@ -181,6 +204,39 @@ export function inventory(
         });
       }
     );
+  });
+
+  sharedNamespaces.forEach(({ from, target }) => {
+    let to = containersById.get(target);
+    if (!to) {
+      const byContainerName = containersByName.get(target.replace(/^\//, ''));
+      if (byContainerName?.length === 1) {
+        [to] = byContainerName;
+      } else if (byContainerName && byContainerName.length > 1 && from.nodeName) {
+        const sameNode = byContainerName.filter(
+          (n) => n.nodeName === from.nodeName
+        );
+        if (sameNode.length === 1) [to] = sameNode;
+      }
+    }
+    if (!to) {
+      const prefixMatches = Array.from(containersById.values()).filter((n) =>
+        n.id.startsWith(target)
+      );
+      if (prefixMatches.length === 1) [to] = prefixMatches;
+    }
+    if (!to) {
+      missing += 1;
+      return;
+    }
+    if (to !== from) {
+      edges.push({
+        from,
+        to,
+        kind: 'membership',
+        detail: 'shared network namespace',
+      });
+    }
   });
 
   return { host, nodes, edges, references, missing };
@@ -224,7 +280,7 @@ export function connect(inventories: Inventory[], links: LocalLink[]) {
   links.forEach((link) => {
     const from = byKey.get(link.from);
     const to = byKey.get(link.to);
-    if (from && to)
+    if (from && to && from !== to)
       edges.push({ from, to, kind: 'manual', detail: link.label });
   });
   return { nodes, edges, missing };

@@ -137,6 +137,7 @@ function EnvironmentPicker({
     queryFn: ({ signal }) => getInventories(selected, signal),
     // Resource references on edges must point to nodes from the same snapshot.
     structuralSharing: false,
+    keepPreviousData: true,
     enabled: !!selected.length,
   });
 
@@ -194,16 +195,19 @@ function EnvironmentPicker({
       {!selected.length && (
         <p>Select one or more environments to view the map.</p>
       )}
+      {!!selected.length && result.isFetching && (
+        <p role="status">Loading map…</p>
+      )}
       {result.isError && (
         <p role="alert">Unable to load the map. Refresh to try again.</p>
       )}
-      {!!result.data?.failed.length && (
+      {!!selected.length && !!result.data?.failed.length && (
         <p className={styles.notice} role="alert">
           Inventory unavailable for{' '}
           {result.data.failed.map((h) => h.Name).join(', ')}. Refresh to retry.
         </p>
       )}
-      {!!result.data?.inventories.length && (
+      {!!selected.length && !!result.data?.inventories.length && (
         <MapPanel
           key={userId}
           userId={userId}

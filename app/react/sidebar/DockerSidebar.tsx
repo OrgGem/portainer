@@ -20,6 +20,7 @@ import {
 import { Authorized, useIsEnvironmentAdmin } from '@/react/hooks/useUser';
 import { useInfo } from '@/react/docker/proxy/queries/useInfo';
 import { useApiVersion } from '@/react/docker/proxy/queries/useVersion';
+import { supportsNetworkMap } from '@/react/portainer/network-map/supportsNetworkMap';
 
 import { SidebarItem } from './SidebarItem';
 import { DashboardLink } from './items/DashboardLink';
@@ -40,12 +41,16 @@ export function DockerSidebar({ environmentId, environment }: Props) {
     environment.SecuritySettings.allowStackManagementForRegularUsers;
 
   const envInfoQuery = useInfo(environmentId, {
-    select: (info) => !!info.Swarm?.NodeID && !!info.Swarm?.ControlAvailable,
+    select: (info) => ({
+      isSwarm: !!info.Swarm?.NodeID,
+      isSwarmManager: !!info.Swarm?.NodeID && !!info.Swarm?.ControlAvailable,
+    }),
   });
 
   const apiVersion = useApiVersion(environmentId);
 
-  const isSwarmManager = envInfoQuery.data;
+  const isSwarm = envInfoQuery.data?.isSwarm;
+  const isSwarmManager = envInfoQuery.data?.isSwarmManager;
 
   const setupSubMenuProps = isSwarmManager
     ? {
@@ -75,16 +80,15 @@ export function DockerSidebar({ environmentId, environment }: Props) {
         platformPath="docker"
         data-cy="dockerSidebar-dashboard"
       />
-      {(environment.Type === 1 || environment.Type === 2) &&
-        !isSwarmManager && (
-          <SidebarItem
-            icon={Activity}
-            to="docker.monitoring"
-            params={{ endpointId: environmentId }}
-            label="Monitoring"
-            data-cy="dockerSidebar-monitoring"
-          />
-        )}
+      {supportsNetworkMap(environment) && !isSwarm && (
+        <SidebarItem
+          icon={Activity}
+          to="docker.monitoring"
+          params={{ endpointId: environmentId }}
+          label="Monitoring"
+          data-cy="dockerSidebar-monitoring"
+        />
+      )}
       <SidebarParent
         icon={Edit}
         label="Templates"

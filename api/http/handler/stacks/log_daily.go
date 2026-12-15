@@ -280,12 +280,17 @@ func (h *Handler) logDaily(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		}
 		log.Info().Int("environment", env).Int("actor", int(actor.UserID)).Str("rule", id).Str("action", change.Action).Msg("Daily log sync request")
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	baseCtx := r.Context()
+	if change.Action != "status" {
+		baseCtx = context.WithoutCancel(baseCtx)
+	}
+	timeout := 90 * time.Second
+	ctx, cancel := context.WithTimeout(baseCtx, timeout)
 	defer cancel()
 	if h.DockerClientFactory == nil {
 		return httperror.Conflict("Docker unavailable", nil)
 	}
-	d, err := h.DockerClientFactory.CreateClient(ep, "", nil)
+	d, err := h.DockerClientFactory.CreateClient(ep, "", &timeout)
 	if err != nil {
 		return httperror.Conflict("Docker unavailable", nil)
 	}

@@ -38,7 +38,11 @@ export async function dockerMaxAPIVersionInterceptor(
       }
 
       const { data } = await envVersionAxios.get<SystemVersion>(
-        buildDockerProxyUrl(envId, 'version')
+        buildDockerProxyUrl(envId, 'version'),
+        {
+          signal: config.signal,
+          timeout: config.timeout,
+        }
       );
 
       const apiVersion = parseFloat(data.ApiVersion ?? '0');

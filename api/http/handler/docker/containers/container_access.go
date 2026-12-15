@@ -39,8 +39,8 @@ func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *po
 		return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to inspect the container", err)
 	}
 
-	if !securityContext.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedComposeBuilder(inspect) {
-		return dockercontainer.InspectResponse{}, httperror.Forbidden("Managed Compose builders can only be modified by global administrators", nil)
+	if !securityContext.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedInfrastructureContainer(inspect) {
+		return dockercontainer.InspectResponse{}, httperror.Forbidden("Managed infrastructure containers can only be modified by global administrators", nil)
 	}
 
 	var labels map[string]string

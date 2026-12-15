@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"bytes"
 	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
@@ -116,4 +117,71 @@ func TestManagedLogCollectorProtectsContainerAndVolumes(t *testing.T) {
 			resp.Body.Close()
 		})
 	}
+}
+
+func TestManagedLogSyncProtectedFromVolumesFromAndPrune(t *testing.T) {
+	_, ds := datastore.MustNewTestStore(t, true, false)
+	logsyncContainer := container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "sync1", Name: "/portainer-logsync-1-abc"},
+		Config:            &container.Config{Labels: map[string]string{"io.portainer.log-sync.rule": "abc"}},
+		Mounts:            []container.MountPoint{{Name: "portainer-vector-1"}},
+	}
+	appContainer := container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "app1", Name: "/app"},
+		Config:            &container.Config{},
+	}
+	stoppedList := []container.Summary{
+		{ID: "sync1", Names: []string{"/portainer-logsync-1-abc"}, State: "exited", Labels: map[string]string{"io.portainer.log-sync.rule": "abc"}},
+	}
+	routes := RoutesDefinition{
+		{"GET", "/containers/sync1/json"}: logsyncContainer,
+		{"GET", "/containers/app1/json"}:  appContainer,
+		{"POST", "/containers/create"}:    map[string]string{"Id": "new1"},
+		{"GET", "/containers/json"}:       stoppedList,
+		{"POST", "/containers/prune"}:     struct{}{},
+	}
+	srv, version := mockDockerAPIServer(t, routes)
+	defer srv.Close()
+	ep := &portainer.Endpoint{
+		ID:   1,
+		URL:  srv.URL,
+		Type: portainer.DockerEnvironment,
+		UserAccessPolicies: portainer.UserAccessPolicies{
+			8: {StandaloneRole: portainer.StandaloneEnvironmentAdmin},
+		},
+	}
+	require.NoError(t, ds.Endpoint().Create(ep))
+	transport := &Transport{endpoint: ep, dataStore: ds, HTTPTransport: &http.Transport{}}
+
+	// StandaloneEnvironmentAdmin cannot mount VolumesFrom a logsync worker.
+	createBody := []byte(`{"Image":"alpine","HostConfig":{"VolumesFrom":["sync1:ro"]}}`)
+	req := httptest.NewRequest(http.MethodPost, srv.URL+"/v"+version+"/containers/create", bytes.NewReader(createBody))
+	req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: 8, Role: portainer.StandardUserRole}))
+	resp, err := transport.decorateContainerCreationOperation(req, containerObjectIdentifier, portainer.ContainerResourceControl)
+	require.ErrorIs(t, err, ErrBindMountsForbidden)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	// Global admin is still allowed.
+	req = httptest.NewRequest(http.MethodPost, srv.URL+"/v"+version+"/containers/create", bytes.NewReader(createBody))
+	req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: 1, Role: portainer.AdministratorRole}))
+	resp, err = transport.decorateContainerCreationOperation(req, containerObjectIdentifier, portainer.ContainerResourceControl)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
+
+	// StandaloneEnvironmentAdmin cannot prune when a stopped logsync worker exists.
+	req = httptest.NewRequest(http.MethodPost, srv.URL+"/v"+version+"/containers/prune", nil)
+	req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: 8, Role: portainer.StandardUserRole}))
+	resp, err = transport.pruneContainersOperation(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+	resp.Body.Close()
+
+	// Global admin can still prune.
+	req = httptest.NewRequest(http.MethodPost, srv.URL+"/v"+version+"/containers/prune", nil)
+	req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: 1, Role: portainer.AdministratorRole}))
+	resp, err = transport.pruneContainersOperation(req)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	resp.Body.Close()
 }

@@ -262,6 +262,7 @@ function DailyForm({
     busy ||
     custom ||
     !settings.Pattern ||
+    (!settings.EveryMinutes && !settings.At) ||
     (!!source.StackID && !service);
   return (
     <div className="mt-3 space-y-3">
@@ -295,6 +296,9 @@ function DailyForm({
                 value={service}
                 onChange={(e) => setChosen(e.target.value)}
               >
+                {service && !(source.Services || []).includes(service) && (
+                  <option value={service}>{service}</option>
+                )}
                 {source.Services?.map((s) => (
                   <option key={s}>{s}</option>
                 ))}
@@ -349,7 +353,16 @@ function DailyForm({
               <select
                 className="form-control"
                 value={settings.EveryMinutes}
-                onChange={(e) => edit({ EveryMinutes: Number(e.target.value) })}
+                onChange={(e) => {
+                  const EveryMinutes = Number(e.target.value);
+                  edit({
+                    EveryMinutes,
+                    At:
+                      EveryMinutes === 0 && !settings.At
+                        ? defaults.At
+                        : settings.At,
+                  });
+                }}
               >
                 <option value="0">Daily</option>
                 <option value="15">Every 15 minutes</option>
@@ -462,7 +475,7 @@ function DailyForm({
         <div className={styles.preview}>
           <strong>Output preview</strong>
           <div className={styles.output}>
-            {output && output + '/'}
+            {output && `${output.replace(/\/+$/, '')}/`}
             {preview.Filename}
           </div>
           <small>
@@ -526,6 +539,10 @@ export function DailySchedules({
       client.invalidateQueries(['vector-collector', environmentId]);
       client.invalidateQueries(['daily-files', environmentId]);
     },
+    onError: () => {
+      client.invalidateQueries(['vector-collector', environmentId]);
+      client.invalidateQueries(['daily-files', environmentId]);
+    },
   });
   const entries = Object.entries(collector.DailyWorkers || {});
   if (!entries.length) return null;
@@ -538,7 +555,7 @@ export function DailySchedules({
             {s.Output}/{s.Settings.Pattern}
           </code>
           <span>
-            {s.Service} · rule {id} · v{s.RuleVersion}
+            {s.Service ? `${s.Service} · ` : ''}rule {id} · v{s.RuleVersion}
           </span>
           <button
             type="button"

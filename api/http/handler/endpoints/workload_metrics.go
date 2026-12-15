@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	rm "github.com/portainer/portainer/api/docker/resourcemetrics"
@@ -104,15 +105,20 @@ type workloadCache struct {
 
 // Build immutable snapshots per environment, target and user. Only IDs that
 // are still authorized in the calling request are joined back to this batch.
-func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) workloadBatch {
-	v, _, _ := c.flight.Do(m.key, func() (any, error) {
+func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (workloadBatch, error) {
+	ch := c.flight.DoChan(m.key, func() (any, error) {
 		c.mu.Lock()
 		prev := c.entries[m.key]
 		c.mu.Unlock()
 		if time.Since(prev.at) < 30*time.Second {
 			return prev, nil
 		}
-		b := workloadBatch{samples: map[string]*workloadUsage{}, history: map[string]observation{}}
+		batchCtx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), 12*time.Second)
+		defer cancel()
+		bm := *m
+		bm.r = m.r.Clone(batchCtx)
+
+		b := workloadBatch{cursor: prev.cursor, samples: map[string]*workloadUsage{}, history: map[string]observation{}}
 		sort.Strings(ids)
 		for _, id := range ids {
 			if p, ok := prev.history[id]; ok && time.Since(p.at) < 10*time.Minute && len(b.history) < 600 {
@@ -121,21 +127,40 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) wor
 		}
 		// Three reads at a time for this batch, also under the global six-slot cache.
 		n := min(len(ids), 30)
-		if n > 0 {
-			b.cursor = (prev.cursor + n) % len(ids)
-		}
+		var nextIdx atomic.Int64
+		var completed atomic.Int64
 		var wg sync.WaitGroup
 		var mu sync.Mutex
 		for worker := 0; worker < min(n, 3); worker++ {
 			wg.Go(func() {
-				for i := worker; i < n && m.r.Context().Err() == nil; i += 3 {
+				for batchCtx.Err() == nil {
+					i := int(nextIdx.Add(1) - 1)
+					if i >= n {
+						return
+					}
 					id := ids[(prev.cursor+i)%len(ids)]
 					var inspect rm.Inspect
-					if _, err := m.read("/containers/"+id+"/json", &inspect, 0); err != nil || inspect.ID != id || !inspect.State.Running || inspect.State.Paused {
+					if _, err := bm.read("/containers/"+id+"/json", &inspect, 0); err != nil {
+						if batchCtx.Err() != nil {
+							return
+						}
+						completed.Add(1)
+						continue
+					}
+					if inspect.ID != id || !inspect.State.Running || inspect.State.Paused {
+						completed.Add(1)
 						continue
 					}
 					var stats rm.Stats
-					if _, err := m.read("/containers/"+id+"/stats?stream=false", &stats, 30*time.Second); err != nil || stats.Read.IsZero() {
+					if _, err := bm.read("/containers/"+id+"/stats?stream=false", &stats, 30*time.Second); err != nil {
+						if batchCtx.Err() != nil {
+							return
+						}
+						completed.Add(1)
+						continue
+					}
+					completed.Add(1)
+					if stats.Read.IsZero() {
 						continue
 					}
 					if start, err := time.Parse(time.RFC3339Nano, inspect.State.StartedAt); err == nil && stats.Read.Before(start) {
@@ -150,6 +175,16 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) wor
 			})
 		}
 		wg.Wait()
+		// Never poison the 30s cache when a batch fails/times out before collecting any sample.
+		if len(ids) > 0 && len(b.samples) == 0 && batchCtx.Err() != nil {
+			return workloadBatch{}, batchCtx.Err()
+		}
+		if n > 0 {
+			step := min(int(completed.Load()), n)
+			if step > 0 {
+				b.cursor = (prev.cursor + step) % len(ids)
+			}
+		}
 		b.at = time.Now().UTC()
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -168,7 +203,15 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) wor
 		c.entries[m.key] = b
 		return b, nil
 	})
-	return v.(workloadBatch)
+	select {
+	case <-m.r.Context().Done():
+		return workloadBatch{}, m.r.Context().Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return workloadBatch{}, r.Err
+		}
+		return r.Val.(workloadBatch), nil
+	}
 }
 
 func (c *workloadCache) workloads(m *metricsReader, info rm.Info) ([]workload, time.Time, error) {
@@ -194,7 +237,10 @@ func (c *workloadCache) workloads(m *metricsReader, info rm.Info) ([]workload, t
 		}
 		rows = append(rows, row)
 	}
-	b := c.sample(m, ids, info)
+	b, err := c.sample(m, ids, info)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
 	for i := range rows {
 		if rows[i].State == "running" || rows[i].State == "unhealthy" {
 			rows[i].Usage = b.samples[rows[i].ID]

@@ -323,6 +323,28 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 		if slices.ContainsFunc(referencedVolumeNames(host.Binds, host.Mounts), docker.IsManagedLogCollectorVolume) {
 			return forbiddenResponse, ErrBindMountsForbidden
 		}
+		if len(host.VolumesFrom) > 0 {
+			cli, err := transport.dockerClientFactory.CreateClient(transport.endpoint, request.Header.Get(portainer.PortainerAgentTargetHeader), nil)
+			if err != nil {
+				return nil, err
+			}
+			defer logs.CloseAndLogErr(cli)
+			for _, spec := range host.VolumesFrom {
+				ref, _, _ := strings.Cut(strings.TrimSpace(spec), ":")
+				if ref == "" {
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+				item, err := cli.ContainerInspect(request.Context(), ref)
+				if err != nil || docker.IsManagedInfrastructureContainer(item) {
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+				for _, m := range item.Mounts {
+					if docker.IsManagedLogCollectorVolume(m.Name) {
+						return forbiddenResponse, ErrBindMountsForbidden
+					}
+				}
+			}
+		}
 	}
 	if !isAdminOrEndpointAdmin {
 		securitySettings, err := transport.fetchEndpointSecuritySettings()

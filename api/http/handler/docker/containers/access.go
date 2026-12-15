@@ -27,8 +27,8 @@ func (h *Handler) authorizeContainer(r *http.Request, endpoint *portainer.Endpoi
 	if err != nil {
 		return "", httperror.NotFound("Container not found", err)
 	}
-	if !ctx.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedComposeBuilder(item) {
-		return "", httperror.Forbidden("Managed Compose builders can only be modified by global administrators", nil)
+	if !ctx.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedInfrastructureContainer(item) {
+		return "", httperror.Forbidden("Managed infrastructure containers can only be modified by global administrators", nil)
 	}
 	labels := map[string]string{}
 	if item.Config != nil {

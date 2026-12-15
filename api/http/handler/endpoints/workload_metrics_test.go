@@ -1,6 +1,7 @@
 package endpoints
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -111,4 +112,48 @@ func TestWorkloadBatch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWorkloadSampleDetachesFromCancelledLeader(t *testing.T) {
+	id := fmt.Sprintf("%064x", 1)
+	list := []dockerWorkload{{ID: id, State: "running", Names: []string{"/app-1"}}}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			_ = json.NewEncoder(w).Encode(list)
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			_, _ = fmt.Fprintf(w, `{"Id":"%s","State":{"Running":true,"StartedAt":"2024-01-01T00:00:00Z"}}`, id)
+		case strings.HasSuffix(r.URL.Path, "/stats"):
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			<-release
+			_, _ = fmt.Fprintf(w, `{"read":"%s","memory_stats":{"usage":100,"limit":1000}}`, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	})
+	var c workloadCache
+	cache := rm.NewCache()
+
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	m1 := &metricsReader{key: "u1", cache: cache, r: httptest.NewRequest("GET", "/", nil).WithContext(ctx1), proxy: proxy}
+	errCh := make(chan error, 1)
+	go func() {
+		_, _, err := c.workloads(m1, rm.Info{OSType: "linux", NCPU: 4})
+		errCh <- err
+	}()
+	<-started
+	// Cancel leader before stats finish; follower should still receive a valid sample.
+	cancel1()
+	require.ErrorIs(t, <-errCh, context.Canceled)
+	close(release)
+
+	m2 := &metricsReader{key: "u1", cache: cache, r: httptest.NewRequest("GET", "/", nil).WithContext(t.Context()), proxy: proxy}
+	rows, _, err := c.workloads(m2, rm.Info{OSType: "linux", NCPU: 4})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].Usage)
 }

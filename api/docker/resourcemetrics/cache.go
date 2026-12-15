@@ -55,7 +55,11 @@ func (c *Cache) Get(ctx context.Context, key string, ttl time.Duration, fetch fu
 		if s, ok := get(); ok {
 			return s, nil
 		}
-		s, err := c.fresh(ctx, fetch)
+		// Detach slot acquisition from the leader's request context so one
+		// client disconnect does not abort coalesced callers.
+		slotCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		s, err := c.fresh(slotCtx, fetch)
 		if err != nil {
 			return Sample{}, err
 		}
@@ -70,8 +74,16 @@ func (c *Cache) Get(ctx context.Context, key string, ttl time.Duration, fetch fu
 				size += len(e.Data)
 			}
 		}
-		if len(c.entries) >= 256 || size > 32<<20 {
-			clear(c.entries)
+		for len(c.entries) >= 256 || (size > 32<<20 && len(c.entries) > 0) {
+			var oldestKey string
+			var oldestExp time.Time
+			for k, e := range c.entries {
+				if oldestKey == "" || e.expires.Before(oldestExp) {
+					oldestKey, oldestExp = k, e.expires
+				}
+			}
+			size -= len(c.entries[oldestKey].Data)
+			delete(c.entries, oldestKey)
 		}
 		if len(s.Data) <= 8<<20 {
 			c.entries[key] = entry{s, now.Add(ttl)}

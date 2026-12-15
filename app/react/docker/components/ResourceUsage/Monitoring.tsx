@@ -713,12 +713,24 @@ function Storage({
   );
 }
 
+function workloadErrorMessage(error: unknown) {
+  const res = (
+    error as { response?: { status?: number; data?: { message?: string } } }
+  )?.response;
+  if (res?.status === 400 && res.data?.message) return res.data.message;
+  if (res?.status === 403)
+    return 'Workload metrics unavailable. Check container permissions.';
+  return 'Workload metrics unavailable.';
+}
+
 export function EnvironmentMonitoring() {
   const { user, isPureAdmin } = useCurrentUser();
   const { data: env } = useCurrentEnvironment();
   if (!env) return <p>Loading environment…</p>;
   if (!supportsNetworkMap(env))
     return <p>Monitoring requires a Docker environment.</p>;
+  if (env.Snapshots?.[0]?.Swarm)
+    return <p>Monitoring requires a Docker Standalone environment.</p>;
   return <Monitor key={`${env.Id}:${user.Id}`} env={env} admin={isPureAdmin} />;
 }
 
@@ -871,7 +883,7 @@ function Monitor({ env, admin }: { env: Environment; admin: boolean }) {
           ) : (
             <p>
               {loads.isError
-                ? 'Workload metrics unavailable. Check container permissions.'
+                ? workloadErrorMessage(loads.error)
                 : 'Collecting workload metrics…'}
             </p>
           ))}

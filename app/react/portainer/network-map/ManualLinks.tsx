@@ -8,15 +8,25 @@ import styles from './NetworkMap.module.css';
 function readLinks(key: string): LocalLink[] {
   try {
     const stored = get<LocalLink[]>(key, []);
-    return Array.isArray(stored)
-      ? stored.filter(
-          (l) =>
-            l &&
-            typeof l.from === 'string' &&
-            typeof l.to === 'string' &&
-            typeof l.label === 'string'
-        )
-      : [];
+    if (!Array.isArray(stored)) return [];
+    const seen = new Set<string>();
+    const valid: LocalLink[] = [];
+    stored.forEach((l) => {
+      if (
+        !l ||
+        typeof l.from !== 'string' ||
+        typeof l.to !== 'string' ||
+        typeof l.label !== 'string'
+      )
+        return;
+      const label = l.label.trim();
+      if (!l.from || !l.to || l.from === l.to || !label) return;
+      const id = `${l.from}:${l.to}:${label}`;
+      if (seen.has(id)) return;
+      seen.add(id);
+      valid.push({ from: l.from, to: l.to, label });
+    });
+    return valid;
   } catch {
     return [];
   }
@@ -116,22 +126,31 @@ export function ManualLinks({
           Add link
         </button>
       </form>
-      {links.map((l) => (
-        <div className={styles.bar} key={`${l.from}:${l.to}:${l.label}`}>
-          <strong>{l.label}</strong>
-          <span>
-            {names.get(l.from) || 'Source unavailable'} →{' '}
-            {names.get(l.to) || 'Target unavailable'}
-          </span>
-          <button
-            type="button"
-            aria-label={`Remove ${l.label}`}
-            onClick={() => update(links.filter((x) => x !== l))}
-          >
-            Remove
-          </button>
-        </div>
-      ))}
+      {links.map((l) => {
+        const duplicateLabel =
+          links.filter((other) => other.label === l.label).length > 1;
+        const fromLabel = names.get(l.from) || 'Source unavailable';
+        const toLabel = names.get(l.to) || 'Target unavailable';
+        return (
+          <div className={styles.bar} key={`${l.from}:${l.to}:${l.label}`}>
+            <strong>{l.label}</strong>
+            <span>
+              {fromLabel} → {toLabel}
+            </span>
+            <button
+              type="button"
+              aria-label={
+                duplicateLabel
+                  ? `Remove ${l.label} (${fromLabel} to ${toLabel})`
+                  : `Remove ${l.label}`
+              }
+              onClick={() => update(links.filter((x) => x !== l))}
+            >
+              Remove
+            </button>
+          </div>
+        );
+      })}
     </section>
   );
 }

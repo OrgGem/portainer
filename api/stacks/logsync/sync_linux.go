@@ -148,6 +148,17 @@ func (m manifest) save(dest *os.Root, dir *os.File, name string) error {
 	return dir.Sync()
 }
 
+var versionedRuleSource = regexp.MustCompile(`^(.*)/v[0-9]+/(UTC|Asia/Ho_Chi_Minh)$`)
+
+func sameRuleDifferentVersion(a, b string) bool {
+	if a == b {
+		return false
+	}
+	ma := versionedRuleSource.FindStringSubmatch(a)
+	mb := versionedRuleSource.FindStringSubmatch(b)
+	return ma != nil && mb != nil && ma[1] == mb[1] && ma[2] == mb[2]
+}
+
 // Authorize replacements by source and checksum, including a crash between
 // publishing the output and committing the final manifest.
 func loadManifest(dest *os.Root, file, meta, source, date string) (manifest, bool, error) {
@@ -155,7 +166,13 @@ func loadManifest(dest *os.Root, file, meta, source, date string) (manifest, boo
 	f, err := readFile(dest, meta)
 	if err == nil {
 		defer f.Close()
-		if json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&m) != nil || m.Source != source || m.Date != date {
+		if json.NewDecoder(io.LimitReader(f, 4<<20)).Decode(&m) != nil || m.Date != date {
+			return m, false, errors.New("filename already belongs to another export")
+		}
+		if m.Source != source {
+			if sameRuleDifferentVersion(m.Source, source) {
+				return m, false, ErrRuleVersion
+			}
 			return m, false, errors.New("filename already belongs to another export")
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -269,18 +286,9 @@ func (j Job) Run(archive, output, date string, now time.Time) (Result, error) {
 	if err != nil || os.SameFile(sourceRoot, st) {
 		return res, errors.New("use a different directory from the archive")
 	}
-	// Serialize jobs for a shared archive, even with separate output binds.
-	// Directory locks leave the read-only volume untouched.
-	archiveLock, err := root.Open(".")
-	if err != nil {
-		return res, err
-	}
-	defer archiveLock.Close()
-	if date != "" {
-		if err = syscall.Flock(int(archiveLock.Fd()), syscall.LOCK_EX); err != nil {
-			return res, err
-		}
-	}
+	// Do not flock the read-only /archive root directory: HostWorker (logstore)
+	// holds LOCK_EX on that same volume root inode for its entire lifetime.
+	// Concurrent archive mutations are safely detected via sameSnapshot().
 	flags := syscall.LOCK_EX
 	if date == "" {
 		flags |= syscall.LOCK_NB
@@ -337,7 +345,7 @@ func (j Job) Run(archive, output, date string, now time.Time) (Result, error) {
 		return res, err
 	}
 	if !covers(old.Segments, list) {
-		return res, errors.New("archive segments expired or shrank, previous daily file preserved")
+		return res, ErrArchiveExpired
 	}
 	if len(list) == 0 {
 		res.Status = "No data"

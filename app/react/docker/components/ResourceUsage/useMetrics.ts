@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import axios from '@/portainer/services/axios/axios';
@@ -11,21 +11,57 @@ export const minimumDelay = 30000;
 
 const queue: Array<() => void> = [];
 let active = 0;
-async function read<T>(path: string, observed: () => boolean, node?: string) {
-  if (active >= 3) await new Promise<void>((resolve) => queue.push(resolve));
-  else active += 1;
+
+function acquireSlot(signal?: AbortSignal) {
+  if (signal?.aborted) {
+    return Promise.reject(new Error('Cancelled'));
+  }
+  if (active < 3) {
+    active += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    function onAbort() {
+      const idx = queue.indexOf(grant);
+      if (idx >= 0) queue.splice(idx, 1);
+      reject(new Error('Cancelled'));
+    }
+    function grant() {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    queue.push(grant);
+  });
+}
+
+function releaseSlot() {
+  const next = queue.shift();
+  if (next) next();
+  else active -= 1;
+}
+
+async function read<T>(
+  path: string,
+  observed: () => boolean,
+  onSkip: () => void,
+  signal?: AbortSignal,
+  node?: string
+) {
+  await acquireSlot(signal);
   try {
-    if (document.hidden || !observed())
-      throw new Error('Sample no longer requested');
+    if (signal?.aborted || document.hidden || !observed()) {
+      onSkip();
+      throw new Error('Sample cancelled');
+    }
     const { data } = await axios.get<T>(path, {
       headers: withAgentTargetHeader(node),
       timeout: 22000,
+      signal,
     });
     return data;
   } finally {
-    const next = queue.shift();
-    if (next) next();
-    else active -= 1;
+    releaseSlot();
   }
 }
 
@@ -61,13 +97,27 @@ export function useMetrics<T = ResourceUsage>(
     return () => document.removeEventListener('visibilitychange', update);
   }, []);
   const client = useQueryClient();
-  const queryKey = ['resource-metrics', user, url, node || ''];
+  const queryKey = useMemo(
+    () => ['resource-metrics', user, url, node || ''] as const,
+    [user, url, node]
+  );
+  const cancelSilently = useCallback(() => {
+    void client.cancelQueries(
+      { queryKey, exact: true },
+      { silent: true, revert: true }
+    );
+  }, [client, queryKey]);
+  useEffect(() => {
+    if (!visible) cancelSilently();
+  }, [visible, cancelSilently]);
   const query = useQuery<T>({
     queryKey,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       read<T>(
         url,
         () => !!client.getQueryCache().find(queryKey)?.getObserversCount(),
+        cancelSilently,
+        signal,
         node
       ),
     enabled: false,
@@ -93,11 +143,14 @@ export function useMetrics<T = ResourceUsage>(
       (!interval && end && refresh <= end)
     )
       return undefined;
-    const wait = Math.max(
-      minimumDelay,
-      refresh > end ? 0 : interval,
-      Math.min(300000, minimumDelay * 2 ** errors.current)
-    );
+    const manual = refresh > end;
+    const wait = manual
+      ? minimumDelay
+      : Math.max(
+          minimumDelay,
+          interval,
+          Math.min(300000, minimumDelay * 2 ** errors.current)
+        );
     const timer = setTimeout(
       () => {
         if (!document.hidden) refetch({ cancelRefetch: false });

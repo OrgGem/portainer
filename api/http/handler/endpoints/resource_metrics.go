@@ -22,10 +22,11 @@ import (
 )
 
 type metricsReader struct {
-	r     *http.Request
-	proxy http.Handler
-	cache *resourcemetrics.Cache
-	key   string
+	r      *http.Request
+	proxy  http.Handler
+	cache  *resourcemetrics.Cache
+	key    string
+	target string
 }
 
 // Bounded recorder avoids returning raw Docker inspect data (Env, labels,
@@ -62,7 +63,13 @@ func (e metricsHTTPError) Error() string {
 
 func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Time, error) {
 	fetch := func() ([]byte, error) {
-		r := m.r.Clone(m.r.Context())
+		reqCtx := m.r.Context()
+		var cancel context.CancelFunc
+		if ttl > 0 {
+			reqCtx, cancel = context.WithTimeout(context.WithoutCancel(reqCtx), 15*time.Second)
+			defer cancel()
+		}
+		r := m.r.Clone(reqCtx)
 		u, err := url.Parse(path)
 		if err != nil {
 			return nil, err
@@ -73,7 +80,9 @@ func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Ti
 		r.Body = nil
 		r.ContentLength = 0
 		r.Header = make(http.Header)
-		r.Header.Set("X-PortainerAgent-Target", m.r.Header.Get("X-PortainerAgent-Target"))
+		if m.target != "" {
+			r.Header.Set("X-PortainerAgent-Target", m.target)
+		}
 		if rc, err := security.RetrieveRestrictedRequestContext(r); err == nil {
 			copy := *rc
 			r = r.WithContext(security.StoreRestrictedRequestContext(r, &copy))
@@ -128,9 +137,18 @@ func (h *Handler) metricsReader(r *http.Request) (*portainer.Endpoint, *metricsR
 	if err != nil {
 		return nil, nil, httperror.Forbidden("Permission denied", err)
 	}
+	target := ""
+	if ep.Type == portainer.AgentOnDockerEnvironment && (len(ep.Snapshots) == 0 || ep.Snapshots[0].Swarm) {
+		if rawTarget := r.Header.Get("X-PortainerAgent-Target"); rawTarget != "" {
+			if !metricsAgentTarget.MatchString(rawTarget) {
+				return nil, nil, httperror.BadRequest("Invalid agent target", nil)
+			}
+			target = rawTarget
+		}
+	}
 	// User scope also prevents reuse if Docker changes filtering of system/df.
-	key := fmt.Sprintf("%d:%s:%d:%s:", ep.ID, ep.URL, token.ID, r.Header.Get("X-PortainerAgent-Target"))
-	return ep, &metricsReader{r: r, proxy: p, cache: h.resourceMetrics, key: key}, nil
+	key := fmt.Sprintf("%d:%s:%d:%s:", ep.ID, ep.URL, token.ID, target)
+	return ep, &metricsReader{r: r, proxy: p, cache: h.resourceMetrics, key: key, target: target}, nil
 }
 
 func localMetricsRoot(ep *portainer.Endpoint) string {
@@ -144,7 +162,10 @@ func localMetricsRoot(ep *portainer.Endpoint) string {
 	return os.Getenv("PORTAINER_METRICS_HOST_ROOT")
 }
 
-var metricsContainerID = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+var (
+	metricsContainerID = regexp.MustCompile(`^[a-f0-9]{12,64}$`)
+	metricsAgentTarget = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
+)
 
 func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
@@ -227,7 +248,15 @@ func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httpe
 		u.Memory.Total = resourcemetrics.Number(float64(info.MemTotal))
 	}
 	if root := localMetricsRoot(ep); root != "" && info.OSType == "linux" {
-		sample, err := m.cache.Get(ctx, m.key+"host:"+root, 30*time.Second, func() ([]byte, error) { return json.Marshal(resourcemetrics.Host(ctx, root, info)) })
+		sample, err := m.cache.Get(ctx, m.key+"host:"+root, 30*time.Second, func() ([]byte, error) {
+			sampleCtx, sampleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer sampleCancel()
+			hostUsage := resourcemetrics.Host(sampleCtx, root, info)
+			if sampleCtx.Err() != nil {
+				return nil, sampleCtx.Err()
+			}
+			return json.Marshal(hostUsage)
+		})
 		if err == nil {
 			_ = json.Unmarshal(sample.Data, &u)
 		}

@@ -165,3 +165,19 @@ test('requires saving the Host mapping before using the daily file settings', as
   expect(screen.getByText('Sync now')).toBeDisabled();
   expect(screen.getByText('Enable schedule')).toBeDisabled();
 });
+
+test('disables actions when Daily run time is empty and restores when switching interval', async () => {
+  const { user } = setup();
+  await user.click(screen.getByText('Daily files'));
+  const timeInput = await screen.findByLabelText('Local run time');
+  fireEvent.change(timeInput, { target: { value: '' } });
+  expect(screen.getByText('Preview output')).toBeDisabled();
+
+  await user.selectOptions(screen.getByLabelText('Sync frequency'), '15');
+  expect(screen.queryByLabelText('Local run time')).not.toBeInTheDocument();
+  expect(screen.getByText('Preview output')).toBeEnabled();
+
+  await user.selectOptions(screen.getByLabelText('Sync frequency'), '0');
+  expect(screen.getByLabelText('Local run time')).toHaveValue('00:15');
+  expect(screen.getByText('Preview output')).toBeEnabled();
+});

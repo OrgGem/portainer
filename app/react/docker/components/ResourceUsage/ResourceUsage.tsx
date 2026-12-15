@@ -181,7 +181,7 @@ export function ResourceUsagePanel({
             title={`${data.source}\n${data.notes.join('\n')}\nStorage: ${data.storageSampledAt ? new Date(data.storageSampledAt).toLocaleTimeString() : 'unavailable'}`}
           >
             {data.state} · {new Date(data.sampledAt).toLocaleTimeString()} ·
-            refresh 10s
+            refresh 30s
           </div>
           {data.notes.length > 0 && (
             <div className="text-muted text-xs">{data.notes.join('. ')}</div>

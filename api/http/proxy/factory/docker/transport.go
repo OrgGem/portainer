@@ -389,7 +389,7 @@ func (transport *Transport) proxyContainerRequest(request *http.Request, unversi
 		return transport.decorateContainerCreationOperation(request, containerObjectIdentifier, portainer.ContainerResourceControl)
 
 	case "/containers/prune":
-		return transport.administratorOperation(request)
+		return transport.pruneContainersOperation(request)
 
 	case "/containers/json":
 		return transport.rewriteOperationWithLabelFiltering(request, transport.containerListOperation)

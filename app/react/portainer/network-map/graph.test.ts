@@ -159,3 +159,57 @@ test('manual notes are scoped to exact Docker resources and never migrate by nam
     1
   );
 });
+
+test('connects container network_mode namespaces, scopes multi-node fallbacks, and deduplicates depends_on', () => {
+  const netNodeA = {
+    ...bridge,
+    Id: 'bridge-a',
+    Portainer: { Agent: { NodeName: 'node-a' } },
+  };
+  const netNodeB = {
+    ...bridge,
+    Id: 'bridge-b',
+    Portainer: { Agent: { NodeName: 'node-b' } },
+  };
+  const stoppedOnA = {
+    Id: 'stopped-a',
+    Names: ['/stopped-a'],
+    Portainer: { Agent: { NodeName: 'node-a' } },
+    Labels: {
+      'com.docker.compose.project': 'shop',
+      'com.docker.compose.service': 'worker',
+      'com.docker.compose.depends_on':
+        'web:service_started:false,web:service_healthy:false',
+    },
+    NetworkSettings: { Networks: { app: {} } },
+  };
+  const webOnA = {
+    ...app,
+    Portainer: { Agent: { NodeName: 'node-a' } },
+    NetworkSettings: { Networks: { app: { NetworkID: 'bridge-a' } } },
+  };
+  const sidecar = {
+    Id: 'sidecar-1',
+    Names: ['/sidecar'],
+    HostConfig: { NetworkMode: 'container:web-1' },
+  };
+  const inv = inventory(
+    agent,
+    [netNodeA, netNodeB],
+    [webOnA, stoppedOnA, sidecar]
+  );
+  const graph = connect([inv], [
+    { from: '2/container/web-1', to: '2/container/web-1', label: 'self' },
+  ]);
+  expect(graph.missing).toBe(0);
+  expect(
+    graph.edges.filter((e) => e.from.id === 'stopped-a' && e.kind === 'membership')
+  ).toMatchObject([{ to: { id: 'bridge-a' } }]);
+  expect(
+    graph.edges.filter((e) => e.from.id === 'stopped-a' && e.kind === 'dependency')
+  ).toHaveLength(1);
+  expect(
+    graph.edges.filter((e) => e.from.id === 'sidecar-1')
+  ).toMatchObject([{ to: { id: 'web-1' }, detail: 'shared network namespace' }]);
+  expect(graph.edges.filter((e) => e.kind === 'manual')).toHaveLength(0);
+});
