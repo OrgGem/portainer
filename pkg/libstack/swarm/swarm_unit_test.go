@@ -6,10 +6,13 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/docker/cli/cli/compose/convert"
 	composetypes "github.com/docker/cli/cli/compose/types"
 	configtypes "github.com/docker/cli/cli/config/types"
+	registrytypes "github.com/docker/docker/api/types/registry"
 	"github.com/docker/docker/api/types/swarm"
 	"github.com/docker/docker/client"
 	dockerregistry "github.com/docker/docker/registry"
@@ -252,6 +255,89 @@ func Test_encodeRegistryAuth(t *testing.T) {
 			} else {
 				require.Equal(t, tt.expectedAuth, got)
 			}
+		})
+	}
+}
+
+func Test_encodeRegistryAuth_registryAddressForms(t *testing.T) {
+	t.Parallel()
+
+	const image = "registry.example.com:5000/team-a/app:1.0"
+
+	registry := func(username, address string) configtypes.AuthConfig {
+		return configtypes.AuthConfig{ServerAddress: address, Username: username, Password: "pass"}
+	}
+
+	tests := []struct {
+		name             string
+		registries       []configtypes.AuthConfig
+		expectedUsername string
+	}{
+		{
+			name:             "finds credentials when the URL is the image host",
+			registries:       []configtypes.AuthConfig{registry("host-robot", "registry.example.com:5000")},
+			expectedUsername: "host-robot",
+		},
+		{
+			name:             "finds credentials when the URL starts with http://",
+			registries:       []configtypes.AuthConfig{registry("host-robot", "http://registry.example.com:5000")},
+			expectedUsername: "host-robot",
+		},
+		{
+			name:             "finds credentials when the URL includes the image project",
+			registries:       []configtypes.AuthConfig{registry("team-a-robot", "registry.example.com:5000/team-a")},
+			expectedUsername: "team-a-robot",
+		},
+		{
+			name:             "finds credentials when the project URL has https:// and a slash",
+			registries:       []configtypes.AuthConfig{registry("team-a-robot", "https://registry.example.com:5000/team-a/")},
+			expectedUsername: "team-a-robot",
+		},
+		{
+			name:       "finds no credentials when the URL includes another project",
+			registries: []configtypes.AuthConfig{registry("team-b-robot", "registry.example.com:5000/team-b")},
+		},
+		{
+			name:       "finds no credentials when the URL project is only a name prefix",
+			registries: []configtypes.AuthConfig{registry("team-robot", "registry.example.com:5000/team")},
+		},
+		{
+			name:       "finds no credentials when the URL has a different port",
+			registries: []configtypes.AuthConfig{registry("other-port-robot", "registry.example.com")},
+		},
+		{
+			name: "finds the image project credentials over another project",
+			registries: []configtypes.AuthConfig{
+				registry("team-b-robot", "registry.example.com:5000/team-b"),
+				registry("team-a-robot", "registry.example.com:5000/team-a"),
+			},
+			expectedUsername: "team-a-robot",
+		},
+		{
+			name: "finds the longest match: the image project credentials over the bare host",
+			registries: []configtypes.AuthConfig{
+				registry("host-robot", "registry.example.com:5000"),
+				registry("team-a-robot", "registry.example.com:5000/team-a"),
+			},
+			expectedUsername: "team-a-robot",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			encoded, err := encodeRegistryAuth(image, tt.registries)
+			require.NoError(t, err)
+
+			if tt.expectedUsername == "" {
+				require.Empty(t, encoded)
+				return
+			}
+
+			decoded, err := registrytypes.DecodeAuthConfig(encoded)
+			require.NoError(t, err)
+			require.Equal(t, tt.expectedUsername, decoded.Username)
 		})
 	}
 }
@@ -1185,40 +1271,143 @@ func Test_deployServices_forceRecreate(t *testing.T) {
 	}
 }
 
-func Test_getServiceStatus(t *testing.T) {
+type serviceStatusTest struct {
+	name           string
+	serviceStatus  *swarm.ServiceStatus
+	tasks          []swarm.Task
+	newFailure     *swarm.Task
+	expectedStatus libstack.Status
+	expectedErrMsg string
+}
+
+func runServiceStatusTests(t *testing.T, tests []serviceStatusTest) {
+	t.Helper()
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			replicas := uint64(2)
+			svc := swarm.Service{
+				ID: "web",
+				Spec: swarm.ServiceSpec{
+					Annotations: swarm.Annotations{Name: "mystack_web"},
+					Mode:        swarm.ServiceMode{Replicated: &swarm.ReplicatedService{Replicas: &replicas}},
+				},
+				ServiceStatus: tt.serviceStatus,
+			}
+
+			status, errMsg := getServiceStatus(svc, tt.tasks, tt.newFailure)
+			require.Equal(t, tt.expectedStatus, status)
+			require.Equal(t, tt.expectedErrMsg, errMsg)
+		})
+	}
+}
+
+const newFailureMessage = "task: non-zero exit (1)"
+
+// With no task crashed since the deploy, the task counts decide.
+func Test_getServiceStatus_TaskCounts(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name           string
-		task           swarm.Task
-		expectedStatus libstack.Status
-		expectedErrMsg string
-	}{
+	runServiceStatusTests(t, []serviceStatusTest{
 		{
-			name:           "running task reports running",
-			task:           swarm.Task{Status: swarm.TaskStatus{State: swarm.TaskStateRunning}},
+			name:           "2 of 2 replicas running, so the service is running",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 2, DesiredTasks: 2},
 			expectedStatus: libstack.StatusRunning,
 		},
 		{
-			name:           "pending task reports starting",
-			task:           swarm.Task{Status: swarm.TaskStatus{State: swarm.TaskStatePending}},
+			name:           "4 tasks running for 2 replicas because the old tasks of a completed start-first update are still stopping, so the service is running",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 4, DesiredTasks: 2},
+			expectedStatus: libstack.StatusRunning,
+		},
+		{
+			name:           "scaled to 0 replicas, so the service is running",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 0, DesiredTasks: 0},
+			expectedStatus: libstack.StatusRunning,
+		},
+		{
+			name:           "1 of 2 replicas running, so the service is still starting",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 1, DesiredTasks: 2},
 			expectedStatus: libstack.StatusStarting,
 		},
 		{
-			name:           "failed task reports error with message",
-			task:           swarm.Task{Status: swarm.TaskStatus{State: swarm.TaskStateFailed, Err: "task: non-zero exit (1)"}},
-			expectedStatus: libstack.StatusError,
-			expectedErrMsg: "task: non-zero exit (1)",
+			name: "Docker older than 20.10 returns no task counts, so they are counted from the tasks and 2 of 2 replicas running means the service is running",
+			tasks: []swarm.Task{
+				{ServiceID: "web", Status: swarm.TaskStatus{State: swarm.TaskStateRunning}, DesiredState: swarm.TaskStateRunning},
+				{ServiceID: "web", Status: swarm.TaskStatus{State: swarm.TaskStateRunning}, DesiredState: swarm.TaskStateRunning},
+			},
+			expectedStatus: libstack.StatusRunning,
 		},
 		{
-			// Regression case for #13213: a rejected task must report an error, not "unknown".
-			name: "rejected task reports error with message",
-			task: swarm.Task{Status: swarm.TaskStatus{
-				State: swarm.TaskStateRejected,
-				Err:   "No such image: this-image-definitely-does-not-exist-xyz:latest",
-			}},
+			name: "Docker older than 20.10 returns no task counts, so they are counted from the tasks and 1 of 2 replicas running means the service is still starting",
+			tasks: []swarm.Task{
+				{ServiceID: "web", Status: swarm.TaskStatus{State: swarm.TaskStateRunning}, DesiredState: swarm.TaskStateRunning},
+				{ServiceID: "web", Status: swarm.TaskStatus{State: swarm.TaskStateStarting}, DesiredState: swarm.TaskStateRunning},
+			},
+			expectedStatus: libstack.StatusStarting,
+		},
+	})
+}
+
+// A task that crashed since the deploy is an error only while not enough tasks are
+// running.
+func Test_getServiceStatus_NewFailure(t *testing.T) {
+	t.Parallel()
+
+	runServiceStatusTests(t, []serviceStatusTest{
+		{
+			name:           "the only replica crashed and none is running, so the service is in error with the crash as the reason",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 0, DesiredTasks: 1},
+			newFailure:     &swarm.Task{Status: swarm.TaskStatus{State: swarm.TaskStateFailed, Err: newFailureMessage}},
 			expectedStatus: libstack.StatusError,
-			expectedErrMsg: "No such image: this-image-definitely-does-not-exist-xyz:latest",
+			expectedErrMsg: newFailureMessage,
+		},
+		{
+			name:           "a replica crashed but the task Swarm started to replace it is running, so the service is running",
+			serviceStatus:  &swarm.ServiceStatus{RunningTasks: 1, DesiredTasks: 1},
+			newFailure:     &swarm.Task{Status: swarm.TaskStatus{State: swarm.TaskStateFailed, Err: newFailureMessage}},
+			expectedStatus: libstack.StatusRunning,
+		},
+	})
+}
+
+func Test_serviceStatusFromTasks(t *testing.T) {
+	t.Parallel()
+
+	replicas := uint64(2)
+
+	task := func(serviceID string, state, desiredState swarm.TaskState) swarm.Task {
+		return swarm.Task{ServiceID: serviceID, Status: swarm.TaskStatus{State: state}, DesiredState: desiredState}
+	}
+
+	tests := []struct {
+		name     string
+		mode     swarm.ServiceMode
+		tasks    []swarm.Task
+		expected *swarm.ServiceStatus
+	}{
+		{
+			name: "replicated service: desired tasks come from the replica count, and every running task of the service counts, old ones still stopping included",
+			mode: swarm.ServiceMode{Replicated: &swarm.ReplicatedService{Replicas: &replicas}},
+			tasks: []swarm.Task{
+				task("web", swarm.TaskStateRunning, swarm.TaskStateRunning),
+				task("web", swarm.TaskStateRunning, swarm.TaskStateShutdown), // old task still stopping after an update
+				task("web", swarm.TaskStateFailed, swarm.TaskStateShutdown),
+				task("api", swarm.TaskStateRunning, swarm.TaskStateRunning),
+			},
+			expected: &swarm.ServiceStatus{RunningTasks: 2, DesiredTasks: 2},
+		},
+		{
+			name: "global service: desired tasks are the tasks of the service that Swarm wants running",
+			mode: swarm.ServiceMode{Global: &swarm.GlobalService{}},
+			tasks: []swarm.Task{
+				task("web", swarm.TaskStateRunning, swarm.TaskStateRunning),
+				task("web", swarm.TaskStatePending, swarm.TaskStateRunning),
+				task("web", swarm.TaskStateFailed, swarm.TaskStateShutdown),
+				task("api", swarm.TaskStateRunning, swarm.TaskStateRunning),
+			},
+			expected: &swarm.ServiceStatus{RunningTasks: 1, DesiredTasks: 2},
 		},
 	}
 
@@ -1226,18 +1415,87 @@ func Test_getServiceStatus(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			mock := &mockAPIClient{
-				taskListFn: func(context.Context, swarm.TaskListOptions) ([]swarm.Task, error) {
-					return []swarm.Task{tt.task}, nil
-				},
-			}
+			svc := swarm.Service{ID: "web", Spec: swarm.ServiceSpec{Mode: tt.mode}}
 
-			svc := swarm.Service{ID: "svc-id-1", Spec: swarm.ServiceSpec{Annotations: swarm.Annotations{Name: "mystack_web"}}}
-
-			status, errMsg, err := getServiceStatus(context.Background(), mock, svc)
-			require.NoError(t, err)
-			require.Equal(t, tt.expectedStatus, status)
-			require.Equal(t, tt.expectedErrMsg, errMsg)
+			require.Equal(t, tt.expected, serviceStatusFromTasks(svc, tt.tasks))
 		})
 	}
+}
+
+func Test_failedTaskIDs(t *testing.T) {
+	t.Parallel()
+
+	tasks := []swarm.Task{
+		{ID: "failed", Status: swarm.TaskStatus{State: swarm.TaskStateFailed}},
+		{ID: "rejected", Status: swarm.TaskStatus{State: swarm.TaskStateRejected}},
+		{ID: "running", Status: swarm.TaskStatus{State: swarm.TaskStateRunning}},
+		{ID: "shutdown", Status: swarm.TaskStatus{State: swarm.TaskStateShutdown}},
+	}
+
+	require.Equal(t, map[string]struct{}{"failed": {}, "rejected": {}}, failedTaskIDs(tasks))
+	require.NotNil(t, failedTaskIDs(nil), "an empty result must still mark the failed tasks as recorded")
+}
+
+func Test_latestNewFailureByService(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+
+	task := func(id, serviceID string, state swarm.TaskState, errMsg string, age time.Duration) swarm.Task {
+		return swarm.Task{
+			ID:        id,
+			ServiceID: serviceID,
+			Status:    swarm.TaskStatus{State: state, Err: errMsg, Timestamp: now.Add(-age)},
+		}
+	}
+
+	tasks := []swarm.Task{
+		task("old", "web", swarm.TaskStateFailed, "task: non-zero exit (137)", 0),
+		task("first", "web", swarm.TaskStateFailed, "task: non-zero exit (1)", 10*time.Second),
+		task("second", "web", swarm.TaskStateFailed, "task: non-zero exit (2)", 5*time.Second),
+		task("restarting", "web", swarm.TaskStatePending, "", 0),
+		task("missing-image", "api", swarm.TaskStateRejected, "No such image: missing:latest", time.Second),
+		task("healthy", "db", swarm.TaskStateRunning, "", time.Minute),
+	}
+
+	failures := latestNewFailureByService(tasks, map[string]struct{}{"old": {}})
+
+	require.Len(t, failures, 2)
+	require.Equal(t, "second", failures["web"].ID, "the newest failure not seen before the wait should be reported")
+	require.Equal(t, "missing-image", failures["api"].ID)
+}
+
+func Test_waitForStatus_ReportsTaskThatFailsAfterDeployBeforeStatusCheck(t *testing.T) {
+	t.Parallel()
+
+	const serviceID = "svc-id-web"
+
+	failedTask := func(id, errMsg string) swarm.Task {
+		return swarm.Task{ID: id, ServiceID: serviceID, Status: swarm.TaskStatus{State: swarm.TaskStateFailed, Err: errMsg}}
+	}
+
+	oldFailure := failedTask("old-task", "task: non-zero exit (137)")
+	newFailure := failedTask("new-task", newFailureMessage)
+	failedBeforeDeploy := map[string]struct{}{oldFailure.ID: {}}
+
+	apiClient := &mockAPIClient{
+		taskListFn: func(context.Context, swarm.TaskListOptions) ([]swarm.Task, error) {
+			return []swarm.Task{oldFailure, newFailure}, nil
+		},
+		serviceListFn: func(context.Context, swarm.ServiceListOptions) ([]swarm.Service, error) {
+			return []swarm.Service{{
+				ID:            serviceID,
+				ServiceStatus: &swarm.ServiceStatus{RunningTasks: 0, DesiredTasks: 1},
+			}}, nil
+		},
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		result := waitForStatus(ctx, apiClient, "mystack", libstack.StatusRunning, failedBeforeDeploy)
+
+		require.Equal(t, libstack.WaitResult{Status: libstack.StatusError, ErrorMsg: newFailureMessage}, result)
+	})
 }

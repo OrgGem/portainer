@@ -42,7 +42,12 @@ var singleflightGroup = &singleflight.Group{}
 // RedeployWhenChanged pull and redeploy the stack when git repo changed
 // Stack will always be redeployed if force deployment is set to true
 func RedeployWhenChanged(ctx context.Context, stackID portainer.StackID, deployer StackDeployer, datastore dataservices.DataStore, gitService portainer.GitService, fileService portainer.FileService) error {
-	return redeployForTrigger(ctx, stackID, deployer, datastore, gitService, fileService, GitPush{})
+	return redeployForTrigger(ctx, stackID, deployer, datastore, gitService, fileService, GitPush{}, false)
+}
+
+// RedeployWhenChangedFromWebhook pulls and redeploys the stack when git repo changed, including inactive stacks.
+func RedeployWhenChangedFromWebhook(ctx context.Context, stackID portainer.StackID, deployer StackDeployer, datastore dataservices.DataStore, gitService portainer.GitService, fileService portainer.FileService) error {
+	return redeployForTrigger(ctx, stackID, deployer, datastore, gitService, fileService, GitPush{}, true)
 }
 
 // RedeployFromWebhook rechecks the hook registration after resolving the stack.
@@ -50,10 +55,10 @@ func RedeployFromWebhook(ctx context.Context, stackID portainer.StackID, deploye
 	if push.WebhookID == "" {
 		return errors.New("missing stack webhook")
 	}
-	return redeployForTrigger(ctx, stackID, deployer, datastore, gitService, fileService, push)
+	return redeployForTrigger(ctx, stackID, deployer, datastore, gitService, fileService, push, true)
 }
 
-func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer StackDeployer, datastore dataservices.DataStore, gitService portainer.GitService, fileService portainer.FileService, push GitPush) error {
+func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer StackDeployer, datastore dataservices.DataStore, gitService portainer.GitService, fileService portainer.FileService, push GitPush, isWebhook bool) error {
 	stack, err := datastore.Stack().Read(stackID)
 	if dataservices.IsErrObjectNotFound(err) {
 		return scheduler.NewPermanentError(errors.WithMessagef(err, "failed to get the stack %v", stackID))
@@ -64,12 +69,12 @@ func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer
 	if push.WebhookID != "" && (stack.AutoUpdate == nil || !strings.EqualFold(stack.AutoUpdate.Webhook, push.WebhookID)) {
 		return errors.New("stack webhook changed")
 	}
-	isWebhook := push.WebhookID != ""
 	trigger := "schedule"
 	if isWebhook {
 		trigger = "webhook"
 	}
-	if stack.Status == portainer.StackStatusInactive {
+	if !isWebhook && stack.Status == portainer.StackStatusInactive {
+		log.Debug().Int("stack_id", int(stack.ID)).Msg("skipping the redeploy of an inactive stack")
 		runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Stack is stopped")
 		return nil
 	}
@@ -216,12 +221,12 @@ func redeployWhenChangedSecondStage(
 	// A queued refresh can follow a successful deployment with a newer
 	// UpdateDate. Only use the live configuration under the same registration,
 	// workflow, author and approval mode. Resolve the source again below.
-	if webhook && (live.AutoUpdate == nil || live.AutoUpdate.Webhook != stack.AutoUpdate.Webhook ||
+	if webhook && (live.AutoUpdate == nil || (stack.AutoUpdate != nil && live.AutoUpdate.Webhook != stack.AutoUpdate.Webhook) ||
 		live.GitApprovalRequired != stack.GitApprovalRequired || cmp.Or(live.UpdatedBy, live.CreatedBy) != user.Username) {
 		reason = "Stack webhook or approval settings changed"
 		return nil
 	}
-	if live.EndpointID != stack.EndpointID || live.WorkflowID != stack.WorkflowID || (!webhook && live.UpdateDate != stack.UpdateDate) || live.Status == portainer.StackStatusDeploying || live.Status == portainer.StackStatusInactive {
+	if live.EndpointID != stack.EndpointID || live.WorkflowID != stack.WorkflowID || (!webhook && (live.UpdateDate != stack.UpdateDate || live.Status == portainer.StackStatusInactive)) || live.Status == portainer.StackStatusDeploying {
 		reason = "Stack changed or is busy"
 		return nil
 	}
@@ -234,10 +239,28 @@ func redeployWhenChangedSecondStage(
 		}
 	}
 	reason = "Git source unavailable"
-	userContext, err := deploymentUserContext(datastore, user)
-	if err != nil {
+	var (
+		teamMemberships []portainer.TeamMembership
+		networkAccess   *stackutils.NetworkAccess
+	)
+	if err := datastore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var err error
+		teamMemberships, err = tx.TeamMembership().TeamMembershipsByUserID(user.ID)
+		if err != nil {
+			return err
+		}
+
+		if stack.Type == portainer.KubernetesStack {
+			return nil
+		}
+
+		networkAccess, err = LoadNetworkAccessTx(tx, endpoint.ID, user)
+
+		return err
+	}); err != nil {
 		return err
 	}
+	userContext := source.NewUserContext(user, teamMemberships)
 	gitSrc, file, err := workflows.GitSourceAndArtifactForStack(datastore, userContext, stack.WorkflowID, stack.ID)
 	if err != nil {
 		return errors.WithMessagef(err, "failed to load git config for stack %v", stack.ID)
@@ -361,7 +384,7 @@ func redeployWhenChangedSecondStage(
 	redeployStack := func(stack *portainer.Stack) error {
 		var err error
 
-		if err := ValidateStackForUser(stack, endpoint, user, deployer, fileService); err != nil {
+		if err := ValidateStackForUser(ctx, stack, endpoint, user, networkAccess, deployer, fileService); err != nil {
 			return err
 		}
 		switch stack.Type {

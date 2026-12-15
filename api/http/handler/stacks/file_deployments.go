@@ -10,6 +10,7 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/deployments"
@@ -94,7 +95,15 @@ func (h *Handler) redeployFileStack(w http.ResponseWriter, r *http.Request) *htt
 	if err != nil {
 		return httperror.Conflict("Connect the environment to a Docker Standalone host before redeploying", nil)
 	}
-	if err := deployments.ValidateStackForUser(s, ep, user.User, h.StackDeployer, h.FileService, security.ScopedEnvironmentAdmin(user, ep.ID)); err != nil {
+	var networkAccess *stackutils.NetworkAccess
+	if err := h.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var err error
+		networkAccess, err = deployments.LoadNetworkAccessTx(tx, ep.ID, user.User)
+		return err
+	}); err != nil {
+		return httperror.InternalServerError("Unable to load network access information", err)
+	}
+	if err := deployments.ValidateStackForUser(r.Context(), s, ep, user.User, networkAccess, h.StackDeployer, h.FileService, security.ScopedEnvironmentAdmin(user, ep.ID)); err != nil {
 		return httperror.Forbidden("Stack files are not allowed for this user", nil)
 	}
 	config, err := deployments.CreateComposeStackDeploymentConfigTx(h.DataStore, user, s, ep, h.FileService, h.StackDeployer, false, false, true)

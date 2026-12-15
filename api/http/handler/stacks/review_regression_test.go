@@ -70,10 +70,10 @@ func TestReviewEnvironmentAdminComposeValidation(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(stack.ProjectPath, stack.EntryPoint), []byte("services:\n  app:\n    image: alpine:3.20\n    privileged: true\n"), 0600))
 	endpoint := &portainer.Endpoint{ID: 1, Type: portainer.DockerEnvironment}
 	user := &portainer.User{Role: portainer.StandardUserRole, StandaloneEndpointRoles: map[portainer.EndpointID]portainer.StandaloneRole{1: portainer.StandaloneEnvironmentAdmin}}
-	err = deployments.ValidateStackForUser(stack, endpoint, user, &stubStackDeployer{}, fileService, true)
+	err = deployments.ValidateStackForUser(t.Context(), stack, endpoint, user, nil, &stubStackDeployer{}, fileService, true)
 	require.NoError(t, err)
 	user.Role = portainer.AdministratorRole
-	require.NoError(t, deployments.ValidateStackForUser(stack, endpoint, user, &stubStackDeployer{}, fileService))
+	require.NoError(t, deployments.ValidateStackForUser(t.Context(), stack, endpoint, user, nil, &stubStackDeployer{}, fileService))
 }
 
 func TestReviewStackFlagEnforced(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/http/security"
+	"github.com/portainer/portainer/pkg/agentidentity"
+	"github.com/portainer/portainer/pkg/agentsign"
 	"github.com/portainer/portainer/pkg/testhelpers"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +35,17 @@ func newTestAgentTransport(t *testing.T, signatureService portainer.DigitalSigna
 
 	return &agentTransport{
 		signatureService: signatureService,
-		baseTransport:    newBaseTransport(&http.Transport{}, &tokenManager{}, endpoint, nil, nil, nil),
+		baseTransport:    newBaseTransport(&http.Transport{}, newTestTokenManager(), endpoint, nil, nil, nil),
+	}
+}
+
+const standardUserID portainer.UserID = 2
+
+// newTestTokenManager caches a service account token for standardUserID, so a
+// standard user's round trip does not need a Kubernetes client to create one.
+func newTestTokenManager() *tokenManager {
+	return &tokenManager{
+		tokenCache: &tokenCache{userTokenCache: map[portainer.UserID]string{standardUserID: "standard-user-token"}},
 	}
 }
 
@@ -42,14 +54,30 @@ func newTestAgentTransport(t *testing.T, signatureService portainer.DigitalSigna
 func newAdminRequest(t *testing.T, url string) *http.Request {
 	t.Helper()
 
-	request := httptest.NewRequest(http.MethodGet, url, nil)
-	request.RequestURI = ""
-
-	return request.WithContext(security.StoreTokenData(request, &portainer.TokenData{
+	return newRequestWithTokenData(t, url, &portainer.TokenData{
 		ID:       1,
 		Username: "admin",
 		Role:     portainer.AdministratorRole,
-	}))
+	})
+}
+
+func newStandardUserRequest(t *testing.T, url string) *http.Request {
+	t.Helper()
+
+	return newRequestWithTokenData(t, url, &portainer.TokenData{
+		ID:       standardUserID,
+		Username: "standard",
+		Role:     portainer.StandardUserRole,
+	})
+}
+
+func newRequestWithTokenData(t *testing.T, url string, tokenData *portainer.TokenData) *http.Request {
+	t.Helper()
+
+	request := httptest.NewRequest(http.MethodGet, url, nil)
+	request.RequestURI = ""
+
+	return request.WithContext(security.StoreTokenData(request, tokenData))
 }
 
 func assertAgentSignatureHeaders(t *testing.T, headers http.Header, wantSigned bool) {
@@ -97,9 +125,71 @@ func TestAgentTransport_roundTrip_SignsOnlyOutsideFIPSMode(t *testing.T) {
 			require.NoError(t, resp.Body.Close())
 
 			assertAgentSignatureHeaders(t, capturedHeaders, test.wantSigned)
-			// The Kubernetes service account token is unrelated to the signature
-			// and must be sent in both modes.
-			require.Contains(t, capturedHeaders, http.CanonicalHeaderKey(portainer.PortainerAgentKubernetesSATokenHeader))
+			// The agent identity is unrelated to the legacy signature and must be
+			// sent in both modes.
+			require.Equal(t, string(agentsign.ReasonAdmin), capturedHeaders.Get(agentsign.ReasonHeader))
+		})
+	}
+}
+
+// An administrator has no service account token on an agent, so the agent acts
+// as itself for a signed admin reason. Any other user acts as their own service
+// account, and a user with no token never reaches the agent.
+func TestAgentTransport_roundTrip_SendsOneIdentity(t *testing.T) {
+	t.Parallel()
+
+	const userID = 2
+
+	tests := []struct {
+		name       string
+		role       portainer.UserRole
+		userToken  string
+		wantToken  string
+		wantReason string
+		wantErr    error
+	}{
+		{name: "administrator", role: portainer.AdministratorRole, wantReason: string(agentsign.ReasonAdmin)},
+		{name: "standard user", role: portainer.StandardUserRole, userToken: "user-sa-token", wantToken: "user-sa-token"},
+		{name: "standard user without a token", role: portainer.StandardUserRole, wantErr: agentidentity.ErrEmptyToken},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var capturedHeaders http.Header
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				capturedHeaders = r.Header.Clone()
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			tokenCache := NewTokenCacheManager().GetOrCreateTokenCache(1)
+			tokenCache.userTokenCache[userID] = test.userToken
+
+			transport := &agentTransport{
+				signatureService: testhelpers.NewSignatureService(t),
+				baseTransport:    newBaseTransport(&http.Transport{}, &tokenManager{tokenCache: tokenCache}, &portainer.Endpoint{ID: 1}, nil, nil, nil),
+			}
+
+			request := httptest.NewRequest(http.MethodGet, server.URL+"/kubernetes/api/v1/namespaces", nil)
+			request.RequestURI = ""
+			request.Header.Set(agentsign.ReasonHeader, string(agentsign.ReasonPortainer))
+			request = request.WithContext(security.StoreTokenData(request, &portainer.TokenData{ID: userID, Role: test.role}))
+
+			resp, err := transport.roundTrip(request, false)
+			if test.wantErr != nil {
+				require.ErrorIs(t, err, test.wantErr)
+				require.Nil(t, capturedHeaders, "the request must not reach the agent")
+
+				return
+			}
+
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			require.Equal(t, test.wantToken, capturedHeaders.Get(portainer.PortainerAgentKubernetesSATokenHeader))
+			require.Equal(t, test.wantReason, capturedHeaders.Get(agentsign.ReasonHeader))
 		})
 	}
 }
@@ -134,4 +224,14 @@ func TestAgentTransport_roundTrip_SignatureFailurePropagatesOutsideFIPSMode(t *t
 	}
 
 	require.ErrorContains(t, err, "signature failure")
+}
+
+func TestAgentTransport_roundTrip_LimitsStandardUsersToKubernetesRoutes(t *testing.T) {
+	t.Parallel()
+
+	transport := newTestAgentTransport(t, testhelpers.NewSignatureService(t))
+
+	assertAgentRouteAccess(t, func(request *http.Request) (*http.Response, error) {
+		return transport.roundTrip(request, false)
+	})
 }

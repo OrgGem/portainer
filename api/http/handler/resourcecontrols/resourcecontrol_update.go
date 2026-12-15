@@ -64,32 +64,49 @@ func (handler *Handler) resourceControlUpdate(w http.ResponseWriter, r *http.Req
 		return httperror.BadRequest("Invalid request payload", err)
 	}
 
-	resourceControl, err := handler.DataStore.ResourceControl().Read(portainer.ResourceControlID(resourceControlID))
-	if handler.DataStore.IsErrObjectNotFound(err) {
-		return httperror.NotFound("Unable to find a resource control with the specified identifier inside the database", err)
-	} else if err != nil {
-		return httperror.InternalServerError("Unable to find a resource control with the specified identifier inside the database", err)
-	}
-
 	securityContext, err := security.RetrieveRestrictedRequestContext(r)
 	if err != nil {
 		return httperror.InternalServerError("Unable to retrieve info from request context", err)
 	}
 
+	var resourceControl *portainer.ResourceControl
+
+	err = handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		var err error
+		resourceControl, err = updateResourceControlTx(tx, portainer.ResourceControlID(resourceControlID), payload, securityContext)
+
+		return err
+	})
+
+	return response.TxResponse(w, resourceControl, err)
+}
+
+func updateResourceControlTx(tx dataservices.DataStoreTx, resourceControlID portainer.ResourceControlID, payload resourceControlUpdatePayload, securityContext *security.RestrictedRequestContext) (*portainer.ResourceControl, error) {
+	resourceControl, err := tx.ResourceControl().Read(resourceControlID)
+	if tx.IsErrObjectNotFound(err) {
+		return nil, httperror.NotFound("Unable to find a resource control with the specified identifier inside the database", err)
+	} else if err != nil {
+		return nil, httperror.InternalServerError("Unable to find a resource control with the specified identifier inside the database", err)
+	}
+
 	if !security.AuthorizedResourceControlAccess(resourceControl, securityContext) {
-		return httperror.Forbidden("Permission denied to access the resource control", httperrors.ErrResourceAccessDenied)
+		return nil, httperror.Forbidden("Permission denied to access the resource control", httperrors.ErrResourceAccessDenied)
+	}
+
+	if resourceControl.Public && !payload.Public && !securityContext.IsAdmin {
+		return nil, httperror.Forbidden("Permission denied to make the resource control non-public", httperrors.ErrResourceAccessDenied)
 	}
 	if !securityContext.IsAdmin {
-		scoped, err := security.UserHasStandaloneRole(handler.DataStore, securityContext.UserID)
+		scoped, err := security.UserHasStandaloneRole(tx, securityContext.UserID)
 		if err != nil {
-			return httperror.InternalServerError("Unable to verify scoped roles", err)
+			return nil, httperror.InternalServerError("Unable to verify scoped roles", err)
 		}
 		if scoped {
-			return httperror.Forbidden("Scoped environment roles cannot change resource ownership", security.ErrStandaloneRoleDenied)
+			return nil, httperror.Forbidden("Scoped environment roles cannot change resource ownership", security.ErrStandaloneRoleDenied)
 		}
 	}
 	if resourceControl.StackPolicy != nil && !securityContext.IsAdmin {
-		return httperror.Forbidden("Only administrators may change ownership of a stack with an operation policy", httperrors.ErrResourceAccessDenied)
+		return nil, httperror.Forbidden("Only administrators may change ownership of a stack with an operation policy", httperrors.ErrResourceAccessDenied)
 	}
 
 	resourceControl.Public = payload.Public
@@ -116,38 +133,12 @@ func (handler *Handler) resourceControlUpdate(w http.ResponseWriter, r *http.Req
 	resourceControl.TeamAccesses = teamAccesses
 
 	if !security.AuthorizedResourceControlUpdate(resourceControl, securityContext) {
-		return httperror.Forbidden("Permission denied to update the resource control", httperrors.ErrResourceAccessDenied)
+		return nil, httperror.Forbidden("Permission denied to update the resource control", httperrors.ErrResourceAccessDenied)
 	}
 
-	err = handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
-		if !securityContext.IsAdmin {
-			scoped, err := security.UserHasStandaloneRole(tx, securityContext.UserID)
-			if err != nil {
-				return err
-			}
-			if scoped {
-				return httperrors.ErrResourceAccessDenied
-			}
-		}
-		current, err := tx.ResourceControl().Read(resourceControl.ID)
-		if err != nil {
-			return err
-		}
-		// A policy may have been enabled after the initial ownership read. Check
-		// and preserve the latest policy in the same transaction as this write.
-		if !security.AuthorizedResourceControlAccess(current, securityContext) ||
-			(current.StackPolicy != nil && !securityContext.IsAdmin) {
-			return httperrors.ErrResourceAccessDenied
-		}
-		resourceControl.StackPolicy = current.StackPolicy
-		return tx.ResourceControl().Update(resourceControl.ID, resourceControl)
-	})
-	if errors.Is(err, httperrors.ErrResourceAccessDenied) {
-		return httperror.Forbidden("Permission denied to update the current resource control", err)
-	}
-	if err != nil {
-		return httperror.InternalServerError("Unable to persist resource control changes inside the database", err)
+	if err := tx.ResourceControl().Update(resourceControl.ID, resourceControl); err != nil {
+		return nil, httperror.InternalServerError("Unable to persist resource control changes inside the database", err)
 	}
 
-	return response.JSON(w, resourceControl)
+	return resourceControl, nil
 }

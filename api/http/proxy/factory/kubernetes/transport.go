@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,6 +16,8 @@ import (
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/kubernetes/cli"
+	"github.com/portainer/portainer/pkg/agentidentity"
+	"github.com/portainer/portainer/pkg/agentsign"
 
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
@@ -27,6 +31,7 @@ type baseTransport struct {
 	k8sClientFactory *cli.ClientFactory
 	dataStore        dataservices.DataStore
 	jwtService       portainer.JWTService
+	waitForTunnel    func() (string, error)
 }
 
 func newBaseTransport(httpTransport *http.Transport, tokenManager *tokenManager, endpoint *portainer.Endpoint, k8sClientFactory *cli.ClientFactory, dataStore dataservices.DataStore, jwtService portainer.JWTService) *baseTransport {
@@ -125,7 +130,7 @@ func (transport *baseTransport) addTokenForExec(request *http.Request) error {
 
 func (transport *baseTransport) executeKubernetesRequest(request *http.Request) (*http.Response, error) {
 
-	resp, err := transport.httpTransport.RoundTrip(request)
+	resp, err := transport.sendRequest(request)
 
 	// This fix was made to resolve a k8s e2e test, more detailed investigation should be done later.
 	if err == nil && resp.StatusCode == http.StatusMovedPermanently {
@@ -142,6 +147,29 @@ func (transport *baseTransport) executeKubernetesRequest(request *http.Request) 
 	return resp, err
 }
 
+func (transport *baseTransport) sendRequest(request *http.Request) (*http.Response, error) {
+	resp, err := transport.httpTransport.RoundTrip(request)
+	if transport.waitForTunnel == nil || !isDialError(err) || (request.Body != nil && request.Body != http.NoBody) {
+		return resp, err
+	}
+
+	tunnelAddr, err := transport.waitForTunnel()
+	if err != nil {
+		return nil, err
+	}
+
+	retry := request.Clone(request.Context())
+	retry.URL.Host = tunnelAddr
+
+	return transport.httpTransport.RoundTrip(retry)
+}
+
+func isDialError(err error) bool {
+	var opErr *net.OpError
+
+	return errors.As(err, &opErr) && opErr.Op == "dial"
+}
+
 // isSuccessfulResponse reports whether Kubernetes accepted the forwarded request
 func isSuccessfulResponse(resp *http.Response, err error) bool {
 	return err == nil && resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
@@ -152,7 +180,7 @@ func isSuccessfulResponse(resp *http.Response, err error) bool {
 // #region ROUND TRIP
 
 func (transport *baseTransport) prepareRoundTrip(request *http.Request) (string, error) {
-	token, err := transport.getRoundTripToken(request, transport.tokenManager)
+	token, _, err := transport.getRoundTripToken(request, transport.tokenManager)
 	if err != nil {
 		return "", err
 	}
@@ -167,27 +195,78 @@ func (transport *baseTransport) RoundTrip(request *http.Request) (*http.Response
 	return transport.proxyKubernetesRequest(request)
 }
 
-func (transport *baseTransport) getRoundTripToken(request *http.Request, tokenManager *tokenManager) (string, error) {
+// getRoundTripToken returns the service account token request acts with, and
+// whether it is the administrator's. An agent transport has no administrator
+// token, so an administrator gets "" with isAdmin set.
+func (transport *baseTransport) getRoundTripToken(request *http.Request, tokenManager *tokenManager) (token string, isAdmin bool, err error) {
 	tokenData, err := security.RetrieveTokenData(request)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
-	var token string
 	if tokenData.Role == portainer.AdministratorRole {
-		token = tokenManager.GetAdminServiceAccountToken()
-	} else {
-		token, err = tokenManager.GetUserServiceAccountToken(int(tokenData.ID), transport.endpoint.ID)
-		if err != nil {
-			log.Error().
-				Err(err).
-				Msg("failed retrieving service account token")
-
-			return "", err
-		}
+		return tokenManager.GetAdminServiceAccountToken(), true, nil
 	}
 
-	return token, nil
+	token, err = tokenManager.GetUserServiceAccountToken(int(tokenData.ID), transport.endpoint.ID)
+	if err != nil {
+		log.Error().
+			Err(err).
+			Msg("failed retrieving service account token")
+
+		return "", false, err
+	}
+
+	return token, false, nil
+}
+
+// getRoundTripIdentity returns who an agent acts as for request: itself for an
+// administrator, otherwise the user's service account.
+func (transport *baseTransport) getRoundTripIdentity(request *http.Request) (agentidentity.Identity, error) {
+	token, isAdmin, err := transport.getRoundTripToken(request, transport.tokenManager)
+	if err != nil {
+		return agentidentity.Identity{}, err
+	}
+
+	if isAdmin {
+		return agentidentity.Privileged(agentsign.ReasonAdmin), nil
+	}
+
+	return agentidentity.User(token)
+}
+
+// #endregion
+
+// #region AGENT ROUTES
+
+// standardUserAgentRoutes are the only agent routes a non-administrator may
+// reach. Every other agent route acts as the agent itself, not as the caller.
+var standardUserAgentRoutes = []string{"/kubernetes/", "/v2/dockerhub/"}
+
+func (transport *baseTransport) isAgentRouteAllowed(request *http.Request) (bool, error) {
+	tokenData, err := security.RetrieveTokenData(request)
+	if err != nil {
+		return false, err
+	}
+
+	if tokenData.Role == portainer.AdministratorRole {
+		return true, nil
+	}
+
+	return isStandardUserAgentRoute(request.URL.Path), nil
+}
+
+// isStandardUserAgentRoute matches the path the agent routes on, so it refuses dot
+// and empty segments rather than matching their cleaned form.
+func isStandardUserAgentRoute(requestPath string) bool {
+	cleanedPath := path.Clean(requestPath)
+	if requestPath != cleanedPath && requestPath != cleanedPath+"/" {
+		return false
+	}
+
+	return requestPath == "/kubernetes" || slices.ContainsFunc(standardUserAgentRoutes, func(route string) bool {
+		return strings.HasPrefix(requestPath, route)
+	})
 }
 
 // #endregion

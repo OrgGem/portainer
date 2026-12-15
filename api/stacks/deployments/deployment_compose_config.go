@@ -21,6 +21,7 @@ type ComposeStackDeploymentConfig struct {
 	registries     []portainer.Registry
 	isAdmin        bool
 	user           *portainer.User
+	networkAccess  *stackutils.NetworkAccess
 	forcePullImage bool
 	ForceCreate    bool
 	FileService    portainer.FileService
@@ -38,6 +39,11 @@ func CreateComposeStackDeploymentConfigTx(tx dataservices.DataStoreTx, securityC
 	if err != nil {
 		return nil, err
 	}
+
+	networkAccess, err := LoadNetworkAccessTx(tx, endpoint.ID, user)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load network access information from the database: %w", err)
+	}
 	registries, err := tx.Registry().ReadAll()
 	if err != nil {
 		return nil, fmt.Errorf("unable to retrieve registries from the database: %w", err)
@@ -54,6 +60,7 @@ func CreateComposeStackDeploymentConfigTx(tx dataservices.DataStoreTx, securityC
 		prune:          prune,
 		isAdmin:        securityContext.IsAdmin || (authorization.SupportsStandaloneRoles(endpoint) && access.EnvironmentAdmin()),
 		user:           user,
+		networkAccess:  networkAccess,
 		forcePullImage: forcePullImage,
 		ForceCreate:    forceCreate,
 		FileService:    fileService,
@@ -70,7 +77,7 @@ func (config *ComposeStackDeploymentConfig) Deploy(ctx context.Context) error {
 	}
 
 	if config.endpoint != nil {
-		if err := ValidateStackForUser(config.stack, config.endpoint, config.user, config.StackDeployer, config.FileService, config.isAdmin); err != nil {
+		if err := ValidateStackForUser(ctx, config.stack, config.endpoint, config.user, config.networkAccess, config.StackDeployer, config.FileService, config.isAdmin); err != nil {
 			return err
 		}
 	}

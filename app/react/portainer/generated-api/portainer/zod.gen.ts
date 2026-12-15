@@ -62,6 +62,10 @@ export const zBuildRuntimeInfo = z.object({
   Env: z.array(z.string()).optional(),
 });
 
+export const zContainersRecreatePayload = z.object({
+  PullImage: z.boolean().optional(),
+});
+
 export const zContainersContainerGpusResponse = z.object({
   gpus: z.string().optional(),
 });
@@ -1485,22 +1489,6 @@ export const zEdgestacksUpdateStatusPayload = z.object({
   Version: z.int().optional(),
 });
 
-export const zPortainerEdgeStackDeploymentStatus = z.object({
-  Error: z.string().optional(),
-  RollbackTo: z.int().optional(),
-  Time: z.coerce
-    .bigint()
-    .min(BigInt('-9223372036854775808'), {
-      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
-    })
-    .max(BigInt('9223372036854775807'), {
-      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
-    })
-    .optional(),
-  Type: zPortainerEdgeStackStatusType.optional(),
-  Version: z.int().optional(),
-});
-
 export const zPortainerEndpointSecuritySettings = z.object({
   allowBindMountsForRegularUsers: z.boolean(),
   allowContainerCapabilitiesForRegularUsers: z.boolean(),
@@ -1904,33 +1892,6 @@ export const zPortainerStackDeploymentInfo = z.object({
   Version: z.int().optional(),
 });
 
-export const zPortainerEdgeStackStatus = z.object({
-  DeploymentInfo: zPortainerStackDeploymentInfo.optional(),
-  Details: zPortainerEdgeStackStatusDetails.optional(),
-  EndpointID: z.int().optional(),
-  Error: z.string().optional(),
-  ReadyRePullImage: z.boolean().optional(),
-  Status: z.array(zPortainerEdgeStackDeploymentStatus).optional(),
-  Type: zPortainerEdgeStackStatusType.optional(),
-});
-
-export const zPortainerEdgeStack = z.object({
-  CreatedBy: z.string().optional(),
-  CreatedByUserId: z.string().optional(),
-  CreationDate: z.int().optional(),
-  DeploymentType: zPortainerEdgeStackDeploymentType.optional(),
-  EdgeGroups: z.array(z.int()).optional(),
-  EntryPoint: z.string().optional(),
-  Id: z.int().optional(),
-  ManifestPath: z.string().optional(),
-  Name: z.string().optional(),
-  NumDeployments: z.int().optional(),
-  ProjectPath: z.string().optional(),
-  Status: z.record(z.string(), zPortainerEdgeStackStatus).optional(),
-  UseManifestNamespaces: z.boolean().optional(),
-  Version: z.int().optional(),
-});
-
 export const zPortainerStackOption = z.object({
   HelmAtomic: z.boolean().optional(),
   Prune: z.boolean().optional(),
@@ -2147,6 +2108,58 @@ export const zPortainerTemplate = z.object({
   title: z.string().optional(),
   type: zPortainerTemplateType.optional(),
   volumes: z.array(zPortainerTemplateVolume).optional(),
+});
+
+export const zPortainerUpdaterPhase = z.enum([
+  'started',
+  'pulling',
+  'succeeded',
+  'failed',
+  'already_in_progress',
+]);
+
+export const zPortainerEdgeStackDeploymentStatus = z.object({
+  Error: z.string().optional(),
+  RollbackTo: z.int().optional(),
+  Time: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Type: zPortainerEdgeStackStatusType.optional(),
+  UpdaterPhase: zPortainerUpdaterPhase.optional(),
+  Version: z.int().optional(),
+});
+
+export const zPortainerEdgeStackStatus = z.object({
+  DeploymentInfo: zPortainerStackDeploymentInfo.optional(),
+  Details: zPortainerEdgeStackStatusDetails.optional(),
+  EndpointID: z.int().optional(),
+  Error: z.string().optional(),
+  ReadyRePullImage: z.boolean().optional(),
+  Status: z.array(zPortainerEdgeStackDeploymentStatus).optional(),
+  Type: zPortainerEdgeStackStatusType.optional(),
+});
+
+export const zPortainerEdgeStack = z.object({
+  CreatedBy: z.string().optional(),
+  CreatedByUserId: z.string().optional(),
+  CreationDate: z.int().optional(),
+  DeploymentType: zPortainerEdgeStackDeploymentType.optional(),
+  EdgeGroups: z.array(z.int()).optional(),
+  EntryPoint: z.string().optional(),
+  Id: z.int().optional(),
+  ManifestPath: z.string().optional(),
+  Name: z.string().optional(),
+  NumDeployments: z.int().optional(),
+  ProjectPath: z.string().optional(),
+  Status: z.record(z.string(), zPortainerEdgeStackStatus).optional(),
+  UseManifestNamespaces: z.boolean().optional(),
+  Version: z.int().optional(),
 });
 
 export const zPortainerUserAccessPolicies = z.record(
@@ -5834,7 +5847,7 @@ export const zCustomTemplateCreateStringResponse = zPortainerCustomTemplate;
 
 export const zDockerContainerGpusInspectPath = z.object({
   environmentId: z.int(),
-  containerId: z.int(),
+  containerId: z.string(),
 });
 
 /**
@@ -5842,6 +5855,16 @@ export const zDockerContainerGpusInspectPath = z.object({
  */
 export const zDockerContainerGpusInspectResponse =
   zContainersContainerGpusResponse;
+
+/**
+ * Recreate options
+ */
+export const zDockerContainerRecreateBody = zContainersRecreatePayload;
+
+export const zDockerContainerRecreatePath = z.object({
+  environmentId: z.int(),
+  containerId: z.string(),
+});
 
 export const zDockerDashboardPath = z.object({
   environmentId: z.int(),
@@ -6682,7 +6705,7 @@ export const zGitOpsSourcesUpdateAccessPath = z.object({
 export const zGitOpsSourcesUpdateAccessResponse = zPortainerSource;
 
 /**
- * Optional connection overrides; omitted fields fall back to stored values
+ * Optional changes to the stored settings, used only for this test. A field that is not sent keeps its stored value. Fields other than name and interval need write access to the source
  */
 export const zGitOpsSourcesTestByIdBody = zSourcesGitSourceUpdatePayload;
 
@@ -8378,7 +8401,7 @@ export const zStackUpdatePath = z.object({
 });
 
 export const zStackUpdateQuery = z.object({
-  endpointId: z.int(),
+  endpointId: z.int().optional(),
 });
 
 /**
@@ -8453,10 +8476,6 @@ export const zStackMigrateBody = zStacksStackMigratePayload;
 
 export const zStackMigratePath = z.object({
   id: z.int(),
-});
-
-export const zStackMigrateQuery = z.object({
-  endpointId: z.int().optional(),
 });
 
 /**

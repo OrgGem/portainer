@@ -36,6 +36,9 @@ func (h *Handler) stackAccess(action portainer.StackAction, next httperror.Logge
 		if err != nil {
 			return httperror.BadRequest("Invalid stack ID", err)
 		}
+		if _, err := request.RetrieveNumericQueryParameter(r, "endpointId", true); err != nil {
+			return httperror.BadRequest("Invalid query parameter: endpointId", err)
+		}
 		if r.Method != http.MethodGet {
 			unlock := h.lockStackMutation(portainer.StackID(id))
 			defer unlock()
