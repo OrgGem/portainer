@@ -134,6 +134,8 @@ function Editor({
   const [kind, setKind] = useState('Host');
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [rawError, setRawError] = useState('');
+  const [resetToken, setResetToken] = useState(0);
   function fresh(): Definition {
     return {
       DestinationID: destinations[0]?.ID || '',
@@ -634,6 +636,11 @@ function Editor({
         }}
         format={format}
         change={(Format) => setDraft({ ...draft, Format })}
+        changeMapping={(Format, Filter) =>
+          setDraft((prev) => ({ ...prev, Format, Filter }))
+        }
+        onRawErrorChange={setRawError}
+        resetToken={resetToken}
       />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex items-end gap-2">
@@ -649,7 +656,7 @@ function Editor({
           <button
             type="button"
             className="btn btn-default"
-            disabled={!name.trim() || !!validate(format)}
+            disabled={!name.trim() || !!validate(format) || !!rawError}
             onClick={() => mutation.mutate('template')}
           >
             Save as template
@@ -681,7 +688,12 @@ function Editor({
             <button
               type="button"
               className="btn btn-default"
-              onClick={() => current.Previous && setDraft(current.Previous)}
+              onClick={() => {
+                if (current.Previous) {
+                  setDraft(current.Previous);
+                  setResetToken((n) => n + 1);
+                }
+              }}
             >
               Load previous version
             </button>
@@ -689,7 +701,10 @@ function Editor({
           <button
             type="button"
             className="btn btn-default"
-            onClick={() => setDraft(current?.Definition || fresh())}
+            onClick={() => {
+              setDraft(current?.Definition || fresh());
+              setResetToken((n) => n + 1);
+            }}
           >
             Reset
           </button>
@@ -699,6 +714,7 @@ function Editor({
             disabled={
               editLocked ||
               !!current?.EnabledBy ||
+              !!rawError ||
               !!validate(format) ||
               !!validateFilter(draft.Filter) ||
               requiresStructuredInput ||

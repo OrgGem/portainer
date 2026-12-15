@@ -235,3 +235,144 @@ test('the HAProxy template keeps status and bytes numeric and the target service
     target: '7/111/web',
   });
 });
+
+test('switches two-way between Visual fields and Raw JSON/YAML config with live preview and validation', async () => {
+  const config = {
+    Version: 3,
+    Destinations: [{ ID: 'dest', Kind: 'Host', Name: 'local' }],
+    Rules: [],
+    Templates: [],
+  };
+  const writes: unknown[] = [];
+  server.use(
+    http.get('/api/stacks/log-mappings', () =>
+      HttpResponse.json({
+        ID: 7,
+        Name: 'Production',
+        Global: true,
+        Sources: [
+          {
+            ID: 'stack/12/99',
+            StackID: 12,
+            Name: 'shop',
+            Services: ['api'],
+            Containers: [],
+          },
+        ],
+        Config: config,
+      })
+    ),
+    http.get('/api/stacks/log-mappings/runtime', () =>
+      HttpResponse.json({
+        HostReady: true,
+        VectorRunning: false,
+        Job: {},
+        Live: {},
+      })
+    ),
+    http.put('/api/stacks/log-mappings', async ({ request }) => {
+      const payload = (await request.json()) as {
+        Definition: unknown;
+        SourceID: string;
+      };
+      writes.push(payload);
+      return HttpResponse.json({
+        ...config,
+        Version: 4,
+        Rules: [
+          {
+            ID: 'rule-raw',
+            Version: 1,
+            Definition: payload.Definition,
+            SourceID: payload.SourceID,
+          },
+        ],
+      });
+    })
+  );
+
+  const Component = withTestQueryProvider(
+    withTestRouter(() => <LogEditor environmentId={7} stackId={12} />)
+  );
+  render(<Component />);
+  const user = userEvent.setup();
+
+  await user.selectOptions(await screen.findByLabelText('Service'), 'api');
+  await user.selectOptions(screen.getByLabelText('Input'), 'json');
+
+  // Switch to Raw config (JSON)
+  await user.click(screen.getByRole('tab', { name: 'Raw config' }));
+  const rawInput = screen.getByLabelText(/Raw mapping config/i);
+  expect(rawInput).toHaveAttribute('aria-invalid', 'false');
+  expect((rawInput as HTMLTextAreaElement).value).toContain('"Codec": "JSONL"');
+
+  // Invalid JSON blocks Save draft rule and shows recovery on Visual switch
+  await user.clear(rawInput);
+  await user.type(rawInput, '{{invalid');
+  expect(rawInput).toHaveAttribute('aria-invalid', 'true');
+  expect(screen.getByRole('button', { name: 'Save draft rule' })).toBeDisabled();
+  expect(screen.getByText('Fix the raw config to preview output.')).toBeVisible();
+
+  await user.click(screen.getByRole('tab', { name: 'Visual' }));
+  expect(
+    screen.getByRole('button', { name: 'Discard raw edits' })
+  ).toBeVisible();
+
+  // Switch syntax to YAML and paste valid YAML with fields + filter
+  await user.click(screen.getByRole('button', { name: 'YAML' }));
+  await user.clear(rawInput);
+  await user.paste(
+    [
+      'Codec: JSONL',
+      'Fields:',
+      '  - Source: timestamp',
+      '    Name: ts',
+      '    Type: timestamp',
+      '  - Source: app.http.status',
+      '    Name: http_status',
+      '    Type: integer',
+      'Filter:',
+      '  Mode: AND',
+      '  Conditions:',
+      '    - Source: app.level',
+      '      Operator: equals',
+      '      Value: info',
+    ].join('\n')
+  );
+
+  expect(rawInput).toHaveAttribute('aria-invalid', 'false');
+  expect(screen.getByText(/"http_status": 201/)).toBeVisible();
+  expect(screen.getByText('Sample matches filter')).toBeVisible();
+
+  // Switch back to Visual table and verify two-way sync
+  await user.click(screen.getByRole('tab', { name: 'Visual' }));
+  expect(screen.getByLabelText('Source 2')).toHaveValue('app.http.status');
+  expect(screen.getByLabelText('Output name 2')).toHaveValue('http_status');
+  expect(screen.getByLabelText('Filter value 1')).toHaveValue('info');
+
+  // Save synced rule
+  await user.click(screen.getByRole('button', { name: 'Save draft rule' }));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({
+    Definition: {
+      Parser: 'json',
+      Format: {
+        Codec: 'JSONL',
+        Fields: [
+          expect.objectContaining({ Source: 'timestamp', Name: 'ts' }),
+          expect.objectContaining({
+            Source: 'app.http.status',
+            Name: 'http_status',
+            Type: 'integer',
+          }),
+        ],
+      },
+      Filter: {
+        Mode: 'AND',
+        Conditions: [
+          { Source: 'app.level', Operator: 'equals', Value: 'info' },
+        ],
+      },
+    },
+  });
+});

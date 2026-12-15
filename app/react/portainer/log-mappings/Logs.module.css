@@ -159,3 +159,42 @@ details[open] > .toggle::before {
   color: inherit;
   opacity: 0.7;
 }
+.modeTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid rgba(128, 143, 160, 0.35);
+}
+.modeTab {
+  position: relative;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.modeTab[aria-selected='true'] {
+  color: var(--blue-6, #326cc9);
+}
+.modeTab[aria-selected='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 -1px;
+  border-block-end: 3px solid currentColor;
+}
+.modeTab:focus-visible {
+  outline: 2px solid var(--blue-6, #326cc9);
+  outline-offset: 2px;
+}
+.rawTextarea {
+  min-height: 280px;
+  resize: vertical;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.5;
+  tab-size: 2;
+}
+.rawTextarea[aria-invalid='true'] {
+  border-color: #d93025;
+}
