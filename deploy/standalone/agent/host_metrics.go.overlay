@@ -1,0 +1,51 @@
+package host
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+
+	agentdocker "github.com/portainer/agent/docker"
+	"github.com/portainer/portainer/api/docker/resourcemetrics"
+	httperror "github.com/portainer/portainer/pkg/libhttp/error"
+	"github.com/portainer/portainer/pkg/libhttp/response"
+)
+
+var hostSamples = resourcemetrics.NewCache()
+
+// The mount belongs to this Agent. No request parameter can select a path.
+func (h *Handler) hostMetrics(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	w.Header().Set("Cache-Control", "no-store")
+	root := os.Getenv("PORTAINER_METRICS_HOST_ROOT")
+	if runtime.GOOS != "linux" || !filepath.IsAbs(root) || filepath.Clean(root) == "/" {
+		w.WriteHeader(http.StatusNoContent)
+		return nil
+	}
+	s, err := hostSamples.Get(r.Context(), root, 30*time.Second, func() ([]byte, error) {
+		cli, err := agentdocker.NewClient()
+		if err != nil {
+			return nil, err
+		}
+		defer cli.Close()
+		info, err := cli.Info(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		u := resourcemetrics.Host(r.Context(), root, resourcemetrics.Info{NCPU: info.NCPU, MemTotal: info.MemTotal, DockerRootDir: info.DockerRootDir})
+		u.Source = "Linux host · Portainer Agent"
+		for i := range u.Mounts {
+			u.Mounts[i].Name = ""
+		}
+		return json.Marshal(u)
+	})
+	if err != nil {
+		return httperror.InternalServerError("Host sample unavailable", nil)
+	}
+	return response.JSON(w, struct {
+		Version int             `json:"version"`
+		Host    json.RawMessage `json:"host"`
+	}{1, s.Data})
+}

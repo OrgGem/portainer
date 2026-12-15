@@ -600,6 +600,9 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 	if err != nil {
 		return logexport.ChangeResult{}, err
 	}
+	if _, daily := reg.DailyWorkers[change.ID]; daily && (change.Action == "save" || change.Action == "delete") {
+		return logexport.ChangeResult{}, fmt.Errorf("%w: disable scheduled daily files before changing this Host rule", logexport.ErrInvalid)
+	}
 	if reg.ImageChange != nil || (e.Agent || reg.ContainerID != "") != e.Managed {
 		return logexport.ChangeResult{}, logexport.ErrConflict
 	}

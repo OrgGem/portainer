@@ -128,6 +128,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	if err == nil {
 		u.Mounts = hostMounts(root, string(data))
 		prioritizeMounts(u.Mounts, info.DockerRootDir)
+		u.Mounts = distinctFilesystems(u.Mounts)
 	}
 	if len(u.Mounts) == 0 {
 		u.Notes = append(u.Notes, "Host mount capacity unavailable; enable the read-only host metrics mount")
@@ -193,11 +194,26 @@ func hostMounts(root, data string) []Mount {
 		}
 		seen[target] = true
 		if capacity := HostFilesystem(root, target); capacity != nil {
-			mounts = append(mounts, Mount{Target: target, Name: unescape.Replace(right[1]), Type: fs, ReadOnly: strings.Contains(","+left[5]+",", ",ro,"), Data: *capacity})
+			mounts = append(mounts, Mount{device: left[2], Target: target, Name: unescape.Replace(right[1]), Type: fs, ReadOnly: strings.Contains(","+left[5]+",", ",ro,"), Data: *capacity})
 		}
 		if len(mounts) >= 128 {
 			break
 		}
 	}
 	return mounts
+}
+
+// Bind mounts of one device report the same capacity. Prefer the path
+// backing Docker, then the filesystem root, when choosing a representative.
+func distinctFilesystems(mounts []Mount) []Mount {
+	seen := make(map[string]bool)
+	out := mounts[:0]
+	for _, m := range mounts {
+		if m.device != "" && seen[m.device] {
+			continue
+		}
+		seen[m.device] = true
+		out = append(out, m)
+	}
+	return out
 }

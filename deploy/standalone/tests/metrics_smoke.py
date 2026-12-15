@@ -72,17 +72,34 @@ def main():
         rc = api("POST", "/resource_controls", {"ResourceID": cid, "Type": 1, "Teams": [team]}, admin)["Id"]
         api("POST", "/resource_controls", {"ResourceID": pid, "Type": 1, "AdministratorsOnly": True}, admin)
 
+        top = prefix + "/monitoring/metrics?view=workloads"
+        batch = api("GET", top, token=ro)
+        selected = {row["id"]: row for row in batch["containers"]}
+        assert cid in selected and pid not in selected, batch
+        accounting = docker("info", "--format", "{{.CgroupDriver}}") != "none"
+        if accounting:
+            assert selected[cid]["usage"]["memory"] > 0, batch
+        else:
+            assert selected[cid]["usage"]["memory"] is None and selected[cid]["usage"]["cpu"] is None, batch
+            checks.append("cgroup accounting unavailable, suppress shared parent counters")
+        assert "METRICS_MUST_NOT_EXPOSE_THIS" not in json.dumps(batch)
+        assert api("GET", top, token=ro)["sampledAt"] == batch["sampledAt"]
+        checks.append("workload visibility, sampling cooldown and metadata minimization")
+
         usage = api("GET", resource, token=ro)
         assert usage["cpu"]["total"] == 0.5, usage
-        assert usage["cpu"]["used"] is not None and usage["cpu"]["used"] > 0, usage
+        if accounting:
+            assert usage["cpu"]["used"] is not None and usage["cpu"]["used"] > 0, usage
+            assert 0 < usage["memory"]["used"] <= usage["memory"]["total"], usage
+        else:
+            assert usage["cpu"]["used"] is None and usage["memory"]["used"] is None, usage
         assert usage["memory"]["total"] == 64 * 1024**2, usage
-        assert 0 < usage["memory"]["used"] <= usage["memory"]["total"], usage
         assert usage["writableLayer"]["used"] >= 4 * 1024**2 and usage["writableLayer"]["total"] is None, usage
         mount = next(m for m in usage["mounts"] if m["target"] == "/data")
         assert mount["data"]["used"] >= 3 * 1024**2 and mount["data"]["total"] is None, usage
         assert mount["filesystem"]["total"] > 0, usage
         assert "METRICS_MUST_NOT_EXPOSE_THIS" not in json.dumps(usage) and '"Env"' not in json.dumps(usage)
-        checks.append("0.5 CPU / 64 MiB limits, live usage, writable layer and volume data, shared filesystem, no secrets")
+        checks.append("0.5 CPU / 64 MiB limits, accounting state, writable layer and volume data, shared filesystem, no secrets")
 
         host = api("GET", prefix + "/metrics", token=ro)
         assert host["cpu"]["used"] is not None and host["cpu"]["total"] > 0, host
@@ -95,6 +112,7 @@ def main():
         api("GET", prefix + "/containers/not-an-id/metrics", token=admin, expected=400)
         api("PUT", f"/resource_controls/{rc}", {"AdministratorsOnly": True, "Public": False, "Users": [], "Teams": []}, admin)
         api("GET", resource, token=ro, expected=403)
+        assert cid not in {row["id"] for row in api("GET", top, token=ro)["containers"]}
         api("DELETE", f"/team_memberships/{membership}", token=admin, expected=204)
         api("GET", prefix + "/metrics", token=ro, expected=403)
         checks.append("private resource denial, anonymous denial, invalid IDs and immediate resource/team revocation despite cache")

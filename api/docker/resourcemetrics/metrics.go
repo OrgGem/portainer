@@ -17,6 +17,7 @@ type Metric struct {
 }
 
 type Mount struct {
+	device     string
 	Name       string  `json:"name,omitempty"`
 	Target     string  `json:"target"`
 	Type       string  `json:"type"`
@@ -38,6 +39,8 @@ type Usage struct {
 }
 
 type Info struct {
+	Swarm         struct{ LocalNodeState string }
+	CgroupDriver  string
 	NCPU          int
 	MemTotal      int64
 	OSType        string
@@ -46,8 +49,9 @@ type Info struct {
 type Inspect struct {
 	ID    string `json:"Id"`
 	State struct {
-		Running bool
-		Paused  bool
+		StartedAt string
+		Running   bool
+		Paused    bool
 	}
 	HostConfig struct {
 		NanoCpus   int64
@@ -71,6 +75,17 @@ type CPUStats struct {
 	OnlineCPUs     uint64 `json:"online_cpus"`
 }
 type Stats struct {
+	Networks map[string]struct {
+		RX uint64 `json:"rx_bytes"`
+		TX uint64 `json:"tx_bytes"`
+	} `json:"networks"`
+	Block struct {
+		IO []struct {
+			Major, Minor uint64
+			Op           string
+			Value        uint64
+		} `json:"io_service_bytes_recursive"`
+	} `json:"blkio_stats"`
 	Read        time.Time `json:"read"`
 	CPU         CPUStats  `json:"cpu_stats"`
 	PreviousCPU CPUStats  `json:"precpu_stats"`
@@ -161,6 +176,13 @@ func Container(inspect Inspect, info Info, stats *Stats, disk *DiskUsage) Usage 
 			}
 			u.Memory.Used = Number(float64(used))
 		}
+	}
+	// Rootless Docker without cgroups can return the parent cgroup's counters
+	// for every container, even when HostConfig contains explicit limits.
+	if info.CgroupDriver == "none" && inspect.State.Running {
+		u.CPU.Used = nil
+		u.Memory.Used = nil
+		u.Notes = append(u.Notes, "Per-container CPU and memory require Docker cgroup accounting")
 	}
 	if info.OSType != "" && info.OSType != "linux" {
 		u.CPU.Used = nil

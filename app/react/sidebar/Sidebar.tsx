@@ -1,5 +1,12 @@
 import clsx from 'clsx';
-import { Network, Home, KeyRound, ScrollText, Waypoints } from 'lucide-react';
+import {
+  Activity,
+  Network,
+  Home,
+  KeyRound,
+  ScrollText,
+  Waypoints,
+} from 'lucide-react';
 
 import { useIsEdgeAdmin, useIsPureAdmin } from '@/react/hooks/useUser';
 import { useIsCurrentUserTeamLeader } from '@/portainer/users/queries';
@@ -68,6 +75,13 @@ function InnerSidebar() {
               icon={Home}
               label="Home"
               data-cy="portainerSidebar-home"
+            />
+
+            <SidebarItem
+              to="portainer.monitoring"
+              icon={Activity}
+              label="Global Monitoring"
+              data-cy="portainerSidebar-monitoring"
             />
 
             <EnvironmentSidebar />

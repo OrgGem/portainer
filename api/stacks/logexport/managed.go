@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/portainer/portainer/api/docker/runtimeoptions"
+	"github.com/portainer/portainer/api/stacks/logsync"
 	"github.com/segmentio/encoding/json"
 )
 
@@ -103,10 +104,11 @@ type ReplayCursor struct {
 
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
-	Runtime          *runtimeoptions.Options `json:",omitempty"`
-	JSONFileSegments map[string]int64        `json:",omitempty"`
-	ImageChange      *ImageChange            `json:",omitempty"`
-	Storage          *CollectorStorage       `json:",omitempty"`
+	DailyWorkers     map[string]logsync.Schedule `json:",omitempty"`
+	Runtime          *runtimeoptions.Options     `json:",omitempty"`
+	JSONFileSegments map[string]int64            `json:",omitempty"`
+	ImageChange      *ImageChange                `json:",omitempty"`
+	Storage          *CollectorStorage           `json:",omitempty"`
 	// Request survives retries and rollback. OperationID identifies a single
 	// Vector attempt, which can change while fulfilling this request.
 	Request                                               *RoutingRequest         `json:",omitempty"`

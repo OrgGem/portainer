@@ -1,4 +1,5 @@
 import {
+  Activity,
   Box,
   Clock,
   Layers,
@@ -74,6 +75,16 @@ export function DockerSidebar({ environmentId, environment }: Props) {
         platformPath="docker"
         data-cy="dockerSidebar-dashboard"
       />
+      {(environment.Type === 1 || environment.Type === 2) &&
+        !isSwarmManager && (
+          <SidebarItem
+            icon={Activity}
+            to="docker.monitoring"
+            params={{ endpointId: environmentId }}
+            label="Monitoring"
+            data-cy="dockerSidebar-monitoring"
+          />
+        )}
       <SidebarParent
         icon={Edit}
         label="Templates"

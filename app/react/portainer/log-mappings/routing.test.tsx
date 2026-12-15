@@ -127,13 +127,14 @@ test.each(['start', 'start-search', 'stop'] as const)(
       return <RoutingProgress environmentId={7} request={result.pending!} />;
     });
     const view = render(<Panel />);
-    await waitFor(() =>
+    // React Query may populate the cache before React commits the notice.
+    await waitFor(() => {
       expect(
         client.getQueryData(['vector-collector', 7, operation.ID])
-      ).toMatchObject({ SyncState: 'Paused', AppliedRevision: 11 })
-    );
-    expect(view.container.textContent?.includes('Waiting for Vector')).toBe(
-      action !== 'stop'
-    );
+      ).toMatchObject({ SyncState: 'Paused', AppliedRevision: 11 });
+      expect(view.container.textContent?.includes('Waiting for Vector')).toBe(
+        action !== 'stop'
+      );
+    });
   }
 );

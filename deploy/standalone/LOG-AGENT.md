@@ -2,6 +2,8 @@
 
 Áp dụng cho **Docker Standalone trên Linux** với Portainer Agent thông thường. Một Docker daemon chạy một container `portainer-vector` cho tất cả các stack và container được duyệt. Docker Local qua Unix socket mặc định dùng [luồng local](LOG-MAPPINGS.md). Edge Agent đồng bộ có [chế độ thử nghiệm 11K](LOG-VECTOR-11K.md). Chưa hỗ trợ Edge Async, Swarm, Kubernetes hoặc Docker TCP trực tiếp. Xem thêm [Elasticsearch qua Vector](LOG-ELASTICSEARCH.md).
 
+Xem [Đồng bộ log Host theo ngày](LOG-DAILY.md) để xuất file theo lịch, đặt tên và cấu hình trim trên Docker host của Managed Vector.
+
 ## Mount, biến môi trường và mạng của Vector
 
 Global Admin mở **Log mappings → Collectors**, chọn môi trường rồi mở **Container settings** trước khi cài Vector. Nếu bỏ qua, Docker dùng mạng mặc định và Portainer giữ các mount có sẵn.

@@ -21,6 +21,10 @@ func TestHostPathsConfinedAndMountsFiltered(t *testing.T) {
 	require.Len(t, mounts, 2)
 	require.True(t, mounts[1].ReadOnly)
 	require.NotNil(t, mounts[0].Data.Total)
+	prioritizeMounts(mounts, "/data/docker")
+	dedup := distinctFilesystems(mounts)
+	require.Len(t, dedup, 1)
+	require.Equal(t, "/data", dedup[0].Target)
 }
 
 func TestDockerFilesystemShownBeforeBootPartition(t *testing.T) {

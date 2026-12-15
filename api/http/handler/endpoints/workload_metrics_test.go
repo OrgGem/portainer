@@ -1,0 +1,114 @@
+package endpoints
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	rm "github.com/portainer/portainer/api/docker/resourcemetrics"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWorkloadRates(t *testing.T) {
+	var inspect rm.Inspect
+	inspect.State.Running = true
+	inspect.State.StartedAt = "start"
+	stats := func(at int64, n uint64) rm.Stats {
+		var s rm.Stats
+		require.NoError(t, json.Unmarshal(fmt.Appendf(nil, `{"networks":{"eth0":{"rx_bytes":%d,"tx_bytes":%d}},"blkio_stats":{"io_service_bytes_recursive":[{"Major":8,"Minor":1,"Op":"Read","Value":%d},{"Major":8,"Minor":1,"Op":"Write","Value":%d}]}}`, n, n*2, n*3, n*4), &s))
+		s.Read = time.Unix(at, 0)
+		s.CPU.OnlineCPUs = 4
+		s.CPU.SystemCPUUsage = 1000
+		s.PreviousCPU.SystemCPUUsage = 500
+		s.CPU.CPUUsage.TotalUsage = 125
+		s.Memory.Limit = 1000
+		s.Memory.Usage = 500
+		s.Memory.Stats = map[string]uint64{"inactive_file": 100}
+		return s
+	}
+	first, before := measure(inspect, rm.Info{}, stats(10, 100), observation{})
+	require.Nil(t, first.RX)
+	current, _ := measure(inspect, rm.Info{}, stats(50, 180), before)
+	require.Equal(t, 1., *current.CPU)
+	require.Equal(t, 400., *current.Memory)
+	require.Equal(t, 2., *current.RX)
+	require.Equal(t, 4., *current.TX)
+	require.Equal(t, 6., *current.Read)
+	require.Equal(t, 8., *current.Write)
+	reset, _ := measure(inspect, rm.Info{}, stats(80, 50), before)
+	require.Nil(t, reset.Read)
+	require.Nil(t, rate(counters{"eth0": 20}, counters{"eth1": 30}, 2))
+	require.Nil(t, rate(counters{"eth0": 20}, counters{"eth0": 30}, 0))
+	inspect.State.StartedAt = "restarted"
+	restarted, _ := measure(inspect, rm.Info{CgroupDriver: "none"}, stats(100, 500), before)
+	require.Nil(t, restarted.RX)
+	require.Nil(t, restarted.CPU)
+	require.Nil(t, restarted.Memory)
+}
+
+func TestWorkloadBatch(t *testing.T) {
+	for _, size := range []int{1, 30, 100} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			var calls, active, peak atomic.Int32
+			var list []dockerWorkload
+			for i := 0; i < size; i++ {
+				list = append(list, dockerWorkload{ID: fmt.Sprintf("%064x", i), State: "running", Names: []string{fmt.Sprintf("/app-%d", i)}, Labels: map[string]string{"secret": "never-include", "com.docker.compose.project": "app", "com.docker.compose.service": "web"}})
+			}
+			m := &metricsReader{key: "user-1", cache: rm.NewCache(), r: httptest.NewRequest("GET", "/", nil), proxy: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/containers/json":
+					_ = json.NewEncoder(w).Encode(list)
+				case r.URL.Path == "/info":
+					_, _ = w.Write([]byte(`{"OSType":"linux","NCPU":4}`))
+				case strings.HasSuffix(r.URL.Path, "/json"):
+					_, _ = fmt.Fprintf(w, `{"Id":"%s","State":{"Running":true,"StartedAt":"2024-01-01T00:00:00Z"}}`, strings.Split(r.URL.Path, "/")[2])
+				case strings.HasSuffix(r.URL.Path, "/stats"):
+					calls.Add(1)
+					n := active.Add(1)
+					defer active.Add(-1)
+					for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
+					}
+					time.Sleep(time.Millisecond)
+					_, _ = fmt.Fprintf(w, `{"read":"%s","memory_stats":{"usage":100,"limit":1000}}`, time.Now().UTC().Format(time.RFC3339Nano))
+				default:
+					t.Errorf("unexpected Docker operation %v", r.URL)
+				}
+			})}
+			var c workloadCache
+			first, at, err := c.workloads(m, rm.Info{OSType: "linux", NCPU: 4})
+			require.NoError(t, err)
+			require.Len(t, first, size)
+			require.EqualValues(t, min(size, 30), calls.Load())
+			require.LessOrEqual(t, peak.Load(), int32(3))
+			require.NotNil(t, first[0].Usage)
+			data, _ := json.Marshal(first)
+			require.NotContains(t, string(data), "never-include")
+			require.Equal(t, "app", first[0].Project)
+			// Revoking access upstream immediately removes an ID from a cached batch.
+			saved := list
+			list = list[1:]
+			second, next, err := c.workloads(m, rm.Info{OSType: "linux", NCPU: 4})
+			require.NoError(t, err)
+			require.Equal(t, at, next)
+			require.Len(t, second, size-1)
+			require.EqualValues(t, min(size, 30), calls.Load())
+			if size > 30 {
+				require.Nil(t, first[30].Usage)
+				list = saved
+				batch := c.entries[m.key]
+				batch.at = time.Now().Add(-31 * time.Second)
+				c.entries[m.key] = batch
+				rotated, _, err := c.workloads(m, rm.Info{OSType: "linux", NCPU: 4})
+				require.NoError(t, err)
+				require.Nil(t, rotated[0].Usage)
+				require.NotNil(t, rotated[30].Usage)
+				require.EqualValues(t, 60, calls.Load())
+			}
+		})
+	}
+}

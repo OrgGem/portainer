@@ -449,6 +449,9 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		return fail("Cannot load collector registration")
 	}
 	status.collectorRegistration = reg
+	if len(reg.DailyWorkers) > 0 && (action == "remove" || action == "return" || action == "revert") {
+		return fail("Disable scheduled daily files before removing or handing back the collector")
+	}
 	db := h.DataStore.Connection()
 	key := collectorKey(ep.ID)
 	save := func() error { return db.UpdateObject(logexport.Bucket, key, &status.collectorRegistration) }

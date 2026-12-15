@@ -78,7 +78,7 @@ jobs:
             ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
             ./api/stacks/stackconfig \
-            ./api/stacks/logexport ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
+            ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/http/handler/auth ./api/http/handler/useractivity \
             ./api/http/handler/docker/... ./api/http/handler/roles \
             ./api/http/handler/users ./api/http/handler/stacks \
@@ -139,6 +139,9 @@ jobs:
           - component: server
             dockerfile: deploy/standalone/Dockerfile
             suffix: ''
+          - component: logsync
+            dockerfile: deploy/standalone/logsync/Dockerfile
+            suffix: -logsync
           - component: agent
             dockerfile: deploy/standalone/agent/Dockerfile
             suffix: '-agent'
@@ -159,6 +162,7 @@ jobs:
           context: .
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
+          build-args: LOGSYNC_IMAGE=${{ needs.backend.outputs.image }}-logsync:${{ needs.backend.outputs.version }}
           push: true
           tags: ${{ needs.backend.outputs.image }}${{ matrix.suffix }}:${{ needs.backend.outputs.version }}
           labels: |

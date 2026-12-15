@@ -16,6 +16,7 @@ import {
 } from '@/react/portainer/managed-containers/ContainerSettings';
 import { parseAxiosError } from '@/portainer/services/axios/axios';
 
+import { DailySchedules } from './DailyFiles';
 import { DeliveryPanel } from './DeliveryPanel';
 import { Environment } from './format';
 import styles from './Logs.module.css';
@@ -153,7 +154,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               action === 'preflight' ||
               action === 'configure'
                 ? (runtime ??
-                  (action === 'configure' ? data.Runtime ?? {} : undefined))
+                  (action === 'configure' ? (data.Runtime ?? {}) : undefined))
                 : undefined,
             query: {
               environmentId,
@@ -463,6 +464,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           and free space.
         </p>
       )}
+      <DailySchedules environmentId={environmentId} collector={data} />
       {data.Volume && (
         <div className="break-all text-sm">
           Host exports · <code>{data.LocalExportRoot || data.Volume}</code>{' '}

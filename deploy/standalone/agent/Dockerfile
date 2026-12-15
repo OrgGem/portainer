@@ -6,6 +6,8 @@ RUN git clone https://github.com/portainer/agent.git agent && cd agent && git ch
 COPY . /src/server-ce
 COPY deploy/standalone/agent/local.go.overlay /src/agent/http/proxy/local.go
 COPY deploy/standalone/agent/local_upgrade_test.go.overlay /src/agent/http/proxy/local_upgrade_test.go
+COPY deploy/standalone/agent/host_handler.go.overlay /src/agent/http/handler/host/handler.go
+COPY deploy/standalone/agent/host_metrics.go.overlay /src/agent/http/handler/host/host_metrics.go
 WORKDIR /src/agent
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 go test -mod=readonly ./http/proxy -run TestLocalProxyUpgrade
 ARG TARGETARCH

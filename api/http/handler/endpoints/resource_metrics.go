@@ -83,6 +83,10 @@ func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Ti
 		if w.overflow {
 			return nil, errors.New("metrics response too large")
 		}
+		// Cache a negative capability probe too, for old or unconfigured Agents.
+		if path == "/host/metrics" && (w.status == http.StatusNoContent || w.status == http.StatusNotFound) {
+			return []byte("null"), nil
+		}
 		if w.status != 200 {
 			return nil, metricsHTTPError{w.status}
 		}
@@ -174,7 +178,7 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 	var stats *resourcemetrics.Stats
 	if inspect.State.Running {
 		var sample resourcemetrics.Stats
-		if _, err := m.read("/containers/"+inspect.ID+"/stats?stream=false", &sample, 8*time.Second); err == nil {
+		if _, err := m.read("/containers/"+inspect.ID+"/stats?stream=false", &sample, 30*time.Second); err == nil {
 			stats = &sample
 		}
 	}
@@ -211,10 +215,11 @@ func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httpe
 		return herr
 	}
 	var info resourcemetrics.Info
-	if _, err := m.read("/info", &info, 30*time.Second); err != nil {
+	at, err := m.read("/info", &info, 30*time.Second)
+	if err != nil {
 		return &httperror.HandlerError{StatusCode: http.StatusBadGateway, Message: "Environment metrics source unavailable", Err: err}
 	}
-	u := resourcemetrics.Usage{SampledAt: time.Now().UTC(), CPU: resourcemetrics.Unknown("cores", "host capacity; usage unavailable"), Memory: resourcemetrics.Unknown("bytes", "host capacity; usage unavailable"), State: "host", Source: "Docker Engine capacity", Mounts: []resourcemetrics.Mount{}, Notes: []string{}}
+	u := resourcemetrics.Usage{SampledAt: at, CPU: resourcemetrics.Unknown("cores", "host capacity; usage unavailable"), Memory: resourcemetrics.Unknown("bytes", "host capacity; usage unavailable"), State: "host", Source: "Docker Engine capacity", Mounts: []resourcemetrics.Mount{}, Notes: []string{}}
 	if info.NCPU > 0 {
 		u.CPU.Total = resourcemetrics.Number(float64(info.NCPU))
 	}
@@ -222,13 +227,22 @@ func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httpe
 		u.Memory.Total = resourcemetrics.Number(float64(info.MemTotal))
 	}
 	if root := localMetricsRoot(ep); root != "" && info.OSType == "linux" {
-		sample, err := m.cache.Get(ctx, m.key+"host:"+root, 8*time.Second, func() ([]byte, error) { return json.Marshal(resourcemetrics.Host(ctx, root, info)) })
+		sample, err := m.cache.Get(ctx, m.key+"host:"+root, 30*time.Second, func() ([]byte, error) { return json.Marshal(resourcemetrics.Host(ctx, root, info)) })
 		if err == nil {
 			_ = json.Unmarshal(sample.Data, &u)
 		}
 	} else {
-		u.Notes = append(u.Notes, "Host CPU/RAM usage and individual mounts require the local read-only Linux host metrics mount")
+		u.Notes = append(u.Notes, "Host usage requires a read-only Linux host metrics mount")
 		if ep.Type == portainer.AgentOnDockerEnvironment {
+			var agent struct {
+				Version int
+				Host    resourcemetrics.Usage
+			}
+			if _, err := m.read("/host/metrics", &agent, 30*time.Second); err == nil && agent.Version == 1 && agent.Host.State == "host" && !agent.Host.SampledAt.IsZero() && (agent.Host.CPU.Used != nil || agent.Host.Memory.Used != nil) {
+				w.Header().Set("Cache-Control", "no-store")
+				return response.JSON(w, agent.Host)
+			}
+			u.Notes = []string{"Agent host metrics unavailable. Check the Agent version and read-only host mount."}
 			var storage struct {
 				RootDir   string `json:"rootDir"`
 				Total     uint64 `json:"totalBytes"`

@@ -53,6 +53,7 @@ type Handler struct {
 	PendingActionsService  *pendingactions.PendingActionsService
 	PullLimitCheckDisabled bool
 	resourceMetrics        *resourcemetrics.Cache
+	workloadSamples        workloadCache
 }
 
 // NewHandler creates a handler to manage environment(endpoint) operations.
@@ -91,6 +92,8 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 
 	h.Handle("/endpoints/{id}",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.endpointInspect))).Methods(http.MethodGet)
+	h.Handle("/endpoints/{id}/monitoring/metrics",
+		bouncer.RestrictedAccess(httperror.LoggerHandler(h.workloadMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/metrics",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.endpointMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/containers/{containerId}/metrics",

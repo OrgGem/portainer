@@ -20,6 +20,7 @@ import {
   validate,
   validateFilter,
 } from './format';
+import { DailyFiles } from './DailyFiles';
 import { HostExport } from './HostExport';
 import { SearchExport } from './SearchExport';
 import { FilterEditor } from './FilterEditor';
@@ -315,6 +316,23 @@ function Editor({
           toggle={(action) => mutation.mutate(action)}
         />
       )}
+      {current &&
+        savedRule &&
+        env.Global &&
+        env.Managed &&
+        !env.Edge &&
+        collector.data?.ContainerID &&
+        config.Destinations.some(
+          (d) => d.ID === current.Definition.DestinationID && d.Kind === 'Host'
+        ) && (
+          <DailyFiles
+            key={current.ID + ':' + current.Version}
+            environmentId={env.ID}
+            rule={current}
+            source={source}
+            dirty={dirty || !!editLocked}
+          />
+        )}
       {target?.Kind === 'Host' &&
         !env.Agent &&
         (!env.Managed || env.SharedHost) && (

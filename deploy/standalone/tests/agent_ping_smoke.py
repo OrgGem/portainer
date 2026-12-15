@@ -19,6 +19,7 @@ def main():
     data = project + "-data"
     server = project + "-server"
     agent = project + "-agent"
+    monitor = os.environ.get("TEST_AGENT_METRICS")
     setup_token = secrets.token_hex(32)
     base = ""
     checks = []
@@ -74,10 +75,12 @@ def main():
         docker(
             "run", "-d", "--name", agent, "--network", network,
             "-v", "/var/run/docker.sock:/var/run/docker.sock",
+            *(["-v", "/:/host:ro", "-e", "PORTAINER_METRICS_HOST_ROOT=/host"] if monitor == "mounted" else []),
             os.environ.get("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.3"),
         )
         docker(
             "run", "-d", "--name", server, "--network", network,
+            "-e", "NO_PROXY=localhost,127.0.0.1," + agent, "-e", "no_proxy=localhost,127.0.0.1," + agent,
             "-p", "127.0.0.1::9000", "-v", data + ":/data",
             os.environ["PORTAINER_TEST_IMAGE"],
             "--http-enabled", "--setup-token", setup_token,
@@ -123,11 +126,22 @@ def main():
             info = request("GET", f"/endpoints/{endpoint['Id']}/docker/info", token=token)
             request("GET", f"/endpoints/{endpoint['Id']}/docker/ping", token=token, expected=204)
             request("GET", f"/docker/{endpoint['Id']}/dashboard", token=token)
+            if monitor:
+                sample = request("GET", f"/endpoints/{endpoint['Id']}/metrics", token=token)
+                if monitor == "mounted":
+                    assert sample["source"].endswith("Portainer Agent"), sample
+                    assert sample["cpu"]["used"] is not None and sample["memory"]["used"] > 0 and sample["mounts"], sample
+                    assert sample["cpu"]["total"] == info["NCPU"]
+                else:
+                    assert sample["cpu"]["used"] is None and sample["memory"]["used"] is None, sample
+                loads = request("GET", f"/endpoints/{endpoint['Id']}/monitoring/metrics?view=workloads", token=token)
+                assert "containers" in loads
+                checks.append(f"{access_source} Agent metrics ({monitor}) and workloads")
             assert version.get("ApiVersion"), version
             assert info.get("ID"), info
             checks.append(f"{access_source} Operator opened Agent environment, version/info/ping/dashboard succeeded")
 
-        print(json.dumps({"passed": checks, "agent": "2.45.3"}, indent=2))
+        print(json.dumps({"passed": checks, "agent": os.environ.get("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.3")}, indent=2))
     finally:
         for container in (server, agent):
             subprocess.run(["docker", "rm", "-f", container], capture_output=True, timeout=60)

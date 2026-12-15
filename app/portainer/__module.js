@@ -496,6 +496,11 @@ angular
       $stateRegistryProvider.register(groupCreation);
       $stateRegistryProvider.register(home);
       $stateRegistryProvider.register({
+        name: 'portainer.monitoring',
+        url: '/monitoring',
+        views: { 'content@': { component: 'globalMonitoring' } },
+      });
+      $stateRegistryProvider.register({
         name: 'portainer.networkMap',
         url: '/network-map?environmentId',
         views: { 'content@': { component: 'networkMapView' } },

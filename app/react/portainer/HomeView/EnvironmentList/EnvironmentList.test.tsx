@@ -499,6 +499,10 @@ async function renderComponent(
 
   server.use(
     ...extraHandlers,
+    http.get(
+      '/api/endpoints/:id/metrics',
+      () => new HttpResponse(null, { status: 204 })
+    ),
     http.get('/api/endpoints', () =>
       HttpResponse.json(environments, {
         headers: {

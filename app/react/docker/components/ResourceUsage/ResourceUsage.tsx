@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 
-import axios from '@/portainer/services/axios/axios';
 import {
   Environment,
   EnvironmentStatus,
   EnvironmentType,
 } from '@/react/portainer/environments/types';
-import { withAgentTargetHeader } from '@/react/docker/proxy/queries/utils';
 
+import { useMetrics } from './useMetrics';
 import { formatMetric, MiniMetric } from './MiniMetric';
-import { MountUsage, ResourceUsage } from './types';
+import { MountUsage } from './types';
 
 export function ResourceUsagePanel({
   environment,
@@ -40,26 +38,12 @@ export function ResourceUsagePanel({
     EnvironmentType.AgentOnDocker,
   ].includes(environment.Type);
   const up = environment.Status === EnvironmentStatus.Up;
-  const query = useQuery<ResourceUsage>(
-    ['resource-metrics', environment.Id, containerId || 'host', nodeName || ''],
-    async ({ signal }) => {
-      const path = containerId
-        ? `/containers/${containerId}/metrics`
-        : '/metrics';
-      const { data } = await axios.get<ResourceUsage>(
-        `/endpoints/${environment.Id}${path}`,
-        { signal, headers: withAgentTargetHeader(nodeName) }
-      );
-      return data;
-    },
-    {
-      enabled: supported && up && visible,
-      refetchInterval: visible ? 10000 : false,
-      refetchIntervalInBackground: false,
-      staleTime: 8000,
-      cacheTime: 30000,
-      retry: false,
-    }
+  const query = useMetrics(
+    environment.Id,
+    supported && up && visible,
+    30000,
+    containerId,
+    nodeName
   );
 
   if (!supported) return null;

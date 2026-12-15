@@ -11,6 +11,7 @@ import {
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { isAgentEnvironment } from '@/react/portainer/environments/utils';
 import { useCurrentEnvironment } from '@/react/hooks/useCurrentEnvironment';
+import { HostHealth } from '@/react/docker/components/ResourceUsage/Monitoring';
 import { TrafficSummary } from '@/react/portainer/traffic/TrafficSummary';
 import { useIsPureAdmin, useIsEnvironmentAdmin } from '@/react/hooks/useUser';
 
@@ -56,6 +57,9 @@ export function DashboardView() {
       <div className="mx-4 space-y-6">
         <InfoPanels isAgent={isAgentEnvironment(env.Type)} />
 
+        {isDockerStandalone && (env.Type === 1 || env.Type === 2) && (
+          <HostHealth env={env} />
+        )}
         {admin &&
           isDockerStandalone &&
           (env.Type === 2 ||

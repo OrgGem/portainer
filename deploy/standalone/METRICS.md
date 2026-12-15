@@ -1,6 +1,17 @@
-# CPU / RAM / dung lượng trong danh sách
+# Monitoring cho Docker Standalone
 
-Áp dụng cho bản tùy chỉnh Portainer CE 2.45.3, Docker Standalone Linux.
+Áp dụng cho bản tùy chỉnh Portainer CE 2.45.5 và Docker Standalone Linux.
+
+## Theo dõi môi trường
+
+- Mở **Global Monitoring** ở sidebar để lọc theo tên, nhóm và trạng thái kết nối. Chỉ đo các host online trên trang hiện tại, tối đa 10 môi trường mỗi trang. Trình duyệt chạy tối đa ba request metrics cùng lúc. Nhấn tên host để xem chi tiết.
+- Trong môi trường, mở **Monitoring** hoặc **Dashboard → Host health → View monitoring**. Dashboard chỉ lấy số đo host. Trang chi tiết lấy thêm một batch thống kê workload, ngoại trừ khi xem Storage.
+- **Overview** hiển thị CPU, RAM, filesystem chứa dữ liệu Docker, container unhealthy hoặc restarting và tối đa 60 mẫu trong thời gian mở trang. Biểu đồ dùng thời điểm lấy mẫu, ngắt đường khi thiếu dữ liệu. Mức dùng từ 90% trên cùng mount trong hai mẫu liên tiếp kích hoạt cảnh báo. Không lưu lịch sử xuống database.
+- **Top services** và **Containers** hiển thị 5 hoặc 10 mục theo CPU, RAM, tốc độ nhận/gửi mạng hoặc đọc/ghi block. Service được nhóm theo project Compose và tên service trong môi trường. Mở một service để xem các replica và link tới log. Container độc lập được xếp riêng.
+- **Storage** liệt kê filesystem và phần trống. Các bind mount cùng device chỉ hiển thị một lần, ưu tiên mount chứa Docker. Global Admin xem được trạng thái cấu hình Managed Vector và lịch [đồng bộ file ngày](LOG-DAILY.md) đã chọn. Nút **Check archive quota** dành cho HostWorker. Quota archive và dung lượng filesystem là hai số đo riêng.
+- **Refresh** hỗ trợ 30, 60, 120, 300 giây hoặc **Off**. Sau lần đầu, đồng hồ của từng nguồn bắt đầu khi request hoàn tất. Ví dụ, request bắt đầu lúc 10:00:00 và nhận xong lúc 10:00:08 sẽ chạy tiếp sớm nhất lúc 10:00:38. Đổi tab, focus và reconnect không bỏ qua giới hạn. Khi lỗi, khoảng chờ tăng tối đa 5 phút. Nếu tắt tự động, dùng **Refresh now** trên trang chi tiết sau thời gian chờ.
+- **Offline** phản ánh trạng thái môi trường, **Partial** cho biết thiếu số đo, **Stale** cho biết mẫu cũ hơn hai chu kỳ. **Access denied** yêu cầu kiểm tra quyền. Nếu Docker trả về CgroupDriver bằng none, CPU và RAM của container đang chạy sẽ không được xếp hạng vì Docker có thể trả số liệu của nhóm cha.
+
 
 ## Giao diện
 
@@ -11,7 +22,7 @@
   environment nên mở danh sách mount không làm chuyển trang.
 - Hiện mount đầu tiên ngay trên hàng; mở **More volume / bind mounts** để xem
   các mount còn lại, tên volume, đường dẫn trong container và trạng thái read-only.
-- CPU/RAM lấy khoảng 10 giây/lần khi hàng nằm gần vùng nhìn thấy; dừng polling
+- CPU/RAM lấy lại sau ít nhất 30 giây khi hàng nằm gần vùng nhìn thấy. Dừng polling
   khi tab trình duyệt ẩn. Sparkline giữ tối đa 30 mẫu trong component hiện tại,
   không phải cơ sở dữ liệu lịch sử giám sát. Khi chưa biết quota, sparkline dùng
   thang đo theo các mẫu dung lượng gần nhất; không vẽ thanh phần trăm. Dung lượng Docker cache tối đa 60 giây;
@@ -64,15 +75,31 @@ Nếu không muốn cấp host root: bỏ mount `/host` và biến `PORTAINER_ME
 Container CPU/RAM, writable layer và kích thước named volume vẫn hoạt động;
 host CPU/RAM chỉ có capacity từ Docker, usage và từng filesystem sẽ unavailable.
 
-## Docker remote / Agent
+## Bật số đo trên Agent
 
-Container metrics dùng cùng Docker proxy và `X-PortainerAgent-Target` hiện có.
-Remote TCP không được đo bằng `/proc` của máy chạy Portainer. Agent 2.45.3 có
-`/host/docker-storage`: có thể trả capacity/available của phân vùng Docker;
-used ở nguồn này bao gồm phần reserved blocks do API chỉ trả available.
-Agent hiện tại không trả host CPU/RAM usage hay mọi filesystem mount. Các ô
-thiếu nguồn hiển thị unavailable; muốn đủ số đo cần bổ sung collector ở từng
-remote host. Không tự cài collector lên máy remote.
+Dùng image Agent tùy chỉnh cùng bản phát hành với Server. Để tự build, chạy lệnh sau tại thư mục gốc repo.
+
+```sh
+docker build -f deploy/standalone/agent/Dockerfile -t portainer-monitoring-agent:local .
+```
+
+Trên mỗi máy Linux muốn đo, giữ các thiết lập Agent hiện có và thêm mount cùng biến sau vào service Agent. Thay image rồi tạo lại Agent theo quy trình triển khai của host. Chỉ cấp mount này cho image tin cậy vì nó cho phép đọc filesystem host.
+
+```yaml
+services:
+  agent:
+    image: portainer-monitoring-agent:local
+    environment:
+      PORTAINER_METRICS_HOST_ROOT: /host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lib/docker/volumes:/var/lib/docker/volumes
+      - /:/host:ro
+```
+
+Server gọi `GET /host/metrics` qua kết nối Agent đã xác thực, dùng cùng cơ chế chữ ký và target như các API host khác. Không cần cổng mới. Phiên bản 1 trả số đo từ chính máy chạy Agent. Xác nhận nguồn **Linux host · Portainer Agent** và so sánh tổng CPU với Docker info trên host đó.
+
+Agent cũ hoặc chưa bật mount vẫn cung cấp capacity Docker và có thể trả thông tin filesystem qua `/host/docker-storage`. Nguồn này tính cả reserved blocks vào phần đã sử dụng. Server không dùng CPU/RAM máy Local để thay thế số đo trên Agent. Để tắt, bỏ biến và mount rồi tạo lại Agent. Số liệu container dùng Docker proxy và header `X-PortainerAgent-Target` như trước.
 
 Tham khảo mã nguồn Agent:
 [host info](https://github.com/portainer/agent/blob/2.45.3/http/handler/host/host_info.go),
@@ -83,6 +110,7 @@ Tham khảo mã nguồn Agent:
 ```text
 GET /api/endpoints/{id}/metrics
 GET /api/endpoints/{id}/containers/{containerId}/metrics
+GET /api/endpoints/{id}/monitoring/metrics?view=workloads
 ```
 
 API kiểm tra quyền environment ở mỗi request. Container luôn đi qua inspect
@@ -92,11 +120,20 @@ Env, Compose, command, label hay secret. Cache chia theo environment, URL,
 user và Agent target, tối đa 256 entries/32 MiB. Fetch metrics giới hạn 6 request
 đồng thời, response tối đa 8 MiB, request timeout 15–20 giây.
 
-Kiểm thử Docker thật:
+Endpoint workload cần đủ `environment.view`, `metrics.view` và `containers.view` với vai trò tùy chỉnh. Mỗi request lấy lại danh sách qua Docker proxy đã lọc theo quyền. Batch chỉ lấy tối đa 30 container đang chạy, ba luồng đọc cho mỗi lượt trong ngân sách 12 giây. Các lần tiếp theo luân phiên danh sách, tối đa sáu lượt đọc Docker đồng thời trên Server. Không gọi system df cho bảng Top. Cache batch tách theo user, môi trường và target, tối đa 128 phạm vi. Chỉ đưa container còn quyền vào kết quả.
+
+**Measured** thể hiện số container có đủ số liệu cho tiêu chí đang chọn. Chỉ xếp hạng service khi đã đo đủ các replica đang chạy. Tốc độ tính bằng byte mỗi giây giữa hai lần đọc cùng container, cùng thời điểm khởi động và cùng tập thiết bị. Khi bộ đếm giảm, thiếu dữ liệu hoặc vừa restart thì chờ mẫu kế tiếp.
+
+## Kiểm thử Docker thật
 
 ```powershell
-$env:PORTAINER_TEST_IMAGE = 'portainer-custom:2.45.3-metrics'
+$env:PORTAINER_TEST_IMAGE = 'portainer-monitoring:local'
 python deploy/standalone/tests/metrics_smoke.py
+$env:PORTAINER_TEST_AGENT_IMAGE = 'portainer-monitoring-agent:local'
+$env:TEST_AGENT_METRICS = 'mounted'
+python deploy/standalone/tests/agent_ping_smoke.py
+$env:TEST_AGENT_METRICS = 'disabled'
+python deploy/standalone/tests/agent_ping_smoke.py
 ```
 
 Script dùng container/volume tên ngẫu nhiên rồi xóa đúng các resource đó.

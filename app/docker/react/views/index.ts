@@ -1,5 +1,6 @@
 import angular from 'angular';
 
+import { EnvironmentMonitoring } from '@/react/docker/components/ResourceUsage/Monitoring';
 import { ItemView as NetworksItemView } from '@/react/docker/networks/ItemView';
 import { r2a } from '@/react-tools/react2angular';
 import { withCurrentUser } from '@/react-tools/withCurrentUser';
@@ -21,6 +22,10 @@ export const viewsModule = angular
     stacksModule,
     networksModule,
   ])
+  .component(
+    'environmentMonitoring',
+    r2a(withUIRouter(withCurrentUser(EnvironmentMonitoring)), [])
+  )
   .component(
     'dockerDashboardView',
     r2a(withUIRouter(withCurrentUser(DashboardView)), [])

@@ -54,6 +54,9 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 		if strings.HasPrefix(p, "/distribution/") || strings.HasPrefix(p, "/v2/dockerhub/") {
 			return []string{"images.view"}
 		}
+		if p == "/host/metrics" {
+			return []string{"environment.view", "metrics.view"}
+		}
 		if p == "/system/df" || p == "/host/docker-storage" {
 			return []string{"metrics.view", "volumes.view", "images.view", "containers.view"}
 		}
@@ -89,6 +92,9 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 			}
 		}
 		return features
+	}
+	if strings.HasSuffix(p, "/monitoring/metrics") {
+		return []string{"environment.view", "metrics.view", "containers.view"}
 	}
 	if strings.HasSuffix(p, "/metrics") {
 		if strings.Contains(p, "/containers/") {
