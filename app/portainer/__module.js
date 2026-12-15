@@ -496,6 +496,12 @@ angular
       $stateRegistryProvider.register(groupCreation);
       $stateRegistryProvider.register(home);
       $stateRegistryProvider.register({
+        name: 'portainer.networkMap',
+        url: '/network-map?environmentId',
+        views: { 'content@': { component: 'networkMapView' } },
+        data: { access: AccessHeaders.Admin },
+      });
+      $stateRegistryProvider.register({
         name: 'portainer.traffic',
         url: '/traffic?environmentId',
         views: { 'content@': { component: 'trafficView' } },

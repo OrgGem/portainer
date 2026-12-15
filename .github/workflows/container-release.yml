@@ -115,6 +115,7 @@ jobs:
             app/react/portainer/appearance \
             app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/portainer/traffic \
+            app/react/portainer/network-map \
             app/react/portainer/gitops/deployments \
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \

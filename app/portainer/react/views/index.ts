@@ -1,6 +1,7 @@
 import angular from 'angular';
 
 import { TrafficView } from '@/react/portainer/traffic/TrafficView';
+import { NetworkMapView } from '@/react/portainer/network-map/NetworkMapView';
 import { LogMappingsView } from '@/react/portainer/log-mappings/LogMappingsView';
 import { HomeView } from '@/react/portainer/HomeView';
 import { VaultMappingsView } from '@/react/portainer/vault-mappings/VaultMappingsView';
@@ -41,6 +42,10 @@ export const viewsModule = angular
   .component(
     'homeView',
     r2a(withUIRouter(withReactQuery(withCurrentUser(HomeView))), [])
+  )
+  .component(
+    'networkMapView',
+    r2a(withUIRouter(withReactQuery(withCurrentUser(NetworkMapView))), [])
   )
   .component(
     'trafficView',

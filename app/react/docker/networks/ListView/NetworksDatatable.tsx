@@ -1,6 +1,8 @@
 import { Network } from 'lucide-react';
 
-import { Authorized } from '@/react/hooks/useUser';
+import { Authorized, useIsPureAdmin } from '@/react/hooks/useUser';
+import { useEnvironment } from '@/react/portainer/environments/queries/useEnvironment';
+import { supportsNetworkMap } from '@/react/portainer/network-map/supportsNetworkMap';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 
 import { ExpandableDatatable } from '@@/datatables/ExpandableDatatable';
@@ -11,6 +13,7 @@ import {
   RefreshableTableSettings,
 } from '@@/datatables/types';
 import { AddButton } from '@@/buttons';
+import { Link } from '@@/Link';
 import { TableSettingsMenu } from '@@/datatables';
 import { TableSettingsMenuAutoRefresh } from '@@/datatables/TableSettingsMenuAutoRefresh';
 import { useTableState } from '@@/datatables/useTableState';
@@ -45,6 +48,11 @@ export function NetworksDatatable({ onRemove }: Props) {
   const settings = useTableState(settingsStore, storageKey);
 
   const environmentId = useEnvironmentId();
+  const admin = useIsPureAdmin();
+  const { data: showMap } = useEnvironment(
+    admin ? environmentId : undefined,
+    supportsNetworkMap
+  );
   const isSwarm = useIsSwarm(environmentId);
 
   const datasetQuery = useNetworksData(settings.autoRefreshRateMS);
@@ -100,6 +108,16 @@ export function NetworksDatatable({ onRemove }: Props) {
               Add network
             </AddButton>
           </Authorized>
+          {admin && showMap && (
+            <Link
+              to="portainer.networkMap"
+              params={{ environmentId }}
+              data-cy="networks-open-map"
+              className="btn btn-sm btn-default"
+            >
+              View map
+            </Link>
+          )}
         </div>
       )}
       renderTableSettings={() => (

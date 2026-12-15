@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { Network, Home, KeyRound, ScrollText } from 'lucide-react';
+import { Network, Home, KeyRound, ScrollText, Waypoints } from 'lucide-react';
 
 import { useIsEdgeAdmin, useIsPureAdmin } from '@/react/hooks/useUser';
 import { useIsCurrentUserTeamLeader } from '@/portainer/users/queries';
@@ -85,6 +85,15 @@ function InnerSidebar() {
               label="Log mappings"
               data-cy="portainerSidebar-log-mappings"
             />
+
+            {isPureAdmin && (
+              <SidebarItem
+                to="portainer.networkMap"
+                icon={Waypoints}
+                label="Network map"
+                data-cy="portainerSidebar-networkMap"
+              />
+            )}
 
             {isPureAdmin && (
               <SidebarItem

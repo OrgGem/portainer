@@ -16,6 +16,7 @@ GitHub Actions, version tags, GHCR images and the release process.
 
 ## Phạm vi
 
+- [Network map](NETWORK-MAP.md) hiển thị liên kết container, service và network trong một hoặc nhiều môi trường Docker.
 - [Vector trên từng host chạy Portainer Agent](LOG-AGENT.md) thu log ngay trên Docker host và dùng chung một collector cho các stack.
 - [Log mappings](LOG-MAPPINGS.md) hỗ trợ xuất liên tục bằng Vector hoặc xuất một lần vào Host, quản lý mẫu và tra cứu ngược stack/container. [Retention](LOG-MAPPINGS.md#retention-cho-file-host) cho phép xem trước và bật dọn file theo từng đích Host, mặc định tắt. [Xuất log lên Amazon S3](LOG-S3.md) dùng Vector, IAM role và kiểm tra S3 Lifecycle theo prefix. [Loki và Grafana](observability/README.md) hỗ trợ tìm log theo container, stack và lần triển khai GitOps.
 

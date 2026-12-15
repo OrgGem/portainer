@@ -1,0 +1,177 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { HttpResponse } from 'msw';
+
+import { http, server } from '@/setup-tests/server';
+import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
+import { withTestRouter } from '@/react/test-utils/withRouter';
+import { withUserProvider } from '@/react/test-utils/withUserProvider';
+
+import { NetworkMapView } from './NetworkMapView';
+import { inventory, linksLabel } from './graph';
+import { MapPanel } from './MapPanel';
+
+const local = { Id: 1, Name: 'Local', Type: 1 };
+const agent = { Id: 2, Name: 'Remote', Type: 2 };
+const bridge = { Id: 'bridge', Name: 'backend', Driver: 'bridge' };
+const web = {
+  Id: 'web',
+  Names: ['/web'],
+  State: 'running',
+  NetworkSettings: {
+    Networks: { backend: { NetworkID: 'bridge', IPAddress: '172.18.0.4' } },
+  },
+};
+const pg = { Id: 'pg', Names: ['/postgres'], State: 'running' };
+
+function setup() {
+  const calls: string[] = [];
+  server.use(
+    http.get('/api/endpoints', () =>
+      HttpResponse.json([
+        local,
+        agent,
+        { ...agent, Id: 3, Name: 'Edge', Type: 4 },
+        { ...agent, Id: 4, Name: 'Podman', ContainerEngine: 'podman' },
+      ])
+    ),
+    http.get('/api/endpoints/:id/docker/networks', ({ params }) => {
+      calls.push(`${params.id}/networks`);
+      return HttpResponse.json([bridge]);
+    }),
+    http.get(
+      '/api/endpoints/:id/docker/containers/json',
+      ({ params, request }) => {
+        calls.push(
+          `${params.id}/containers/${new URL(request.url).searchParams.get('all')}`
+        );
+        return HttpResponse.json(
+          params.id === '1'
+            ? [{ ...web, Labels: { [linksLabel]: '2/@container/postgres' } }]
+            : [pg]
+        );
+      }
+    )
+  );
+  const View = withUserProvider(
+    withTestQueryProvider(withTestRouter(NetworkMapView))
+  );
+  render(<View />);
+  return { user: userEvent.setup(), calls };
+}
+
+test('loads only the applied hosts, displays IP evidence and follows cross-environment links', async () => {
+  const { user, calls } = setup();
+  await user.click(
+    await screen.findByRole('button', { name: 'Local container web' })
+  );
+  expect(screen.getByText('172.18.0.4')).toBeInTheDocument();
+  expect(screen.queryByText(/Podman|Edge/)).toBeNull();
+  await user.click(screen.getByRole('checkbox', { name: /Remote/ }));
+  expect(calls.sort()).toEqual(['1/containers/true', '1/networks']);
+  await user.click(screen.getByRole('button', { name: 'Apply selection' }));
+  expect(
+    await screen.findByRole('button', { name: 'Remote container postgres' })
+  ).toBeInTheDocument();
+  expect(calls).toHaveLength(6);
+  await user.click(screen.getByLabelText('Cross-environment only'));
+  expect(
+    screen.queryByRole('button', { name: 'Local network backend' })
+  ).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'List' }));
+  const table = within(screen.getByRole('table'));
+  expect(table.getByText('Docker label')).toBeInTheDocument();
+  expect(table.getByText('Remote / postgres')).toBeInTheDocument();
+  expect(table.getByText('Local / web')).toBeInTheDocument();
+  expect(calls).toHaveLength(6);
+});
+
+test('an unavailable environment does not hide successful inventories and a refresh recovers it', async () => {
+  const { user } = setup();
+  await screen.findByRole('button', { name: 'Local container web' });
+  server.use(
+    http.get(
+      '/api/endpoints/2/docker/networks',
+      () => new HttpResponse(null, { status: 503 }),
+      { once: true }
+    )
+  );
+  await user.click(screen.getByRole('button', { name: 'Select all' }));
+  await user.click(screen.getByRole('button', { name: 'Apply selection' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Inventory unavailable for Remote'
+  );
+  expect(
+    screen.getByRole('button', { name: 'Local container web' })
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Refresh' }));
+  expect(
+    await screen.findByRole('button', { name: 'Remote container postgres' })
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('denies non-admins without loading the environment inventory', () => {
+  const View = withUserProvider(
+    withTestQueryProvider(withTestRouter(NetworkMapView)),
+    {
+      Id: 7,
+      Role: 2,
+      Username: 'test',
+      EndpointAuthorizations: {},
+      UseCache: false,
+      ThemeSettings: { color: 'auto' },
+    }
+  );
+  render(<View />);
+  expect(
+    screen.getByText('Administrator access required.')
+  ).toBeInTheDocument();
+});
+
+test('allows local annotations, isolates them by user and removes them', async () => {
+  const user = userEvent.setup();
+  const data = [inventory(local, [bridge], [web]), inventory(agent, [], [pg])];
+  function panel(userId: number) {
+    return render(<MapPanel userId={userId} inventories={data} updated={0} />);
+  }
+  const first = panel(80);
+  await user.click(screen.getByRole('button', { name: 'Manual links' }));
+  await user.selectOptions(screen.getByLabelText('From'), '1/container/web');
+  await user.selectOptions(screen.getByLabelText('To'), '2/container/pg');
+  await user.type(screen.getByLabelText('Link name'), 'orders DB');
+  await user.click(screen.getByRole('button', { name: 'Add link' }));
+  expect(screen.getByText('orders DB')).toBeInTheDocument();
+  first.unmount();
+  const other = panel(81);
+  await user.click(screen.getByLabelText('Cross-environment only'));
+  expect(
+    screen.getByText('No cross-environment links found')
+  ).toBeInTheDocument();
+  other.unmount();
+  panel(80);
+  await user.click(screen.getByLabelText('Cross-environment only'));
+  expect(
+    screen.getByRole('button', { name: 'Remote container postgres' })
+  ).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Manual links' }));
+  await user.click(screen.getByRole('button', { name: 'Remove orders DB' }));
+  expect(
+    screen.getByText('No cross-environment links found')
+  ).toBeInTheDocument();
+});
+
+test('uses a bounded list for large snapshots and restores the graph when filtering', async () => {
+  const user = userEvent.setup();
+  const data = inventory(
+    local,
+    [],
+    Array.from({ length: 180 }, (_, i) => ({ Id: `web-${i}` }))
+  );
+  render(<MapPanel inventories={[data]} userId={82} updated={0} />);
+  expect(screen.getAllByRole('row')).toHaveLength(61);
+  await user.type(screen.getByLabelText('Search map'), 'web-179');
+  expect(
+    screen.getByRole('button', { name: 'Local container web-179' })
+  ).toBeInTheDocument();
+});
