@@ -604,3 +604,129 @@ test('configures Inbound -> Outbound TLS-SNI and TCP proxies in host mode and ge
     }),
   ]);
 });
+
+test('keeps focus while editing Rule ID, generates unique IDs after delete, and warns on loopback/non-standard ports', async () => {
+  const user = userEvent.setup();
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'host-1',
+        Generation: 2,
+        Status: 'Synced',
+        Running: true,
+        Pair: {
+          Token: 'gw-host',
+          NetworkMode: 'host',
+          Address: '0.0.0.0',
+          Port: 8080,
+          HTTPSPort: 0,
+        },
+        Applied: { Number: 1, Routes: [], Proxies: [] },
+      })
+    )
+  );
+
+  renderPanel();
+  const addBtn = await screen.findByRole('button', {
+    name: '+ Add proxy rule',
+  });
+  await user.click(addBtn);
+  await user.click(addBtn);
+
+  // Deleting first rule (proxy-1) and adding again must not collide with proxy-2.
+  const removeButtons = screen.getAllByRole('button', {
+    name: 'Remove proxy rule',
+  });
+  await user.click(removeButtons[0]);
+  await user.click(addBtn);
+
+  const idInputs = screen.getAllByLabelText('Rule ID');
+  expect(idInputs.map((el) => (el as HTMLInputElement).value)).toEqual([
+    'proxy-2',
+    'proxy-1',
+  ]);
+
+  // Typing multiple characters in Rule ID must retain focus without remounting.
+  await user.click(idInputs[0]);
+  await user.type(idInputs[0], '-abc');
+  expect(document.activeElement).toBe(idInputs[0]);
+  expect((idInputs[0] as HTMLInputElement).value).toBe('proxy-2-abc');
+
+  // Loopback ListenAddress is omitted from extra_hosts with alert; non-standard port warns caller.
+  const addrInputs = screen.getAllByLabelText('Listen address');
+  const sniInputs = screen.getAllByLabelText('TLS SNI hostname');
+  const portInputs = screen.getAllByLabelText('Listen port');
+  await user.type(addrInputs[0], '127.0.0.1');
+  await user.type(sniInputs[0], 'local.test');
+  await user.type(sniInputs[1], 'custom.test');
+  await user.clear(portInputs[1]);
+  await user.type(portInputs[1], '8443');
+
+  expect(screen.getByText(/Omitted from/)).toBeVisible();
+  expect(screen.getByText(/https:\/\/custom\.test:8443/)).toBeVisible();
+});
+
+test('gates route proposals while proxies are edited and honors empty DraftProxies on Load saved draft', async () => {
+  const user = userEvent.setup();
+  const route = {
+    Source: '7/1/web',
+    Host: 'demo.test',
+    Path: '/',
+    Port: 80,
+    Limit: 0,
+    Window: 10,
+    Timeout: 30,
+    Methods: '',
+    Check: '',
+    Allow: '',
+    Deny: '',
+    Balance: 'roundrobin',
+  };
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'docker',
+        Generation: 3,
+        Status: 'Synced',
+        Running: true,
+        Pair: { Token: 'gw', Address: '10.0.0.8', Port: 8080, HTTPSPort: 0 },
+        Applied: {
+          Number: 2,
+          Routes: [route],
+          Proxies: [
+            {
+              ID: 'p1',
+              Kind: 'http_shared',
+              Host: 'ext.test',
+              Path: '/',
+              Targets: [{ Address: 'ext.test', Port: 443, SSL: true }],
+            },
+          ],
+        },
+        Draft: [route],
+        DraftProxies: [],
+        Proposals: [
+          { ID: 'prop-1', Author: 4, StackID: 7, Base: 2, Route: route },
+        ],
+      })
+    )
+  );
+
+  renderPanel();
+  expect(
+    await screen.findByRole('button', { name: 'Review request' })
+  ).toBeEnabled();
+
+  // Adding a proxy rule disables proposal actions so unsaved proxy edits are never silently wiped.
+  await user.click(screen.getByRole('button', { name: '+ Add proxy rule' }));
+  expect(
+    screen.getByRole('button', { name: 'Review request' })
+  ).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reject' })).toBeDisabled();
+
+  // Loading saved draft with DraftProxies: [] clears proxies cleanly instead of falling back to Applied.Proxies.
+  await user.click(screen.getByRole('button', { name: 'Load saved draft' }));
+  expect(
+    screen.getByText(/No inbound\/outbound proxy rules configured/)
+  ).toBeVisible();
+});

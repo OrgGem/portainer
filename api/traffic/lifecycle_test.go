@@ -46,6 +46,7 @@ type mockDocker struct {
 type mockContainer struct {
 	id           string
 	image        string
+	user         string
 	labels       map[string]string
 	mounts       []container.MountPoint
 	portBindings map[string][]map[string]string
@@ -156,6 +157,7 @@ func (m *mockDocker) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && path == "/containers/create":
 		var body struct {
 			Image      string
+			User       string
 			Labels     map[string]string
 			HostConfig struct {
 				NetworkMode  string
@@ -184,6 +186,7 @@ func (m *mockDocker) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		m.containers[id] = &mockContainer{
 			id:           id,
 			image:        body.Image,
+			user:         body.User,
 			labels:       body.Labels,
 			mounts:       mounts,
 			portBindings: body.HostConfig.PortBindings,

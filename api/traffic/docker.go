@@ -271,6 +271,10 @@ func (e engine) resolve(g Gateway, pull bool) (Pair, error) {
 	if g.NetworkMode != "" && g.NetworkMode != NetworkModeBridge && g.NetworkMode != NetworkModeHost {
 		return p, errors.New("select bridge or host network mode")
 	}
+	if g.NetworkMode == NetworkModeBridge {
+		// Normalize explicit "bridge" to "" so preflight/install proofs match legacy bridge configs.
+		g.NetworkMode = ""
+	}
 	g.DNSServers = strings.TrimSpace(g.DNSServers)
 	if _, err := parseDNSServers(g.DNSServers); err != nil {
 		return p, err
@@ -348,6 +352,7 @@ func (e engine) create(p Pair, role, img string, cmd []string, mounts []mount.Mo
 		if p.EffectiveNetworkMode() == NetworkModeHost {
 			h.NetworkMode = "host"
 			h.CapAdd = []string{"CAP_NET_BIND_SERVICE"}
+			c.User = "0:0"
 			p.Runtime.Apply(c, h)
 			h.NetworkMode = "host"
 		} else {
@@ -645,7 +650,13 @@ func (e engine) replace(v *View, p Pair) error {
 	if err != nil {
 		return err
 	}
-	nextRev.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg)))
+	newHash := fmt.Sprintf("%x", sha256.Sum256([]byte(cfg)))
+	configChanged := newHash != v.Applied.Hash && v.Applied.Hash != ""
+	nextRev.Hash = newHash
+	if configChanged {
+		nextRev.Number = v.Applied.Number + 1
+		nextRev.Created = time.Now().Unix()
+	}
 	v.Retiring = &p
 	if err := e.store(&v.State, false); err != nil {
 		return err
@@ -662,6 +673,16 @@ func (e engine) replace(v *View, p Pair) error {
 	}
 	v.Pair = p
 	v.Applied = nextRev
+	if configChanged {
+		v.History = append([]Revision{nextRev}, v.History...)
+		if len(v.History) > 20 {
+			v.History = v.History[:20]
+		}
+	}
+	if old.EffectiveNetworkMode() != NetworkModeHost && p.EffectiveNetworkMode() == NetworkModeHost {
+		v.Draft = nil
+		v.Proposals = nil
+	}
 	v.Retiring = &old
 	v.Version = r.Version
 	v.Status = "Synced"

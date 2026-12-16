@@ -22,6 +22,12 @@ const (
 	ProxyKindTCPDedicated  = "tcp_dedicated"
 )
 
+// JSON TCP access log matching the Vector haproxy template schema.
+const tcpAccessLogFormat = `  log stdout format raw local0
+  log-format '{"client_ip":"%ci","method":"TCP","path":"%[var(sess.sni),json(utf8s)]","status":0,"bytes":%B,"duration_ms":%Tt,"target":"%[var(sess.target),json(utf8s)]","backend":"%b"}'
+  tcp-request content set-log-level silent
+`
+
 type ProxyTarget struct {
 	Address string
 	Port    int
@@ -60,7 +66,8 @@ type ProxyRoute struct {
 
 var (
 	proxyIDPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
-	hostHeaderPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?(:[0-9]{1,5})?$`)
+	hostHeaderPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?$`)
+	awsIPv6IMDS       = netip.MustParseAddr("fd00:ec2::254")
 )
 
 func (g Gateway) EffectiveNetworkMode() string {
@@ -100,6 +107,17 @@ func hydrateRevision(rev Revision, g Gateway) Revision {
 	return rev
 }
 
+func parseStrictIP(raw string) (netip.Addr, bool) {
+	if strings.ContainsRune(raw, '%') {
+		return netip.Addr{}, false
+	}
+	addr, err := netip.ParseAddr(raw)
+	if err != nil || !addr.IsValid() || addr.Zone() != "" {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
 func parseDNSServers(raw string) ([]string, error) {
 	items := list(raw)
 	if len(items) == 0 {
@@ -111,7 +129,7 @@ func parseDNSServers(raw string) ([]string, error) {
 	out := make([]string, 0, len(items))
 	seen := map[string]bool{}
 	for _, entry := range items {
-		if strings.ContainsAny(entry, "\r\n\t ;#") {
+		if strings.ContainsAny(entry, "\r\n\t ;#%") {
 			return nil, errors.New("enter valid DNS server IP[:port] entries (up to 8)")
 		}
 		host := entry
@@ -128,8 +146,8 @@ func parseDNSServers(raw string) ([]string, error) {
 			host = h
 			port = n
 		}
-		addr, err := netip.ParseAddr(host)
-		if err != nil || !addr.IsValid() || addr.IsUnspecified() || addr.IsMulticast() {
+		addr, ok := parseStrictIP(host)
+		if !ok || addr.IsUnspecified() || addr.IsMulticast() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
 			return nil, errors.New("enter valid DNS server IP[:port] entries (up to 8)")
 		}
 		formatted := net.JoinHostPort(addr.String(), strconv.Itoa(port))
@@ -142,8 +160,8 @@ func parseDNSServers(raw string) ([]string, error) {
 }
 
 func isValidHostBindAddr(raw string) bool {
-	addr, err := netip.ParseAddr(raw)
-	if err != nil || !addr.Is4() {
+	addr, ok := parseStrictIP(raw)
+	if !ok || !addr.Is4() {
 		return false
 	}
 	return addr.IsPrivate() || addr.IsUnspecified() || addr.IsLoopback()
@@ -154,8 +172,16 @@ func addressesOverlap(a, b string) bool {
 }
 
 func isIPLiteral(host string) bool {
-	_, err := netip.ParseAddr(host)
-	return err == nil
+	_, ok := parseStrictIP(host)
+	return ok
+}
+
+func canonicalTargetAddress(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if addr, ok := parseStrictIP(trimmed); ok {
+		return addr.String()
+	}
+	return strings.ToLower(trimmed)
 }
 
 func effectiveProxyPath(p ProxyRoute) string {
@@ -241,8 +267,57 @@ func proxyNeedsExternalDNS(proxies []ProxyRoute) bool {
 	return false
 }
 
+// proxyHasHealthCheck returns true only when every active (non-backup) target
+// has health checks enabled, preventing false Degraded status on mixed pools.
 func proxyHasHealthCheck(p ProxyRoute) bool {
-	return slices.ContainsFunc(p.Targets, func(t ProxyTarget) bool { return t.Check })
+	hasPrimary := false
+	for _, t := range p.Targets {
+		if t.Backup {
+			continue
+		}
+		hasPrimary = true
+		if !t.Check {
+			return false
+		}
+	}
+	if hasPrimary {
+		return true
+	}
+	return len(p.Targets) > 0 && !slices.ContainsFunc(p.Targets, func(t ProxyTarget) bool { return !t.Check })
+}
+
+func maxSharedHTTPTimeout(rev Revision) int {
+	maxTimeout := 60
+	for _, r := range rev.Routes {
+		if !r.Disabled && r.Timeout > maxTimeout {
+			maxTimeout = r.Timeout
+		}
+	}
+	for _, p := range rev.Proxies {
+		if !p.Disabled && p.Kind == ProxyKindHTTPShared {
+			if t := effectiveProxyTimeout(p); t > maxTimeout {
+				maxTimeout = t
+			}
+		}
+	}
+	return maxTimeout
+}
+
+func dedicatedProxyBinds(rev Revision) []portBind {
+	seen := map[string]bool{}
+	var out []portBind
+	for _, p := range rev.Proxies {
+		if p.Disabled || p.Kind == ProxyKindHTTPShared || p.ListenPort <= 0 {
+			continue
+		}
+		addr := effectiveListenAddress(p, rev)
+		k := fmt.Sprintf("%s:%d", addr, p.ListenPort)
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, portBind{addr: addr, port: p.ListenPort})
+		}
+	}
+	return out
 }
 
 func validateProxies(rev Revision) error {
@@ -328,10 +403,19 @@ func validateProxies(rev Revision) error {
 		}
 		for _, t := range p.Targets {
 			addr := strings.TrimSpace(t.Address)
-			if addr == "" || strings.ContainsAny(addr, " \t\r\n;#") {
+			if addr == "" || strings.ContainsAny(addr, " \t\r\n;#%()\"'\\") {
 				return errors.New("enter a valid outbound IP address or hostname")
 			}
-			if !isIPLiteral(addr) {
+			isIP := false
+			if parsedIP, ok := parseStrictIP(addr); ok {
+				isIP = true
+				if parsedIP.IsUnspecified() || parsedIP.IsMulticast() || parsedIP.IsLinkLocalUnicast() || parsedIP.IsLinkLocalMulticast() || parsedIP == awsIPv6IMDS {
+					return errors.New("link-local, metadata, unspecified, and multicast target addresses are not allowed")
+				}
+				if parsedIP.IsLoopback() && !isHostMode {
+					return errors.New("loopback target addresses require host network mode")
+				}
+			} else {
 				lower := strings.ToLower(addr)
 				if len(lower) > 253 || !domain.MatchString(lower) {
 					return errors.New("enter a valid outbound IP address or hostname")
@@ -349,8 +433,14 @@ func validateProxies(rev Revision) error {
 					return errors.New("invalid outbound TLS SNI hostname")
 				}
 			}
-			if p.Kind == ProxyKindTLSSNI && (t.SSL || t.SNI != "" || t.Verify != "") {
-				return errors.New("TLS-SNI passthrough forwards encrypted TLS directly without re-encrypting upstream")
+			if p.Kind == ProxyKindTLSSNI {
+				if t.SSL || t.SNI != "" || t.Verify != "" {
+					return errors.New("TLS-SNI passthrough forwards encrypted TLS directly without re-encrypting upstream")
+				}
+			} else if !t.SSL && (t.Verify != "" || t.SNI != "") {
+				return errors.New("upstream TLS verify and SNI require Upstream SSL to be enabled")
+			} else if t.SSL && t.Verify == "required" && isIP && strings.TrimSpace(t.SNI) == "" {
+				return errors.New("enter an Upstream SNI hostname when TLS verification is required for an IP target")
 			}
 		}
 
@@ -367,7 +457,7 @@ func validateProxies(rev Revision) error {
 				return errors.New("invalid HTTP health check path")
 			}
 			if p.HostHeader != "" {
-				if !hostHeaderPattern.MatchString(p.HostHeader) {
+				if len(p.HostHeader) > 259 || !hostHeaderPattern.MatchString(p.HostHeader) {
 					return errors.New("invalid outbound Host header rewrite")
 				}
 				if idx := strings.LastIndexByte(p.HostHeader, ':'); idx > 0 {
@@ -414,6 +504,9 @@ func validateProxies(rev Revision) error {
 		case ProxyKindHTTPDedicated:
 			if host != "" && (len(host) > 253 || !domain.MatchString(host)) {
 				return errors.New("enter a valid hostname or leave blank for catch-all dedicated HTTP proxy")
+			}
+			if p.Certificate != "" && host == "" {
+				return errors.New("dedicated HTTPS proxy rules require an inbound hostname")
 			}
 			if p.ListenPort < 1 || p.ListenPort > 65535 {
 				return errors.New("enter a valid listener port (1–65535)")
@@ -542,7 +635,7 @@ func renderExternalDNS(b *strings.Builder, rev Revision) error {
 }
 
 func renderProxyServerLine(b *strings.Builder, index int, t ProxyTarget, isPassthrough bool) {
-	addr := strings.TrimSpace(t.Address)
+	addr := canonicalTargetAddress(t.Address)
 	hostPort := net.JoinHostPort(addr, strconv.Itoa(t.Port))
 	weight := t.Weight
 	if weight <= 0 {
@@ -560,14 +653,17 @@ func renderProxyServerLine(b *strings.Builder, index int, t ProxyTarget, isPasst
 		if verify == "" {
 			verify = "none"
 		}
-		if verify == "required" {
-			b.WriteString(" ssl verify required ca-file /etc/ssl/certs/ca-certificates.crt")
-		} else {
-			b.WriteString(" ssl verify none")
-		}
 		sni := strings.ToLower(strings.TrimSpace(t.SNI))
 		if sni == "" && !isIPLiteral(addr) {
-			sni = strings.ToLower(addr)
+			sni = addr
+		}
+		if verify == "required" {
+			b.WriteString(" ssl verify required ca-file /etc/ssl/certs/ca-certificates.crt")
+			if sni != "" {
+				fmt.Fprintf(b, " verifyhost %s", sni)
+			}
+		} else {
+			b.WriteString(" ssl verify none")
 		}
 		if sni != "" {
 			fmt.Fprintf(b, " sni str(%s)", sni)
@@ -582,6 +678,36 @@ func renderProxyServerLine(b *strings.Builder, index int, t ProxyTarget, isPasst
 	b.WriteByte('\n')
 }
 
+func proxyCheckHost(p ProxyRoute) string {
+	if p.HostHeader != "" {
+		return p.HostHeader
+	}
+	uniform := ""
+	for _, t := range p.Targets {
+		candidate := strings.ToLower(strings.TrimSpace(t.SNI))
+		if candidate == "" {
+			addr := canonicalTargetAddress(t.Address)
+			if !isIPLiteral(addr) {
+				candidate = addr
+			}
+		}
+		if candidate == "" {
+			uniform = ""
+			break
+		}
+		if uniform == "" {
+			uniform = candidate
+		} else if uniform != candidate {
+			uniform = ""
+			break
+		}
+	}
+	if uniform != "" {
+		return uniform
+	}
+	return strings.ToLower(p.Host)
+}
+
 func renderProxyBackend(b *strings.Builder, p ProxyRoute) {
 	name := proxyBackend(p)
 	isHTTP := p.Kind == ProxyKindHTTPShared || p.Kind == ProxyKindHTTPDedicated
@@ -592,12 +718,13 @@ func renderProxyBackend(b *strings.Builder, p ProxyRoute) {
 	fmt.Fprintf(b, "backend %s\n  mode %s\n  balance %s\n  timeout connect %ds\n  timeout server %ds\n",
 		name, mode, effectiveProxyBalance(p), effectiveProxyConnectTimeout(p), effectiveProxyTimeout(p))
 
+	targetLabel := proxyKey(p)
+	if len(p.Targets) > 0 {
+		targetLabel = net.JoinHostPort(canonicalTargetAddress(p.Targets[0].Address), strconv.Itoa(p.Targets[0].Port))
+	}
+
 	if isHTTP {
 		if p.AccessLog {
-			targetLabel := proxyKey(p)
-			if len(p.Targets) > 0 {
-				targetLabel = fmt.Sprintf("%s:%d", strings.TrimSpace(p.Targets[0].Address), p.Targets[0].Port)
-			}
 			fmt.Fprintf(b, "  http-request set-log-level info\n  http-request set-var(txn.target) str(%s)\n", targetLabel)
 		}
 		for _, rule := range []struct{ value, expr string }{
@@ -617,9 +744,19 @@ func renderProxyBackend(b *strings.Builder, p ProxyRoute) {
 			fmt.Fprintf(b, "  http-request set-header Host %s\n", p.HostHeader)
 		}
 		if p.CheckPath != "" {
-			fmt.Fprintf(b, "  option httpchk GET %s\n", p.CheckPath)
+			if host := proxyCheckHost(p); host != "" {
+				fmt.Fprintf(b, "  option httpchk\n  http-check send meth GET uri %s ver HTTP/1.1 hdr Host %s\n", p.CheckPath, host)
+			} else {
+				fmt.Fprintf(b, "  option httpchk GET %s\n", p.CheckPath)
+			}
 		}
 	} else {
+		if p.AccessLog {
+			fmt.Fprintf(b, "  tcp-request content set-log-level info\n  tcp-request content set-var(sess.target) str(%s)\n", targetLabel)
+			if p.Kind == ProxyKindTLSSNI {
+				fmt.Fprintf(b, "  tcp-request content set-var(sess.sni) str(%s)\n", strings.ToLower(p.Host))
+			}
+		}
 		if fields := list(p.Deny); len(fields) > 0 {
 			fmt.Fprintf(b, "  tcp-request content reject if { src %s }\n", strings.Join(fields, " "))
 		}
@@ -641,9 +778,13 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 	}
 	groups := map[listenerKey][]ProxyRoute{}
 	var keys []listenerKey
+	hasSNI := false
 	for _, p := range rev.Proxies {
 		if p.Disabled || p.Kind == ProxyKindHTTPShared {
 			continue
+		}
+		if p.Kind == ProxyKindTLSSNI {
+			hasSNI = true
 		}
 		k := listenerKey{kind: p.Kind, addr: effectiveListenAddress(p, rev), port: p.ListenPort}
 		if _, ok := groups[k]; !ok {
@@ -678,12 +819,16 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 			})
 			var certIDs []string
 			hasLog := false
+			maxTimeout := 60
 			for _, p := range items {
 				if p.Certificate != "" && !slices.Contains(certIDs, p.Certificate) {
 					certIDs = append(certIDs, p.Certificate)
 				}
 				if p.AccessLog {
 					hasLog = true
+				}
+				if t := effectiveProxyTimeout(p); t > maxTimeout {
+					maxTimeout = t
 				}
 			}
 			slices.Sort(certIDs)
@@ -697,6 +842,9 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 			} else {
 				fmt.Fprintf(b, "  bind %s:%d\n", k.addr, k.port)
 			}
+			if maxTimeout > 60 {
+				fmt.Fprintf(b, "  timeout client %ds\n", maxTimeout)
+			}
 			if hasLog {
 				b.WriteString(accessLogFormat)
 			}
@@ -709,13 +857,33 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 					defaultBe = be
 					continue
 				}
-				var conds []string
 				if host != "" {
 					fmt.Fprintf(b, "  acl h_%s hdr(host),field(1,:) -i %s\n", be, host)
-					conds = append(conds, "h_"+be)
 				}
 				if path != "/" {
 					fmt.Fprintf(b, "  acl p_%[1]s path %[2]s\n  acl p_%[1]s path_beg %[2]s/\n", be, path)
+				}
+			}
+			if len(certIDs) > 0 {
+				for _, p := range items {
+					host := strings.ToLower(p.Host)
+					if host != "" {
+						fmt.Fprintf(b, "  http-request deny deny_status 403 if h_%s { ssl_fc } !{ ssl_fc_sni -i %s }\n", proxyBackend(p), host)
+					}
+				}
+			}
+			for _, p := range items {
+				be := proxyBackend(p)
+				host := strings.ToLower(p.Host)
+				path := effectiveProxyPath(p)
+				if host == "" && path == "/" {
+					continue
+				}
+				var conds []string
+				if host != "" {
+					conds = append(conds, "h_"+be)
+				}
+				if path != "/" {
 					conds = append(conds, "p_"+be)
 				}
 				fmt.Fprintf(b, "  use_backend %s if %s\n", be, strings.Join(conds, " "))
@@ -738,12 +906,13 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 			}
 			fmt.Fprintf(b, "frontend %s\n  mode tcp\n  bind %s:%d\n  timeout client %ds\n", feName, k.addr, k.port, maxTimeout)
 			if hasLog {
-				b.WriteString("  log stdout format raw local0\n  option tcplog\n")
+				b.WriteString(tcpAccessLogFormat)
 			}
-			b.WriteString("  tcp-request inspect-delay 5s\n  tcp-request content accept if { req.ssl_hello_type 1 }\n")
+			b.WriteString("  tcp-request inspect-delay 5s\n  tcp-request content accept if { req.ssl_hello_type 1 }\n  tcp-request content reject if { req.len gt 0 } !{ req.ssl_hello_type 1 }\n")
 			for _, p := range items {
 				fmt.Fprintf(b, "  use_backend %s if { req.ssl_sni -i %s }\n", proxyBackend(p), strings.ToLower(p.Host))
 			}
+			b.WriteString("  default_backend unmatched_tcp\n")
 			for _, p := range items {
 				renderProxyBackend(b, p)
 			}
@@ -756,10 +925,13 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 			}
 			fmt.Fprintf(b, "frontend %s\n  mode tcp\n  bind %s:%d\n  timeout client %ds\n", feName, k.addr, k.port, clientTimeout)
 			if p.AccessLog {
-				b.WriteString("  log stdout format raw local0\n  option tcplog\n")
+				b.WriteString(tcpAccessLogFormat)
 			}
 			fmt.Fprintf(b, "  default_backend %s\n", proxyBackend(p))
 			renderProxyBackend(b, p)
 		}
+	}
+	if hasSNI {
+		b.WriteString("backend unmatched_tcp\n  mode tcp\n  tcp-request content reject\n")
 	}
 }

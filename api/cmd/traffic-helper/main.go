@@ -144,7 +144,7 @@ func canonical(cfg string) string {
 			continue
 		}
 		directive, _, _ := strings.Cut(v, " ")
-		if directive != "http-request" && directive != "use_backend" {
+		if directive != "http-request" && directive != "use_backend" && directive != "tcp-request" {
 			directive = v
 		}
 		k := section + "|" + directive
@@ -210,9 +210,12 @@ func readStats(src io.Reader) map[string]protocol.Backend {
 		if row[1] == "BACKEND" {
 			b.Sessions = num("scur")
 			b.Total = num("stot")
-			b.Errors = num("hrsp_5xx")
-		} else if strings.HasPrefix(row[1], "node") && get("status") == "UP" {
-			b.Healthy++
+			b.Errors = num("hrsp_5xx") + num("econ") + num("eresp")
+		} else if strings.HasPrefix(row[1], "node") {
+			st := get("status")
+			if st == "UP" || strings.HasPrefix(st, "UP ") {
+				b.Healthy++
+			}
 		}
 		out[row[0]] = b
 	}

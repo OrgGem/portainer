@@ -22,8 +22,11 @@ download dpa.tgz https://github.com/haproxytech/dataplaneapi/releases/download/v
 
 dpkg-deb -x "$work/hap.deb" "$work/deb"
 root="$work/runtime"
-mkdir -p "$root"/{usr/sbin,conf,bridge,ctl,tmp} "$work/tool"
+mkdir -p "$root"/{usr/sbin,conf,bridge,ctl,tmp,etc/ssl/certs} "$work/tool"
 install -m 755 "$work/deb/usr/sbin/haproxy" "$root/usr/sbin/"
+if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
+  install -m 644 /etc/ssl/certs/ca-certificates.crt "$root/etc/ssl/certs/ca-certificates.crt"
+fi
 ldd "$root/usr/sbin/haproxy" > "$work/libs"
 if grep -q 'not found' "$work/libs"; then
   cat "$work/libs" >&2

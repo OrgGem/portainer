@@ -148,6 +148,9 @@ frontend ingress
 	if certs != "" {
 		fmt.Fprintf(&b, "  bind %s ssl%s strict-sni ssl-min-ver TLSv1.2\n", httpsBind, certs)
 	}
+	if ct := maxSharedHTTPTimeout(rev); ct > 60 {
+		fmt.Fprintf(&b, "  timeout client %ds\n", ct)
+	}
 	if logging {
 		b.WriteString(accessLogFormat)
 	}

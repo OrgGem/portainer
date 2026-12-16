@@ -37,6 +37,33 @@ type Request struct {
 	Revision       int
 }
 
+type portBind struct {
+	addr string
+	port int
+}
+
+func checkDockerPortConflicts(rows []container.Summary, ignoreOwner string, binds []portBind) error {
+	for _, c := range rows {
+		if ignoreOwner != "" && c.Labels[owner] == ignoreOwner {
+			continue
+		}
+		for _, port := range c.Ports {
+			if port.Type != "tcp" || port.PublicPort == 0 {
+				continue
+			}
+			for _, b := range binds {
+				if b.port <= 0 || int(port.PublicPort) != b.port {
+					continue
+				}
+				if port.IP == b.addr || port.IP == "" || port.IP == "0.0.0.0" || port.IP == "::" || b.addr == "0.0.0.0" {
+					return fmt.Errorf("requested port %d is already in use", b.port)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 type State struct {
 	Proposals                   []Proposal
 	Audit                       []AuditEvent
@@ -47,7 +74,7 @@ type State struct {
 	Applied                     Revision
 	Pending                     *Revision
 	Draft                       []Route
-	DraftProxies                []ProxyRoute `json:",omitempty"`
+	DraftProxies                []ProxyRoute
 	History                     []Revision
 	Reload                      string
 }
@@ -450,6 +477,15 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		if err != nil {
 			return v, err
 		}
+		if binds := dedicatedProxyBinds(rev); len(binds) > 0 {
+			rows, listErr := e.ContainerList(ctx, container.ListOptions{})
+			if listErr != nil {
+				return v, listErr
+			}
+			if err = checkDockerPortConflicts(rows, s.Pair.Token, binds); err != nil {
+				return v, err
+			}
+		}
 		if err = e.stageCertificates(s.Pair, rev, true); err != nil {
 			return v, err
 		}
@@ -468,11 +504,13 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 			if c.Labels[owner] != "" && c.Labels[owner] != s.Pair.Token && c.Labels["io.portainer.traffic.role"] == "proxy" && (len(c.Ports) > 0 || c.HostConfig.NetworkMode == "host") {
 				return v, errors.New("Docker host already has a gateway")
 			}
-			for _, port := range c.Ports {
-				if port.Type == "tcp" && port.PublicPort != 0 && (int(port.PublicPort) == req.Gateway.Port || int(port.PublicPort) == req.Gateway.HTTPSPort) && (port.IP == req.Gateway.Address || port.IP == "" || port.IP == "0.0.0.0" || req.Gateway.Address == "0.0.0.0") {
-					return v, errors.New("requested LAN port is in use")
-				}
-			}
+		}
+		gwBinds := []portBind{{addr: req.Gateway.Address, port: req.Gateway.Port}}
+		if req.Gateway.HTTPSPort > 0 {
+			gwBinds = append(gwBinds, portBind{addr: req.Gateway.Address, port: req.Gateway.HTTPSPort})
+		}
+		if err = checkDockerPortConflicts(rows, s.Pair.Token, gwBinds); err != nil {
+			return v, errors.New("requested LAN port is in use")
 		}
 		req.Gateway.Runtime, err = runtimeoptions.Resolve(ctx, d, req.Gateway.Runtime, s.Pair.Runtime)
 		if err != nil {
@@ -481,6 +519,17 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		p, err := e.resolve(req.Gateway, req.Pull && req.Action == "preflight")
 		if err != nil {
 			return v, err
+		}
+		if installed {
+			migrated := hydrateRevision(s.Applied, p.Gateway)
+			if _, err = Render(migrated); err != nil {
+				return v, err
+			}
+			if binds := dedicatedProxyBinds(migrated); len(binds) > 0 {
+				if err = checkDockerPortConflicts(rows, s.Pair.Token, binds); err != nil {
+					return v, err
+				}
+			}
 		}
 		rev.Routes = nil
 		rev.Proxies = nil
@@ -623,6 +672,15 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		}
 		if req.Action == "apply" {
 			rev.ProposalID = req.ProposalID
+		}
+		if binds := dedicatedProxyBinds(rev); len(binds) > 0 {
+			rows, listErr := e.ContainerList(ctx, container.ListOptions{})
+			if listErr != nil {
+				return v, listErr
+			}
+			if err = checkDockerPortConflicts(rows, s.Pair.Token, binds); err != nil {
+				return v, err
+			}
 		}
 		rev.Deployments = deployments(rev.Routes, v.Sources)
 		if req.Deployments != nil && !maps.Equal(req.Deployments, rev.Deployments) {

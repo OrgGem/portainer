@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 
 import { CopyButton } from '@@/buttons/CopyButton';
 
@@ -66,9 +66,35 @@ export function proxyRuleKey(p: ProxyRoute): string {
   return `${p.Kind}|${p.ListenAddress || ''}:${p.ListenPort || 0}|${(p.Host || '').toLowerCase()}${p.Path || '/'}`;
 }
 
-function makeDefaultProxy(hostMode: boolean, index: number): ProxyRoute {
-  const id = `proxy-${index + 1}`;
-  if (hostMode) {
+function allPrimaryChecked(p: ProxyRoute): boolean {
+  const primaries = p.Targets.filter((t) => !t.Backup);
+  const pool = primaries.length ? primaries : p.Targets;
+  return pool.length > 0 && pool.every((t) => Boolean(t.Check));
+}
+
+function nextUniqueProxyId(existing: ProxyRoute[]): string {
+  const used = new Set(existing.map((p) => p.ID).filter(Boolean));
+  let n = 1;
+  while (used.has(`proxy-${n}`)) {
+    n += 1;
+  }
+  return `proxy-${n}`;
+}
+
+function makeDefaultProxy(
+  hostMode: boolean,
+  existing: ProxyRoute[],
+  preferredKind?: ProxyKind
+): ProxyRoute {
+  const id = nextUniqueProxyId(existing);
+  const kind: ProxyKind =
+    preferredKind && (hostMode || preferredKind === 'http_shared')
+      ? preferredKind
+      : hostMode
+        ? 'tls_sni'
+        : 'http_shared';
+
+  if (kind === 'tls_sni') {
     return {
       ID: id,
       Name: '',
@@ -84,6 +110,47 @@ function makeDefaultProxy(hostMode: boolean, index: number): ProxyRoute {
       AccessLog: false,
       Disabled: false,
       Targets: [{ Address: '', Port: 443, Weight: 100, Check: true }],
+    };
+  }
+  if (kind === 'tcp_dedicated') {
+    return {
+      ID: id,
+      Name: '',
+      Kind: 'tcp_dedicated',
+      ListenAddress: '',
+      ListenPort: 5432,
+      Balance: 'leastconn',
+      Timeout: 60,
+      ConnectTimeout: 5,
+      Allow: '',
+      Deny: '',
+      AccessLog: false,
+      Disabled: false,
+      Targets: [{ Address: '', Port: 5432, Weight: 100, Check: true }],
+    };
+  }
+  if (kind === 'http_dedicated') {
+    return {
+      ID: id,
+      Name: '',
+      Kind: 'http_dedicated',
+      ListenAddress: '',
+      ListenPort: 8090,
+      Host: '',
+      Path: '/',
+      HostHeader: '',
+      Balance: 'roundrobin',
+      CheckPath: '',
+      Timeout: 30,
+      ConnectTimeout: 5,
+      Methods: '',
+      Allow: '',
+      Deny: '',
+      Limit: 0,
+      Window: 10,
+      AccessLog: false,
+      Disabled: false,
+      Targets: [{ Address: '', Port: 8080, Weight: 100, Check: true }],
     };
   }
   return {
@@ -105,12 +172,23 @@ function makeDefaultProxy(hostMode: boolean, index: number): ProxyRoute {
     AccessLog: false,
     Disabled: false,
     Targets: [
-      { Address: '', Port: 443, Weight: 100, Check: true, SSL: true, Verify: 'required' },
+      {
+        Address: '',
+        Port: 443,
+        Weight: 100,
+        Check: true,
+        SSL: true,
+        Verify: 'required',
+      },
     ],
   };
 }
 
-function switchKind(prev: ProxyRoute, nextKind: ProxyKind): ProxyRoute {
+function switchKind(
+  prev: ProxyRoute,
+  nextKind: ProxyKind,
+  httpsPort: number
+): ProxyRoute {
   const isNextHTTP =
     nextKind === 'http_shared' || nextKind === 'http_dedicated';
   const baseTargets = prev.Targets.length
@@ -125,6 +203,10 @@ function switchKind(prev: ProxyRoute, nextKind: ProxyKind): ProxyRoute {
           Verify: '' as const,
         }))
       : baseTargets;
+
+  const canKeepCert =
+    isNextHTTP && (nextKind === 'http_dedicated' || httpsPort > 0);
+  const nextCert = canKeepCert ? prev.Certificate || '' : '';
 
   return {
     ...prev,
@@ -144,11 +226,18 @@ function switchKind(prev: ProxyRoute, nextKind: ProxyKind): ProxyRoute {
     HostHeader: isNextHTTP ? prev.HostHeader || '' : '',
     CheckPath: isNextHTTP ? prev.CheckPath || '' : '',
     Methods: isNextHTTP ? prev.Methods || '' : '',
-    Certificate: isNextHTTP ? prev.Certificate || '' : '',
-    Redirect: nextKind === 'http_shared' ? Boolean(prev.Redirect) : false,
+    Certificate: nextCert,
+    Redirect:
+      nextKind === 'http_shared' && Boolean(nextCert) && Boolean(prev.Redirect),
     Limit: isNextHTTP ? prev.Limit || 0 : 0,
     Targets: targets,
   };
+}
+
+function parseIntInput(raw: string): number | undefined {
+  if (raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.trunc(n) : undefined;
 }
 
 function describeInbound(
@@ -176,6 +265,10 @@ function describeOutbound(p: ProxyRoute) {
   return p.Targets.length > 1
     ? `${primary} (+${p.Targets.length - 1})`
     : primary;
+}
+
+function isLoopbackAddress(addr: string) {
+  return addr === '127.0.0.1' || addr.startsWith('127.') || addr === '::1';
 }
 
 export function ProxyMatrix({
@@ -206,6 +299,13 @@ export function ProxyMatrix({
   const [kindFilter, setKindFilter] = useState<'all' | ProxyKind>('all');
   const [search, setSearch] = useState('');
 
+  // Stable client-side React keys per slot so editing Rule ID never remounts
+  // the <details> card or drops input focus.
+  const seqRef = useRef(0);
+  const [rowKeys, setRowKeys] = useState<string[]>(() =>
+    proxies.map((_, idx) => `px-init-${idx}`)
+  );
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return proxies
@@ -225,27 +325,85 @@ export function ProxyMatrix({
       });
   }, [proxies, kindFilter, search]);
 
-  const extraHostsSnippet = useMemo(() => {
-    const hosts = Array.from(
-      new Set(
-        proxies
-          .filter(
-            (p) =>
-              !p.Disabled &&
-              p.Kind !== 'tcp_dedicated' &&
-              Boolean(p.Host?.trim())
-          )
-          .map((p) => p.Host!.trim().toLowerCase())
-      )
-    );
-    if (!hosts.length) return '';
-    const target =
-      hostMode && (!gatewayAddress || gatewayAddress === '0.0.0.0')
-        ? 'host-gateway'
-        : gatewayAddress || 'host-gateway';
-    const lines = hosts.map((h) => `      - "${h}:${target}"`).join('\n');
-    return `services:\n  your-app:\n    extra_hosts:\n${lines}`;
-  }, [proxies, hostMode, gatewayAddress]);
+  const extraHostsInfo = useMemo(() => {
+    const mappings = new Map<string, string>();
+    const loopbackSkipped: string[] = [];
+    const nonStandardPorts = new Set<string>();
+
+    proxies.forEach((p) => {
+      if (p.Disabled || p.Kind === 'tcp_dedicated' || !p.Host?.trim()) {
+        return;
+      }
+      const host = p.Host.trim().toLowerCase();
+      const bindAddr =
+        p.Kind === 'http_shared'
+          ? gatewayAddress || ''
+          : p.ListenAddress?.trim() || gatewayAddress || '';
+
+      if (isLoopbackAddress(bindAddr)) {
+        if (!loopbackSkipped.includes(host)) loopbackSkipped.push(host);
+        return;
+      }
+
+      const target =
+        !bindAddr || bindAddr === '0.0.0.0' ? 'host-gateway' : bindAddr;
+      if (!mappings.has(host)) {
+        mappings.set(host, target);
+      }
+
+      if (p.Kind === 'http_shared') {
+        if (p.Certificate && httpsPort && httpsPort !== 443) {
+          nonStandardPorts.add(`https://${host}:${httpsPort}`);
+        } else if (!p.Certificate && gatewayPort && gatewayPort !== 80) {
+          nonStandardPorts.add(`http://${host}:${gatewayPort}`);
+        }
+      } else if (p.Kind === 'tls_sni' && p.ListenPort && p.ListenPort !== 443) {
+        nonStandardPorts.add(`https://${host}:${p.ListenPort}`);
+      } else if (p.Kind === 'http_dedicated' && p.ListenPort) {
+        const expected = p.Certificate ? 443 : 80;
+        if (p.ListenPort !== expected) {
+          nonStandardPorts.add(
+            `${p.Certificate ? 'https' : 'http'}://${host}:${p.ListenPort}`
+          );
+        }
+      }
+    });
+
+    const lines = Array.from(mappings.entries())
+      .map(([h, t]) => `      - "${h}:${t}"`)
+      .join('\n');
+    return {
+      snippet: lines
+        ? `services:\n  your-app:\n    extra_hosts:\n${lines}`
+        : '',
+      loopbackSkipped,
+      nonStandardPorts: Array.from(nonStandardPorts),
+    };
+  }, [proxies, gatewayAddress, gatewayPort, httpsPort]);
+
+  function addRule() {
+    const preferred =
+      kindFilter !== 'all' && (hostMode || kindFilter === 'http_shared')
+        ? kindFilter
+        : undefined;
+    if (search) setSearch('');
+    if (!preferred && kindFilter !== 'all') setKindFilter('all');
+    seqRef.current += 1;
+    const newKey = `px-row-${seqRef.current}`;
+    setRowKeys((prev) => {
+      const aligned = proxies.map((_, idx) => prev[idx] ?? `px-slot-${idx}`);
+      return [...aligned, newKey];
+    });
+    onChange([...proxies, makeDefaultProxy(hostMode, proxies, preferred)]);
+  }
+
+  function removeRule(index: number) {
+    setRowKeys((prev) => {
+      const aligned = proxies.map((_, idx) => prev[idx] ?? `px-slot-${idx}`);
+      return aligned.filter((_, idx) => idx !== index);
+    });
+    onChange(proxies.filter((_, idx) => idx !== index));
+  }
 
   return (
     <section>
@@ -261,9 +419,7 @@ export function ProxyMatrix({
           className={styles.primary}
           type="button"
           disabled={disabled || proxies.length >= 32}
-          onClick={() =>
-            onChange([...proxies, makeDefaultProxy(hostMode, proxies.length)])
-          }
+          onClick={addRule}
         >
           + Add proxy rule
         </button>
@@ -311,12 +467,27 @@ export function ProxyMatrix({
         </p>
       )}
 
+      {proxies.length > 0 && visible.length === 0 && (
+        <div className={styles.bar}>
+          <span>No proxy rules match the current filter.</span>
+          <button
+            type="button"
+            onClick={() => {
+              setKindFilter('all');
+              setSearch('');
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      )}
+
       {visible.map(({ rule: p, index: i }) => {
         const isHTTP =
           p.Kind === 'http_shared' || p.Kind === 'http_dedicated';
         const key = proxyRuleKey(p);
         const stats = !edited && !p.Disabled ? health?.[key] : undefined;
-        const anyCheck = p.Targets.some((t) => t.Check);
+        const checkedPool = allPrimaryChecked(p);
         const cert = certificates.find((c) => c.ID === p.Certificate);
 
         function patch(partial: Partial<ProxyRoute>) {
@@ -336,7 +507,7 @@ export function ProxyMatrix({
         }
 
         return (
-          <details key={p.ID || i} open={edited}>
+          <details key={rowKeys[i] ?? `px-slot-${i}`} open={edited}>
             <summary>
               <span className={styles.kindTag}>{KIND_LABELS[p.Kind]}</span>
               {p.Name ? `${p.Name} · ` : ''}
@@ -345,7 +516,7 @@ export function ProxyMatrix({
               {p.Disabled ? (
                 <span className={styles.offline}>Disabled</span>
               ) : stats ? (
-                anyCheck ? (
+                checkedPool ? (
                   <span
                     className={
                       stats.Healthy ? styles.healthy : styles.offline
@@ -355,12 +526,17 @@ export function ProxyMatrix({
                       ? 'Degraded'
                       : `${stats.Healthy} healthy`}{' '}
                     · {stats.Sessions} active · {stats.Total} total
-                    {isHTTP ? ` · ${stats.Errors} HTTP 5xx` : ''}
+                    {isHTTP
+                      ? ` · ${stats.Errors} HTTP 5xx`
+                      : stats.Errors > 0
+                        ? ` · ${stats.Errors} errors`
+                        : ''}
                   </span>
                 ) : (
                   <span className={styles.healthy}>
                     Active (no probe) · {stats.Sessions} active · {stats.Total}{' '}
                     total
+                    {isHTTP ? ` · ${stats.Errors} HTTP 5xx` : ''}
                   </span>
                 )
               ) : null}
@@ -373,7 +549,9 @@ export function ProxyMatrix({
                   <select
                     value={p.Kind}
                     onChange={(e) =>
-                      patch(switchKind(p, e.target.value as ProxyKind))
+                      patch(
+                        switchKind(p, e.target.value as ProxyKind, httpsPort)
+                      )
                     }
                   >
                     <option value="http_shared">
@@ -430,9 +608,11 @@ export function ProxyMatrix({
                         type="number"
                         min={1}
                         max={65535}
-                        value={p.ListenPort || ''}
+                        step={1}
+                        placeholder={p.Kind === 'tls_sni' ? '443' : '8090'}
+                        value={p.ListenPort ? p.ListenPort : ''}
                         onChange={(e) =>
-                          patch({ ListenPort: Number(e.target.value) })
+                          patch({ ListenPort: parseIntInput(e.target.value) })
                         }
                       />
                     </label>
@@ -444,7 +624,9 @@ export function ProxyMatrix({
                     {p.Kind === 'tls_sni'
                       ? 'TLS SNI hostname'
                       : p.Kind === 'http_dedicated'
-                        ? 'Inbound hostname (blank = any)'
+                        ? p.Certificate
+                          ? 'Inbound hostname (required for TLS)'
+                          : 'Inbound hostname (blank = any)'
                         : 'Inbound hostname'}
                     <input
                       type="text"
@@ -462,7 +644,7 @@ export function ProxyMatrix({
                       <input
                         type="text"
                         placeholder="/"
-                        value={p.Path || '/'}
+                        value={p.Path ?? '/'}
                         onChange={(e) => patch({ Path: e.target.value })}
                       />
                     </label>
@@ -487,7 +669,11 @@ export function ProxyMatrix({
                     <label>
                       Inbound TLS certificate
                       <select
-                        disabled={p.Kind === 'http_shared' && !httpsPort}
+                        disabled={
+                          p.Kind === 'http_shared' &&
+                          !httpsPort &&
+                          !p.Certificate
+                        }
                         value={p.Certificate || ''}
                         onChange={(e) =>
                           patch({
@@ -505,7 +691,11 @@ export function ProxyMatrix({
                           </option>
                         )}
                         {certificates.map((c) => (
-                          <option key={c.ID} value={c.ID}>
+                          <option
+                            key={c.ID}
+                            value={c.ID}
+                            disabled={p.Kind === 'http_shared' && !httpsPort}
+                          >
                             {c.Name} · {c.Names.join(', ')} ·{' '}
                             {c.ID.slice(0, 12)}
                           </option>
@@ -515,6 +705,19 @@ export function ProxyMatrix({
                   </>
                 )}
               </div>
+
+              {isHTTP && p.Kind === 'http_shared' && !httpsPort && (
+                <small>
+                  Set an HTTPS host port during gateway setup or maintenance to
+                  enable TLS on shared HTTP rules.
+                </small>
+              )}
+              {cert && (
+                <p role={cert.Expiring || cert.Expired ? 'alert' : undefined}>
+                  Certificate {cert.Expired ? 'expired' : 'expires'}{' '}
+                  {new Date(cert.Expires * 1000).toLocaleDateString()}.
+                </p>
+              )}
 
               <div className={styles.policy}>
                 <div className={styles.bar}>
@@ -562,9 +765,13 @@ export function ProxyMatrix({
                         type="number"
                         min={1}
                         max={65535}
-                        value={t.Port}
+                        step={1}
+                        placeholder="443"
+                        value={t.Port ? t.Port : ''}
                         onChange={(e) =>
-                          patchTarget(ti, { Port: Number(e.target.value) })
+                          patchTarget(ti, {
+                            Port: parseIntInput(e.target.value) ?? 0,
+                          })
                         }
                       />
                     </label>
@@ -574,9 +781,13 @@ export function ProxyMatrix({
                         type="number"
                         min={1}
                         max={256}
-                        value={t.Weight ?? 100}
+                        step={1}
+                        placeholder="100"
+                        value={t.Weight ? t.Weight : ''}
                         onChange={(e) =>
-                          patchTarget(ti, { Weight: Number(e.target.value) })
+                          patchTarget(ti, {
+                            Weight: parseIntInput(e.target.value),
+                          })
                         }
                       />
                     </label>
@@ -592,7 +803,9 @@ export function ProxyMatrix({
                               })
                             }
                           >
-                            <option value="required">Required (CA)</option>
+                            <option value="required">
+                              Required (CA + hostname)
+                            </option>
                             <option value="none">None (self-signed)</option>
                           </select>
                         </label>
@@ -600,7 +813,7 @@ export function ProxyMatrix({
                           Upstream SNI
                           <input
                             type="text"
-                            placeholder="Default: target domain"
+                            placeholder="Required for IP + verify; else target domain"
                             value={t.SNI || ''}
                             onChange={(e) =>
                               patchTarget(ti, { SNI: e.target.value })
@@ -641,6 +854,7 @@ export function ProxyMatrix({
                                 Verify: e.target.checked
                                   ? t.Verify || 'required'
                                   : '',
+                                SNI: e.target.checked ? t.SNI || '' : '',
                               })
                             }
                           />{' '}
@@ -682,9 +896,11 @@ export function ProxyMatrix({
                       type="number"
                       min={1}
                       max={60}
-                      value={p.ConnectTimeout ?? 5}
+                      step={1}
+                      placeholder="5"
+                      value={p.ConnectTimeout ? p.ConnectTimeout : ''}
                       onChange={(e) =>
-                        patch({ ConnectTimeout: Number(e.target.value) })
+                        patch({ ConnectTimeout: parseIntInput(e.target.value) })
                       }
                     />
                   </label>
@@ -694,9 +910,11 @@ export function ProxyMatrix({
                       type="number"
                       min={1}
                       max={3600}
-                      value={p.Timeout ?? 30}
+                      step={1}
+                      placeholder="30"
+                      value={p.Timeout ? p.Timeout : ''}
                       onChange={(e) =>
-                        patch({ Timeout: Number(e.target.value) })
+                        patch({ Timeout: parseIntInput(e.target.value) })
                       }
                     />
                   </label>
@@ -735,9 +953,11 @@ export function ProxyMatrix({
                           type="number"
                           min={0}
                           max={1000000}
-                          value={p.Limit ?? 0}
+                          step={1}
+                          placeholder="0"
+                          value={p.Limit ?? ''}
                           onChange={(e) =>
-                            patch({ Limit: Number(e.target.value) })
+                            patch({ Limit: parseIntInput(e.target.value) ?? 0 })
                           }
                         />
                       </label>
@@ -747,9 +967,11 @@ export function ProxyMatrix({
                           type="number"
                           min={1}
                           max={3600}
-                          value={p.Window ?? 10}
+                          step={1}
+                          placeholder="10"
+                          value={p.Window ? p.Window : ''}
                           onChange={(e) =>
-                            patch({ Window: Number(e.target.value) })
+                            patch({ Window: parseIntInput(e.target.value) })
                           }
                         />
                       </label>
@@ -764,7 +986,7 @@ export function ProxyMatrix({
                       checked={Boolean(p.AccessLog)}
                       onChange={(e) => patch({ AccessLog: e.target.checked })}
                     />{' '}
-                    {isHTTP ? 'Write JSON access logs' : 'Write TCP logs'}
+                    Write JSON access logs
                   </label>
                   {p.Kind === 'http_shared' && p.Certificate && (
                     <label>
@@ -789,9 +1011,7 @@ export function ProxyMatrix({
                 <button
                   type="button"
                   className={styles.danger}
-                  onClick={() =>
-                    onChange(proxies.filter((_, idx) => idx !== i))
-                  }
+                  onClick={() => removeRule(i)}
                 >
                   Remove proxy rule
                 </button>
@@ -801,26 +1021,49 @@ export function ProxyMatrix({
         );
       })}
 
-      {extraHostsSnippet && (
+      {(extraHostsInfo.snippet ||
+        extraHostsInfo.loopbackSkipped.length > 0) && (
         <div className={styles.snippet}>
           <div className={styles.bar}>
             <strong>
               Internal Docker container snippet (Container A → HAProxy → real
               outbound domain)
             </strong>
-            <CopyButton
-              copyText={extraHostsSnippet}
-              data-cy="copy-extra-hosts"
-            >
-              Copy snippet
-            </CopyButton>
+            {extraHostsInfo.snippet && (
+              <CopyButton
+                copyText={extraHostsInfo.snippet}
+                data-cy="copy-extra-hosts"
+              >
+                Copy snippet
+              </CopyButton>
+            )}
           </div>
-          <small>
-            Add this block to internal containers so calls to these domains go
-            to HAProxy, which resolves the real IP via external_dns and forwards
-            outbound.
-          </small>
-          <pre>{extraHostsSnippet}</pre>
+          {extraHostsInfo.snippet && (
+            <>
+              <small>
+                Add this block to internal containers so calls to these domains
+                go to HAProxy, which resolves the real IP via external_dns and
+                forwards outbound.
+              </small>
+              <pre>{extraHostsInfo.snippet}</pre>
+            </>
+          )}
+          {extraHostsInfo.nonStandardPorts.length > 0 && (
+            <p role="alert">
+              <code>extra_hosts</code> maps DNS only (not ports). Callers must
+              include the listener port:{' '}
+              <code>{extraHostsInfo.nonStandardPorts.join(', ')}</code>.
+            </p>
+          )}
+          {extraHostsInfo.loopbackSkipped.length > 0 && (
+            <p role="alert">
+              Omitted from <code>extra_hosts</code> because listener is bound to
+              loopback (<code>127.0.0.1</code>):{' '}
+              <code>{extraHostsInfo.loopbackSkipped.join(', ')}</code>. Bind on{' '}
+              <code>0.0.0.0</code> or a private LAN IP so bridge containers can
+              reach HAProxy.
+            </p>
+          )}
         </div>
       )}
     </section>

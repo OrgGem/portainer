@@ -155,6 +155,12 @@ func (e engine) review(s State, id string, actor int) ([]Route, error) {
 			r.Redirect = existing.Redirect
 		}
 	}
+	for _, existing := range s.Applied.Proxies {
+		if !existing.Disabled && existing.Kind == ProxyKindHTTPShared && strings.EqualFold(existing.Host, r.Host) {
+			r.Certificate = existing.Certificate
+			r.Redirect = existing.Redirect
+		}
+	}
 	next = append(next, r)
 	return next, validate(next)
 }

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
 	"github.com/portainer/portainer/api/docker/runtimeoptions"
@@ -29,7 +30,7 @@ func TestRenderHostModeAndAllProxyModes(t *testing.T) {
 				HostHeader:     "api.partner.com",
 				Balance:        "roundrobin",
 				CheckPath:      "/health",
-				Timeout:        45,
+				Timeout:        120,
 				ConnectTimeout: 4,
 				Methods:        "GET,POST",
 				Allow:          "172.16.0.0/12",
@@ -97,34 +98,71 @@ func TestRenderHostModeAndAllProxyModes(t *testing.T) {
 	// Host mode omits Docker embedded DNS and binds host address/port directly.
 	require.NotContains(t, cfg, "resolvers docker_dns")
 	require.Contains(t, cfg, "resolvers external_dns\n  nameserver dns1 8.8.8.8:53\n  nameserver dns2 1.1.1.1:5353\n")
-	require.Contains(t, cfg, "frontend ingress\n  bind 0.0.0.0:80\n")
+	require.Contains(t, cfg, "frontend ingress\n  bind 0.0.0.0:80\n  timeout client 120s\n")
 
-	// Shared HTTP proxy renders inside frontend ingress + backend with Host rewrite, SSL, SNI, check-sni, external_dns.
+	// Shared HTTP proxy renders inside frontend ingress + backend with Host rewrite, HTTP/1.1 httpchk, SSL verifyhost, SNI, check-sni, external_dns.
 	httpBe := proxyBackend(rev.Proxies[0])
 	require.True(t, strings.HasPrefix(httpBe, "be_px_"))
 	require.Contains(t, cfg, "acl h_"+httpBe+" hdr(host),field(1,:) -i api.partner.local")
 	require.Contains(t, cfg, "acl p_"+httpBe+" path /v1")
 	require.Contains(t, cfg, "http-request set-header Host api.partner.com")
-	require.Contains(t, cfg, "option httpchk GET /health")
-	require.Contains(t, cfg, "server node1 api.partner.com:443 weight 100 check inter 3s fall 2 rise 1 ssl verify required ca-file /etc/ssl/certs/ca-certificates.crt sni str(api.partner.com) check-sni api.partner.com resolvers external_dns resolve-prefer ipv4 init-addr last,libc,none")
+	require.Contains(t, cfg, "option httpchk\n  http-check send meth GET uri /health ver HTTP/1.1 hdr Host api.partner.com")
+	require.Contains(t, cfg, "server node1 api.partner.com:443 weight 100 check inter 3s fall 2 rise 1 ssl verify required ca-file /etc/ssl/certs/ca-certificates.crt verifyhost api.partner.com sni str(api.partner.com) check-sni api.partner.com resolvers external_dns resolve-prefer ipv4 init-addr last,libc,none")
 	require.Contains(t, cfg, "server node2 10.20.0.9:8443 weight 50 backup check inter 3s fall 2 rise 1 ssl verify none sni str(api.partner.com) check-sni api.partner.com\n")
 
 	// Dedicated HTTP proxy binds its own frontend port and omits resolvers for IP target.
 	require.Contains(t, cfg, "bind 0.0.0.0:8090\n")
 	require.Contains(t, cfg, "server node1 127.0.0.1:18080 weight 100 check inter 3s fall 2 rise 1\n")
 
-	// Both TLS-SNI rules on port 443 share ONE TCP frontend with inspect-delay + req.ssl_sni matching.
+	// Both TLS-SNI rules on port 443 share ONE TCP frontend with JSON log-format, silent default, early non-TLS reject, and unmatched_tcp default backend.
 	require.Equal(t, 1, strings.Count(cfg, "bind 0.0.0.0:443\n"))
+	require.Contains(t, cfg, "tcp-request content set-log-level silent")
 	require.Contains(t, cfg, "tcp-request inspect-delay 5s")
 	require.Contains(t, cfg, "tcp-request content accept if { req.ssl_hello_type 1 }")
+	require.Contains(t, cfg, "tcp-request content reject if { req.len gt 0 } !{ req.ssl_hello_type 1 }")
 	require.Contains(t, cfg, "use_backend "+proxyBackend(rev.Proxies[2])+" if { req.ssl_sni -i a.partner.com }")
 	require.Contains(t, cfg, "use_backend "+proxyBackend(rev.Proxies[3])+" if { req.ssl_sni -i b.partner.com }")
-	require.Contains(t, cfg, "timeout client 120s")
+	require.Contains(t, cfg, "default_backend unmatched_tcp")
+	require.Contains(t, cfg, "backend unmatched_tcp\n  mode tcp\n  tcp-request content reject\n")
+	require.NotContains(t, cfg, "option tcplog")
+
+	// Only rule 2 (AccessLog: true) opts into TCP logging; rule 3 (AccessLog: false) stays silent.
+	require.Equal(t, 1, strings.Count(cfg, "tcp-request content set-log-level info"))
 
 	// Dedicated TCP proxy binds port 5432 with TCP ACL and leastconn.
 	require.Contains(t, cfg, "bind 0.0.0.0:5432\n")
 	require.Contains(t, cfg, "tcp-request content reject unless { src 172.17.0.0/16 }")
 	require.Contains(t, cfg, "server node1 db.internal.example:5432 weight 100 check inter 3s fall 2 rise 1 resolvers external_dns resolve-prefer ipv4 init-addr last,libc,none")
+}
+
+func TestRenderDedicatedHTTPSIncludesSNIGuard(t *testing.T) {
+	cert := strings.Repeat("a", 64)
+	rev := Revision{
+		NetworkMode: NetworkModeHost,
+		Address:     "0.0.0.0",
+		Port:        80,
+		Marker:      "rev-ded-tls",
+		Proxies: []ProxyRoute{
+			{
+				ID:          "ded-https",
+				Kind:        ProxyKindHTTPDedicated,
+				ListenPort:  8443,
+				Host:        "admin.local",
+				Path:        "/",
+				Certificate: cert,
+				Targets:     []ProxyTarget{{Address: "127.0.0.1", Port: 9000, Check: true}},
+			},
+		},
+	}
+	cfg, err := Render(rev)
+	require.NoError(t, err)
+	be := proxyBackend(rev.Proxies[0])
+	require.Contains(t, cfg, "http-request deny deny_status 403 if h_"+be+" { ssl_fc } !{ ssl_fc_sni -i admin.local }")
+
+	// Catch-all dedicated HTTPS without hostname is rejected (strict-sni requires hostname).
+	rev.Proxies[0].Host = ""
+	_, err = Render(rev)
+	require.ErrorContains(t, err, "require an inbound hostname")
 }
 
 func TestRenderDefaultParseResolvConfAndBridgeSharedProxy(t *testing.T) {
@@ -154,7 +192,7 @@ func TestRenderDefaultParseResolvConfAndBridgeSharedProxy(t *testing.T) {
 	require.Less(t, strings.Index(cfg, "use_backend "+proxyBackend(rev.Proxies[0])), strings.Index(cfg, "use_backend "+backend(rev.Routes[0])))
 }
 
-func TestValidateProxiesRejectsInvalidAndConflictingRules(t *testing.T) {
+func TestValidateProxiesRejectsInvalidSecurityAndConflictingRules(t *testing.T) {
 	hostBase := Revision{NetworkMode: NetworkModeHost, Address: "0.0.0.0", Port: 80, HTTPSPort: 0, Marker: "m1"}
 
 	// Dedicated listener rejected in bridge mode.
@@ -168,6 +206,17 @@ func TestValidateProxiesRejectsInvalidAndConflictingRules(t *testing.T) {
 	}
 	_, err := Render(bridgeRev)
 	require.ErrorContains(t, err, "host network mode")
+
+	// Loopback target rejected in bridge mode.
+	bridgeLoopback := Revision{
+		NetworkMode: NetworkModeBridge,
+		Marker:      "m1",
+		Proxies: []ProxyRoute{{
+			ID: "loop", Kind: ProxyKindHTTPShared, Host: "a.test",
+			Targets: []ProxyTarget{{Address: "127.0.0.1", Port: 8080}},
+		}},
+	}
+	require.ErrorContains(t, validateProxies(bridgeLoopback), "loopback target addresses require host network mode")
 
 	// Compose routes rejected in host mode.
 	_, err = Render(Revision{
@@ -203,20 +252,43 @@ func TestValidateProxiesRejectsInvalidAndConflictingRules(t *testing.T) {
 	}
 	require.ErrorContains(t, validateProxies(dupSNI), "duplicate TLS-SNI")
 
-	// Injection / invalid fields.
-	badHostHeader := hostBase
-	badHostHeader.Proxies = []ProxyRoute{{
-		ID: "inj", Kind: ProxyKindHTTPShared, Host: "a.test", HostHeader: "a.test\nhttp-request allow",
-		Targets: []ProxyTarget{{Address: "a.test", Port: 80}},
-	}}
-	require.Error(t, validateProxies(badHostHeader))
+	// IPv6 Zone ID injection rejected in both Targets and DNSServers!
+	for _, injected := range []string{"fe80::1%a),upper", `fe80::1%a","injected":"1`, "169.254.169.254", "fd00:ec2::254", "0.0.0.0", "::", "224.0.0.1"} {
+		badIP := hostBase
+		badIP.Proxies = []ProxyRoute{{
+			ID: "bad-ip", Kind: ProxyKindHTTPShared, Host: "a.test",
+			Targets: []ProxyTarget{{Address: injected, Port: 80}},
+		}}
+		require.Error(t, validateProxies(badIP), "expected target %q to be rejected", injected)
+	}
+	badDNSZone := hostBase
+	badDNSZone.DNSServers = "fe80::1%eth0"
+	require.Error(t, validateProxies(badDNSZone))
 
-	badTarget := hostBase
-	badTarget.Proxies = []ProxyRoute{{
-		ID: "inj2", Kind: ProxyKindHTTPShared, Host: "a.test",
-		Targets: []ProxyTarget{{Address: "a.test check", Port: 80}},
+	// Verify/SNI rejected when SSL is false; verify=required on IP target requires SNI.
+	badVerifyNoSSL := hostBase
+	badVerifyNoSSL.Proxies = []ProxyRoute{{
+		ID: "v1", Kind: ProxyKindHTTPShared, Host: "a.test",
+		Targets: []ProxyTarget{{Address: "a.test", Port: 443, SSL: false, Verify: "required"}},
 	}}
-	require.Error(t, validateProxies(badTarget))
+	require.ErrorContains(t, validateProxies(badVerifyNoSSL), "Upstream SSL")
+
+	badIPVerifyNoSNI := hostBase
+	badIPVerifyNoSNI.Proxies = []ProxyRoute{{
+		ID: "v2", Kind: ProxyKindHTTPShared, Host: "a.test",
+		Targets: []ProxyTarget{{Address: "10.0.0.5", Port: 443, SSL: true, Verify: "required"}},
+	}}
+	require.ErrorContains(t, validateProxies(badIPVerifyNoSNI), "Upstream SNI")
+
+	// Injection / invalid HostHeader (including consecutive dots).
+	for _, hh := range []string{"a.test\nhttp-request allow", "a..b", "a.-.b"} {
+		badHH := hostBase
+		badHH.Proxies = []ProxyRoute{{
+			ID: "inj", Kind: ProxyKindHTTPShared, Host: "a.test", HostHeader: hh,
+			Targets: []ProxyTarget{{Address: "a.test", Port: 80}},
+		}}
+		require.Error(t, validateProxies(badHH), "expected HostHeader %q to be rejected", hh)
+	}
 
 	badSNIWithSSL := hostBase
 	badSNIWithSSL.Proxies = []ProxyRoute{{
@@ -224,11 +296,6 @@ func TestValidateProxiesRejectsInvalidAndConflictingRules(t *testing.T) {
 		Targets: []ProxyTarget{{Address: "a.test", Port: 443, SSL: true}},
 	}}
 	require.Error(t, validateProxies(badSNIWithSSL))
-
-	// Invalid DNS servers.
-	badDNS := hostBase
-	badDNS.DNSServers = "not-an-ip:53"
-	require.Error(t, validateProxies(badDNS))
 }
 
 func TestHostModeGatewayLifecycleAndProxyHealth(t *testing.T) {
@@ -239,8 +306,17 @@ func TestHostModeGatewayLifecycleAndProxyHealth(t *testing.T) {
 	md := newMockDocker()
 	_, cli := md.server(t)
 
+	// Explicit "bridge" normalizes to "" so preflight and install proofs match.
+	preBridge, err := Execute(t.Context(), ds, ep, cli, Request{
+		Action:  "preflight",
+		HostID:  md.hostID,
+		Gateway: Gateway{NetworkMode: NetworkModeBridge, Address: "10.0.0.8", Port: 8080},
+	}, 1)
+	require.NoError(t, err)
+	require.Equal(t, "", preBridge.Pair.NetworkMode)
+
 	// Reject combining host mode with a custom bridge network.
-	_, err := Execute(t.Context(), ds, ep, cli, Request{
+	_, err = Execute(t.Context(), ds, ep, cli, Request{
 		Action: "preflight",
 		HostID: md.hostID,
 		Gateway: Gateway{
@@ -288,12 +364,34 @@ func TestHostModeGatewayLifecycleAndProxyHealth(t *testing.T) {
 	require.NotNil(t, proxyCtr)
 	require.NotNil(t, apiCtr)
 	require.Equal(t, "host", proxyCtr.networkMode)
+	require.Equal(t, "0:0", proxyCtr.user)
 	require.Contains(t, proxyCtr.capAdd, "CAP_NET_BIND_SERVICE")
 	require.Empty(t, proxyCtr.portBindings)
 	require.Equal(t, "none", apiCtr.networkMode)
 	require.Empty(t, apiCtr.capAdd)
 
-	// Apply TLS-SNI + HTTP proxy rules and verify health mapping & summary.
+	// Dedicated proxy port conflict with another container's IPv6 wildcard published port ("::") is rejected in preview.
+	md.mu.Lock()
+	md.listContainers = []container.Summary{{
+		ID:    "other-ctr",
+		Ports: []container.Port{{IP: "::", PublicPort: 5432, Type: "tcp"}},
+	}}
+	md.mu.Unlock()
+	_, err = Execute(t.Context(), ds, ep, cli, Request{
+		Action:     "preview",
+		HostID:     md.hostID,
+		Generation: inst.Generation,
+		Proxies: []ProxyRoute{{
+			ID: "pg-conflict", Kind: ProxyKindTCPDedicated, ListenPort: 5432,
+			Targets: []ProxyTarget{{Address: "10.0.0.15", Port: 5432}},
+		}},
+	}, 1)
+	require.ErrorContains(t, err, "already in use")
+	md.mu.Lock()
+	md.listContainers = nil
+	md.mu.Unlock()
+
+	// Apply TLS-SNI + mixed checked/unchecked TCP proxy rules and verify health mapping & summary.
 	proxies := []ProxyRoute{
 		{
 			ID:         "sni-api",
@@ -304,11 +402,14 @@ func TestHostModeGatewayLifecycleAndProxyHealth(t *testing.T) {
 			Targets:    []ProxyTarget{{Address: "api.partner.com", Port: 443, Check: true}},
 		},
 		{
-			ID:         "unchecked-tcp",
-			Name:       "Unchecked TCP",
+			ID:         "mixed-tcp",
+			Name:       "Mixed Checked/Unchecked TCP",
 			Kind:       ProxyKindTCPDedicated,
 			ListenPort: 6379,
-			Targets:    []ProxyTarget{{Address: "10.0.0.15", Port: 6379, Check: false}},
+			Targets: []ProxyTarget{
+				{Address: "10.0.0.15", Port: 6379, Check: true},
+				{Address: "10.0.0.16", Port: 6379, Check: false},
+			},
 		},
 	}
 
@@ -358,9 +459,18 @@ func TestHostModeGatewayLifecycleAndProxyHealth(t *testing.T) {
 
 	sum := applied.Summary()
 	require.Equal(t, 2, sum.Routes)
-	require.Equal(t, 0, sum.Degraded, "proxy without Check enabled should not be flagged degraded")
+	require.Equal(t, 0, sum.Degraded, "proxy with an active unchecked target must not be flagged degraded")
 	require.Equal(t, uint64(5), sum.Sessions)
 	require.Equal(t, uint64(1), sum.Errors)
+
+	// Preflight for switching host -> bridge while dedicated proxies are active must fail fast!
+	_, err = Execute(t.Context(), ds, ep, cli, Request{
+		Action:     "preflight",
+		HostID:     md.hostID,
+		Generation: applied.Generation,
+		Gateway:    Gateway{NetworkMode: NetworkModeBridge, Address: "10.0.0.8", Port: 80},
+	}, 1)
+	require.ErrorContains(t, err, "host network mode")
 
 	// Removing gateway while active proxies exist must be rejected.
 	_, err = Execute(t.Context(), ds, ep, cli, Request{

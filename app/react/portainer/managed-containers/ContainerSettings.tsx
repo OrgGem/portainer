@@ -164,7 +164,8 @@ function ResourceFields({
                 ? 'Host network mode (bridge disabled)'
                 : 'Docker default (bridge)'}
             </option>
-            {value.NetworkID &&
+            {!disableNetwork &&
+              value.NetworkID &&
               !bridges.some((n) => n.Id === value.NetworkID) && (
                 <option value={value.NetworkID} disabled>
                   {value.Network} (unavailable)

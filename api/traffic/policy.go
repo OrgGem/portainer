@@ -11,7 +11,7 @@ import (
 // Log only the path (no query), method, direct peer and fixed route identity.
 // Control-plane and unmatched requests never inherit a backend's log opt-in.
 const accessLogFormat = `  log stdout format raw local0
-  log-format '{"client_ip":"%ci","method":"%[var(txn.verb),json(utf8s)]","path":"%[var(txn.uri),json(utf8s)]","status":%ST,"bytes":%B,"duration_ms":%Ta,"target":"%[var(txn.target)]","backend":"%b"}'
+  log-format '{"client_ip":"%ci","method":"%[var(txn.verb),json(utf8s)]","path":"%[var(txn.uri),json(utf8s)]","status":%ST,"bytes":%B,"duration_ms":%Ta,"target":"%[var(txn.target),json(utf8s)]","backend":"%b"}'
   http-request set-log-level silent
   http-request set-var(txn.verb) method
   http-request set-var(txn.uri) path

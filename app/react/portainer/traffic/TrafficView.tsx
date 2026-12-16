@@ -157,6 +157,58 @@ const empty: Route = {
   Deny: '',
   Disabled: false,
 };
+function gatewayFromPair(pair: Status['Pair']): Gateway {
+  return {
+    Runtime: pair.Runtime,
+    NetworkMode: pair.NetworkMode === 'host' ? 'host' : 'bridge',
+    DNSServers: pair.DNSServers || '',
+    Address: pair.Address || '',
+    HTTPSPort: pair.HTTPSPort || 0,
+    Port: pair.Port || 8080,
+    APIImage: pair.APIImage || '',
+    ProxyImage: pair.ProxyImage || '',
+  };
+}
+
+function normalizeProxyForDiff(p: ProxyRoute) {
+  return {
+    ID: p.ID || '',
+    Name: p.Name || '',
+    Kind: p.Kind,
+    ListenAddress: p.ListenAddress || '',
+    ListenPort: p.ListenPort || 0,
+    Host: (p.Host || '').toLowerCase(),
+    Path:
+      p.Kind === 'http_shared' || p.Kind === 'http_dedicated'
+        ? p.Path || '/'
+        : '',
+    Certificate: p.Certificate || '',
+    Redirect: Boolean(p.Redirect),
+    HostHeader: p.HostHeader || '',
+    Balance: p.Balance || 'roundrobin',
+    CheckPath: p.CheckPath || '',
+    Timeout: p.Timeout || 30,
+    ConnectTimeout: p.ConnectTimeout || 5,
+    Methods: p.Methods || '',
+    Allow: p.Allow || '',
+    Deny: p.Deny || '',
+    Limit: p.Limit || 0,
+    Window: p.Window || 10,
+    AccessLog: Boolean(p.AccessLog),
+    Disabled: Boolean(p.Disabled),
+    Targets: (p.Targets || []).map((t) => ({
+      Address: (t.Address || '').trim(),
+      Port: t.Port || 0,
+      Weight: t.Weight || 100,
+      Backup: Boolean(t.Backup),
+      Check: Boolean(t.Check),
+      SSL: Boolean(t.SSL),
+      Verify: t.SSL ? t.Verify || 'none' : '',
+      SNI: t.SSL ? (t.SNI || '').toLowerCase() : '',
+    })),
+  };
+}
+
 function changes(
   beforeRoutes: Route[],
   afterRoutes: Route[],
@@ -172,14 +224,20 @@ function changes(
   );
   for (const r of removedRoutes) lines.push('- route ' + JSON.stringify(r));
   for (const r of addedRoutes) lines.push('+ route ' + JSON.stringify(r));
-  const removedProxies = beforeProxies.filter(
-    (p) => !afterProxies.some((v) => JSON.stringify(v) === JSON.stringify(p))
+  const normBefore = beforeProxies.map((p) =>
+    JSON.stringify(normalizeProxyForDiff(p))
   );
-  const addedProxies = afterProxies.filter(
-    (p) => !beforeProxies.some((v) => JSON.stringify(v) === JSON.stringify(p))
+  const normAfter = afterProxies.map((p) =>
+    JSON.stringify(normalizeProxyForDiff(p))
   );
-  for (const p of removedProxies) lines.push('- proxy ' + JSON.stringify(p));
-  for (const p of addedProxies) lines.push('+ proxy ' + JSON.stringify(p));
+  beforeProxies.forEach((p, i) => {
+    if (!normAfter.includes(normBefore[i]))
+      lines.push('- proxy ' + JSON.stringify(p));
+  });
+  afterProxies.forEach((p, i) => {
+    if (!normBefore.includes(normAfter[i]))
+      lines.push('+ proxy ' + JSON.stringify(p));
+  });
   return lines.join('\n') || 'No changes';
 }
 
@@ -276,17 +334,7 @@ export function TrafficPanel({
     try {
       const v = (await axios.get<Status>(base + '/gateway')).data;
       setData(v);
-      if (v.Pair.Token && !last.current)
-        update({
-          Runtime: v.Pair.Runtime,
-          NetworkMode: v.Pair.NetworkMode || 'bridge',
-          DNSServers: v.Pair.DNSServers || '',
-          Address: v.Pair.Address,
-          HTTPSPort: v.Pair.HTTPSPort || 0,
-          Port: v.Pair.Port,
-          APIImage: v.Pair.APIImage,
-          ProxyImage: v.Pair.ProxyImage,
-        });
+      if (v.Pair.Token && !last.current) update(gatewayFromPair(v.Pair));
       fail('');
     } catch (err) {
       setData((prev) =>
@@ -295,6 +343,8 @@ export function TrafficPanel({
               ...prev,
               Status: 'Unknown',
               Health: null,
+              ProxyHealth: null,
+              CanaryHealth: undefined,
               Problem: 'Unable to refresh. Traffic may still be running.',
             }
           : prev
@@ -352,7 +402,22 @@ export function TrafficPanel({
   const list = routes ?? data.Applied.Routes ?? [];
   const proxyList = proxies ?? data.Applied.Proxies ?? [];
   const hasEdits = routes !== undefined || proxies !== undefined;
-  const hasSavedDraft = Boolean(data.Draft || data.DraftProxies);
+  const hasSavedDraft = data.Draft != null || data.DraftProxies != null;
+  const addressRequiresHost =
+    installed &&
+    (data.Pair.Address === '0.0.0.0' ||
+      Boolean(data.Pair.Address?.startsWith('127.')));
+  const maintenanceModeConflict = installed
+    ? form.NetworkMode === 'host' &&
+      (data.Applied.Routes || []).some((r) => !r.Disabled)
+      ? 'Disable all active Compose routes before switching this gateway to Host network mode.'
+      : form.NetworkMode !== 'host' &&
+          (data.Applied.Proxies || []).some(
+            (p) => !p.Disabled && p.Kind !== 'http_shared'
+          )
+        ? 'Disable all active TLS-SNI or dedicated HTTP/TCP proxy rules before switching to Bridge network mode.'
+        : ''
+    : '';
   const sources = data.Sources || [];
   const stale = generation !== undefined && generation !== data.Generation;
   const choices = sources.filter((s) => !stackId || s.StackID === stackId);
@@ -409,7 +474,17 @@ export function TrafficPanel({
             HostID: current.HostID,
             Generation: generation ?? current.Generation,
             Gateway: ['preflight', 'install', 'change-images'].includes(action)
-              ? form
+              ? {
+                  ...form,
+                  Runtime:
+                    form.NetworkMode === 'host' && form.Runtime
+                      ? {
+                          ...form.Runtime,
+                          Network: undefined,
+                          NetworkID: undefined,
+                        }
+                      : form.Runtime,
+                }
               : undefined,
             Verified: checked,
             Pull: action === 'preflight' && pull,
@@ -426,6 +501,7 @@ export function TrafficPanel({
         if (proposalId) {
           if (!v.Candidate?.Routes) throw Error('Missing proposed routes');
           edit(v.Candidate.Routes);
+          editProxies(undefined);
           setGen(current.Generation);
           setProposal(proposalId);
         }
@@ -552,12 +628,7 @@ export function TrafficPanel({
                 <button
                   disabled={busy}
                   onClick={() => {
-                    update({
-                      ...defaults,
-                      ...data.Pair,
-                      NetworkMode: data.Pair.NetworkMode || 'bridge',
-                      DNSServers: data.Pair.DNSServers || '',
-                    });
+                    update(gatewayFromPair(data.Pair));
                     check(undefined);
                     ask(undefined);
                     maintain(!maintenance);
@@ -603,23 +674,17 @@ export function TrafficPanel({
                     check(undefined);
                     notify('');
                     ask(undefined);
-                    const nextRuntime =
-                      nextMode === 'host' && form.Runtime
-                        ? {
-                            ...form.Runtime,
-                            Network: undefined,
-                            NetworkID: undefined,
-                          }
-                        : form.Runtime;
                     update({
                       ...form,
                       NetworkMode: nextMode,
-                      Runtime: nextRuntime,
                     });
                   }}
                 >
-                  <option value="bridge">
+                  <option value="bridge" disabled={addressRequiresHost}>
                     Bridge (Compose ingress + shared HTTP proxy)
+                    {addressRequiresHost
+                      ? ' — requires private LAN IPv4'
+                      : ''}
                   </option>
                   <option value="host">
                     Host (direct host ports + HTTP / TLS-SNI / TCP proxy)
@@ -676,15 +741,25 @@ export function TrafficPanel({
                 </label>
               ))}
             </div>
-            {form.NetworkMode === 'host' && (
+            {form.NetworkMode === 'host' && !installed && (
               <p>
                 Host mode binds HAProxy directly on host interfaces (supports
-                ports &lt; 1024 via <code>NET_BIND_SERVICE</code>). Use{' '}
+                ports &lt; 1024 via <code>CAP_NET_BIND_SERVICE</code>). Use{' '}
                 <code>0.0.0.0</code> so internal Docker containers reach HAProxy
                 via <code>host-gateway</code> while LAN clients reach the host
                 IP. Set HTTPS host port to <code>0</code> if you want TLS-SNI
                 passthrough on port <code>443</code>.
               </p>
+            )}
+            {addressRequiresHost && (
+              <p>
+                This gateway is bound to <code>{data.Pair.Address}</code>, which
+                requires Host mode. Uninstall and reinstall on a private LAN
+                IPv4 address to switch to Bridge mode.
+              </p>
+            )}
+            {maintenanceModeConflict && (
+              <p role="alert">{maintenanceModeConflict}</p>
             )}
             <p>
               Leave image fields blank for local defaults or choose a local
@@ -748,7 +823,11 @@ export function TrafficPanel({
               </button>
               <button
                 type="button"
-                disabled={!form.Address || !!settingsError(form.Runtime)}
+                disabled={
+                  !form.Address ||
+                  Boolean(maintenanceModeConflict) ||
+                  !!settingsError(form.Runtime)
+                }
                 onClick={() => run('preflight')}
               >
                 Check compatibility
@@ -779,7 +858,7 @@ export function TrafficPanel({
                     </span>
                     <button
                       type="button"
-                      disabled={!!routes || p.Base !== data.Applied.Number}
+                      disabled={hasEdits || p.Base !== data.Applied.Number}
                       onClick={() => run('preview', undefined, p.ID)}
                     >
                       Review request
@@ -787,7 +866,7 @@ export function TrafficPanel({
                     <button
                       type="button"
                       className={styles.danger}
-                      disabled={!!routes}
+                      disabled={hasEdits}
                       onClick={() =>
                         ask({ action: 'reject', proposalId: p.ID })
                       }
@@ -850,9 +929,10 @@ export function TrafficPanel({
                     type="button"
                     onClick={() => {
                       if (generation === undefined) setGen(current.Generation);
-                      edit(data.Draft || []);
-                      if (data.DraftProxies !== undefined)
-                        editProxies(data.DraftProxies || []);
+                      edit(data.Draft ?? data.Applied.Routes ?? []);
+                      editProxies(
+                        data.DraftProxies ?? data.Applied.Proxies ?? []
+                      );
                       setPreview('');
                       setPins(undefined);
                       setProposal('');
