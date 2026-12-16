@@ -87,28 +87,56 @@ func (e engine) stageCertificates(p Pair, rev Revision, preview bool) error {
 	if _, err := tlsBindings(rev); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.Certificate != "" }) {
+	type certUse struct {
+		certID  string
+		host    string
+		shared  bool
+		groupID string
+	}
+	var uses []certUse
+	needsIngressHTTPS := false
+	for _, r := range rev.Routes {
+		if r.Disabled || r.Certificate == "" {
+			continue
+		}
+		needsIngressHTTPS = true
+		uses = append(uses, certUse{certID: r.Certificate, host: r.Host, shared: true, groupID: "ingress"})
+	}
+	for _, px := range rev.Proxies {
+		if px.Disabled || px.Certificate == "" {
+			continue
+		}
+		if px.Kind == ProxyKindHTTPShared {
+			needsIngressHTTPS = true
+			uses = append(uses, certUse{certID: px.Certificate, host: strings.ToLower(px.Host), shared: true, groupID: "ingress"})
+		} else if px.Kind == ProxyKindHTTPDedicated {
+			uses = append(uses, certUse{
+				certID:  px.Certificate,
+				host:    strings.ToLower(px.Host),
+				shared:  false,
+				groupID: fmt.Sprintf("%s:%d", effectiveListenAddress(px, rev), px.ListenPort),
+			})
+		}
+	}
+	if len(uses) == 0 {
 		return nil
 	}
-	if p.HTTPSPort != rev.HTTPSPort || p.HTTPSPort == 0 {
+	if needsIngressHTTPS && (p.HTTPSPort != rev.HTTPSPort || p.HTTPSPort == 0) {
 		return errors.New("HTTPS listener does not match this revision")
 	}
 	catalog := certificates(e.ep.ID)
 	loaded := map[string]tls.Certificate{}
 	var buf bytes.Buffer
 	archive := tar.NewWriter(&buf)
-	for _, r := range rev.Routes {
-		if r.Disabled || r.Certificate == "" {
-			continue
-		}
-		key, ok := loaded[r.Certificate]
+	for _, u := range uses {
+		key, ok := loaded[u.certID]
 		if !ok {
-			i := slices.IndexFunc(catalog, func(c Certificate) bool { return c.ID == r.Certificate })
+			i := slices.IndexFunc(catalog, func(c Certificate) bool { return c.ID == u.certID })
 			if i < 0 {
 				return errors.New("certificate unavailable, restore the pinned PEM bundle or select a replacement")
 			}
 			c, pem, err := readBundle(certificateDir(e.ep.ID), catalog[i].Name)
-			if err != nil || c.ID != r.Certificate || c.Expires <= time.Now().Unix() {
+			if err != nil || c.ID != u.certID || c.Expires <= time.Now().Unix() {
 				return errors.New("certificate changed or expired")
 			}
 			key, err = tls.X509KeyPair(pem, pem)
@@ -133,17 +161,19 @@ func (e engine) stageCertificates(p Pair, rev Revision, preview bool) error {
 				}
 			}
 		}
-		if key.Leaf.VerifyHostname(r.Host) != nil {
-			return errors.New("certificate does not cover " + r.Host)
+		if u.host != "" && key.Leaf.VerifyHostname(u.host) != nil {
+			return errors.New("certificate does not cover " + u.host)
 		}
 	}
-	for _, r := range rev.Routes {
-		if r.Disabled || r.Certificate == "" {
+	for _, u := range uses {
+		if u.host == "" {
 			continue
 		}
-		for id, other := range loaded {
-			if id != r.Certificate && other.Leaf.VerifyHostname(r.Host) == nil {
-				return errors.New("overlapping SNI certificates")
+		for _, otherUse := range uses {
+			if otherUse.groupID == u.groupID && otherUse.certID != u.certID {
+				if otherKey, ok := loaded[otherUse.certID]; ok && otherKey.Leaf.VerifyHostname(u.host) == nil {
+					return errors.New("overlapping SNI certificates")
+				}
 			}
 		}
 	}

@@ -40,6 +40,8 @@ const owner = "io.portainer.traffic.owner"
 
 type Gateway struct {
 	Runtime                       *runtimeoptions.Options `json:",omitempty"`
+	NetworkMode                   string                  `json:",omitempty"`
+	DNSServers                    string                  `json:",omitempty"`
 	Address, ProxyImage, APIImage string
 	Port, HTTPSPort               int
 }
@@ -139,6 +141,9 @@ func ingressNetwork(stack string) string { return "portainer-ingress-" + alias(s
 // Detach retired ingress networks only once the new worker is serving traffic.
 // Otherwise Compose cannot remove a network when a stack is deleted.
 func (e engine) detachUnused(p Pair, routes []Route) error {
+	if p.EffectiveNetworkMode() == NetworkModeHost {
+		return nil
+	}
 	keep := map[string]bool{}
 	for _, r := range routes {
 		if !r.Disabled {
@@ -179,6 +184,12 @@ func routeTargetRequirements(r Route) (needPrimary, needCanary bool) {
 }
 
 func (e engine) connect(p Pair, routes []Route, sources []Source, recovery bool) error {
+	if p.EffectiveNetworkMode() == NetworkModeHost {
+		if !recovery && slices.ContainsFunc(routes, func(r Route) bool { return !r.Disabled }) {
+			return errors.New("Compose ingress routes require bridge network mode; use Inbound/Outbound proxy rules in host mode")
+		}
+		return nil
+	}
 	v, err := e.ContainerInspect(e.Context, p.Proxy)
 	if err != nil {
 		return err
@@ -256,8 +267,23 @@ func (e engine) choices() ([]string, error) {
 
 func (e engine) resolve(g Gateway, pull bool) (Pair, error) {
 	var p Pair
+	g.NetworkMode = strings.TrimSpace(strings.ToLower(g.NetworkMode))
+	if g.NetworkMode != "" && g.NetworkMode != NetworkModeBridge && g.NetworkMode != NetworkModeHost {
+		return p, errors.New("select bridge or host network mode")
+	}
+	g.DNSServers = strings.TrimSpace(g.DNSServers)
+	if _, err := parseDNSServers(g.DNSServers); err != nil {
+		return p, err
+	}
 	addr, err := netip.ParseAddr(g.Address)
-	if err != nil || !addr.Is4() || !addr.IsPrivate() || g.Port < 1 || g.Port > 65535 || g.HTTPSPort < 0 || g.HTTPSPort > 65535 || g.HTTPSPort == g.Port {
+	if g.EffectiveNetworkMode() == NetworkModeHost {
+		if err != nil || !isValidHostBindAddr(g.Address) || g.Port < 1 || g.Port > 65535 || g.HTTPSPort < 0 || g.HTTPSPort > 65535 || g.HTTPSPort == g.Port {
+			return p, errors.New("select 0.0.0.0, 127.0.0.1, or a private IPv4 address and distinct HTTP and optional HTTPS ports")
+		}
+		if g.Runtime != nil && (g.Runtime.Network != "" || g.Runtime.NetworkID != "") {
+			return p, errors.New("host network mode cannot be combined with a custom Docker bridge network")
+		}
+	} else if err != nil || !addr.Is4() || !addr.IsPrivate() || g.Port < 1 || g.Port > 65535 || g.HTTPSPort < 0 || g.HTTPSPort > 65535 || g.HTTPSPort == g.Port {
 		return p, errors.New("select a private IPv4 address and distinct HTTP and optional HTTPS ports")
 	}
 	if g.ProxyImage == "" {
@@ -319,16 +345,23 @@ func (e engine) create(p Pair, role, img string, cmd []string, mounts []mount.Mo
 	c := &container.Config{Image: img, Entrypoint: cmd, Cmd: []string{}, Env: env, Labels: map[string]string{owner: p.Token, "io.portainer.traffic.role": role, "io.portainer.log-export.exclude": "true"}}
 	name := ""
 	if role == "proxy" && live {
-		h.NetworkMode = "bridge"
-		p.Runtime.Apply(c, h)
-		h.PortBindings = nat.PortMap{"8080/tcp": {{HostIP: p.Address, HostPort: strconv.Itoa(p.Port)}}}
-		c.ExposedPorts = nat.PortSet{"8080/tcp": {}}
+		if p.EffectiveNetworkMode() == NetworkModeHost {
+			h.NetworkMode = "host"
+			h.CapAdd = []string{"CAP_NET_BIND_SERVICE"}
+			p.Runtime.Apply(c, h)
+			h.NetworkMode = "host"
+		} else {
+			h.NetworkMode = "bridge"
+			p.Runtime.Apply(c, h)
+			h.PortBindings = nat.PortMap{"8080/tcp": {{HostIP: p.Address, HostPort: strconv.Itoa(p.Port)}}}
+			c.ExposedPorts = nat.PortSet{"8080/tcp": {}}
+			if p.HTTPSPort > 0 {
+				h.PortBindings["8443/tcp"] = []nat.PortBinding{{HostIP: p.Address, HostPort: strconv.Itoa(p.HTTPSPort)}}
+				c.ExposedPorts["8443/tcp"] = struct{}{}
+			}
+		}
 		// Only the public data plane may be selected as a Vector source.
 		delete(c.Labels, "io.portainer.log-export.exclude")
-		if p.HTTPSPort > 0 {
-			h.PortBindings["8443/tcp"] = []nat.PortBinding{{HostIP: p.Address, HostPort: strconv.Itoa(p.HTTPSPort)}}
-			c.ExposedPorts["8443/tcp"] = struct{}{}
-		}
 	}
 	if live && role != "helper" {
 		name = "portainer-haproxy-" + p.Token[:8]
@@ -496,13 +529,22 @@ func (e engine) verify(p Pair) (bool, error) {
 			if !p.Runtime.Matches(v) {
 				return false, errors.New("gateway container settings drift")
 			}
-			tlsPort := v.HostConfig.PortBindings["8443/tcp"]
-			if p.HTTPSPort == 0 && len(tlsPort) > 0 || p.HTTPSPort != 0 && (len(tlsPort) != 1 || tlsPort[0].HostIP != p.Address || tlsPort[0].HostPort != strconv.Itoa(p.HTTPSPort)) {
-				return false, errors.New("gateway HTTPS port drift")
-			}
-			port := v.HostConfig.PortBindings["8080/tcp"]
-			if len(port) != 1 || port[0].HostIP != p.Address || port[0].HostPort != strconv.Itoa(p.Port) {
-				return false, errors.New("gateway port drift")
+			if p.EffectiveNetworkMode() == NetworkModeHost {
+				if v.HostConfig.NetworkMode != "host" {
+					return false, errors.New("gateway network mode drift")
+				}
+			} else {
+				if v.HostConfig.NetworkMode == "host" {
+					return false, errors.New("gateway network mode drift")
+				}
+				tlsPort := v.HostConfig.PortBindings["8443/tcp"]
+				if p.HTTPSPort == 0 && len(tlsPort) > 0 || p.HTTPSPort != 0 && (len(tlsPort) != 1 || tlsPort[0].HostIP != p.Address || tlsPort[0].HostPort != strconv.Itoa(p.HTTPSPort)) {
+					return false, errors.New("gateway HTTPS port drift")
+				}
+				port := v.HostConfig.PortBindings["8080/tcp"]
+				if len(port) != 1 || port[0].HostIP != p.Address || port[0].HostPort != strconv.Itoa(p.Port) {
+					return false, errors.New("gateway port drift")
+				}
 			}
 		} else if v.HostConfig.NetworkMode != "none" {
 			return false, errors.New("control network drift")
@@ -598,12 +640,18 @@ func (e engine) replace(v *View, p Pair) error {
 			return errors.New("stop the registered gateway before maintenance")
 		}
 	}
+	nextRev := hydrateRevision(v.Applied, p.Gateway)
+	cfg, err := Render(nextRev)
+	if err != nil {
+		return err
+	}
+	nextRev.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg)))
 	v.Retiring = &p
 	if err := e.store(&v.State, false); err != nil {
 		return err
 	}
-	r, err := e.boot(&p, v.Applied, true, func(staged Pair) error {
-		return e.connect(staged, v.Applied.Routes, v.Sources, true)
+	r, err := e.boot(&p, nextRev, true, func(staged Pair) error {
+		return e.connect(staged, nextRev.Routes, v.Sources, true)
 	})
 	if err != nil {
 		if e.cleanupDetached(p) == nil {
@@ -613,6 +661,7 @@ func (e engine) replace(v *View, p Pair) error {
 		return err
 	}
 	v.Pair = p
+	v.Applied = nextRev
 	v.Retiring = &old
 	v.Version = r.Version
 	v.Status = "Synced"

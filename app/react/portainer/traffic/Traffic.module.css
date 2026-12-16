@@ -166,3 +166,37 @@
 .summary a {
   margin-left: auto;
 }
+.badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid #94a3b866;
+  background: rgba(148, 163, 184, 0.14);
+}
+.kindTag {
+  margin-left: 0 !important;
+  margin-right: 8px !important;
+  border: 1px solid #2971dc55;
+  background: rgba(41, 113, 220, 0.12);
+  color: inherit;
+}
+.grow {
+  flex: 1 1 220px;
+}
+.targetRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  border: 1px solid #94a3b844;
+  border-radius: 7px;
+}
+.snippet {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px solid #94a3b844;
+}

@@ -42,10 +42,16 @@ export function settingsError(options?: Settings) {
   return '';
 }
 
-export function SettingsSummary({ options }: { options?: Settings }) {
+export function SettingsSummary({
+  options,
+  networkLabel,
+}: {
+  options?: Settings;
+  networkLabel?: string;
+}) {
   return (
     <p className="text-sm">
-      Network · {options?.Network || 'Docker default'} ·{' '}
+      Network · {networkLabel || options?.Network || 'Docker default'} ·{' '}
       {options?.Mounts?.length || 0} additional mounts ·{' '}
       {options?.Env?.length || 0} environment variables
     </p>
@@ -57,12 +63,16 @@ export function ContainerSettings({
   value = {},
   onChange,
   disabled = false,
+  disableNetwork = false,
+  networkLabel,
   service,
 }: {
   environmentId: number;
   value?: Settings;
   onChange: (o: Settings) => void;
   disabled?: boolean;
+  disableNetwork?: boolean;
+  networkLabel?: string;
   service: 'HAProxy' | 'Vector';
 }) {
   const [open, setOpen] = useState(false);
@@ -78,20 +88,23 @@ export function ContainerSettings({
       >
         {open ? 'Hide container settings' : 'Container settings'}
       </button>
-      <SettingsSummary options={value} />
+      <SettingsSummary options={value} networkLabel={networkLabel} />
       {open && (
         <fieldset className="space-y-3" disabled={disabled}>
           <legend className="sr-only">{service} container settings</legend>
           <p className="text-sm">
             These settings apply to {service} on the selected Docker host.
             Managed mounts
-            {service === 'HAProxy' ? ' and service ingress networks' : ''} stay
-            in place.
+            {service === 'HAProxy' && !disableNetwork
+              ? ' and service ingress networks'
+              : ''}{' '}
+            stay in place.
           </p>
           <ResourceFields
             value={value}
             onChange={onChange}
             environmentId={environmentId}
+            disableNetwork={disableNetwork}
           />
           <EnvironmentFields value={value} onChange={onChange} />
         </fieldset>
@@ -110,7 +123,8 @@ function ResourceFields({
   value,
   onChange,
   environmentId,
-}: Fields & { environmentId: number }) {
+  disableNetwork = false,
+}: Fields & { environmentId: number; disableNetwork?: boolean }) {
   const networks = useNetworks(environmentId, {});
   const volumes = useVolumes(environmentId);
   const bridges = (networks.data || []).filter(
@@ -134,7 +148,8 @@ function ResourceFields({
           Docker network
           <select
             className="form-control"
-            value={value.NetworkID || ''}
+            disabled={disableNetwork}
+            value={disableNetwork ? '' : value.NetworkID || ''}
             onChange={(e) => {
               const selected = bridges.find((n) => n.Id === e.target.value);
               onChange({
@@ -144,7 +159,11 @@ function ResourceFields({
               });
             }}
           >
-            <option value="">Docker default (bridge)</option>
+            <option value="">
+              {disableNetwork
+                ? 'Host network mode (bridge disabled)'
+                : 'Docker default (bridge)'}
+            </option>
             {value.NetworkID &&
               !bridges.some((n) => n.Id === value.NetworkID) && (
                 <option value={value.NetworkID} disabled>

@@ -463,3 +463,144 @@ test('TrafficView excludes remote TCP Docker endpoints and keeps Local Unix and 
   expect(screen.queryByRole('option', { name: /RemoteTCP/ })).toBeNull();
   expect(screen.queryByRole('option', { name: /Edge/ })).toBeNull();
 });
+
+test('supports selecting host network mode and outbound DNS servers during gateway install', async () => {
+  const user = userEvent.setup();
+  const calls: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'host-1',
+        Generation: 0,
+        Pair: {},
+        Applied: {},
+        Status: 'Not installed',
+      })
+    ),
+    http.get(base + '/images', () => HttpResponse.json({ Images: [] })),
+    http.get('/api/endpoints/2/docker/networks', () => HttpResponse.json([])),
+    http.get('/api/endpoints/2/docker/volumes', () =>
+      HttpResponse.json({ Volumes: [] })
+    ),
+    http.post(base + '/gateway/actions', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({
+        Pair: {
+          NetworkMode: 'host',
+          DNSServers: '8.8.8.8:53',
+          ProxyID: 'sha256:one',
+          APIID: 'sha256:two',
+        },
+      });
+    })
+  );
+
+  renderPanel();
+  await user.selectOptions(await screen.findByLabelText('Network mode'), 'host');
+  await user.type(screen.getByLabelText('LAN IPv4 address'), '0.0.0.0');
+  await user.type(
+    screen.getByLabelText('Outbound DNS servers (optional)'),
+    '8.8.8.8:53'
+  );
+  await user.click(screen.getByText('Container settings'));
+  expect(screen.getByLabelText('Docker network')).toBeDisabled();
+
+  await user.click(screen.getByRole('button', { name: 'Check compatibility' }));
+  expect(
+    await screen.findByRole('button', { name: 'Install HAProxy' })
+  ).toBeEnabled();
+  expect(calls).toEqual([
+    expect.objectContaining({
+      Action: 'preflight',
+      Gateway: expect.objectContaining({
+        NetworkMode: 'host',
+        Address: '0.0.0.0',
+        DNSServers: '8.8.8.8:53',
+      }),
+    }),
+  ]);
+});
+
+test('configures Inbound -> Outbound TLS-SNI and TCP proxies in host mode and generates extra_hosts snippet', async () => {
+  const user = userEvent.setup();
+  const previews: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () =>
+      HttpResponse.json({
+        HostID: 'host-1',
+        Generation: 4,
+        Status: 'Synced',
+        Running: true,
+        Pair: {
+          Token: 'gw-host',
+          NetworkMode: 'host',
+          DNSServers: '1.1.1.1:53',
+          Address: '0.0.0.0',
+          Port: 80,
+          HTTPSPort: 0,
+        },
+        Applied: {
+          Number: 1,
+          Routes: [],
+          Proxies: [
+            {
+              ID: 'existing-sni',
+              Name: 'Partner Existing',
+              Kind: 'tls_sni',
+              ListenPort: 443,
+              Host: 'existing.partner.com',
+              Targets: [
+                { Address: 'existing.partner.com', Port: 443, Check: true },
+              ],
+            },
+          ],
+        },
+        ProxyHealth: {
+          'existing-sni': { Healthy: 1, Sessions: 2, Total: 19, Errors: 0 },
+        },
+      })
+    ),
+    http.post(base + '/preview', async ({ request }) => {
+      previews.push(await request.json());
+      return HttpResponse.json({
+        Preview: 'frontend fe_px_sni_443\n  mode tcp',
+        Candidate: { Deployments: {} },
+      });
+    })
+  );
+
+  renderPanel();
+  expect(await screen.findByText('Host network')).toBeVisible();
+  expect(screen.getByText(/1 healthy · 2 active · 19 total/)).toBeVisible();
+  expect(screen.getByText(/"existing\.partner\.com:host-gateway"/)).toBeVisible();
+  expect(screen.getByRole('button', { name: '+ Add route' })).toBeDisabled();
+
+  await user.click(screen.getByRole('button', { name: '+ Add proxy rule' }));
+  const sniInputs = screen.getAllByLabelText('TLS SNI hostname');
+  await user.type(sniInputs[1], 'api.partner.com');
+  const targetInputs = screen.getAllByLabelText('Target IP or domain');
+  await user.type(targetInputs[1], 'api.partner.com');
+
+  expect(screen.getByText(/"api\.partner\.com:host-gateway"/)).toBeVisible();
+
+  await user.click(screen.getByRole('button', { name: 'Review configuration' }));
+  expect(await screen.findByRole('button', { name: 'Apply routes' })).toBeVisible();
+  expect(previews).toEqual([
+    expect.objectContaining({
+      Proxies: expect.arrayContaining([
+        expect.objectContaining({
+          Kind: 'tls_sni',
+          ListenPort: 443,
+          Host: 'api.partner.com',
+          Targets: [
+            expect.objectContaining({
+              Address: 'api.partner.com',
+              Port: 443,
+              Check: true,
+            }),
+          ],
+        }),
+      ]),
+    }),
+  ]);
+});

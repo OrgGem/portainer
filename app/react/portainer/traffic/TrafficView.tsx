@@ -15,10 +15,17 @@ import { PageHeader } from '@@/PageHeader';
 import { Link } from '@@/Link';
 
 import { RoutePolicy } from './RoutePolicy';
+import {
+  ProxyMatrix,
+  type BackendHealth,
+  type ProxyRoute,
+} from './ProxyMatrix';
 import styles from './Traffic.module.css';
 
 type Gateway = {
   Runtime?: ContainerOptions;
+  NetworkMode?: 'bridge' | 'host' | '';
+  DNSServers?: string;
   Address: string;
   Port: number;
   HTTPSPort: number;
@@ -60,6 +67,7 @@ export type Route = {
 type Revision = {
   Number: number;
   Routes: Route[] | null;
+  Proxies?: ProxyRoute[] | null;
   Actor: number;
   Created: number;
   Hash?: string;
@@ -98,10 +106,8 @@ type Status = {
     Revision: number;
   }[];
   Candidate?: Revision;
-  CanaryHealth?: Record<
-    string,
-    { Healthy: number; Total: number; Errors: number; Sessions: number }
-  >;
+  CanaryHealth?: Record<string, BackendHealth>;
+  ProxyHealth?: Record<string, BackendHealth> | null;
   HostID: string;
   Generation: number;
   Status: string;
@@ -119,17 +125,17 @@ type Status = {
   Applied: Revision;
   History: Revision[] | null;
   Draft: Route[] | null;
+  DraftProxies?: ProxyRoute[] | null;
   Pending: Revision | null;
   Sources: Source[] | null;
-  Health: Record<
-    string,
-    { Healthy: number; Sessions: number; Total: number; Errors: number }
-  > | null;
+  Health: Record<string, BackendHealth> | null;
   Preview: string;
   Images: string[] | null;
 };
 type Env = { Id: number; Name: string; Type: number; URL?: string };
 const defaults: Gateway = {
+  NetworkMode: 'bridge',
+  DNSServers: '',
   Address: '',
   HTTPSPort: 0,
   Port: 8080,
@@ -151,16 +157,29 @@ const empty: Route = {
   Deny: '',
   Disabled: false,
 };
-function changes(before: Route[], after: Route[]) {
+function changes(
+  beforeRoutes: Route[],
+  afterRoutes: Route[],
+  beforeProxies: ProxyRoute[],
+  afterProxies: ProxyRoute[]
+) {
   const lines: string[] = [];
-  const removed = before.filter(
-    (r) => !after.some((v) => JSON.stringify(v) === JSON.stringify(r))
+  const removedRoutes = beforeRoutes.filter(
+    (r) => !afterRoutes.some((v) => JSON.stringify(v) === JSON.stringify(r))
   );
-  const added = after.filter(
-    (r) => !before.some((v) => JSON.stringify(v) === JSON.stringify(r))
+  const addedRoutes = afterRoutes.filter(
+    (r) => !beforeRoutes.some((v) => JSON.stringify(v) === JSON.stringify(r))
   );
-  for (const r of removed) lines.push('- ' + JSON.stringify(r));
-  for (const r of added) lines.push('+ ' + JSON.stringify(r));
+  for (const r of removedRoutes) lines.push('- route ' + JSON.stringify(r));
+  for (const r of addedRoutes) lines.push('+ route ' + JSON.stringify(r));
+  const removedProxies = beforeProxies.filter(
+    (p) => !afterProxies.some((v) => JSON.stringify(v) === JSON.stringify(p))
+  );
+  const addedProxies = afterProxies.filter(
+    (p) => !beforeProxies.some((v) => JSON.stringify(v) === JSON.stringify(p))
+  );
+  for (const p of removedProxies) lines.push('- proxy ' + JSON.stringify(p));
+  for (const p of addedProxies) lines.push('+ proxy ' + JSON.stringify(p));
   return lines.join('\n') || 'No changes';
 }
 
@@ -233,6 +252,7 @@ export function TrafficPanel({
   const [form, update] = useState(defaults);
   const [pull, setPull] = useState(false);
   const [routes, edit] = useState<Route[]>();
+  const [proxies, editProxies] = useState<ProxyRoute[]>();
   const [proposal, setProposal] = useState('');
   const [pins, setPins] = useState<Record<string, string>>();
   const [preview, setPreview] = useState('');
@@ -259,6 +279,8 @@ export function TrafficPanel({
       if (v.Pair.Token && !last.current)
         update({
           Runtime: v.Pair.Runtime,
+          NetworkMode: v.Pair.NetworkMode || 'bridge',
+          DNSServers: v.Pair.DNSServers || '',
           Address: v.Pair.Address,
           HTTPSPort: v.Pair.HTTPSPort || 0,
           Port: v.Pair.Port,
@@ -326,7 +348,11 @@ export function TrafficPanel({
     );
   const current = data;
   const installed = !!data.Pair.Token;
+  const hostMode = data.Pair.NetworkMode === 'host';
   const list = routes ?? data.Applied.Routes ?? [];
+  const proxyList = proxies ?? data.Applied.Proxies ?? [];
+  const hasEdits = routes !== undefined || proxies !== undefined;
+  const hasSavedDraft = Boolean(data.Draft || data.DraftProxies);
   const sources = data.Sources || [];
   const stale = generation !== undefined && generation !== data.Generation;
   const choices = sources.filter((s) => !stackId || s.StackID === stackId);
@@ -339,8 +365,18 @@ export function TrafficPanel({
     ask(undefined);
     notify('');
   }
+  function changeProxies(next: ProxyRoute[]) {
+    if (generation === undefined) setGen(current.Generation);
+    editProxies(next);
+    setPreview('');
+    setPins(undefined);
+    setProposal('');
+    ask(undefined);
+    notify('');
+  }
   function reset() {
     edit(undefined);
+    editProxies(undefined);
     setGen(undefined);
     setPreview('');
     setPins(undefined);
@@ -378,6 +414,7 @@ export function TrafficPanel({
             Verified: checked,
             Pull: action === 'preflight' && pull,
             Routes: list,
+            Proxies: proxyList,
             Revision: revision,
             ProposalID:
               proposalId || (action === 'apply' ? proposal : undefined),
@@ -458,9 +495,13 @@ export function TrafficPanel({
           </strong>
           {installed && (
             <span>
+              <span className={styles.badge}>
+                {hostMode ? 'Host network' : 'Bridge network'}
+              </span>{' '}
               {data.Pair.Address}:{data.Pair.Port}{' '}
               {data.Pair.HTTPSPort > 0 && ' · HTTPS :' + data.Pair.HTTPSPort} ·
               Revision {data.Applied.Number} · Config version {data.Version}
+              {data.Pair.DNSServers && ' · DNS ' + data.Pair.DNSServers}
             </span>
           )}
           <label>
@@ -511,7 +552,12 @@ export function TrafficPanel({
                 <button
                   disabled={busy}
                   onClick={() => {
-                    update(data.Pair);
+                    update({
+                      ...defaults,
+                      ...data.Pair,
+                      NetworkMode: data.Pair.NetworkMode || 'bridge',
+                      DNSServers: data.Pair.DNSServers || '',
+                    });
                     check(undefined);
                     ask(undefined);
                     maintain(!maintenance);
@@ -526,7 +572,10 @@ export function TrafficPanel({
             <small>
               {data.Pair.ProxyImage} · {data.Pair.APIImage}
               {data.Pair.Runtime && !stackId && (
-                <SettingsSummary options={data.Pair.Runtime} />
+                <SettingsSummary
+                  options={data.Pair.Runtime}
+                  networkLabel={hostMode ? 'host' : undefined}
+                />
               )}
               {data.Reload && <span> · Reload {data.Reload}</span>}
             </small>
@@ -545,11 +594,44 @@ export function TrafficPanel({
               host. Management uses a private Unix socket.
             </p>
             <div className={styles.grid}>
+              <label>
+                Network mode
+                <select
+                  value={form.NetworkMode || 'bridge'}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as 'bridge' | 'host';
+                    check(undefined);
+                    notify('');
+                    ask(undefined);
+                    const nextRuntime =
+                      nextMode === 'host' && form.Runtime
+                        ? {
+                            ...form.Runtime,
+                            Network: undefined,
+                            NetworkID: undefined,
+                          }
+                        : form.Runtime;
+                    update({
+                      ...form,
+                      NetworkMode: nextMode,
+                      Runtime: nextRuntime,
+                    });
+                  }}
+                >
+                  <option value="bridge">
+                    Bridge (Compose ingress + shared HTTP proxy)
+                  </option>
+                  <option value="host">
+                    Host (direct host ports + HTTP / TLS-SNI / TCP proxy)
+                  </option>
+                </select>
+              </label>
               {(
                 [
                   'Address',
                   'Port',
                   'HTTPSPort',
+                  'DNSServers',
                   'ProxyImage',
                   'APIImage',
                 ] as const
@@ -560,6 +642,7 @@ export function TrafficPanel({
                       Address: 'LAN IPv4 address',
                       Port: 'HTTP host port',
                       HTTPSPort: 'HTTPS host port (0 = off)',
+                      DNSServers: 'Outbound DNS servers (optional)',
                       ProxyImage: 'HAProxy image',
                       APIImage: 'Data Plane API image',
                     }[k]
@@ -568,7 +651,7 @@ export function TrafficPanel({
                     disabled={installed && (k === 'Address' || k === 'Port')}
                     list={k.endsWith('Image') ? 'traffic-images' : undefined}
                     type={k.endsWith('Port') ? 'number' : 'text'}
-                    value={form[k]}
+                    value={form[k] ?? ''}
                     onChange={(e) => {
                       check(undefined);
                       notify('');
@@ -582,13 +665,27 @@ export function TrafficPanel({
                     }}
                     placeholder={
                       k === 'Address'
-                        ? '10.20.0.8'
-                        : 'Default · local or registry image'
+                        ? form.NetworkMode === 'host'
+                          ? '0.0.0.0'
+                          : '10.20.0.8'
+                        : k === 'DNSServers'
+                          ? 'Auto (/etc/resolv.conf) · e.g. 8.8.8.8:53'
+                          : 'Default · local or registry image'
                     }
                   />
                 </label>
               ))}
             </div>
+            {form.NetworkMode === 'host' && (
+              <p>
+                Host mode binds HAProxy directly on host interfaces (supports
+                ports &lt; 1024 via <code>NET_BIND_SERVICE</code>). Use{' '}
+                <code>0.0.0.0</code> so internal Docker containers reach HAProxy
+                via <code>host-gateway</code> while LAN clients reach the host
+                IP. Set HTTPS host port to <code>0</code> if you want TLS-SNI
+                passthrough on port <code>443</code>.
+              </p>
+            )}
             <p>
               Leave image fields blank for local defaults or choose a local
               reference or custom registry tag or digest. Use only trusted
@@ -619,6 +716,8 @@ export function TrafficPanel({
               environmentId={id}
               value={form.Runtime}
               disabled={busy}
+              disableNetwork={form.NetworkMode === 'host'}
+              networkLabel={form.NetworkMode === 'host' ? 'host' : undefined}
               onChange={(Runtime) => {
                 check(undefined);
                 notify('');
@@ -699,14 +798,32 @@ export function TrafficPanel({
                 ))}
               </section>
             )}
+            {!stackId && hostMode && (
+              <ProxyMatrix
+                proxies={proxyList}
+                edited={proxies !== undefined}
+                hostMode={hostMode}
+                gatewayAddress={data.Pair.Address}
+                gatewayPort={data.Pair.Port}
+                httpsPort={data.Pair.HTTPSPort}
+                dnsServers={data.Pair.DNSServers}
+                certificates={data.Certificates || []}
+                health={data.ProxyHealth || undefined}
+                disabled={busy || !!proposal}
+                onChange={changeProxies}
+              />
+            )}
             <section>
               <div className={styles.bar}>
                 <h4>Routes</h4>
                 {data.Pair.Proxy &&
                   data.Pair.Exportable &&
-                  data.Applied.Routes?.some(
+                  (data.Applied.Routes?.some(
                     (r) => !r.Disabled && r.AccessLog
-                  ) && (
+                  ) ||
+                    data.Applied.Proxies?.some(
+                      (p) => !p.Disabled && p.AccessLog
+                    )) && (
                     <Link
                       data-cy="traffic-log-export"
                       to="portainer.logMappings"
@@ -721,36 +838,58 @@ export function TrafficPanel({
                 <button
                   className={styles.primary}
                   type="button"
-                  disabled={!choices.length || !!proposal}
+                  disabled={hostMode || !choices.length || !!proposal}
                   onClick={() =>
                     change([...list, { ...empty, Source: choices[0].ID }])
                   }
                 >
                   + Add route
                 </button>
-                {data.Draft && !stackId && !proposal && (
+                {hasSavedDraft && !stackId && !proposal && (
                   <button
                     type="button"
-                    onClick={() => change(data.Draft || [])}
+                    onClick={() => {
+                      if (generation === undefined) setGen(current.Generation);
+                      edit(data.Draft || []);
+                      if (data.DraftProxies !== undefined)
+                        editProxies(data.DraftProxies || []);
+                      setPreview('');
+                      setPins(undefined);
+                      setProposal('');
+                      ask(undefined);
+                      notify('');
+                    }}
                   >
                     Load saved draft
                   </button>
                 )}
-                {routes && (
+                {hasEdits && (
                   <button type="button" onClick={reset}>
                     Discard edits
                   </button>
                 )}
               </div>
+              {hostMode && (
+                <p>
+                  This gateway runs in <strong>Host</strong> network mode.
+                  Compose ingress network routes require Bridge mode; configure
+                  HTTP, TLS-SNI, or TCP forwarding in the Inbound → Outbound
+                  proxy matrix above (use <code>127.0.0.1:&lt;port&gt;</code> to
+                  reach locally published containers).
+                </p>
+              )}
               {data.Pair.Proxy &&
                 !data.Pair.Exportable &&
-                list.some((r) => r.AccessLog) && (
+                (list.some((r) => r.AccessLog) ||
+                  proxyList.some((p) => p.AccessLog)) && (
                   <p role="alert">
                     This gateway predates Vector export. Stop and repair the
                     pair to enable the proxy as a log source.
                   </p>
                 )}
-              {!choices.length && <p>No running Compose services found.</p>}
+              {!hostMode && !choices.length && (
+                <p>No running Compose services found.</p>
+              )}
               {list.map((r, i) => {
                 const src = sources.find((s) => s.ID === r.Source);
                 if (stackId && !r.Source.startsWith(String(stackId) + '/'))
@@ -1000,38 +1139,67 @@ export function TrafficPanel({
                   </details>
                 );
               })}
-              {stale ? (
-                <p role="alert">Gateway changed. Discard edits and reload.</p>
-              ) : (
-                routes && (
-                  <div className={styles.bar}>
-                    {!proposal && (
-                      <>
-                        <button type="button" onClick={() => run('draft')}>
-                          Save draft
-                        </button>
-                        <button type="button" onClick={() => run('preview')}>
-                          Review configuration
-                        </button>
-                      </>
-                    )}
-                    {preview &&
-                      action(
-                        proposal ? 'Approve and apply' : 'Apply routes',
-                        'apply'
-                      )}
-                  </div>
-                )
-              )}
-              {preview && (
-                <>
-                  <h5>Route changes</h5>
-                  <pre>{changes(data.Applied.Routes || [], list)}</pre>
-                  <h5>Proposed HAProxy configuration</h5>
-                  <pre>{preview}</pre>
-                </>
-              )}
             </section>
+            {!stackId && !hostMode && (
+              <ProxyMatrix
+                proxies={proxyList}
+                edited={proxies !== undefined}
+                hostMode={hostMode}
+                gatewayAddress={data.Pair.Address}
+                gatewayPort={data.Pair.Port}
+                httpsPort={data.Pair.HTTPSPort}
+                dnsServers={data.Pair.DNSServers}
+                certificates={data.Certificates || []}
+                health={data.ProxyHealth || undefined}
+                disabled={busy || !!proposal}
+                onChange={changeProxies}
+              />
+            )}
+            {(stale || hasEdits || preview) && (
+              <section>
+                {stale ? (
+                  <p role="alert">Gateway changed. Discard edits and reload.</p>
+                ) : (
+                  hasEdits && (
+                    <div className={styles.bar}>
+                      {!proposal && (
+                        <>
+                          <button type="button" onClick={() => run('draft')}>
+                            Save draft
+                          </button>
+                          <button type="button" onClick={() => run('preview')}>
+                            Review configuration
+                          </button>
+                        </>
+                      )}
+                      {preview &&
+                        action(
+                          proposal ? 'Approve and apply' : 'Apply routes',
+                          'apply'
+                        )}
+                      <button type="button" onClick={reset}>
+                        Discard edits
+                      </button>
+                    </div>
+                  )
+                )}
+                {preview && (
+                  <>
+                    <h5>Route changes</h5>
+                    <pre>
+                      {changes(
+                        data.Applied.Routes || [],
+                        list,
+                        data.Applied.Proxies || [],
+                        proxyList
+                      )}
+                    </pre>
+                    <h5>Proposed HAProxy configuration</h5>
+                    <pre>{preview}</pre>
+                  </>
+                )}
+              </section>
+            )}
             {!stackId && (
               <section>
                 <h4>Configuration history</h4>
@@ -1044,8 +1212,10 @@ export function TrafficPanel({
                     <span title={r.Hash}>Revision {r.Number}</span> ·{' '}
                     {new Date(r.Created * 1000).toLocaleString()} ·{' '}
                     {r.Routes?.length || 0}{' '}
-                    {r.Routes?.length === 1 ? 'route' : 'routes'} · User{' '}
-                    {r.Actor}
+                    {r.Routes?.length === 1 ? 'route' : 'routes'}
+                    {!!r.Proxies?.length &&
+                      ` · ${r.Proxies.length} ${r.Proxies.length === 1 ? 'proxy rule' : 'proxy rules'}`}{' '}
+                    · User {r.Actor}
                     {r.ProposalID && <small>Approved route request</small>}
                     {Object.entries(r.Deployments || {})
                       .filter(([, hash]) => hash)

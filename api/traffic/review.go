@@ -99,6 +99,9 @@ func Propose(ds dataservices.DataStore, ep *portainer.Endpoint, id portainer.Sta
 	if err != nil || s.Pair.Token == "" {
 		return result, errors.New("gateway unavailable")
 	}
+	if s.Pair.EffectiveNetworkMode() == NetworkModeHost {
+		return result, errors.New("gateway runs in host network mode; configure Inbound/Outbound proxy rules instead of Compose ingress proposals")
+	}
 	result.Services, err = stackconfig.Services(stack)
 	if err != nil {
 		return result, errors.New("cannot read Compose services")

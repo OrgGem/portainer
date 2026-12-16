@@ -33,6 +33,7 @@ type Request struct {
 	Verified       Pair
 	Pull           bool
 	Routes         []Route
+	Proxies        []ProxyRoute `json:",omitempty"`
 	Revision       int
 }
 
@@ -46,6 +47,7 @@ type State struct {
 	Applied                     Revision
 	Pending                     *Revision
 	Draft                       []Route
+	DraftProxies                []ProxyRoute `json:",omitempty"`
 	History                     []Revision
 	Reload                      string
 }
@@ -53,6 +55,7 @@ type State struct {
 type View struct {
 	Certificates []Certificate
 	CanaryHealth map[string]protocol.Backend
+	ProxyHealth  map[string]protocol.Backend `json:",omitempty"`
 	Candidate    *Revision
 	State
 	Sources          []Source
@@ -247,6 +250,7 @@ func (e engine) confirm(v *View, r report, rev Revision) error {
 		v.History = v.History[:20]
 	}
 	v.Draft = nil
+	v.DraftProxies = nil
 	samples.Store(v.Pair.Token, sample{time.Now(), r, nil})
 	if err := e.store(&v.State, false); err != nil {
 		return err
@@ -427,8 +431,16 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		if err != nil {
 			return v, err
 		}
+		req.Proxies = slices.Clone(s.Applied.Proxies)
 	}
-	rev := Revision{HTTPSPort: s.Pair.HTTPSPort, Marker: v.OperationID, Routes: req.Routes, Actor: actor, Number: s.Applied.Number + 1, Created: time.Now().Unix()}
+	rev := hydrateRevision(Revision{
+		Marker:  v.OperationID,
+		Routes:  req.Routes,
+		Proxies: req.Proxies,
+		Actor:   actor,
+		Number:  s.Applied.Number + 1,
+		Created: time.Now().Unix(),
+	}, s.Pair.Gateway)
 	switch req.Action {
 	case "preview":
 		if !installed {
@@ -453,11 +465,11 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 			return v, err
 		}
 		for _, c := range rows {
-			if c.Labels[owner] != "" && c.Labels[owner] != s.Pair.Token && c.Labels["io.portainer.traffic.role"] == "proxy" && len(c.Ports) > 0 {
+			if c.Labels[owner] != "" && c.Labels[owner] != s.Pair.Token && c.Labels["io.portainer.traffic.role"] == "proxy" && (len(c.Ports) > 0 || c.HostConfig.NetworkMode == "host") {
 				return v, errors.New("Docker host already has a gateway")
 			}
 			for _, port := range c.Ports {
-				if port.Type == "tcp" && port.PublicPort != 0 && (int(port.PublicPort) == req.Gateway.Port || int(port.PublicPort) == req.Gateway.HTTPSPort) && (port.IP == req.Gateway.Address || port.IP == "" || port.IP == "0.0.0.0") {
+				if port.Type == "tcp" && port.PublicPort != 0 && (int(port.PublicPort) == req.Gateway.Port || int(port.PublicPort) == req.Gateway.HTTPSPort) && (port.IP == req.Gateway.Address || port.IP == "" || port.IP == "0.0.0.0" || req.Gateway.Address == "0.0.0.0") {
 					return v, errors.New("requested LAN port is in use")
 				}
 			}
@@ -471,19 +483,23 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 			return v, err
 		}
 		rev.Routes = nil
-		rev.HTTPSPort = p.HTTPSPort
+		rev.Proxies = nil
+		rev = hydrateRevision(rev, p.Gateway)
 		if req.Action == "preflight" {
+			// Preflight runs in an isolated NetworkMode="none" container; bind :8080 inside the sandbox.
+			preflightRev := rev
+			preflightRev.NetworkMode = ""
 			defer func() {
 				_ = e.cleanupDetached(p)
 			}()
-			r, err := e.boot(&p, rev, false)
+			r, err := e.boot(&p, preflightRev, false)
 			if err != nil {
 				return v, err
 			}
-			cfg, _ := Render(rev)
-			rev.Marker = uuid.NewString()
-			next, _ := Render(rev)
-			_, err = e.run(p, job{Current: cfg, Next: next, Version: r.Version, Marker: rev.Marker})
+			cfg, _ := Render(preflightRev)
+			preflightRev.Marker = uuid.NewString()
+			next, _ := Render(preflightRev)
+			_, err = e.run(p, job{Current: cfg, Next: next, Version: r.Version, Marker: preflightRev.Marker})
 			if err == nil {
 				checks.Store(ep.ID, proof{p, info.ID, actor, s.Generation, time.Now()})
 			}
@@ -523,7 +539,14 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		if err = validate(req.Routes); err != nil {
 			return v, err
 		}
+		if s.Pair.EffectiveNetworkMode() == NetworkModeHost && slices.ContainsFunc(req.Routes, func(r Route) bool { return !r.Disabled }) {
+			return v, errors.New("Compose ingress routes require bridge network mode; use Inbound/Outbound proxy rules in host mode")
+		}
+		if err = validateProxies(rev); err != nil {
+			return v, err
+		}
 		v.Draft = req.Routes
+		v.DraftProxies = req.Proxies
 		return v, e.store(&v.State, false)
 	}
 	if s.Pending != nil && req.Action != "start" && req.Action != "restart" && req.Action != "stop" {
@@ -552,8 +575,8 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 		return v, e.replace(&v, p)
 	}
 	if req.Action == "remove" {
-		if slices.ContainsFunc(s.Applied.Routes, func(r Route) bool { return !r.Disabled }) {
-			return v, errors.New("disable all active routes before removing the gateway")
+		if slices.ContainsFunc(s.Applied.Routes, func(r Route) bool { return !r.Disabled }) || slices.ContainsFunc(s.Applied.Proxies, func(p ProxyRoute) bool { return !p.Disabled }) {
+			return v, errors.New("disable all active routes and proxy rules before removing the gateway")
 		}
 		if err = e.cleanup(v.Pair); err != nil {
 			return v, err
@@ -596,6 +619,7 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 				return v, errors.New("revision unavailable")
 			}
 			rev.Routes = s.History[i].Routes
+			rev.Proxies = s.History[i].Proxies
 		}
 		if req.Action == "apply" {
 			rev.ProposalID = req.ProposalID
@@ -610,19 +634,26 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 	return v, errors.New("unsupported gateway action")
 }
 
-// MapHealth translates internal backend names to the public route identity.
+// MapHealth translates internal backend names to the public route and proxy identity.
 func (v *View) MapHealth() {
 	if v.Health == nil {
 		return
 	}
+	raw := v.Health
 	counts := map[string]protocol.Backend{}
 	v.CanaryHealth = map[string]protocol.Backend{}
+	v.ProxyHealth = map[string]protocol.Backend{}
 	for _, route := range v.Applied.Routes {
 		if !route.Disabled {
-			counts[route.Host+route.Path] = v.Health[backend(route)]
+			counts[route.Host+route.Path] = raw[backend(route)]
 			if route.Canary != "" {
-				v.CanaryHealth[route.Host+route.Path] = v.Health[backend(route)+"_next"]
+				v.CanaryHealth[route.Host+route.Path] = raw[backend(route)+"_next"]
 			}
+		}
+	}
+	for _, px := range v.Applied.Proxies {
+		if !px.Disabled {
+			v.ProxyHealth[proxyKey(px)] = raw[proxyBackend(px)]
 		}
 	}
 	v.Health = counts
@@ -667,6 +698,18 @@ func (v View) Summary() Summary {
 		}
 		out.Sessions += primary.Sessions + next.Sessions
 		out.Errors += primary.Errors + next.Errors
+	}
+	for _, px := range v.Applied.Proxies {
+		if px.Disabled {
+			continue
+		}
+		out.Routes++
+		h := v.ProxyHealth[proxyKey(px)]
+		if v.Status == "Synced" && proxyHasHealthCheck(px) && h.Healthy == 0 {
+			out.Degraded++
+		}
+		out.Sessions += h.Sessions
+		out.Errors += h.Errors
 	}
 	return out
 }

@@ -26,13 +26,18 @@ type Source struct {
 }
 
 type Revision struct {
+	NetworkMode string       `json:",omitempty"`
+	Address     string       `json:",omitempty"`
+	Port        int          `json:",omitempty"`
 	HTTPSPort   int
+	DNSServers  string       `json:",omitempty"`
 	Deployments map[string]string
 	ProposalID  string
 	Number      int
 	Marker      string
 	Hash        string
 	Routes      []Route
+	Proxies     []ProxyRoute `json:",omitempty"`
 	Actor       int
 	Created     int64
 }
@@ -91,13 +96,20 @@ func Render(rev Revision) (string, error) {
 	if err := validate(rev.Routes); err != nil {
 		return "", err
 	}
+	if rev.EffectiveNetworkMode() == NetworkModeHost && slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled }) {
+		return "", fmt.Errorf("Compose ingress routes require bridge network mode; use Inbound/Outbound proxy rules in host mode")
+	}
+	if err := validateProxies(rev); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	certs, err := tlsBindings(rev)
 	if err != nil {
 		return "", err
 	}
-	logging := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.AccessLog })
-	fmt.Fprintf(&b, `global
+	logging := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.AccessLog }) ||
+		slices.ContainsFunc(rev.Proxies, func(p ProxyRoute) bool { return !p.Disabled && p.Kind == ProxyKindHTTPShared && p.AccessLog })
+	b.WriteString(`global
   stats socket /bridge/stats.sock level user
   maxconn 4096
 defaults
@@ -105,80 +117,131 @@ defaults
   timeout connect 5s
   timeout client 60s
   timeout server 30s
-resolvers docker_dns
+`)
+	if rev.EffectiveNetworkMode() != NetworkModeHost {
+		b.WriteString(`resolvers docker_dns
   nameserver local 127.0.0.11:53
   resolve_retries 3
   timeout resolve 1s
   timeout retry 1s
   hold valid 3s
   hold nx 2s
-frontend revision
+`)
+	}
+	if proxyNeedsExternalDNS(rev.Proxies) {
+		if err := renderExternalDNS(&b, rev); err != nil {
+			return "", err
+		}
+	}
+	httpBind := ":8080"
+	httpsBind := ":8443"
+	if rev.EffectiveNetworkMode() == NetworkModeHost {
+		httpBind = fmt.Sprintf("%s:%d", rev.EffectiveAddress(), rev.EffectivePort())
+		httpsBind = fmt.Sprintf("%s:%d", rev.EffectiveAddress(), rev.HTTPSPort)
+	}
+	fmt.Fprintf(&b, `frontend revision
   bind /bridge/revision.sock
   http-request return status 200 content-type text/plain string %s
 frontend ingress
-  bind :8080
-`, rev.Marker)
+  bind %s
+`, rev.Marker, httpBind)
 	if certs != "" {
-		fmt.Fprintf(&b, "  bind :8443 ssl%s strict-sni ssl-min-ver TLSv1.2\n", certs)
+		fmt.Fprintf(&b, "  bind %s ssl%s strict-sni ssl-min-ver TLSv1.2\n", httpsBind, certs)
 	}
 	if logging {
 		b.WriteString(accessLogFormat)
 	}
-	split := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.Canary != "" })
-	legacy := !split && certs == ""
-	routes := slices.Clone(rev.Routes)
-	slices.SortStableFunc(routes, func(a, c Route) int { return len(c.Path) - len(a.Path) })
-	for _, r := range routes {
+
+	type sharedEntry struct {
+		route *Route
+		proxy *ProxyRoute
+		host  string
+		path  string
+		name  string
+		cert  string
+		redir bool
+	}
+	var shared []sharedEntry
+	for i := range rev.Routes {
+		r := rev.Routes[i]
 		if r.Disabled {
 			continue
 		}
-		name := backend(r)
-		fmt.Fprintf(&b, "  acl h_%s hdr(host),field(1,:) -i %s\n", name, r.Host)
-		if r.Path != "/" {
-			fmt.Fprintf(&b, "  acl p_%[1]s path %[2]s\n  acl p_%[1]s path_beg %[2]s/\n", name, r.Path)
+		rc := r
+		shared = append(shared, sharedEntry{
+			route: &rc,
+			host:  rc.Host,
+			path:  rc.Path,
+			name:  backend(rc),
+			cert:  rc.Certificate,
+			redir: rc.Redirect,
+		})
+	}
+	var sharedProxies []ProxyRoute
+	for i := range rev.Proxies {
+		p := rev.Proxies[i]
+		if p.Disabled || p.Kind != ProxyKindHTTPShared {
+			continue
+		}
+		pc := p
+		sharedProxies = append(sharedProxies, pc)
+		shared = append(shared, sharedEntry{
+			proxy: &pc,
+			host:  strings.ToLower(pc.Host),
+			path:  effectiveProxyPath(pc),
+			name:  proxyBackend(pc),
+			cert:  pc.Certificate,
+			redir: pc.Redirect,
+		})
+	}
+	slices.SortStableFunc(shared, func(a, c sharedEntry) int { return len(c.path) - len(a.path) })
+
+	split := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.Canary != "" })
+	legacy := !split && certs == ""
+	for _, entry := range shared {
+		fmt.Fprintf(&b, "  acl h_%s hdr(host),field(1,:) -i %s\n", entry.name, entry.host)
+		if entry.path != "/" {
+			fmt.Fprintf(&b, "  acl p_%[1]s path %[2]s\n  acl p_%[1]s path_beg %[2]s/\n", entry.name, entry.path)
 		}
 		if legacy {
-			cond := "h_" + name
-			if r.Path != "/" {
-				cond += " p_" + name
+			cond := "h_" + entry.name
+			if entry.path != "/" {
+				cond += " p_" + entry.name
 			}
-			fmt.Fprintf(&b, "  use_backend %s if %s\n", name, cond)
+			fmt.Fprintf(&b, "  use_backend %s if %s\n", entry.name, cond)
 		}
 	}
 	if certs != "" {
-		for _, r := range routes {
-			if r.Disabled {
-				continue
-			}
-			name := backend(r)
-			if r.Certificate != "" {
-				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc } !{ ssl_fc_sni -i %s }\n", name, r.Host)
-				if r.Redirect {
-					fmt.Fprintf(&b, "  http-request redirect location https://%s:%d%%[pathq] code 308 if h_%s !{ ssl_fc }\n", r.Host, rev.HTTPSPort, name)
+		for _, entry := range shared {
+			if entry.cert != "" {
+				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc } !{ ssl_fc_sni -i %s }\n", entry.name, entry.host)
+				if entry.redir {
+					fmt.Fprintf(&b, "  http-request redirect location https://%s:%d%%[pathq] code 308 if h_%s !{ ssl_fc }\n", entry.host, rev.HTTPSPort, entry.name)
 				}
 			} else {
-				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc }\n", name)
+				fmt.Fprintf(&b, "  http-request deny deny_status 403 if h_%s { ssl_fc }\n", entry.name)
 			}
 		}
 	}
 	if split {
 		b.WriteString("  http-request set-var(txn.bucket) rand(100)\n")
 	}
-	for _, r := range routes {
-		if legacy || r.Disabled {
+	for _, entry := range shared {
+		if legacy {
 			continue
 		}
-		name := backend(r)
-		cond := "h_" + name
-		if r.Path != "/" {
-			cond += " p_" + name
+		cond := "h_" + entry.name
+		if entry.path != "/" {
+			cond += " p_" + entry.name
 		}
-		if r.Canary != "" && r.CanaryPercent > 0 {
-			fmt.Fprintf(&b, "  use_backend %s_next if %s { var(txn.bucket) -m int lt %d }\n", name, cond, r.CanaryPercent)
+		if entry.route != nil && entry.route.Canary != "" && entry.route.CanaryPercent > 0 {
+			fmt.Fprintf(&b, "  use_backend %s_next if %s { var(txn.bucket) -m int lt %d }\n", entry.name, cond, entry.route.CanaryPercent)
 		}
-		fmt.Fprintf(&b, "  use_backend %s if %s\n", name, cond)
+		fmt.Fprintf(&b, "  use_backend %s if %s\n", entry.name, cond)
 	}
 	b.WriteString("  default_backend unmatched\nbackend unmatched\n  http-request return status 404\n")
+	routes := slices.Clone(rev.Routes)
+	slices.SortStableFunc(routes, func(a, c Route) int { return len(c.Path) - len(a.Path) })
 	for _, r := range routes {
 		if r.Disabled {
 			continue
@@ -188,6 +251,10 @@ frontend ingress
 			renderBackend(&b, r, true)
 		}
 	}
+	for _, p := range sharedProxies {
+		renderProxyBackend(&b, p)
+	}
+	renderDedicatedProxySections(&b, rev)
 	if b.Len() > 52000 {
 		return "", fmt.Errorf("gateway configuration too large")
 	}

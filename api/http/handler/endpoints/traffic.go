@@ -44,7 +44,7 @@ func (h *Handler) trafficAPI(w http.ResponseWriter, r *http.Request) *httperror.
 	path := mux.Vars(r)["resource"]
 	var req traffic.Request
 	if r.Method != "GET" {
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 262144)).Decode(&req); err != nil {
 			return httperror.BadRequest("Invalid traffic request", err)
 		}
 		switch path {

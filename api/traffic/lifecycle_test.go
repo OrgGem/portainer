@@ -50,6 +50,7 @@ type mockContainer struct {
 	mounts       []container.MountPoint
 	portBindings map[string][]map[string]string
 	networkMode  string
+	capAdd       []string
 	networks     map[string]*network.EndpointSettings
 	running      bool
 }
@@ -158,6 +159,7 @@ func (m *mockDocker) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			Labels     map[string]string
 			HostConfig struct {
 				NetworkMode  string
+				CapAdd       []string
 				Mounts       []struct {
 					Source   string
 					Target   string
@@ -186,6 +188,7 @@ func (m *mockDocker) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			mounts:       mounts,
 			portBindings: body.HostConfig.PortBindings,
 			networkMode:  body.HostConfig.NetworkMode,
+			capAdd:       body.HostConfig.CapAdd,
 			networks:     map[string]*network.EndpointSettings{},
 		}
 		m.events = append(m.events, "create:"+role+":"+id)

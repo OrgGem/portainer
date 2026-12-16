@@ -48,24 +48,43 @@ func stackPart(source string) string {
 }
 
 func tlsBindings(rev Revision) (string, error) {
-	hosts := map[string]Route{}
+	type tlsRule struct {
+		cert     string
+		redirect bool
+	}
+	hosts := map[string]tlsRule{}
 	var ids []string
+	check := func(host, cert string, redirect bool) error {
+		host = strings.ToLower(host)
+		if other, ok := hosts[host]; ok && (other.cert != cert || other.redirect != redirect) {
+			return errors.New("all routes on a hostname must share the same TLS and redirect settings")
+		}
+		hosts[host] = tlsRule{cert: cert, redirect: redirect}
+		if cert == "" {
+			return nil
+		}
+		if rev.HTTPSPort < 1 || rev.HTTPSPort > 65535 {
+			return errors.New("configure the gateway HTTPS port first")
+		}
+		if !slices.Contains(ids, cert) {
+			ids = append(ids, cert)
+		}
+		return nil
+	}
 	for _, r := range rev.Routes {
 		if r.Disabled {
 			continue
 		}
-		if other, ok := hosts[r.Host]; ok && (other.Certificate != r.Certificate || other.Redirect != r.Redirect) {
-			return "", errors.New("all routes on a hostname must share the same TLS and redirect settings")
+		if err := check(r.Host, r.Certificate, r.Redirect); err != nil {
+			return "", err
 		}
-		hosts[r.Host] = r
-		if r.Certificate == "" {
+	}
+	for _, p := range rev.Proxies {
+		if p.Disabled || p.Kind != ProxyKindHTTPShared {
 			continue
 		}
-		if rev.HTTPSPort < 1 || rev.HTTPSPort > 65535 {
-			return "", errors.New("configure the gateway HTTPS port first")
-		}
-		if !slices.Contains(ids, r.Certificate) {
-			ids = append(ids, r.Certificate)
+		if err := check(p.Host, p.Certificate, p.Redirect); err != nil {
+			return "", err
 		}
 	}
 	slices.Sort(ids)
