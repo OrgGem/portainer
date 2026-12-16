@@ -67,10 +67,14 @@ func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Ti
 }
 
 func (m metricsReader) readCtx(waitCtx context.Context, path string, target any, ttl, fetchTimeout time.Duration) (time.Time, error) {
+	return m.readWithOpts(waitCtx, path, target, resourcemetrics.GetOptions{TTL: ttl}, fetchTimeout)
+}
+
+func (m metricsReader) readWithOpts(waitCtx context.Context, path string, target any, opts resourcemetrics.GetOptions, fetchTimeout time.Duration) (time.Time, error) {
 	fetch := func() ([]byte, error) {
 		reqCtx := waitCtx
 		var cancel context.CancelFunc
-		if ttl > 0 {
+		if opts.TTL > 0 {
 			reqCtx, cancel = context.WithTimeout(context.WithoutCancel(waitCtx), fetchTimeout)
 			defer cancel()
 		}
@@ -93,9 +97,27 @@ func (m metricsReader) readCtx(waitCtx context.Context, path string, target any,
 			r = r.WithContext(security.StoreRestrictedRequestContext(r, &copy))
 		}
 		w := &metricsRecorder{header: make(http.Header)}
-		m.proxy.ServeHTTP(w, r)
+		aborted := false
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					if rec == http.ErrAbortHandler {
+						aborted = true
+						return
+					}
+					panic(rec)
+				}
+			}()
+			m.proxy.ServeHTTP(w, r)
+		}()
 		if w.overflow {
 			return nil, errors.New("metrics response too large")
+		}
+		if aborted {
+			return nil, errors.New("metrics upstream aborted")
+		}
+		if err := reqCtx.Err(); err != nil {
+			return nil, err
 		}
 		// Cache a negative capability probe too, for old or unconfigured Agents.
 		if path == "/host/metrics" && (w.status == http.StatusNoContent || w.status == http.StatusNotFound) {
@@ -104,9 +126,13 @@ func (m metricsReader) readCtx(waitCtx context.Context, path string, target any,
 		if w.status != 200 {
 			return nil, metricsHTTPError{w.status}
 		}
-		return w.body.Bytes(), nil
+		body := w.body.Bytes()
+		if !json.Valid(body) {
+			return nil, errors.New("incomplete metrics response")
+		}
+		return body, nil
 	}
-	sample, err := m.cache.Get(waitCtx, m.key+path, ttl, fetch)
+	sample, err := m.cache.GetWithOptions(waitCtx, m.key+path, opts, fetch)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -215,11 +241,16 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 	}()
 	go func() {
 		defer wg.Done()
-		// Bound caller wait for slow /system/df scans to 2.5s so CPU/RAM return
-		// promptly while the detached singleflight finishes populating the 60s cache.
+		// Bound caller wait for slow /system/df scans to 2.5s while using a dedicated
+		// slow semaphore + stale-while-revalidate + 60s failure cooldown.
 		diskCtx, diskCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		defer diskCancel()
-		diskAt, diskErr = m.readCtx(diskCtx, "/system/df?type=container&type=volume", &disk, 60*time.Second, 45*time.Second)
+		diskAt, diskErr = m.readWithOpts(diskCtx, "/system/df?type=container&type=volume", &disk, resourcemetrics.GetOptions{
+			TTL:      60 * time.Second,
+			StaleTTL: 5 * time.Minute,
+			NegTTL:   60 * time.Second,
+			Slow:     true,
+		}, 45*time.Second)
 	}()
 	if inspect.State.Running {
 		wg.Add(1)
@@ -232,6 +263,16 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		status := http.StatusBadGateway
+		if errors.Is(err, context.DeadlineExceeded) {
+			status = http.StatusGatewayTimeout
+		}
+		return &httperror.HandlerError{StatusCode: status, Message: "Container metrics timed out", Err: err}
+	}
+	if infoErr != nil && diskErr != nil && (!inspect.State.Running || stats == nil) {
+		return &httperror.HandlerError{StatusCode: http.StatusBadGateway, Message: "Container metrics source unavailable", Err: infoErr}
+	}
 	u := resourcemetrics.Container(inspect, info, stats, nil)
 	if diskErr == nil {
 		u = resourcemetrics.Container(inspect, info, stats, &disk)
@@ -245,9 +286,14 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 	if inspect.State.Running && stats == nil {
 		u.Notes = append(u.Notes, "Live container statistics unavailable")
 	}
-	if root := localMetricsRoot(ep); root != "" {
+	if root := localMetricsRoot(ep); root != "" && len(inspect.Mounts) > 0 {
+		sources := make([]string, len(inspect.Mounts))
 		for i, mount := range inspect.Mounts {
-			u.Mounts[i].Filesystem = resourcemetrics.HostFilesystem(root, mount.Source)
+			sources[i] = mount.Source
+		}
+		fsMetrics := resourcemetrics.HostFilesystems(ctx, root, sources)
+		for i := range inspect.Mounts {
+			u.Mounts[i].Filesystem = fsMetrics[i]
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

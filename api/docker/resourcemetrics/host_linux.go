@@ -44,14 +44,34 @@ func HostFilesystem(root, source string) *Metric {
 	return hostFilesystemInRoot(r, source)
 }
 
+func HostFilesystems(ctx context.Context, root string, sources []string) []*Metric {
+	out := make([]*Metric, len(sources))
+	if len(sources) == 0 || ctx.Err() != nil {
+		return out
+	}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return out
+	}
+	defer r.Close()
+	for i, source := range sources {
+		if ctx.Err() != nil {
+			break
+		}
+		out[i] = hostFilesystemInRoot(r, source)
+	}
+	return out
+}
+
 func hostFilesystemInRoot(r *os.Root, source string) *Metric {
 	if !strings.HasPrefix(source, "/") || strings.Contains(source, "\x00") {
 		return nil
 	}
-	f, err := r.Open(strings.TrimPrefix(source, "/"))
-	if err != nil && source == "/" {
-		f, err = r.Open(".")
+	rel := strings.TrimPrefix(source, "/")
+	if rel == "" {
+		rel = "."
 	}
+	f, err := r.OpenFile(rel, os.O_RDONLY|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil
 	}
@@ -137,7 +157,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	}
 	data, err := readHost(root, "proc/1/mountinfo")
 	if err == nil {
-		u.Mounts = hostMounts(root, string(data))
+		u.Mounts = hostMounts(ctx, root, string(data))
 		prioritizeMounts(u.Mounts, info.DockerRootDir)
 		u.Mounts = distinctFilesystems(u.Mounts)
 	}
@@ -175,8 +195,11 @@ func prioritizeMounts(mounts []Mount, dockerRoot string) {
 	})
 }
 
-func hostMounts(root, data string) []Mount {
+func hostMounts(ctx context.Context, root, data string) []Mount {
 	mounts := []Mount{}
+	if ctx.Err() != nil {
+		return mounts
+	}
 	r, err := os.OpenRoot(root)
 	if err != nil {
 		return mounts
@@ -187,6 +210,9 @@ func hostMounts(root, data string) []Mount {
 	scanner.Buffer(make([]byte, 4096), 1<<20)
 	unescape := strings.NewReplacer("\\040", " ", "\\011", "\t", "\\012", "\n", "\\134", "\\")
 	for scanner.Scan() {
+		if ctx.Err() != nil {
+			break
+		}
 		parts := strings.SplitN(scanner.Text(), " - ", 2)
 		if len(parts) != 2 {
 			continue

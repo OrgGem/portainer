@@ -192,6 +192,62 @@ func TestWorkloadPartialBatchReturnsOKBeforeHandlerDeadline(t *testing.T) {
 	}
 	require.Greater(t, measured, 0)
 	require.Less(t, measured, 30)
-	// Cursor advances only by the measured/completed subset instead of jumping by all 30.
-	require.Equal(t, measured, c.entries[m.key].cursor)
+	// Cursor advances only by the contiguous completed prefix instead of jumping by all 30.
+	require.Greater(t, c.entries[m.key].cursor, 0)
+	require.LessOrEqual(t, c.entries[m.key].cursor, measured)
+}
+
+func TestWorkloadTimeoutWithZeroSamplesReturnsErrorAndCursorPreservesHungSlot(t *testing.T) {
+	id0 := fmt.Sprintf("%064x", 0)
+	id1 := fmt.Sprintf("%064x", 1)
+	id2 := fmt.Sprintf("%064x", 2)
+	list := []dockerWorkload{
+		{ID: id0, State: "running", Names: []string{"/hung-0"}},
+		{ID: id1, State: "running", Names: []string{"/fast-1"}},
+		{ID: id2, State: "running", Names: []string{"/fast-2"}},
+	}
+
+	// Case 1: All containers time out -> 0 samples returns error instead of 200 OK empty.
+	allHang := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			_ = json.NewEncoder(w).Encode(list)
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			_, _ = fmt.Fprintf(w, `{"Id":"%s","State":{"Running":true,"StartedAt":"2024-01-01T00:00:00Z"}}`, strings.Split(r.URL.Path, "/")[2])
+		case strings.HasSuffix(r.URL.Path, "/stats"):
+			<-r.Context().Done()
+		}
+	})
+	var c1 workloadCache
+	ctx1, cancel1 := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel1()
+	m1 := &metricsReader{key: "u-hang", cache: rm.NewCache(), r: httptest.NewRequest("GET", "/", nil).WithContext(ctx1), proxy: allHang}
+	_, _, err := c1.workloads(m1, rm.Info{OSType: "linux", NCPU: 4})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// Case 2: Slot 0 hangs while slots 1 & 2 succeed -> cursor stays at 0 so slot 0 is not skipped.
+	slot0Hang := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			_ = json.NewEncoder(w).Encode(list)
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			_, _ = fmt.Fprintf(w, `{"Id":"%s","State":{"Running":true,"StartedAt":"2024-01-01T00:00:00Z"}}`, strings.Split(r.URL.Path, "/")[2])
+		case strings.HasSuffix(r.URL.Path, "/stats"):
+			if strings.Contains(r.URL.Path, id0) {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"read":"%s","memory_stats":{"usage":100,"limit":1000}}`, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	})
+	var c2 workloadCache
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel2()
+	m2 := &metricsReader{key: "u-partial", cache: rm.NewCache(), r: httptest.NewRequest("GET", "/", nil).WithContext(ctx2), proxy: slot0Hang}
+	rows, _, err := c2.workloads(m2, rm.Info{OSType: "linux", NCPU: 4})
+	require.NoError(t, err)
+	require.Nil(t, rows[0].Usage)
+	require.NotNil(t, rows[1].Usage)
+	require.NotNil(t, rows[2].Usage)
+	require.Equal(t, 0, c2.entries[m2.key].cursor, "cursor must not skip unfinished slot 0")
 }

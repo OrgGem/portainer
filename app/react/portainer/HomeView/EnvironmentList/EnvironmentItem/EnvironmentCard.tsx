@@ -116,7 +116,7 @@ export function EnvironmentCard({
         <EditButtons environment={environment} />
       </div>
       <div className="px-5 pb-2">
-        <ResourceUsagePanel environment={environment} />
+        <ResourceUsagePanel key={environment.Id} environment={environment} />
       </div>
     </div>
   );

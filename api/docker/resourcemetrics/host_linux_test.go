@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 )
 
 func TestHostPathsConfinedAndMountsFiltered(t *testing.T) {
@@ -17,7 +18,10 @@ func TestHostPathsConfinedAndMountsFiltered(t *testing.T) {
 	require.Nil(t, HostFilesystem(root, "/escape/passwd"))
 	require.Nil(t, HostFilesystem(root, "/../../etc/passwd"))
 	require.NotNil(t, HostFilesystem(root, "/data"))
-	mounts := hostMounts(root, "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:1 / /data ro - ext4 /dev/sda ro\n3 1 0:1 / /proc rw - proc proc rw\n4 1 8:1 / /data rw - ext4 /dev/sda rw\n")
+	require.NoError(t, unix.Mkfifo(filepath.Join(root, "pipe.fifo"), 0600))
+	// Opening a FIFO with O_NONBLOCK must return promptly instead of hanging.
+	require.NotNil(t, HostFilesystem(root, "/pipe.fifo"))
+	mounts := hostMounts(t.Context(), root, "1 0 8:1 / / rw - ext4 /dev/sda rw\n2 1 8:1 / /data ro - ext4 /dev/sda ro\n3 1 0:1 / /proc rw - proc proc rw\n4 1 8:1 / /data rw - ext4 /dev/sda rw\n")
 	require.Len(t, mounts, 2)
 	require.True(t, mounts[1].ReadOnly)
 	require.NotNil(t, mounts[0].Data.Total)

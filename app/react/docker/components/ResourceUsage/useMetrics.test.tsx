@@ -117,6 +117,83 @@ test('hiding the tab cancels queued samples without wiping data or triggering ba
     expect(probe()).toHaveAttribute('data-error', 'false');
     expect(probe()).toHaveAttribute('data-sampled', saved || '');
     expect(get).toHaveBeenCalled();
+
+    // Restoring tab visibility must NOT be wedged in fetchStatus='fetching' and must poll again.
+    const callsBeforeShow = get.mock.calls.length;
+    visible.mockReturnValue(false);
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await advance(36000);
+    expect(get.mock.calls.length).toBeGreaterThan(callsBeforeShow);
+    expect(probe()).toHaveAttribute('data-error', 'false');
+    // Unmount and flush in-flight mock timers so module-level concurrency slots release cleanly.
+    view.unmount();
+    await advance(6000);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+test('recovers cleanly when enabled toggles false -> true mid-flight without wedging isFetching', async () => {
+  vi.useFakeTimers();
+  let calls = 0;
+  vi.spyOn(axios, 'get').mockImplementation(
+    async (_url, config) =>
+      new Promise((resolve, reject) => {
+        calls += 1;
+        const n = calls;
+        const timer = setTimeout(() => {
+          resolve({
+            data: { sampledAt: `sample-${n}` },
+          } as Awaited<ReturnType<typeof axios.get>>);
+        }, 4000);
+        config?.signal?.addEventListener?.('abort', () => {
+          clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      })
+  );
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+
+  function Toggle({ enabled }: { enabled: boolean }) {
+    const q = useMetrics<{ sampledAt: string }>(99, enabled, 30000);
+    return (
+      <div
+        data-cy="toggle-probe"
+        data-fetching={String(q.isFetching)}
+        data-error={String(q.isError)}
+        data-sampled={q.data?.sampledAt || ''}
+      />
+    );
+  }
+  const Wrapped = withTestQueryProvider(Toggle);
+  async function advance(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+  try {
+    const view = render(<Wrapped enabled />);
+    function probe() {
+      return view.getByTestId('toggle-probe');
+    }
+    await advance(500);
+    expect(probe()).toHaveAttribute('data-fetching', 'true');
+
+    // Scroll out / switch tab while request is in-flight.
+    view.rerender(<Wrapped enabled={false} />);
+    await advance(50);
+    expect(probe()).toHaveAttribute('data-fetching', 'false');
+    expect(probe()).toHaveAttribute('data-error', 'false');
+
+    // Scroll back in / switch tab back -> must fetch and complete cleanly!
+    view.rerender(<Wrapped enabled />);
+    await advance(4100);
+    expect(probe()).toHaveAttribute('data-fetching', 'false');
+    expect(probe()).toHaveAttribute('data-error', 'false');
+    expect(probe()).toHaveAttribute('data-sampled', 'sample-2');
     view.unmount();
   } finally {
     vi.restoreAllMocks();

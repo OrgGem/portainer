@@ -188,6 +188,7 @@ export function EnvironmentList({ onClickBrowse }: Props) {
       )}
       <SortableList
         isLoading={isLoading}
+        getItemKey={(row: EnvironmentRow) => row.Id}
         renderItem={(row: EnvironmentRow) => (
           <EnvironmentCard
             environment={row}

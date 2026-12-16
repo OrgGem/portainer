@@ -103,21 +103,24 @@ export function useMetrics<T = ResourceUsage>(
     [user, url, node]
   );
   const cancelSilently = useCallback(() => {
-    void client.cancelQueries(
-      { queryKey, exact: true },
-      { silent: true, revert: true }
-    );
+    void client.cancelQueries({ queryKey, exact: true }, { revert: true });
   }, [client, queryKey]);
   useEffect(() => {
     if (!visible) cancelSilently();
   }, [visible, cancelSilently]);
   useEffect(() => {
     if (!enabled) {
+      let stale = false;
       queueMicrotask(() => {
+        if (stale) return;
         const entry = client.getQueryCache().find(queryKey);
         if (!entry || entry.getObserversCount() <= 1) cancelSilently();
       });
+      return () => {
+        stale = true;
+      };
     }
+    return undefined;
   }, [enabled, client, queryKey, cancelSilently]);
   useEffect(
     () => () => {

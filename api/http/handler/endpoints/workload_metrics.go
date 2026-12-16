@@ -113,15 +113,22 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 		if time.Since(prev.at) < 30*time.Second {
 			return prev, nil
 		}
-		batchTimeout := 8 * time.Second
+		batchTimeout := 15 * time.Second
+		shortBudget := false
 		if deadline, ok := m.r.Context().Deadline(); ok {
 			remaining := time.Until(deadline)
+			if remaining <= 0 {
+				return workloadBatch{}, context.DeadlineExceeded
+			}
 			budget := remaining - 3*time.Second
 			if budget <= 0 {
 				budget = remaining / 2
 			}
 			if budget < batchTimeout {
-				batchTimeout = max(budget, 200*time.Millisecond)
+				batchTimeout = budget
+				if batchTimeout < 1500*time.Millisecond {
+					shortBudget = true
+				}
 			}
 		}
 		batchCtx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), batchTimeout)
@@ -136,12 +143,17 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 				b.history[id] = p
 			}
 		}
-		// Three reads at a time for this batch, also under the global six-slot cache.
+		// Three reads at a time for this batch, also under the global cache semaphore.
 		n := min(len(ids), 30)
 		var nextIdx atomic.Int64
-		var completed atomic.Int64
+		doneSlots := make([]bool, n)
 		var wg sync.WaitGroup
 		var mu sync.Mutex
+		markDone := func(idx int) {
+			mu.Lock()
+			doneSlots[idx] = true
+			mu.Unlock()
+		}
 		for worker := 0; worker < min(n, 3); worker++ {
 			wg.Go(func() {
 				for batchCtx.Err() == nil {
@@ -155,11 +167,11 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 						if batchCtx.Err() != nil {
 							return
 						}
-						completed.Add(1)
+						markDone(i)
 						continue
 					}
 					if inspect.ID != id || !inspect.State.Running || inspect.State.Paused {
-						completed.Add(1)
+						markDone(i)
 						continue
 					}
 					var stats rm.Stats
@@ -167,36 +179,46 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 						if batchCtx.Err() != nil {
 							return
 						}
-						completed.Add(1)
+						markDone(i)
 						continue
 					}
-					completed.Add(1)
 					if stats.Read.IsZero() {
+						markDone(i)
 						continue
 					}
 					if start, err := time.Parse(time.RFC3339Nano, inspect.State.StartedAt); err == nil && stats.Read.Before(start) {
+						markDone(i)
 						continue
 					}
 					u, o := measure(inspect, info, stats, prev.history[id])
 					mu.Lock()
 					b.samples[id] = &u
 					b.history[id] = o
+					doneSlots[i] = true
 					mu.Unlock()
 				}
 			})
 		}
 		wg.Wait()
 		b.at = time.Now().UTC()
-		// Never poison the 30s cache when a batch times out before collecting any sample,
-		// but still return the container inventory so the dashboard renders instead of 502.
+		// Fail loudly when timeout prevented collecting any sample so UI keeps prior
+		// rankings and engages exponential backoff instead of rendering empty tables.
 		if len(ids) > 0 && len(b.samples) == 0 && batchCtx.Err() != nil {
-			return b, nil
+			return workloadBatch{}, batchCtx.Err()
 		}
 		if n > 0 {
-			step := min(int(completed.Load()), n)
+			step := 0
+			for step < n && doneSlots[step] {
+				step++
+			}
 			if step > 0 {
 				b.cursor = (prev.cursor + step) % len(ids)
 			}
+		}
+		// Avoid poisoning the 30s cache with an artificially truncated batch caused by
+		// a short-deadline leader request.
+		if shortBudget && len(b.samples) < n {
+			return b, nil
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
