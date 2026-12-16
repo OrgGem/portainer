@@ -174,6 +174,7 @@ export function MapPanel({
                 nodes={nodes}
                 edges={edges}
                 selected={selected}
+                userId={userId}
                 onSelect={select}
               />
             )}

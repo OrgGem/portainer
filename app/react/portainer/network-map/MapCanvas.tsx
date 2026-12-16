@@ -11,6 +11,8 @@ import {
   Server,
 } from 'lucide-react';
 
+import { get, set } from '@/react/hooks/useLocalStorage';
+
 import { Edge, Host, kinds, Resource } from './graph';
 import styles from './NetworkMap.module.css';
 
@@ -20,10 +22,17 @@ const margin = 42;
 const hostGap = 86;
 const headerTop = 100;
 const horizontalHeader = 56;
+const horizontalGutter = 44;
 
+const minNodeGap = 8;
+const maxNodeGap = 72;
+const stepNodeGap = 2;
 const defaultNodeGap = 18;
+
+const minGroupGap = 42;
+const maxGroupGap = 222;
+const stepGroupGap = 6;
 const defaultGroupGap = 66;
-const layoutStorageKey = 'network-map.layout';
 
 type Orientation = 'vertical' | 'horizontal';
 
@@ -50,31 +59,35 @@ type LaneBox = {
   height: number;
 };
 
-function clamp(val: number, min: number, max: number) {
-  return Math.min(max, Math.max(min, val));
+function snapStep(val: number, min: number, max: number, step: number) {
+  const clamped = Math.min(max, Math.max(min, val));
+  return min + Math.round((clamped - min) / step) * step;
 }
 
-function readLayoutPrefs(): LayoutPrefs {
+function layoutPrefsKey(userId?: number) {
+  return `network-map.layout.${userId ?? 0}`;
+}
+
+function readLayoutPrefs(key: string): LayoutPrefs {
   try {
-    const raw = window.localStorage.getItem(layoutStorageKey);
-    if (!raw) {
+    const parsed = get<Partial<LayoutPrefs> | null>(key, null);
+    if (!parsed || typeof parsed !== 'object') {
       return {
         orientation: 'vertical',
         nodeGap: defaultNodeGap,
         groupGap: defaultGroupGap,
       };
     }
-    const parsed = JSON.parse(raw) as Partial<LayoutPrefs>;
     return {
       orientation:
         parsed.orientation === 'horizontal' ? 'horizontal' : 'vertical',
       nodeGap:
         typeof parsed.nodeGap === 'number' && Number.isFinite(parsed.nodeGap)
-          ? clamp(Math.round(parsed.nodeGap), 8, 72)
+          ? snapStep(parsed.nodeGap, minNodeGap, maxNodeGap, stepNodeGap)
           : defaultNodeGap,
       groupGap:
         typeof parsed.groupGap === 'number' && Number.isFinite(parsed.groupGap)
-          ? clamp(Math.round(parsed.groupGap), 36, 220)
+          ? snapStep(parsed.groupGap, minGroupGap, maxGroupGap, stepGroupGap)
           : defaultGroupGap,
     };
   } catch {
@@ -152,6 +165,7 @@ function layoutHorizontal(
   const ordered: Resource[] = [];
   const stepX = cardW + nodeGap;
   const laneH = horizontalHeader + margin + cardH + groupGap + cardH + margin;
+  const leftOffset = hosts.length > 1 ? horizontalGutter : 0;
 
   const perHost = hosts.map((host) => {
     const members = nodes.filter((n) => n.host.Id === host.Id);
@@ -170,10 +184,7 @@ function layoutHorizontal(
   });
 
   const maxCols = Math.max(1, ...perHost.map((h) => h.count));
-  const laneW = Math.max(
-    460,
-    margin * 2 + maxCols * stepX - nodeGap
-  );
+  const laneW = Math.max(460, margin * 2 + maxCols * stepX - nodeGap);
   const innerSpan = laneW - margin * 2 + nodeGap;
 
   perHost.forEach(({ networks, containers }, index) => {
@@ -190,7 +201,10 @@ function layoutHorizontal(
       band.forEach((node, i) => {
         ordered.push(node);
         const cx =
-          margin - nodeGap / 2 + ((i + 0.5) * innerSpan) / band.length;
+          leftOffset +
+          margin -
+          nodeGap / 2 +
+          ((i + 0.5) * innerSpan) / band.length;
         positions.set(node, {
           x: cx - cardW / 2,
           y,
@@ -206,7 +220,7 @@ function layoutHorizontal(
   const height = Math.max(laneH, hosts.length * (laneH + hostGap) - hostGap);
   const lanes: LaneBox[] = hosts.map((host, index) => ({
     host,
-    left: 0,
+    left: leftOffset,
     top: index * (laneH + hostGap),
     width: laneW,
     height: laneH,
@@ -215,13 +229,18 @@ function layoutHorizontal(
     lanes,
     positions,
     ordered,
-    width: laneW,
+    width: leftOffset + laneW,
     height,
   };
 }
 
-// Route dependencies in the outer margin and distant links above/beside cards.
-function pathVertical(a: Position, b: Position, index: number) {
+// Route dependencies in the outer margin and distant links strictly inside gaps/gutters.
+function pathVertical(
+  a: Position,
+  b: Position,
+  index: number,
+  groupGap: number
+) {
   const offset = (index % 5) * 4;
   if (a.lane === b.lane && a.firstBand === b.firstBand) {
     const x = a.x + (a.firstBand ? 0 : cardW);
@@ -238,55 +257,89 @@ function pathVertical(a: Position, b: Position, index: number) {
   }
   const x = a.x + (a.firstBand ? cardW : 0);
   const end = b.x + (b.firstBand ? cardW : 0);
-  const startTurn = x + (a.firstBand ? 24 + offset : -24 - offset);
-  const endTurn = end + (b.firstBand ? 24 + offset : -24 - offset);
+  const turn = Math.min(18 + offset, Math.max(8, groupGap - 8));
+  const startTurn = x + (a.firstBand ? turn : -turn);
+  const endTurn = end + (b.firstBand ? turn : -turn);
   const y = 72 + offset;
   return `M ${x} ${a.cy} H ${startTurn} V ${y} H ${endTurn} V ${b.cy} H ${end}`;
 }
 
-function pathHorizontal(a: Position, b: Position, index: number) {
+function pathHorizontal(
+  a: Position,
+  b: Position,
+  index: number,
+  groupGap: number
+) {
   const offset = (index % 5) * 4;
   if (a.lane === b.lane && a.firstBand === b.firstBand) {
     const y = a.y + (a.firstBand ? 0 : cardH);
-    const bend = y + (a.firstBand ? -1 : 1) * (18 + offset);
+    const bend = y + (a.firstBand ? -1 : 1) * (14 + offset);
     return `M ${a.cx} ${y} C ${a.cx} ${bend}, ${b.cx} ${bend}, ${b.cx} ${y}`;
   }
-  const facing =
-    a.y > b.y ? a.firstBand && !b.firstBand : !a.firstBand && b.firstBand;
-  if (a.lane === b.lane || (Math.abs(a.lane - b.lane) === 1 && facing)) {
+  if (a.lane === b.lane) {
     const y = a.y + (a.y < b.y ? cardH : 0);
     const end = b.y + (a.y < b.y ? 0 : cardH);
     const mid = (y + end) / 2;
     return `M ${a.cx} ${y} C ${a.cx} ${mid}, ${b.cx} ${mid}, ${b.cx} ${end}`;
   }
-  const y = a.y + (a.firstBand ? cardH : 0);
-  const end = b.y + (b.firstBand ? cardH : 0);
-  const startTurn = y + (a.firstBand ? 22 + offset : -22 - offset);
-  const endTurn = end + (b.firstBand ? 22 + offset : -22 - offset);
-  const x = 14 + offset;
-  return `M ${a.cx} ${y} V ${startTurn} H ${x} V ${endTurn} H ${b.cx} V ${end}`;
+  // Cross-lane horizontal links route through the dedicated left gutter outside
+  // lane boxes, using top/bottom lane margins so paths never cross lane titles or cards.
+  const startY = a.y + (a.firstBand ? 0 : cardH);
+  const endY = b.y + (b.firstBand ? 0 : cardH);
+  const turn = Math.min(12 + offset, Math.max(8, Math.min(margin, groupGap) - 8));
+  const startTurn = startY + (a.firstBand ? -turn : turn);
+  const endTurn = endY + (b.firstBand ? -turn : turn);
+  const x = 12 + offset;
+  return `M ${a.cx} ${startY} V ${startTurn} H ${x} V ${endTurn} H ${b.cx} V ${endY}`;
 }
 
 export type GraphProps = {
   nodes: Resource[];
   edges: Edge[];
   selected?: Resource;
+  userId?: number;
   onSelect: (node: Resource) => void;
 };
 
-export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
-  const [prefs, setPrefs] = useState<LayoutPrefs>(readLayoutPrefs);
+export function MapCanvas({
+  nodes,
+  edges,
+  selected,
+  userId,
+  onSelect,
+}: GraphProps) {
+  const storageKey = layoutPrefsKey(userId);
+  const [prefsState, setPrefsState] = useState<{
+    key: string;
+    prefs: LayoutPrefs;
+  }>(() => ({
+    key: storageKey,
+    prefs: readLayoutPrefs(storageKey),
+  }));
+  const prefs =
+    prefsState.key === storageKey
+      ? prefsState.prefs
+      : readLayoutPrefs(storageKey);
   const { orientation, nodeGap, groupGap } = prefs;
 
+  const didMount = useRef(false);
+  useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
+    try {
+      set(storageKey, prefs);
+    } catch {
+      // Ignore storage errors in restricted contexts.
+    }
+  }, [storageKey, prefs]);
+
   function updatePrefs(patch: Partial<LayoutPrefs>) {
-    setPrefs((prev) => {
-      const next = { ...prev, ...patch };
-      try {
-        window.localStorage.setItem(layoutStorageKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage errors in restricted contexts.
-      }
-      return next;
+    setPrefsState((prev) => {
+      const base =
+        prev.key === storageKey ? prev.prefs : readLayoutPrefs(storageKey);
+      return { key: storageKey, prefs: { ...base, ...patch } };
     });
   }
 
@@ -308,30 +361,49 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
     [edges, selected]
   );
   const [scale, setScale] = useState<number | 'auto' | 'fit'>('auto');
-  const [fit, setFit] = useState(1);
+  const [vpSize, setVpSize] = useState<{ width: number; height: number }>();
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number }>();
+
   useEffect(() => {
     const el = viewport.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
     const observer = new ResizeObserver(([entry]) => {
       const box = entry.contentRect;
-      if (box.width && box.height)
-        setFit(
-          Math.max(0.2, Math.min(1, box.width / width, box.height / height))
-        );
+      if (box.width && box.height) {
+        setVpSize({ width: box.width, height: box.height });
+      }
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [width, height]);
+  }, []);
+
+  const fit = useMemo(() => {
+    if (!vpSize) return 1;
+    return Math.max(
+      0.2,
+      Math.min(1, vpSize.width / width, vpSize.height / height)
+    );
+  }, [vpSize, width, height]);
+
   const zoom =
     typeof scale === 'number'
       ? scale
       : Math.max(fit, scale === 'auto' ? 0.7 : 0.2);
+
   const active = selected && positions.get(selected);
+  const selectedKey = selected?.key;
+  const lastScrolledRef = useRef('');
   useEffect(() => {
+    const token = selectedKey ? `${selectedKey}|${orientation}` : '';
+    if (!token) {
+      lastScrolledRef.current = '';
+      return;
+    }
+    if (lastScrolledRef.current === token) return;
     const el = viewport.current;
     if (!el || !active) return;
+    lastScrolledRef.current = token;
     const x = active.x * zoom + 16;
     const y = active.cy * zoom + 16;
     if (x < el.scrollLeft || x + cardW * zoom > el.scrollLeft + el.clientWidth)
@@ -341,7 +413,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
       y + (cardH / 2) * zoom > el.scrollTop + el.clientHeight
     )
       el.scrollTop = y - el.clientHeight / 2;
-  }, [active, zoom]);
+  }, [active, zoom, selectedKey, orientation]);
 
   const edgePath = orientation === 'horizontal' ? pathHorizontal : pathVertical;
   const isDefaultSpacing =
@@ -432,7 +504,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
                 return (
                   <path
                     key={`${from.key}:${to.key}:${kind}:${detail}`}
-                    d={edgePath(a, b, i)}
+                    d={edgePath(a, b, i, groupGap)}
                     className={styles[kind]}
                     fill="none"
                     strokeWidth={selected && !dim ? 3 : 2}
@@ -511,9 +583,9 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
             <input
               type="range"
               aria-label="Item gap"
-              min={8}
-              max={72}
-              step={2}
+              min={minNodeGap}
+              max={maxNodeGap}
+              step={stepNodeGap}
               value={nodeGap}
               onChange={(e) => updatePrefs({ nodeGap: Number(e.target.value) })}
             />
@@ -524,9 +596,9 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
             <input
               type="range"
               aria-label="Group gap"
-              min={36}
-              max={220}
-              step={6}
+              min={minGroupGap}
+              max={maxGroupGap}
+              step={stepGroupGap}
               value={groupGap}
               onChange={(e) =>
                 updatePrefs({ groupGap: Number(e.target.value) })

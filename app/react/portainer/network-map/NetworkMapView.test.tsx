@@ -1,6 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse } from 'msw';
+import { afterEach } from 'vitest';
 
 import { http, server } from '@/setup-tests/server';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
@@ -23,6 +24,10 @@ const web = {
   },
 };
 const pg = { Id: 'pg', Names: ['/postgres'], State: 'running' };
+
+afterEach(() => {
+  window.localStorage.clear();
+});
 
 function setup() {
   const calls: string[] = [];
@@ -206,14 +211,7 @@ test('switches between vertical and horizontal layouts and adjusts node/group sp
   const beforeGroupDelta =
     parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top);
   const groupSlider = screen.getByLabelText('Group gap');
-  // Use fireEvent for range slider update.
-  await user.click(groupSlider);
-  Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype,
-    'value'
-  )?.set?.call(groupSlider, '180');
-  groupSlider.dispatchEvent(new Event('input', { bubbles: true }));
-  groupSlider.dispatchEvent(new Event('change', { bubbles: true }));
+  fireEvent.change(groupSlider, { target: { value: '180' } });
 
   const afterGroupDelta =
     parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top);
@@ -224,4 +222,30 @@ test('switches between vertical and horizontal layouts and adjusts node/group sp
   expect(
     parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top)
   ).toBe(beforeGroupDelta);
+});
+
+test('isolates layout preferences per user and keeps horizontal cross-lane trunks in outer gutter', async () => {
+  const user = userEvent.setup();
+  const data = [
+    inventory(local, [bridge], [{ ...web, Labels: { [linksLabel]: '2/@container/postgres' } }]),
+    inventory(agent, [], [pg]),
+  ];
+  const first = render(<MapPanel inventories={data} userId={90} updated={0} />);
+  await user.click(screen.getByRole('button', { name: 'Horizontal' }));
+  expect(screen.getByRole('button', { name: 'Horizontal' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  // Cross-host horizontal mode reserves an outer left gutter so lane cards sit >= 44px from left edge.
+  const webBtn = screen.getByRole('button', { name: 'Local container web' });
+  expect(parseFloat(webBtn.style.left)).toBeGreaterThanOrEqual(44);
+  first.unmount();
+
+  // Another user still defaults to Vertical orientation.
+  const second = render(<MapPanel inventories={data} userId={91} updated={0} />);
+  expect(screen.getByRole('button', { name: 'Vertical' })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  );
+  second.unmount();
 });
