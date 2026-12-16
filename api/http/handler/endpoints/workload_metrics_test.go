@@ -157,3 +157,41 @@ func TestWorkloadSampleDetachesFromCancelledLeader(t *testing.T) {
 	require.Len(t, rows, 1)
 	require.NotNil(t, rows[0].Usage)
 }
+
+func TestWorkloadPartialBatchReturnsOKBeforeHandlerDeadline(t *testing.T) {
+	var list []dockerWorkload
+	for i := 0; i < 30; i++ {
+		list = append(list, dockerWorkload{ID: fmt.Sprintf("%064x", i), State: "running", Names: []string{fmt.Sprintf("/svc-%d", i)}})
+	}
+	proxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/containers/json":
+			_ = json.NewEncoder(w).Encode(list)
+		case strings.HasSuffix(r.URL.Path, "/json"):
+			_, _ = fmt.Fprintf(w, `{"Id":"%s","State":{"Running":true,"StartedAt":"2024-01-01T00:00:00Z"}}`, strings.Split(r.URL.Path, "/")[2])
+		case strings.HasSuffix(r.URL.Path, "/stats"):
+			// Slow enough that 30 containers cannot all finish in the 2s batch window.
+			time.Sleep(450 * time.Millisecond)
+			_, _ = fmt.Fprintf(w, `{"read":"%s","memory_stats":{"usage":100,"limit":1000}}`, time.Now().UTC().Format(time.RFC3339Nano))
+		}
+	})
+	var c workloadCache
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	m := &metricsReader{key: "u-slow", cache: rm.NewCache(), r: httptest.NewRequest("GET", "/", nil).WithContext(ctx), proxy: proxy}
+
+	rows, at, err := c.workloads(m, rm.Info{OSType: "linux", NCPU: 4})
+	require.NoError(t, err)
+	require.False(t, at.IsZero())
+	require.Len(t, rows, 30)
+	measured := 0
+	for _, r := range rows {
+		if r.Usage != nil {
+			measured++
+		}
+	}
+	require.Greater(t, measured, 0)
+	require.Less(t, measured, 30)
+	// Cursor advances only by the measured/completed subset instead of jumping by all 30.
+	require.Equal(t, measured, c.entries[m.key].cursor)
+}

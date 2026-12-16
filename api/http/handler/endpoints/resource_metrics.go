@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -62,11 +63,15 @@ func (e metricsHTTPError) Error() string {
 }
 
 func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Time, error) {
+	return m.readCtx(m.r.Context(), path, target, ttl, 15*time.Second)
+}
+
+func (m metricsReader) readCtx(waitCtx context.Context, path string, target any, ttl, fetchTimeout time.Duration) (time.Time, error) {
 	fetch := func() ([]byte, error) {
-		reqCtx := m.r.Context()
+		reqCtx := waitCtx
 		var cancel context.CancelFunc
 		if ttl > 0 {
-			reqCtx, cancel = context.WithTimeout(context.WithoutCancel(reqCtx), 15*time.Second)
+			reqCtx, cancel = context.WithTimeout(context.WithoutCancel(waitCtx), fetchTimeout)
 			defer cancel()
 		}
 		r := m.r.Clone(reqCtx)
@@ -101,7 +106,7 @@ func (m metricsReader) read(path string, target any, ttl time.Duration) (time.Ti
 		}
 		return w.body.Bytes(), nil
 	}
-	sample, err := m.cache.Get(m.r.Context(), m.key+path, ttl, fetch)
+	sample, err := m.cache.Get(waitCtx, m.key+path, ttl, fetch)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -168,7 +173,7 @@ var (
 )
 
 func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
 	ep, m, herr := h.metricsReader(r)
@@ -194,17 +199,39 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 		}
 		return &httperror.HandlerError{StatusCode: http.StatusBadGateway, Message: "Container metrics source unavailable", Err: err}
 	}
-	var info resourcemetrics.Info
-	_, infoErr := m.read("/info", &info, 30*time.Second)
-	var stats *resourcemetrics.Stats
+	var (
+		info    resourcemetrics.Info
+		infoErr error
+		stats   *resourcemetrics.Stats
+		disk    resourcemetrics.DiskUsage
+		diskAt  time.Time
+		diskErr error
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, infoErr = m.read("/info", &info, 30*time.Second)
+	}()
+	go func() {
+		defer wg.Done()
+		// Bound caller wait for slow /system/df scans to 2.5s so CPU/RAM return
+		// promptly while the detached singleflight finishes populating the 60s cache.
+		diskCtx, diskCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		defer diskCancel()
+		diskAt, diskErr = m.readCtx(diskCtx, "/system/df?type=container&type=volume", &disk, 60*time.Second, 45*time.Second)
+	}()
 	if inspect.State.Running {
-		var sample resourcemetrics.Stats
-		if _, err := m.read("/containers/"+inspect.ID+"/stats?stream=false", &sample, 30*time.Second); err == nil {
-			stats = &sample
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var sample resourcemetrics.Stats
+			if _, err := m.read("/containers/"+inspect.ID+"/stats?stream=false", &sample, 30*time.Second); err == nil {
+				stats = &sample
+			}
+		}()
 	}
-	var disk resourcemetrics.DiskUsage
-	diskAt, diskErr := m.read("/system/df?type=container&type=volume", &disk, 60*time.Second)
+	wg.Wait()
 	u := resourcemetrics.Container(inspect, info, stats, nil)
 	if diskErr == nil {
 		u = resourcemetrics.Container(inspect, info, stats, &disk)
@@ -228,7 +255,7 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 }
 
 func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
 	ep, m, herr := h.metricsReader(r)

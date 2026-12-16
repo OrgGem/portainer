@@ -1,8 +1,10 @@
 package endpoints
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,4 +57,31 @@ func TestMetricsRecorderBoundAndCachedMeasurements(t *testing.T) {
 	}
 	require.Equal(t, 1, calls)
 	require.Equal(t, 2, info.NCPU)
+}
+
+func TestReadWithBoundedWaitPopulatesCacheInBackground(t *testing.T) {
+	var calls atomic.Int32
+	done := make(chan struct{})
+	r := metricsReader{
+		r:     httptest.NewRequest("GET", "/metrics", nil),
+		cache: resourcemetrics.NewCache(),
+		proxy: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			calls.Add(1)
+			time.Sleep(150 * time.Millisecond)
+			_, _ = w.Write([]byte(`{"Containers":[],"Volumes":[]}`))
+			close(done)
+		}),
+	}
+	var disk resourcemetrics.DiskUsage
+	shortCtx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	defer cancel()
+	_, err := r.readCtx(shortCtx, "/system/df?type=container&type=volume", &disk, 60*time.Second, 5*time.Second)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	// Background singleflight completes and caches the result for the next caller.
+	<-done
+	time.Sleep(20 * time.Millisecond)
+	_, err = r.readCtx(t.Context(), "/system/df?type=container&type=volume", &disk, 60*time.Second, 5*time.Second)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, calls.Load())
 }

@@ -113,7 +113,18 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 		if time.Since(prev.at) < 30*time.Second {
 			return prev, nil
 		}
-		batchCtx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), 12*time.Second)
+		batchTimeout := 8 * time.Second
+		if deadline, ok := m.r.Context().Deadline(); ok {
+			remaining := time.Until(deadline)
+			budget := remaining - 3*time.Second
+			if budget <= 0 {
+				budget = remaining / 2
+			}
+			if budget < batchTimeout {
+				batchTimeout = max(budget, 200*time.Millisecond)
+			}
+		}
+		batchCtx, cancel := context.WithTimeout(context.WithoutCancel(m.r.Context()), batchTimeout)
 		defer cancel()
 		bm := *m
 		bm.r = m.r.Clone(batchCtx)
@@ -175,9 +186,11 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 			})
 		}
 		wg.Wait()
-		// Never poison the 30s cache when a batch fails/times out before collecting any sample.
+		b.at = time.Now().UTC()
+		// Never poison the 30s cache when a batch times out before collecting any sample,
+		// but still return the container inventory so the dashboard renders instead of 502.
 		if len(ids) > 0 && len(b.samples) == 0 && batchCtx.Err() != nil {
-			return workloadBatch{}, batchCtx.Err()
+			return b, nil
 		}
 		if n > 0 {
 			step := min(int(completed.Load()), n)
@@ -185,7 +198,6 @@ func (c *workloadCache) sample(m *metricsReader, ids []string, info rm.Info) (wo
 				b.cursor = (prev.cursor + step) % len(ids)
 			}
 		}
-		b.at = time.Now().UTC()
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		if c.entries == nil {
@@ -254,7 +266,7 @@ func (h *Handler) workloadMetrics(w http.ResponseWriter, r *http.Request) *httpe
 	if r.URL.Query().Get("view") != "workloads" {
 		return httperror.BadRequest("Select the workloads view", nil)
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	_, m, herr := h.metricsReader(r.WithContext(ctx))
 	if herr != nil {

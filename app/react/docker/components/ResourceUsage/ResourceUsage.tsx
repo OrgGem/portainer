@@ -27,7 +27,10 @@ export function ResourceUsagePanel({
     if (!ref.current || typeof IntersectionObserver === 'undefined')
       return undefined;
     const observer = new IntersectionObserver(
-      ([entry]) => setVisible(entry.isIntersecting),
+      (entries) => {
+        const latest = entries[entries.length - 1];
+        if (latest) setVisible(latest.isIntersecting);
+      },
       { rootMargin: '100px' }
     );
     observer.observe(ref.current);

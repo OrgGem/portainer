@@ -64,7 +64,7 @@ test('hiding the tab cancels queued samples without wiping data or triggering ba
   const get = vi.spyOn(axios, 'get').mockImplementation(async (url) => {
     calls += 1;
     await new Promise<void>((resolve) => {
-      setTimeout(resolve, url.includes('/endpoints/4/') ? 100 : 5000);
+      setTimeout(resolve, url.includes('/endpoints/7/') ? 100 : 5000);
     });
     return { data: { sampledAt: `sample-${calls}` } } as Awaited<
       ReturnType<typeof axios.get>
@@ -75,7 +75,10 @@ test('hiding the tab cancels queued samples without wiping data or triggering ba
     useMetrics(1, true, 30000);
     useMetrics(2, true, 30000);
     useMetrics(3, true, 30000);
-    const q = useMetrics<{ sampledAt: string }>(4, true, 30000);
+    useMetrics(4, true, 30000);
+    useMetrics(5, true, 30000);
+    useMetrics(6, true, 30000);
+    const q = useMetrics<{ sampledAt: string }>(7, true, 30000);
     return (
       <div
         data-cy="probe"
@@ -95,15 +98,15 @@ test('hiding the tab cancels queued samples without wiping data or triggering ba
     function probe() {
       return view.getByTestId('probe');
     }
-    // Let initial 4 requests finish (3 active + 1 queued).
+    // Let initial 7 requests finish (6 active + 1 queued).
     await advance(5200);
     expect(probe()).toHaveAttribute('data-error', 'false');
     const saved = probe().getAttribute('data-sampled');
     expect(saved).toMatch(/^sample-/);
 
-    // Trigger next cycle: first 3 occupy queue slots, 4th queues behind them.
+    // Trigger next cycle: first 6 occupy queue slots, 7th queues behind them.
     await advance(30050);
-    // Hide the tab while 4th is still queued.
+    // Hide the tab while 7th is still queued.
     visible.mockReturnValue(true);
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'));

@@ -9,6 +9,7 @@ import { ResourceUsage } from './types';
 
 export const minimumDelay = 30000;
 
+const maxConcurrentMetrics = 6;
 const queue: Array<() => void> = [];
 let active = 0;
 
@@ -16,7 +17,7 @@ function acquireSlot(signal?: AbortSignal) {
   if (signal?.aborted) {
     return Promise.reject(new Error('Cancelled'));
   }
-  if (active < 3) {
+  if (active < maxConcurrentMetrics) {
     active += 1;
     return Promise.resolve();
   }
@@ -56,7 +57,7 @@ async function read<T>(
     }
     const { data } = await axios.get<T>(path, {
       headers: withAgentTargetHeader(node),
-      timeout: 22000,
+      timeout: 30000,
       signal,
     });
     return data;
@@ -110,6 +111,24 @@ export function useMetrics<T = ResourceUsage>(
   useEffect(() => {
     if (!visible) cancelSilently();
   }, [visible, cancelSilently]);
+  useEffect(() => {
+    if (!enabled) {
+      queueMicrotask(() => {
+        const entry = client.getQueryCache().find(queryKey);
+        if (!entry || entry.getObserversCount() <= 1) cancelSilently();
+      });
+    }
+  }, [enabled, client, queryKey, cancelSilently]);
+  useEffect(
+    () => () => {
+      queueMicrotask(() => {
+        if (!client.getQueryCache().find(queryKey)?.getObserversCount()) {
+          cancelSilently();
+        }
+      });
+    },
+    [client, queryKey, cancelSilently]
+  );
   const query = useQuery<T>({
     queryKey,
     queryFn: ({ signal }) =>

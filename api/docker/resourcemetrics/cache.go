@@ -23,7 +23,7 @@ type Cache struct {
 	slots   chan struct{}
 }
 
-func NewCache() *Cache { return &Cache{entries: map[string]entry{}, slots: make(chan struct{}, 6)} }
+func NewCache() *Cache { return &Cache{entries: map[string]entry{}, slots: make(chan struct{}, 12)} }
 
 func (c *Cache) fresh(ctx context.Context, fetch func() ([]byte, error)) (Sample, error) {
 	select {

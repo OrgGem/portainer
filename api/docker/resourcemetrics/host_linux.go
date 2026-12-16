@@ -41,6 +41,13 @@ func HostFilesystem(root, source string) *Metric {
 		return nil
 	}
 	defer r.Close()
+	return hostFilesystemInRoot(r, source)
+}
+
+func hostFilesystemInRoot(r *os.Root, source string) *Metric {
+	if !strings.HasPrefix(source, "/") || strings.Contains(source, "\x00") {
+		return nil
+	}
 	f, err := r.Open(strings.TrimPrefix(source, "/"))
 	if err != nil && source == "/" {
 		f, err = r.Open(".")
@@ -170,6 +177,11 @@ func prioritizeMounts(mounts []Mount, dockerRoot string) {
 
 func hostMounts(root, data string) []Mount {
 	mounts := []Mount{}
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return mounts
+	}
+	defer r.Close()
 	seen := map[string]bool{}
 	scanner := bufio.NewScanner(strings.NewReader(data))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
@@ -197,7 +209,7 @@ func hostMounts(root, data string) []Mount {
 			continue
 		}
 		seen[target] = true
-		if capacity := HostFilesystem(root, target); capacity != nil {
+		if capacity := hostFilesystemInRoot(r, target); capacity != nil {
 			mounts = append(mounts, Mount{device: left[2], Target: target, Name: unescape.Replace(right[1]), Type: fs, ReadOnly: strings.Contains(","+left[5]+",", ",ro,"), Data: *capacity})
 		}
 		if len(mounts) >= 1024 {
