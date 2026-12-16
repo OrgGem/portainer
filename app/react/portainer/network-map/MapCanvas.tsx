@@ -1,31 +1,105 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Box, Maximize, Minus, Network, Plus, Server } from 'lucide-react';
+import {
+  Box,
+  Columns2,
+  Maximize,
+  Minus,
+  Network,
+  Plus,
+  RotateCcw,
+  Rows2,
+  Server,
+} from 'lucide-react';
 
-import { Edge, kinds, Resource } from './graph';
+import { Edge, Host, kinds, Resource } from './graph';
 import styles from './NetworkMap.module.css';
 
-const card = 174;
-const middle = 66;
-const margin = 40;
-const lane = 2 * card + middle + margin * 2;
-const gap = 86;
-const step = 72;
-const top = 100;
+const cardW = 174;
+const cardH = 54;
+const margin = 42;
+const hostGap = 86;
+const headerTop = 100;
+const horizontalHeader = 56;
 
-type Position = { x: number; y: number; left: boolean; lane: number };
+const defaultNodeGap = 18;
+const defaultGroupGap = 66;
+const layoutStorageKey = 'network-map.layout';
 
-function layout(nodes: Resource[]) {
+type Orientation = 'vertical' | 'horizontal';
+
+type LayoutPrefs = {
+  orientation: Orientation;
+  nodeGap: number;
+  groupGap: number;
+};
+
+type Position = {
+  x: number;
+  y: number;
+  cx: number;
+  cy: number;
+  firstBand: boolean;
+  lane: number;
+};
+
+type LaneBox = {
+  host: Host;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+};
+
+function clamp(val: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, val));
+}
+
+function readLayoutPrefs(): LayoutPrefs {
+  try {
+    const raw = window.localStorage.getItem(layoutStorageKey);
+    if (!raw) {
+      return {
+        orientation: 'vertical',
+        nodeGap: defaultNodeGap,
+        groupGap: defaultGroupGap,
+      };
+    }
+    const parsed = JSON.parse(raw) as Partial<LayoutPrefs>;
+    return {
+      orientation:
+        parsed.orientation === 'horizontal' ? 'horizontal' : 'vertical',
+      nodeGap:
+        typeof parsed.nodeGap === 'number' && Number.isFinite(parsed.nodeGap)
+          ? clamp(Math.round(parsed.nodeGap), 8, 72)
+          : defaultNodeGap,
+      groupGap:
+        typeof parsed.groupGap === 'number' && Number.isFinite(parsed.groupGap)
+          ? clamp(Math.round(parsed.groupGap), 36, 220)
+          : defaultGroupGap,
+    };
+  } catch {
+    return {
+      orientation: 'vertical',
+      nodeGap: defaultNodeGap,
+      groupGap: defaultGroupGap,
+    };
+  }
+}
+
+function layoutVertical(nodes: Resource[], nodeGap: number, groupGap: number) {
   const hosts = Array.from(
     new Map(nodes.map((n) => [n.host.Id, n.host])).values()
   );
   const positions = new Map<Resource, Position>();
   const ordered: Resource[] = [];
+  const laneW = 2 * cardW + groupGap + margin * 2;
+  const stepY = cardH + nodeGap;
   let rows = 0;
   hosts.forEach((host, index) => {
     const members = nodes.filter((n) => n.host.Id === host.Id);
     const networks = members.filter((n) => n.kind === 'network');
     const containers = members.filter((n) => n.kind === 'container');
-    const count = Math.max(networks.length, containers.length);
+    const count = Math.max(networks.length, containers.length, 1);
     rows = Math.max(rows, count);
     const columns =
       index % 2 === 0 ? [networks, containers] : [containers, networks];
@@ -35,45 +109,162 @@ function layout(nodes: Resource[]) {
         .sort((a, b) => a.name.localeCompare(b.name))
         .forEach((node, i) => {
           ordered.push(node);
+          const x =
+            index * (laneW + hostGap) + margin + (left ? 0 : cardW + groupGap);
+          const cy = headerTop + stepY * (((i + 0.5) * count) / column.length);
           positions.set(node, {
-            x: index * (lane + gap) + margin + (left ? 0 : card + middle),
-            y: top + step * (((i + 0.5) * count) / column.length),
-            left,
+            x,
+            y: cy - cardH / 2,
+            cx: x + cardW / 2,
+            cy,
+            firstBand: left,
             lane: index,
           });
         });
     });
   });
+  const height = headerTop + rows * stepY + 14;
+  const lanes: LaneBox[] = hosts.map((host, index) => ({
+    host,
+    left: index * (laneW + hostGap),
+    top: 0,
+    width: laneW,
+    height,
+  }));
   return {
-    hosts,
+    lanes,
     positions,
     ordered,
-    width: Math.max(lane, hosts.length * (lane + gap) - gap),
-    height: top + rows * step + 14,
+    width: Math.max(laneW, hosts.length * (laneW + hostGap) - hostGap),
+    height,
   };
 }
 
-// Route dependencies in the outer margin and distant links above the cards.
-function path(a: Position, b: Position, index: number) {
+function layoutHorizontal(
+  nodes: Resource[],
+  nodeGap: number,
+  groupGap: number
+) {
+  const hosts = Array.from(
+    new Map(nodes.map((n) => [n.host.Id, n.host])).values()
+  );
+  const positions = new Map<Resource, Position>();
+  const ordered: Resource[] = [];
+  const stepX = cardW + nodeGap;
+  const laneH = horizontalHeader + margin + cardH + groupGap + cardH + margin;
+
+  const perHost = hosts.map((host) => {
+    const members = nodes.filter((n) => n.host.Id === host.Id);
+    const networks = members
+      .filter((n) => n.kind === 'network')
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const containers = members
+      .filter((n) => n.kind === 'container')
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return {
+      host,
+      networks,
+      containers,
+      count: Math.max(networks.length, containers.length, 1),
+    };
+  });
+
+  const maxCols = Math.max(1, ...perHost.map((h) => h.count));
+  const laneW = Math.max(
+    460,
+    margin * 2 + maxCols * stepX - nodeGap
+  );
+  const innerSpan = laneW - margin * 2 + nodeGap;
+
+  perHost.forEach(({ networks, containers }, index) => {
+    const laneTop = index * (laneH + hostGap);
+    const bands =
+      index % 2 === 0 ? [networks, containers] : [containers, networks];
+    bands.forEach((band, bandIdx) => {
+      const topRow = bandIdx === 0;
+      const y =
+        laneTop +
+        horizontalHeader +
+        margin +
+        (topRow ? 0 : cardH + groupGap);
+      band.forEach((node, i) => {
+        ordered.push(node);
+        const cx =
+          margin - nodeGap / 2 + ((i + 0.5) * innerSpan) / band.length;
+        positions.set(node, {
+          x: cx - cardW / 2,
+          y,
+          cx,
+          cy: y + cardH / 2,
+          firstBand: topRow,
+          lane: index,
+        });
+      });
+    });
+  });
+
+  const height = Math.max(laneH, hosts.length * (laneH + hostGap) - hostGap);
+  const lanes: LaneBox[] = hosts.map((host, index) => ({
+    host,
+    left: 0,
+    top: index * (laneH + hostGap),
+    width: laneW,
+    height: laneH,
+  }));
+  return {
+    lanes,
+    positions,
+    ordered,
+    width: laneW,
+    height,
+  };
+}
+
+// Route dependencies in the outer margin and distant links above/beside cards.
+function pathVertical(a: Position, b: Position, index: number) {
   const offset = (index % 5) * 4;
-  if (a.lane === b.lane && a.left === b.left) {
-    const x = a.x + (a.left ? 0 : card);
-    const bend = x + (a.left ? -1 : 1) * (20 + offset);
-    return `M ${x} ${a.y} C ${bend} ${a.y}, ${bend} ${b.y}, ${x} ${b.y}`;
+  if (a.lane === b.lane && a.firstBand === b.firstBand) {
+    const x = a.x + (a.firstBand ? 0 : cardW);
+    const bend = x + (a.firstBand ? -1 : 1) * (20 + offset);
+    return `M ${x} ${a.cy} C ${bend} ${a.cy}, ${bend} ${b.cy}, ${x} ${b.cy}`;
   }
-  const facing = a.x > b.x ? a.left && !b.left : !a.left && b.left;
+  const facing =
+    a.x > b.x ? a.firstBand && !b.firstBand : !a.firstBand && b.firstBand;
   if (a.lane === b.lane || (Math.abs(a.lane - b.lane) === 1 && facing)) {
-    const x = a.x + (a.x < b.x ? card : 0);
-    const end = b.x + (a.x < b.x ? 0 : card);
+    const x = a.x + (a.x < b.x ? cardW : 0);
+    const end = b.x + (a.x < b.x ? 0 : cardW);
     const mid = (x + end) / 2;
-    return `M ${x} ${a.y} C ${mid} ${a.y}, ${mid} ${b.y}, ${end} ${b.y}`;
+    return `M ${x} ${a.cy} C ${mid} ${a.cy}, ${mid} ${b.cy}, ${end} ${b.cy}`;
   }
-  const x = a.x + (a.left ? card : 0);
-  const end = b.x + (b.left ? card : 0);
-  const startTurn = x + (a.left ? 24 + offset : -24 - offset);
-  const endTurn = end + (b.left ? 24 + offset : -24 - offset);
+  const x = a.x + (a.firstBand ? cardW : 0);
+  const end = b.x + (b.firstBand ? cardW : 0);
+  const startTurn = x + (a.firstBand ? 24 + offset : -24 - offset);
+  const endTurn = end + (b.firstBand ? 24 + offset : -24 - offset);
   const y = 72 + offset;
-  return `M ${x} ${a.y} H ${startTurn} V ${y} H ${endTurn} V ${b.y} H ${end}`;
+  return `M ${x} ${a.cy} H ${startTurn} V ${y} H ${endTurn} V ${b.cy} H ${end}`;
+}
+
+function pathHorizontal(a: Position, b: Position, index: number) {
+  const offset = (index % 5) * 4;
+  if (a.lane === b.lane && a.firstBand === b.firstBand) {
+    const y = a.y + (a.firstBand ? 0 : cardH);
+    const bend = y + (a.firstBand ? -1 : 1) * (18 + offset);
+    return `M ${a.cx} ${y} C ${a.cx} ${bend}, ${b.cx} ${bend}, ${b.cx} ${y}`;
+  }
+  const facing =
+    a.y > b.y ? a.firstBand && !b.firstBand : !a.firstBand && b.firstBand;
+  if (a.lane === b.lane || (Math.abs(a.lane - b.lane) === 1 && facing)) {
+    const y = a.y + (a.y < b.y ? cardH : 0);
+    const end = b.y + (a.y < b.y ? 0 : cardH);
+    const mid = (y + end) / 2;
+    return `M ${a.cx} ${y} C ${a.cx} ${mid}, ${b.cx} ${mid}, ${b.cx} ${end}`;
+  }
+  const y = a.y + (a.firstBand ? cardH : 0);
+  const end = b.y + (b.firstBand ? cardH : 0);
+  const startTurn = y + (a.firstBand ? 22 + offset : -22 - offset);
+  const endTurn = end + (b.firstBand ? 22 + offset : -22 - offset);
+  const x = 14 + offset;
+  return `M ${a.cx} ${y} V ${startTurn} H ${x} V ${endTurn} H ${b.cx} V ${end}`;
 }
 
 export type GraphProps = {
@@ -84,10 +275,29 @@ export type GraphProps = {
 };
 
 export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
-  const { hosts, positions, ordered, width, height } = useMemo(
-    () => layout(nodes),
-    [nodes]
+  const [prefs, setPrefs] = useState<LayoutPrefs>(readLayoutPrefs);
+  const { orientation, nodeGap, groupGap } = prefs;
+
+  function updatePrefs(patch: Partial<LayoutPrefs>) {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(layoutStorageKey, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors in restricted contexts.
+      }
+      return next;
+    });
+  }
+
+  const { lanes, positions, ordered, width, height } = useMemo(
+    () =>
+      orientation === 'horizontal'
+        ? layoutHorizontal(nodes, nodeGap, groupGap)
+        : layoutVertical(nodes, nodeGap, groupGap),
+    [nodes, orientation, nodeGap, groupGap]
   );
+
   const related = useMemo(
     () =>
       new Set(
@@ -123,15 +333,19 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
     const el = viewport.current;
     if (!el || !active) return;
     const x = active.x * zoom + 16;
-    const y = active.y * zoom + 16;
-    if (x < el.scrollLeft || x + card * zoom > el.scrollLeft + el.clientWidth)
-      el.scrollLeft = x + (card * zoom - el.clientWidth) / 2;
+    const y = active.cy * zoom + 16;
+    if (x < el.scrollLeft || x + cardW * zoom > el.scrollLeft + el.clientWidth)
+      el.scrollLeft = x + (cardW * zoom - el.clientWidth) / 2;
     if (
-      y - 27 * zoom < el.scrollTop ||
-      y + 27 * zoom > el.scrollTop + el.clientHeight
+      y - (cardH / 2) * zoom < el.scrollTop ||
+      y + (cardH / 2) * zoom > el.scrollTop + el.clientHeight
     )
       el.scrollTop = y - el.clientHeight / 2;
   }, [active, zoom]);
+
+  const edgePath = orientation === 'horizontal' ? pathHorizontal : pathVertical;
+  const isDefaultSpacing =
+    nodeGap === defaultNodeGap && groupGap === defaultGroupGap;
 
   return (
     <>
@@ -175,17 +389,22 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
             className={styles.drawing}
             style={{ width, height, transform: `scale(${zoom})` }}
           >
-            {hosts.map((host, index) => (
+            {lanes.map((box) => (
               <div
-                key={host.Id}
+                key={box.host.Id}
                 className={styles.lane}
-                style={{ left: index * (lane + gap), width: lane }}
+                style={{
+                  left: box.left,
+                  top: box.top,
+                  width: box.width,
+                  height: box.height,
+                }}
               >
                 <div className={styles.title}>
                   <Server size={17} />
-                  <strong>{host.Name}</strong>
+                  <strong>{box.host.Name}</strong>
                   <span>
-                    #{host.Id} · {host.Type === 2 ? 'Agent' : 'Docker'}
+                    #{box.host.Id} · {box.host.Type === 2 ? 'Agent' : 'Docker'}
                   </span>
                 </div>
               </div>
@@ -213,7 +432,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
                 return (
                   <path
                     key={`${from.key}:${to.key}:${kind}:${detail}`}
-                    d={path(a, b, i)}
+                    d={edgePath(a, b, i)}
                     className={styles[kind]}
                     fill="none"
                     strokeWidth={selected && !dim ? 3 : 2}
@@ -238,7 +457,7 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
                   type="button"
                   key={node.key}
                   className={styles.node}
-                  style={{ left: pos.x, top: pos.y - 27, width: card }}
+                  style={{ left: pos.x, top: pos.y, width: cardW }}
                   aria-pressed={selected === node}
                   aria-label={`${node.host.Name} ${node.kind} ${node.name}`}
                   title={`${node.name} · ${node.summary}`}
@@ -266,32 +485,98 @@ export function MapCanvas({ nodes, edges, selected, onSelect }: GraphProps) {
         </div>
       </div>
       <div className={styles.zoom}>
-        <button
-          type="button"
-          aria-label="Zoom out"
-          disabled={zoom <= 0.2}
-          onClick={() => setScale(Math.max(0.2, zoom - 0.1))}
+        <div
+          className={styles.orientationSwitch}
+          role="group"
+          aria-label="Map orientation"
         >
-          <Minus size={15} />
-        </button>
-        <button
-          type="button"
-          onClick={() => setScale(1)}
-          aria-label="Reset zoom"
-        >
-          {Math.round(zoom * 100)}%
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          disabled={zoom >= 1.5}
-          onClick={() => setScale(Math.min(1.5, zoom + 0.1))}
-        >
-          <Plus size={15} />
-        </button>
-        <button type="button" onClick={() => setScale('fit')}>
-          <Maximize size={14} /> Fit
-        </button>
+          <button
+            type="button"
+            aria-pressed={orientation === 'vertical'}
+            onClick={() => updatePrefs({ orientation: 'vertical' })}
+          >
+            <Columns2 size={14} /> Vertical
+          </button>
+          <button
+            type="button"
+            aria-pressed={orientation === 'horizontal'}
+            onClick={() => updatePrefs({ orientation: 'horizontal' })}
+          >
+            <Rows2 size={14} /> Horizontal
+          </button>
+        </div>
+        <div className={styles.spacingGroup}>
+          <label className={styles.slider}>
+            <span>Item gap</span>
+            <input
+              type="range"
+              aria-label="Item gap"
+              min={8}
+              max={72}
+              step={2}
+              value={nodeGap}
+              onChange={(e) => updatePrefs({ nodeGap: Number(e.target.value) })}
+            />
+            <small>{nodeGap}px</small>
+          </label>
+          <label className={styles.slider}>
+            <span>Group gap</span>
+            <input
+              type="range"
+              aria-label="Group gap"
+              min={36}
+              max={220}
+              step={6}
+              value={groupGap}
+              onChange={(e) =>
+                updatePrefs({ groupGap: Number(e.target.value) })
+              }
+            />
+            <small>{groupGap}px</small>
+          </label>
+          {!isDefaultSpacing && (
+            <button
+              type="button"
+              aria-label="Reset spacing"
+              onClick={() =>
+                updatePrefs({
+                  nodeGap: defaultNodeGap,
+                  groupGap: defaultGroupGap,
+                })
+              }
+            >
+              <RotateCcw size={13} /> Reset
+            </button>
+          )}
+        </div>
+        <div className={styles.zoomControls}>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            disabled={zoom <= 0.2}
+            onClick={() => setScale(Math.max(0.2, zoom - 0.1))}
+          >
+            <Minus size={15} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setScale(1)}
+            aria-label="Reset zoom"
+          >
+            {Math.round(zoom * 100)}%
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            disabled={zoom >= 1.5}
+            onClick={() => setScale(Math.min(1.5, zoom + 0.1))}
+          >
+            <Plus size={15} />
+          </button>
+          <button type="button" onClick={() => setScale('fit')}>
+            <Maximize size={14} /> Fit
+          </button>
+        </div>
       </div>
     </>
   );

@@ -175,3 +175,53 @@ test('uses a bounded list for large snapshots and restores the graph when filter
     screen.getByRole('button', { name: 'Local container web-179' })
   ).toBeInTheDocument();
 });
+
+test('switches between vertical and horizontal layouts and adjusts node/group spacing', async () => {
+  const user = userEvent.setup();
+  const c2 = {
+    ...web,
+    Id: 'api',
+    Names: ['/api'],
+  };
+  const data = [inventory(local, [bridge], [web, c2])];
+  render(<MapPanel inventories={data} userId={83} updated={0} />);
+
+  const webBtn = screen.getByRole('button', { name: 'Local container web' });
+  const apiBtn = screen.getByRole('button', { name: 'Local container api' });
+  const netBtn = screen.getByRole('button', { name: 'Local network backend' });
+
+  // Vertical default: web and api share the same column (left) with different top.
+  expect(webBtn.style.left).toBe(apiBtn.style.left);
+  expect(webBtn.style.top).not.toBe(apiBtn.style.top);
+
+  // Switch to Horizontal: web and api share the same row (top) with different left.
+  await user.click(screen.getByRole('button', { name: 'Horizontal' }));
+  expect(
+    screen.getByRole('button', { name: 'Horizontal' })
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(webBtn.style.top).toBe(apiBtn.style.top);
+  expect(webBtn.style.left).not.toBe(apiBtn.style.left);
+
+  // Increase Group gap: container row shifts further down from network row.
+  const beforeGroupDelta =
+    parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top);
+  const groupSlider = screen.getByLabelText('Group gap');
+  // Use fireEvent for range slider update.
+  await user.click(groupSlider);
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    'value'
+  )?.set?.call(groupSlider, '180');
+  groupSlider.dispatchEvent(new Event('input', { bubbles: true }));
+  groupSlider.dispatchEvent(new Event('change', { bubbles: true }));
+
+  const afterGroupDelta =
+    parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top);
+  expect(afterGroupDelta).toBeGreaterThan(beforeGroupDelta);
+
+  // Reset restores default spacing cleanly.
+  await user.click(screen.getByRole('button', { name: 'Reset spacing' }));
+  expect(
+    parseFloat(webBtn.style.top) - parseFloat(netBtn.style.top)
+  ).toBe(beforeGroupDelta);
+});

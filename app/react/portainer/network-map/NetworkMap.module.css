@@ -220,7 +220,6 @@
 }
 .lane {
   position: absolute;
-  inset-block: 0;
   border: 1px solid #809ac560;
   border-radius: 14px;
   background: #809ac50b;
@@ -298,13 +297,52 @@
 }
 .zoom {
   border-top: 1px solid var(--line);
-  justify-content: center;
-  padding: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  gap: 10px 16px;
 }
 .zoom button {
   font-size: 12px;
   min-height: 28px;
   padding: 5px 9px;
+}
+.orientationSwitch,
+.spacingGroup,
+.zoomControls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.orientationSwitch {
+  gap: 0;
+}
+.orientationSwitch button:first-child {
+  border-radius: 6px 0 0 6px;
+}
+.orientationSwitch button:last-child {
+  border-radius: 0 6px 6px 0;
+}
+.orientationSwitch button[aria-pressed='true'],
+.orientationSwitch button[aria-pressed='true']:hover:not(:disabled) {
+  background: #1961bb;
+  color: white;
+  border-color: #1961bb;
+}
+.slider {
+  font-size: 12px;
+  gap: 6px;
+}
+.slider input[type='range'] {
+  width: 82px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.slider small {
+  min-width: 34px;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
 }
 .legend {
   font-size: 12px;
