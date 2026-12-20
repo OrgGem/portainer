@@ -7,6 +7,7 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	gittypes "github.com/portainer/portainer/api/git/types"
+	"github.com/portainer/portainer/api/gitops/credentials"
 )
 
 type ServiceTx struct {
@@ -251,4 +252,12 @@ func (service ServiceTx) FindOrCreateGitSource(context UserContext, src *portain
 	}
 
 	return toCreate, nil
+}
+
+func (service ServiceTx) RemoveCredentialUserAccess(userID portainer.UserID) error {
+	return credentials.New(service.base.Connection).RemoveUserAccess(service.base.Tx, userID)
+}
+
+func (service ServiceTx) RemoveCredentialTeamAccess(teamID portainer.TeamID) error {
+	return credentials.New(service.base.Connection).RemoveTeamAccess(service.base.Tx, teamID)
 }

@@ -427,3 +427,40 @@ func TestCredentialRejectsGrantsToUnknownUsersAndTeams(t *testing.T) {
 	}
 	require.JSONEq(t, "[]", string(f.request(t, 1, http.MethodGet, "", nil, http.StatusOK)))
 }
+
+func TestRotateTokenSucceedsAfterGrantedUserOrTeamDeleted(t *testing.T) {
+	f := newFixture(t)
+	f.request(t, 1, http.MethodPost, "", testCredentialPayload(), http.StatusCreated)
+	cred := f.onlyCredential(t, 1)
+	require.Equal(t, []int{2}, cred.UserAccesses)
+	require.Equal(t, []int{1}, cred.TeamAccesses)
+
+	// Simulate pre-existing DB or concurrent user/team deletion without pruning.
+	require.NoError(t, f.store.User().Delete(2))
+	require.NoError(t, f.store.Team().Delete(1))
+
+	// List must filter vanished grants out for admins.
+	listed := f.onlyCredential(t, 1)
+	require.Empty(t, listed.UserAccesses)
+	require.Empty(t, listed.TeamAccesses)
+
+	// Even if a stale admin form submits the previously granted deleted IDs,
+	// rotating the PAT must succeed and prune them from storage.
+	rotate := testCredentialPayload()
+	rotate["version"] = cred.Version
+	rotate["token"] = rotatedToken
+	f.request(t, 1, http.MethodPut, fmt.Sprintf("/%d", cred.ID), rotate, http.StatusOK)
+
+	updated := f.onlyCredential(t, 1)
+	require.Equal(t, cred.Version+1, updated.Version)
+	require.Empty(t, updated.UserAccesses)
+	require.Empty(t, updated.TeamAccesses)
+
+	// Adding a brand-new unknown user/team ID on update must still be rejected.
+	badGrant := testCredentialPayload()
+	badGrant["version"] = updated.Version
+	badGrant["userAccesses"] = []int{999}
+	badGrant["teamAccesses"] = []int{}
+	delete(badGrant, "token")
+	f.request(t, 1, http.MethodPut, fmt.Sprintf("/%d", cred.ID), badGrant, http.StatusBadRequest)
+}

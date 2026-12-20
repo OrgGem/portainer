@@ -2,6 +2,7 @@
 package credentials
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -32,9 +33,9 @@ func NewHandler(db dataservices.DataStore, git portainer.GitService) *Handler {
 	r := h.PathPrefix("/gitops/credentials").Subrouter()
 	r.Handle("", protect(false, h.list)).Methods(http.MethodGet)
 	r.Handle("/candidates", protect(true, h.candidates)).Methods(http.MethodGet)
-	r.Handle("", protect(true, h.save)).Methods(http.MethodPost)
+	r.Handle("", protect(true, h.create)).Methods(http.MethodPost)
 	r.Handle("/test", protect(true, h.test)).Methods(http.MethodPost)
-	r.Handle("/{id}", protect(true, h.save)).Methods(http.MethodPut)
+	r.Handle("/{id}", protect(true, h.update)).Methods(http.MethodPut)
 	r.Handle("/{id}", protect(true, h.remove)).Methods(http.MethodDelete)
 	r.Handle("/{id}/assign", protect(true, h.assign)).Methods(http.MethodPost)
 	return h
@@ -81,8 +82,12 @@ var (
 
 func (h *Handler) failure(err error) *httperror.HandlerError {
 	switch {
-	case errors.Is(err, errInvalidGrant):
+	case errors.Is(err, errInvalidGrant), errors.Is(err, source.ErrCredentialInvalid):
 		return httperror.BadRequest(err.Error(), nil)
+	case errors.Is(err, source.ErrCredentialAccess):
+		return httperror.Forbidden(err.Error(), nil)
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return httperror.NewError(http.StatusRequestTimeout, "Git credential request timed out or was canceled", nil)
 	case errors.Is(err, errStale), errors.Is(err, errInUse), errors.Is(err, errDuplicate), errors.Is(err, source.ErrDuplicateSource):
 		return httperror.Conflict(err.Error(), nil)
 	case h.db.IsErrObjectNotFound(err):
@@ -96,6 +101,21 @@ func (h *Handler) sources(tx portainer.Transaction) source.ServiceTx {
 	return source.NewServiceTx(h.db.Connection(), tx)
 }
 
+// @id GitOpsCredentialDelete
+// @summary Delete a Git credential
+// @description Deletes a reusable Git credential if no GitOps sources reference it.
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @param id path int true "Credential ID"
+// @success 204 "No Content"
+// @failure 400 "Invalid credential ID"
+// @failure 403 "Access denied"
+// @failure 404 "Credential not found"
+// @failure 409 "Credential is still linked to sources"
+// @failure 500 "Server error"
+// @router /gitops/credentials/{id} [delete]
 func (h *Handler) remove(w http.ResponseWriter, _ *http.Request, user source.UserContext, id int) *httperror.HandlerError {
 	err := h.db.Connection().UpdateTx(func(tx portainer.Transaction) error {
 		if _, err := h.store.Read(tx, id); err != nil {

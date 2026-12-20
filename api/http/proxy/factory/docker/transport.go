@@ -450,6 +450,11 @@ func (transport *Transport) proxyExecRequest(request *http.Request, unversionedP
 // CanAccessExecContainer reports whether the user that issued the request can access the container
 // that owns the given exec instance
 func (transport *Transport) CanAccessExecContainer(request *http.Request, nodeName string, execID string) (bool, error) {
+	tokenData, err := security.RetrieveTokenData(request)
+	if err != nil {
+		return false, err
+	}
+
 	client, err := transport.dockerClientFactory.CreateClient(transport.endpoint, nodeName, nil)
 	if err != nil {
 		return false, err
@@ -461,12 +466,24 @@ func (transport *Transport) CanAccessExecContainer(request *http.Request, nodeNa
 		return false, err
 	}
 
+	if tokenData.Role != portainer.AdministratorRole {
+		protected, err := transport.isProtectedContainer(request.Context(), client, execInspect.ContainerID)
+		if err != nil || protected {
+			return false, err
+		}
+	}
+
 	return transport.canAccessResource(request, nodeName, execInspect.ContainerID, execInspect.ContainerID, portainer.ContainerResourceControl, false)
 }
 
 // ResolveAccessibleContainerID resolves the given container reference to its full ID when the user
 // that issued the request can access that container, and returns an empty ID otherwise
 func (transport *Transport) ResolveAccessibleContainerID(request *http.Request, nodeName string, containerID string) (string, error) {
+	tokenData, err := security.RetrieveTokenData(request)
+	if err != nil {
+		return "", err
+	}
+
 	client, err := transport.dockerClientFactory.CreateClient(transport.endpoint, nodeName, nil)
 	if err != nil {
 		return "", err
@@ -476,6 +493,13 @@ func (transport *Transport) ResolveAccessibleContainerID(request *http.Request, 
 	container, err := client.ContainerInspect(request.Context(), containerID)
 	if err != nil {
 		return "", err
+	}
+
+	if tokenData.Role != portainer.AdministratorRole {
+		protected, err := transport.isProtectedContainerInspect(container)
+		if err != nil || protected {
+			return "", err
+		}
 	}
 
 	canAccess, err := transport.canAccessResource(request, nodeName, container.ID, container.ID, portainer.ContainerResourceControl, false)

@@ -59,12 +59,12 @@ const path = '/api/network-maps';
 function button(name: string) {
   return screen.getByRole('button', { name });
 }
-function setup(doc?: Diagram) {
+function setup(doc?: Diagram, hosts = [local, agent]) {
   params.diagramId = doc?.id;
   const inventories: number[] = [];
   const list = vi.fn();
   server.use(
-    http.get('/api/endpoints', () => HttpResponse.json([local, agent])),
+    http.get('/api/endpoints', () => HttpResponse.json(hosts)),
     http.get('/api/endpoints/:id/docker/networks', () => HttpResponse.json([])),
     http.get(
       '/api/endpoints/:id/docker/containers/json',
@@ -255,4 +255,93 @@ test('opening another tab keeps unsaved positions until explicitly discarded', a
   expect(screen.getByText(/Unsaved/)).toBeVisible();
   fireEvent.click(button('Undo'));
   expect(screen.queryByText(/Unsaved/)).toBeNull();
+});
+
+test('access downgrade on save preserves collaborator draft for a private copy', async () => {
+  const posted = vi.fn();
+  const shared: Diagram = { ...diagram, ownerId: 9, access: 'edit' };
+  let currentSummary: Diagram = shared;
+  setup(shared);
+  server.use(
+    http.get(path, () => HttpResponse.json([currentSummary])),
+    http.put(path + '/lab', () => {
+      currentSummary = { ...shared, revision: 5, access: 'view' };
+      return new HttpResponse(null, { status: 403 });
+    }),
+    http.post(path, async ({ request }) => {
+      const payload = await request.json();
+      posted(payload);
+      return HttpResponse.json({
+        ...diagram,
+        id: 'copy',
+        revision: 1,
+        body: { ...body, name: 'Collaborator draft (copy)' },
+      });
+    })
+  );
+  fireEvent.change(await screen.findByDisplayValue('Network lab'), {
+    target: { value: 'Collaborator draft' },
+  });
+  fireEvent.click(button('Save'));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    /Edit access was removed/
+  );
+  expect(screen.getByLabelText('Diagram name')).toHaveValue(
+    'Collaborator draft'
+  );
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+  fireEvent.click(button('Save private copy'));
+  await waitFor(() =>
+    expect(posted).toHaveBeenCalledWith({
+      revision: 0,
+      access: 'private',
+      body: { ...body, name: 'Collaborator draft (copy)' },
+    })
+  );
+  expect(
+    await screen.findByDisplayValue('Collaborator draft (copy)')
+  ).toBeVisible();
+});
+
+test('owner can open, repair, and save an orphaned diagram after an environment is deleted', async () => {
+  const put = vi.fn();
+  const orphaned: Diagram = {
+    ...diagram,
+    ownerId: 1,
+    body: { ...body, environmentIds: [1, 2] },
+  };
+  setup(undefined, [local]);
+  server.use(
+    http.get(path, () => HttpResponse.json([orphaned])),
+    http.get(path + '/lab', () => HttpResponse.json(orphaned)),
+    http.put(path + '/lab', async ({ request }) => {
+      const payload = await request.json();
+      put(payload);
+      return HttpResponse.json({
+        ...orphaned,
+        revision: 5,
+        body: { ...body, environmentIds: [1], links: [] },
+      });
+    })
+  );
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Infrastructure' })
+  );
+  await screen.findByRole('option', { name: /Network lab/ });
+  fireEvent.change(screen.getByLabelText('Open diagram'), {
+    target: { value: 'lab' },
+  });
+  expect(await screen.findByDisplayValue('Network lab')).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    /Referenced environment\(s\) #2/
+  );
+  fireEvent.click(button('Update to active environments'));
+  fireEvent.click(button('Save'));
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({
+      revision: 4,
+      access: 'private',
+      body: { ...body, environmentIds: [1], links: [] },
+    })
+  );
 });

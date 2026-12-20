@@ -73,20 +73,47 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           go test -mod=readonly -p 2 -count=1 -timeout=10m \
-            ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/gitops/runs \
-            ./api/traffic ./api/cmd/traffic-helper \
+            ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
+            ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
+            ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
             ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
+            ./pkg/volumebrowser \
             ./api/stacks/stackconfig \
             ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/http/handler/auth ./api/http/handler/useractivity \
             ./api/http/handler/docker/... ./api/http/handler/roles \
-            ./api/http/handler/users ./api/http/handler/stacks \
+            ./api/http/handler/users ./api/http/handler/teams ./api/http/handler/stacks \
+            ./api/http/handler/gitops ./api/http/handler/gitops/credentials ./api/http/handler/gitops/sources \
+            ./api/http/handler/networkmaps \
             ./api/http/handler/endpoints ./api/http/handler/endpointgroups \
             ./api/http/handler/resourcecontrols ./api/http/handler/settings \
             ./api/http/handler/webhooks ./api/http/proxy/factory/docker
           # The JWT expiry tests use short deadlines: run without package contention.
           go test -mod=readonly -count=1 -timeout=5m ./api/http/security
+      - name: Test and build Companion Agent overlays
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          commit="$(sed -n 's/.*git checkout --detach \([0-9a-f]\{40\}\).*/\1/p' deploy/standalone/agent/Dockerfile | head -n1)"
+          [[ -n "$commit" ]]
+          work="$RUNNER_TEMP/agent-validate"
+          rm -rf "$work"
+          mkdir -p "$work"
+          ln -s "$GITHUB_WORKSPACE" "$work/server-ce"
+          git clone --filter=blob:none --no-checkout https://github.com/portainer/agent.git "$work/agent"
+          git -C "$work/agent" checkout --detach "$commit"
+          cp deploy/standalone/agent/local.go.overlay "$work/agent/http/proxy/local.go"
+          cp deploy/standalone/agent/local_upgrade_test.go.overlay "$work/agent/http/proxy/local_upgrade_test.go"
+          cp deploy/standalone/agent/host_handler.go.overlay "$work/agent/http/handler/host/handler.go"
+          cp deploy/standalone/agent/host_metrics.go.overlay "$work/agent/http/handler/host/host_metrics.go"
+          cp deploy/standalone/agent/browse_handler.go.overlay "$work/agent/http/handler/browse/handler.go"
+          cp deploy/standalone/agent/browse_volume.go.overlay "$work/agent/http/handler/browse/browse_volume.go"
+          cp deploy/standalone/agent/browse_volume_test.go.overlay "$work/agent/http/handler/browse/browse_volume_test.go"
+          cd "$work/agent"
+          go test -mod=readonly -count=1 -timeout=5m ./http/proxy ./http/handler/browse -run 'TestLocalProxyUpgrade|TestVolumeBrowser'
+          go build -mod=readonly -o /dev/null ./cmd/agent
 
   frontend:
     name: Validate frontend
@@ -102,21 +129,29 @@ jobs:
           node-version: '22.22.1'
           cache: pnpm
       - run: pnpm install --frozen-lockfile --ignore-pnpmfile
+      - name: Validate OpenAPI specification
+        run: pnpm swagger-cli validate api/docs/openapi.yaml
       - run: pnpm typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=6144
       - name: Test custom UI and access integration
         run: |
           pnpm exec vitest run --maxWorkers=2 \
+            app/portainer/services/dockerMaxApiVersionInterceptor.test.ts \
             app/react/docker/components/ResourceUsage \
             app/react/docker/stacks/ItemView/StackControls \
-            app/react/docker/volumes/BrowseView/VolumeTextEditor.test.tsx \
+            app/react/docker/stacks/ItemView/StackContainersDatatable.test.tsx \
+            app/react/docker/stacks/ItemView/StackServicesDatatable.test.tsx \
+            app/react/docker/stacks/ItemView/StackVolumes.test.tsx \
+            app/react/docker/volumes/BrowseView \
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
             app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/portainer/traffic \
             app/react/portainer/network-map \
+            app/react/portainer/gitops/credentials \
             app/react/portainer/gitops/deployments \
+            app/react/portainer/gitops/sources \
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \
             app/react/portainer/users/RolesView \

@@ -261,6 +261,11 @@ func (e engine) confirm(v *View, r report, rev Revision) error {
 		return err
 	}
 	rev.Hash = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg)))
+	now := time.Now().Unix()
+	if now < rev.Created {
+		now = rev.Created
+	}
+	rev.ConfirmedAt = now
 	v.Version = r.Version
 	v.Reload = r.Reload
 	v.Applied = rev

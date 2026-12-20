@@ -149,22 +149,42 @@ func (c *Credential) Validate() error {
 			return errExpiry
 		}
 	}
-	for i, scope := range c.Scopes {
-		scope = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(scope), "/"), ".git")
-		if !validPath(scope) || strings.HasSuffix(scope, ".git") {
-			return errors.New("each Git scope must be a namespace or repository path")
+	if len(c.Scopes) > 0 {
+		scopes := make([]string, 0, len(c.Scopes))
+		for _, scope := range c.Scopes {
+			scope = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(scope), "/"), ".git")
+			if !validPath(scope) || strings.HasSuffix(scope, ".git") {
+				return errors.New("each Git scope must be a namespace or repository path")
+			}
+			if !slices.Contains(scopes, scope) {
+				scopes = append(scopes, scope)
+			}
 		}
-		c.Scopes[i] = scope
+		c.Scopes = scopes
 	}
-	for _, id := range c.UserAccesses {
-		if id <= 0 {
-			return errors.New("invalid Git credential user ID")
+	if len(c.UserAccesses) > 0 {
+		users := make([]portainer.UserID, 0, len(c.UserAccesses))
+		for _, id := range c.UserAccesses {
+			if id <= 0 {
+				return errors.New("invalid Git credential user ID")
+			}
+			if !slices.Contains(users, id) {
+				users = append(users, id)
+			}
 		}
+		c.UserAccesses = users
 	}
-	for _, id := range c.TeamAccesses {
-		if id <= 0 {
-			return errors.New("invalid Git credential team ID")
+	if len(c.TeamAccesses) > 0 {
+		teams := make([]portainer.TeamID, 0, len(c.TeamAccesses))
+		for _, id := range c.TeamAccesses {
+			if id <= 0 {
+				return errors.New("invalid Git credential team ID")
+			}
+			if !slices.Contains(teams, id) {
+				teams = append(teams, id)
+			}
 		}
+		c.TeamAccesses = teams
 	}
 	return nil
 }

@@ -70,6 +70,85 @@ export const zContainersContainerGpusResponse = z.object({
   gpus: z.string().optional(),
 });
 
+export const zCredentialsEvent = z.object({
+  action: z.string().optional(),
+  timestamp: z.int().optional(),
+  userId: z.int().optional(),
+});
+
+export const zCredentialsAssignment = z.object({
+  dryRun: z.boolean().optional(),
+  sourceIds: z.array(z.int()).optional(),
+  version: z.int().optional(),
+});
+
+export const zCredentialsCandidate = z.object({
+  credentialId: z.int().optional(),
+  hasInline: z.boolean().optional(),
+  id: z.int().optional(),
+  name: z.string().optional(),
+  tlsSkipVerify: z.boolean().optional(),
+  url: z.string().optional(),
+  username: z.string().optional(),
+});
+
+export const zCredentialsCheckResult = z.object({
+  error: z.string().optional(),
+  sourceId: z.int().optional(),
+  success: z.boolean().optional(),
+  url: z.string().optional(),
+});
+
+export const zCredentialsPayload = z.object({
+  expiresAt: z.string().optional(),
+  id: z.int().optional(),
+  name: z.string().optional(),
+  provider: z.string().optional(),
+  repoUrl: z.string().optional(),
+  scopes: z.array(z.string()).optional(),
+  serverUrl: z.string().optional(),
+  sourceId: z.int().optional(),
+  teamAccesses: z.array(z.int()).optional(),
+  token: z.string().optional(),
+  userAccesses: z.array(z.int()).optional(),
+  username: z.string().optional(),
+  version: z.int().optional(),
+});
+
+export const zCredentialsReport = z.object({
+  results: z.array(zCredentialsCheckResult).optional(),
+  success: z.boolean().optional(),
+});
+
+export const zCredentialsResource = z.object({
+  id: z.int().optional(),
+  name: z.string().optional(),
+  url: z.string().optional(),
+});
+
+export const zCredentialsSaveResponse = z.object({
+  id: z.int().optional(),
+  version: z.int().optional(),
+});
+
+export const zCredentialsView = z.object({
+  canManage: z.boolean().optional(),
+  expiresAt: z.string().optional(),
+  history: z.array(zCredentialsEvent).optional(),
+  id: z.int().optional(),
+  name: z.string().optional(),
+  provider: z.string().optional(),
+  scopes: z.array(z.string()).optional(),
+  serverUrl: z.string().optional(),
+  sources: z.array(zCredentialsResource).optional(),
+  status: z.string().optional(),
+  teamAccesses: z.array(z.int()).optional(),
+  userAccesses: z.array(z.int()).optional(),
+  username: z.string().optional(),
+  version: z.int().optional(),
+  workflows: z.array(zCredentialsResource).optional(),
+});
+
 export const zCustomtemplatesFileResponse = z.object({
   FileContent: z.string().optional(),
 });
@@ -257,6 +336,7 @@ export const zGitopsRepositoryFilePreviewPayload = z.object({
 export const zGittypesGitAuthentication = z.object({
   AuthorizationType: z.int().optional(),
   GitCredentialID: z.int().optional(),
+  GitCredentialVersion: z.int().optional(),
   Password: z.string().optional(),
   Provider: z.int().optional(),
   Username: z.string().optional(),
@@ -813,6 +893,22 @@ export const zKubernetesNamespacesToggleSystemPayload = z.object({
   System: z.boolean().optional(),
 });
 
+export const zLogexportArchiveEntry = z.object({
+  ContainerID: z.string().optional(),
+  ContainerName: z.string().optional(),
+  Line: z.string().optional(),
+  Message: z.string().optional(),
+  Stream: z.string().optional(),
+  Timestamp: z.string().optional(),
+});
+
+export const zLogexportArchiveFields = z.object({
+  ContainerID: z.boolean().optional(),
+  ContainerName: z.boolean().optional(),
+  Stream: z.boolean().optional(),
+  Time: z.boolean().optional(),
+});
+
 export const zLogexportCondition = z.object({
   Operator: z.string().optional(),
   Source: z.string().optional(),
@@ -916,6 +1012,14 @@ export const zLogexportDestination = z.object({
   Name: z.string().optional(),
 });
 
+export const zLogexportElasticTarget = z.object({
+  Endpoint: z.string().optional(),
+  EnvironmentID: z.int().optional(),
+  IndexPrefix: z.string().optional(),
+  KeyID: z.string().optional(),
+  Name: z.string().optional(),
+});
+
 export const zLogexportExpiration = z.object({
   Days: z
     .int()
@@ -936,6 +1040,21 @@ export const zLogexportExpiration = z.object({
     })
     .optional(),
   Prefix: z.string().optional(),
+});
+
+export const zLogexportExternalMount = z.object({
+  ReadOnly: z.boolean().optional(),
+  Source: z.string().optional(),
+  Type: z.string().optional(),
+});
+
+export const zLogexportExternalCollector = z.object({
+  Config: zLogexportExternalMount.optional(),
+  ContainerName: z.string().optional(),
+  Data: zLogexportExternalMount.optional(),
+  Exports: zLogexportExternalMount.optional(),
+  ImageID: z.string().optional(),
+  Name: z.string().optional(),
 });
 
 export const zLogexportField = z.object({
@@ -959,21 +1078,6 @@ export const zLogexportFileCount = z.object({
   Files: z.int().optional(),
 });
 
-export const zLogexportExternalMount = z.object({
-  ReadOnly: z.boolean().optional(),
-  Source: z.string().optional(),
-  Type: z.string().optional(),
-});
-
-export const zLogexportExternalCollector = z.object({
-  Config: zLogexportExternalMount.optional(),
-  ContainerName: z.string().optional(),
-  Data: zLogexportExternalMount.optional(),
-  Exports: zLogexportExternalMount.optional(),
-  ImageID: z.string().optional(),
-  Name: z.string().optional(),
-});
-
 export const zLogexportFilter = z.object({
   Conditions: z.array(zLogexportCondition).optional(),
   Mode: z.string().optional(),
@@ -986,6 +1090,7 @@ export const zLogexportFormat = z.object({
 });
 
 export const zLogexportDefinition = z.object({
+  ContainerIDs: z.array(z.string()).optional(),
   DestinationID: z.string().optional(),
   Filter: zLogexportFilter.optional(),
   Format: zLogexportFormat.optional(),
@@ -1115,6 +1220,7 @@ export const zLogexportSample = z.object({
   Fields: z.record(z.string(), z.unknown()).optional(),
   Limited: z.boolean().optional(),
   Parser: z.string().optional(),
+  Raw: z.string().optional(),
 });
 
 export const zLogexportTemplate = z.object({
@@ -1143,6 +1249,52 @@ export const zLogexportConfig = z.object({
   SearchBindings: z.record(z.string(), z.string()).optional(),
   Templates: z.array(zLogexportTemplate).optional(),
   Version: z.int().optional(),
+});
+
+export const zLogexportTopologyRule = z.object({
+  AppliedContainers: z.array(z.string()).optional(),
+  ContainerIDs: z.array(z.string()).optional(),
+  DestinationID: z.string().optional(),
+  Enabled: z.boolean().optional(),
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Service: z.string().optional(),
+  SourceID: z.string().optional(),
+  Status: z.string().optional(),
+});
+
+export const zLogexportTopology = z.object({
+  AppliedRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ContainerID: z.string().optional(),
+  DesiredRevision: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  LastVerified: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Managed: z.boolean().optional(),
+  Rules: z.array(zLogexportTopologyRule).optional(),
+  SyncState: z.string().optional(),
 });
 
 export const zLogexportWorkerChange = z.object({
@@ -1219,12 +1371,102 @@ export const zLogexportDelivery = z.object({
   Worker: zLogexportWorkerStatus.optional(),
 });
 
+export const zLogsyncTrim = z.object({
+  Characters: z.string().optional(),
+  Mode: z.string().optional(),
+});
+
+export const zLogsyncSettings = z.object({
+  At: z.string().optional(),
+  EveryMinutes: z.int().optional(),
+  Left: zLogsyncTrim.optional(),
+  Pattern: z.string().optional(),
+  Right: zLogsyncTrim.optional(),
+  Timezone: z.string().optional(),
+});
+
+export const zLogsyncSchedule = z.object({
+  Output: z.string().optional(),
+  RuleVersion: z.int().optional(),
+  Service: z.string().optional(),
+  Settings: zLogsyncSettings.optional(),
+  WorkerID: z.string().optional(),
+});
+
 export const zMotdMotd = z.object({
   ContentLayout: z.record(z.string(), z.string()).optional(),
   Hash: z.array(z.int()).optional(),
   Message: z.string().optional(),
   Style: z.string().optional(),
   Title: z.string().optional(),
+});
+
+export const zNetworkmapsSummary = z.object({
+  access: z.string().optional(),
+  body: z
+    .object({
+      environmentIds: z.array(z.int()).optional(),
+      name: z.string().optional(),
+    })
+    .optional(),
+  id: z.string().optional(),
+  ownerId: z.int().optional(),
+  revision: z.int().optional(),
+  updatedAt: z.int().optional(),
+});
+
+export const zNetworkmapsCable = z.object({
+  from: z.string().optional(),
+  fromPort: z.string().optional(),
+  id: z.string().optional(),
+  kind: z.string().optional(),
+  label: z.string().optional(),
+  to: z.string().optional(),
+  toPort: z.string().optional(),
+  vlan: z.int().optional(),
+});
+
+export const zNetworkmapsPoint = z.object({
+  x: z.int().optional(),
+  y: z.int().optional(),
+});
+
+export const zNetworkmapsPort = z.object({
+  name: z.string().optional(),
+  vlan: z.int().optional(),
+});
+
+export const zNetworkmapsDevice = z.object({
+  id: z.string().optional(),
+  kind: z.string().optional(),
+  name: z.string().optional(),
+  note: z.string().optional(),
+  parentId: z.string().optional(),
+  ports: z.array(zNetworkmapsPort).optional(),
+});
+
+export const zNetworkmapsBody = z.object({
+  devices: z.array(zNetworkmapsDevice).optional(),
+  environmentIds: z.array(z.int()).optional(),
+  links: z.array(zNetworkmapsCable).optional(),
+  name: z.string().optional(),
+  positions: z.record(z.string(), zNetworkmapsPoint).optional(),
+  version: z.int().optional(),
+});
+
+export const zNetworkmapsDiagram = z.object({
+  access: z.string().optional(),
+  body: zNetworkmapsBody.optional(),
+  id: z.string().optional(),
+  ownerId: z.int().optional(),
+  revision: z.int().optional(),
+  updatedAt: z.int().optional(),
+});
+
+export const zNetworkmapsPayload = z.object({
+  access: z.string().optional(),
+  body: zNetworkmapsBody.optional(),
+  revision: z.int().optional(),
 });
 
 export const zOauth2AuthStyle = z.union([
@@ -1919,6 +2161,21 @@ export const zPortainerStackStatus = z.union([
   z.literal(3),
   z.literal(4),
 ]);
+
+export const zEndpointsTopologyStack = z.object({
+  CreationDate: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+  Status: zPortainerStackStatus.optional(),
+});
 
 export const zPortainerStackDeploymentStatus = z.object({
   Message: z.string().optional(),
@@ -2867,6 +3124,37 @@ export const zSslSslUpdatePayload = z.object({
   Key: z.string().optional(),
 });
 
+export const zStacksArchiveRequest = z.object({
+  ContainerID: z.string().optional(),
+  ContainerName: z.string().optional(),
+  From: z.string().optional(),
+  Limit: z.int().optional(),
+  RuleID: z.string().optional(),
+  RuleVersion: z.int().optional(),
+  Search: z.string().optional(),
+  Service: z.string().optional(),
+  Stream: z.string().optional(),
+  Until: z.string().optional(),
+});
+
+export const zStacksArchiveResponse = z.object({
+  Entries: z.array(zLogexportArchiveEntry).optional(),
+  Fields: zLogexportArchiveFields.optional(),
+  Files: z.int().optional(),
+  Matched: z.int().optional(),
+  Partial: z.boolean().optional(),
+  Scanned: z.int().optional(),
+  Skipped: z.int().optional(),
+  Truncated: z.boolean().optional(),
+});
+
+export const zStacksArchiveVersion = z.object({
+  Codec: z.string().optional(),
+  Fields: zLogexportArchiveFields.optional(),
+  Service: z.string().optional(),
+  Version: z.int().optional(),
+});
+
 export const zStacksCatalogItem = z.object({
   BatchMiB: z.int().optional(),
   BatchSeconds: z.int().optional(),
@@ -2876,6 +3164,15 @@ export const zStacksCatalogItem = z.object({
   Name: z.string().optional(),
   Prefix: z.string().optional(),
   Region: z.string().optional(),
+});
+
+export const zStacksCollectorPayload = z.object({
+  Env: z.array(zRuntimeoptionsVariable).optional(),
+  FileSHA: z.string().optional(),
+  Mounts: z.array(zRuntimeoptionsMount).optional(),
+  Name: z.string().optional(),
+  Network: z.string().optional(),
+  NetworkID: z.string().optional(),
 });
 
 export const zStacksComposeStackFromFileContentPayload = z.object({
@@ -2904,6 +3201,36 @@ export const zStacksComposeStackFromGitRepositoryPayload = z.object({
 
 export const zStacksCreateKubernetesStackResponse = z.object({
   Output: z.string().optional(),
+});
+
+export const zStacksElasticCheck = z.object({
+  Version: z.int().optional(),
+});
+
+export const zStacksElasticCheckResult = z.object({
+  OK: z.boolean().optional(),
+});
+
+export const zStacksElasticSettings = z.object({
+  APIKey: z.boolean().optional(),
+  Active: z.boolean().optional(),
+  Configured: z.boolean().optional(),
+  Endpoint: z.string().optional(),
+  IndexPrefix: z.string().optional(),
+  Locked: z.boolean().optional(),
+  Managed: z.boolean().optional(),
+  Name: z.string().optional(),
+  Version: z.int().optional(),
+});
+
+export const zStacksElasticUpdate = z.object({
+  APIKey: z.boolean().optional(),
+  Endpoint: z.string().optional(),
+  IndexPrefix: z.string().optional(),
+  Key: z.string().optional(),
+  Name: z.string().optional(),
+  Remove: z.boolean().optional(),
+  Version: z.int().optional(),
 });
 
 export const zStacksExportJob = z.object({
@@ -3077,15 +3404,6 @@ export const zStacksLocalReport = z.object({
   Version: z.int().optional(),
 });
 
-export const zStacksCollectorPayload = z.object({
-  Env: z.array(zRuntimeoptionsVariable).optional(),
-  FileSHA: z.string().optional(),
-  Mounts: z.array(zRuntimeoptionsMount).optional(),
-  Name: z.string().optional(),
-  Network: z.string().optional(),
-  NetworkID: z.string().optional(),
-});
-
 export const zStacksCollectorStatus = z.object({
   ActiveRoutes: z.array(z.string()).nullish(),
   Applied: z.coerce
@@ -3139,6 +3457,7 @@ export const zStacksCollectorStatus = z.object({
       error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
     })
     .optional(),
+  DailyWorkers: z.record(z.string(), zLogsyncSchedule).optional(),
   DesiredDigest: z.string().optional(),
   DesiredRevision: z.coerce
     .bigint()
@@ -3150,6 +3469,9 @@ export const zStacksCollectorStatus = z.object({
     })
     .optional(),
   Digest: z.string().optional(),
+  ElasticConnection: zLogexportElasticTarget.optional(),
+  ElasticRetiredKey: z.string().optional(),
+  ElasticVersion: z.int().optional(),
   External: zLogexportExternalCollector.optional(),
   Failures: z
     .int()
@@ -3299,6 +3621,7 @@ export const zStacksLogReplica = z.object({
 });
 
 export const zStacksLogRow = z.object({
+  ArchiveVersions: z.array(zStacksArchiveVersion).optional(),
   Codec: z.string().optional(),
   ConditionCount: z.int().optional(),
   ConfigVersion: z.int().optional(),
@@ -3647,6 +3970,138 @@ export const zTemplatesFileResponse = z.object({
 export const zTemplatesListResponse = z.object({
   templates: z.array(zPortainerTemplate).optional(),
   version: z.string().optional(),
+});
+
+export const zTrafficObservedRoute = z.object({
+  AverageMs: z.number().optional(),
+  Bytes: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  CanaryCount: z.int().optional(),
+  Count: z.int().optional(),
+  DurationCount: z.int().optional(),
+  Enabled: z.boolean().optional(),
+  Http2xx: z.int().optional(),
+  Http3xx: z.int().optional(),
+  Http4xx: z.int().optional(),
+  Http5xx: z.int().optional(),
+  ID: z.string().optional(),
+  LastSeen: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  P95Ms: z.int().optional(),
+  TCP: z.boolean().optional(),
+});
+
+export const zTrafficObserved = z.object({
+  ContainerID: z.string().optional(),
+  EndpointID: z.int().optional(),
+  From: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Revision: z.int().optional(),
+  Routes: z.array(zTrafficObservedRoute).optional(),
+  SampledAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Skipped: z.int().optional(),
+  Status: z.string().optional(),
+  Truncated: z.boolean().optional(),
+  Window: z.int().optional(),
+});
+
+export const zTrafficTopologyTarget = z.object({
+  Address: z.string().optional(),
+  Backup: z.boolean().optional(),
+  Canary: z.boolean().optional(),
+  CreationDate: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Port: z.int().optional(),
+  Service: z.string().optional(),
+  StackID: z.int().optional(),
+  TLS: z.boolean().optional(),
+  Weight: z.int().optional(),
+});
+
+export const zTrafficTopologyRoute = z.object({
+  AccessLog: z.boolean().optional(),
+  Address: z.string().optional(),
+  HTTPSPort: z.int().optional(),
+  Host: z.string().optional(),
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Maintenance: z.boolean().optional(),
+  Path: z.string().optional(),
+  Port: z.int().optional(),
+  Redirect: z.boolean().optional(),
+  Targets: z.array(zTrafficTopologyTarget).optional(),
+});
+
+export const zTrafficTopology = z.object({
+  ContainerID: z.string().optional(),
+  Created: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Installed: z.boolean().optional(),
+  NetworkMode: z.string().optional(),
+  Revision: z.int().optional(),
+  Routes: z.array(zTrafficTopologyRoute).optional(),
+  Status: z.string().optional(),
+});
+
+export const zEndpointsTopologyResponse = z.object({
+  EndpointID: z.int().optional(),
+  History: z.array(zTrafficTopology).optional(),
+  Logs: zLogexportTopology.optional(),
+  SampledAt: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Stacks: z.array(zEndpointsTopologyStack).optional(),
+  Traffic: zTrafficTopology.optional(),
+  Unavailable: z.array(z.string()).optional(),
 });
 
 export const zUnstructuredUnstructured = z.object({
@@ -5702,6 +6157,8 @@ export const zWorkflowsWorkflow = z.object({
 export const zKubernetesK8sDeploymentWriteRequest2 =
   zKubernetesK8sDeploymentWriteRequest;
 
+export const zCredentialsPayload2 = zCredentialsPayload;
+
 /**
  * Ingress controllers
  */
@@ -6429,6 +6886,25 @@ export const zEndpointAssociationDeletePath = z.object({
  */
 export const zEndpointAssociationDeleteResponse = z.void();
 
+export const zPostEndpointsByIdDockerV2BrowseMkdirHeaders = z.object({
+  'X-PortainerAgent-Target': z.string().optional(),
+});
+
+export const zPostEndpointsByIdDockerV2BrowseMkdirPath = z.object({
+  id: z.int(),
+});
+
+export const zPostEndpointsByIdDockerV2BrowseMkdirQuery = z.object({
+  volumeID: z.string(),
+  parent: z.string(),
+  path: z.string(),
+});
+
+/**
+ * Directory exists
+ */
+export const zPostEndpointsByIdDockerV2BrowseMkdirResponse = z.void();
+
 export const zPostEndpointsByIdDockerV2BrowsePutBody = z.object({
   Path: z.string(),
   file: z.union([z.instanceof(Blob), z.instanceof(File)]),
@@ -6622,6 +7098,35 @@ export const zEndpointSnapshotPath = z.object({
  */
 export const zEndpointSnapshotResponse = z.void();
 
+export const zEndpointTopologyPath = z.object({
+  id: z.int(),
+});
+
+export const zEndpointTopologyQuery = z.object({
+  layers: z.string().optional(),
+});
+
+/**
+ * OK
+ */
+export const zEndpointTopologyResponse = zEndpointsTopologyResponse;
+
+export const zEndpointTopologyObservedPath = z.object({
+  id: z.int(),
+});
+
+export const zEndpointTopologyObservedQuery = z.object({
+  window: z
+    .union([z.literal(60), z.literal(300), z.literal(900), z.literal(3600)])
+    .optional()
+    .default(300),
+});
+
+/**
+ * OK
+ */
+export const zEndpointTopologyObservedResponse = zTrafficObserved;
+
 /**
  * List of environments to delete, with optional deleteCluster flag to clean-up associated resources (cloud environments only)
  */
@@ -6659,6 +7164,75 @@ export const zEndpointSnapshotsResponse = z.void();
  */
 export const zEndpointSummaryCountsResponse =
   zEndpointsEnvironmentSummaryCountsResponse;
+
+/**
+ * OK
+ */
+export const zGitOpsCredentialsListResponse = z.array(zCredentialsView);
+
+/**
+ * Git credential payload
+ */
+export const zGitOpsCredentialCreateBody = zCredentialsPayload2;
+
+/**
+ * Created
+ */
+export const zGitOpsCredentialCreateResponse = zCredentialsSaveResponse;
+
+export const zGitOpsCredentialDeletePath = z.object({
+  id: z.int(),
+});
+
+/**
+ * No Content
+ */
+export const zGitOpsCredentialDeleteResponse = z.void();
+
+/**
+ * Git credential payload
+ */
+export const zGitOpsCredentialUpdateBody = zCredentialsPayload2;
+
+export const zGitOpsCredentialUpdatePath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zGitOpsCredentialUpdateResponse = zCredentialsSaveResponse;
+
+/**
+ * Source assignment payload
+ */
+export const zGitOpsCredentialAssignBody = zCredentialsAssignment;
+
+export const zGitOpsCredentialAssignPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zGitOpsCredentialAssignResponse = zCredentialsReport;
+
+/**
+ * OK
+ */
+export const zGitOpsCredentialCandidatesResponse = z.array(
+  zCredentialsCandidate
+);
+
+/**
+ * Git credential test payload
+ */
+export const zGitOpsCredentialTestBody = zCredentialsPayload;
+
+/**
+ * OK
+ */
+export const zGitOpsCredentialTestResponse = zCredentialsReport;
 
 /**
  * Template details
@@ -8236,6 +8810,57 @@ export const zLdapCheckResponse = z.void();
 export const zMotdResponse = zMotdMotd;
 
 /**
+ * OK
+ */
+export const zNetworkMapListResponse = z.array(zNetworkmapsSummary);
+
+/**
+ * Diagram with revision 0
+ */
+export const zNetworkMapCreateBody = zNetworkmapsPayload;
+
+/**
+ * OK
+ */
+export const zNetworkMapCreateResponse = zNetworkmapsDiagram;
+
+export const zNetworkMapDeletePath = z.object({
+  id: z.string(),
+});
+
+export const zNetworkMapDeleteQuery = z.object({
+  revision: z.int(),
+});
+
+/**
+ * Deleted
+ */
+export const zNetworkMapDeleteResponse = z.void();
+
+export const zNetworkMapInspectPath = z.object({
+  id: z.string(),
+});
+
+/**
+ * OK
+ */
+export const zNetworkMapInspectResponse = zNetworkmapsDiagram;
+
+/**
+ * Diagram with current revision
+ */
+export const zNetworkMapUpdateBody = zNetworkmapsPayload;
+
+export const zNetworkMapUpdatePath = z.object({
+  id: z.string(),
+});
+
+/**
+ * OK
+ */
+export const zNetworkMapUpdateResponse = zNetworkmapsDiagram;
+
+/**
  * Success
  */
 export const zRegistryListResponse = z.array(zPortainerRegistry);
@@ -8708,6 +9333,20 @@ export const zLogMappingUpdateQuery = z.object({
  */
 export const zLogMappingUpdateResponse = zLogexportChangeResult;
 
+/**
+ * Host rule, saved version, service, interval and filters
+ */
+export const zLogArchiveBody = zStacksArchiveRequest;
+
+export const zLogArchiveQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zLogArchiveResponse = zStacksArchiveResponse;
+
 export const zLogCollectorQuery = z.object({
   environmentId: z.int(),
   requestId: z.string().optional(),
@@ -8777,6 +9416,43 @@ export const zLogCollectorRetentionQuery = z.object({
  * Worker confirmation
  */
 export const zLogCollectorRetentionResponse = zLogexportWorkerResult;
+
+export const zLogElasticsearchSettingsQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zLogElasticsearchSettingsResponse = zStacksElasticSettings;
+
+/**
+ * Last observed connection version
+ */
+export const zLogElasticsearchCheckBody = zStacksElasticCheck;
+
+export const zLogElasticsearchCheckQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zLogElasticsearchCheckResponse = zStacksElasticCheckResult;
+
+/**
+ * Connection settings including the last observed version
+ */
+export const zLogElasticsearchUpdateBody = zStacksElasticUpdate;
+
+export const zLogElasticsearchUpdateQuery = z.object({
+  environmentId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zLogElasticsearchUpdateResponse = zStacksElasticSettings;
 
 export const zLogRetentionQuery = z.object({
   environmentId: z.int(),

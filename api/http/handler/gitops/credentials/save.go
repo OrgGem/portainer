@@ -3,6 +3,7 @@ package credentials
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices/team"
 	users "github.com/portainer/portainer/api/dataservices/user"
 	gittypes "github.com/portainer/portainer/api/git/types"
+	cred "github.com/portainer/portainer/api/gitops/credentials"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/response"
 )
@@ -53,6 +55,54 @@ func (h *Handler) link(tx portainer.Transaction, user source.UserContext, id int
 	return nil
 }
 
+type saveResponse struct {
+	ID      int    `json:"id"`
+	Version uint64 `json:"version"`
+}
+
+// @id GitOpsCredentialCreate
+// @summary Create a reusable Git credential
+// @description Creates a new reusable Git credential (optionally converting an existing inline source token).
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @accept json
+// @produce json
+// @param body body payload true "Git credential payload"
+// @success 201 {object} saveResponse
+// @failure 400 "Invalid request or connection check failed"
+// @failure 403 "Access denied"
+// @failure 404 "Source not found"
+// @failure 409 "Duplicate name or concurrent change"
+// @failure 500 "Server error"
+// @router /gitops/credentials [post]
+func (h *Handler) create(w http.ResponseWriter, r *http.Request, user source.UserContext, id int) *httperror.HandlerError {
+	return h.save(w, r, user, id)
+}
+
+// @id GitOpsCredentialUpdate
+// @summary Update a reusable Git credential
+// @description Updates metadata, access grants, or rotates the personal access token of an existing Git credential.
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @accept json
+// @produce json
+// @param id path int true "Credential ID"
+// @param body body payload true "Git credential payload"
+// @success 200 {object} saveResponse
+// @failure 400 "Invalid request or connection check failed"
+// @failure 403 "Access denied"
+// @failure 404 "Credential not found"
+// @failure 409 "Duplicate name or version conflict"
+// @failure 500 "Server error"
+// @router /gitops/credentials/{id} [put]
+func (h *Handler) update(w http.ResponseWriter, r *http.Request, user source.UserContext, id int) *httperror.HandlerError {
+	return h.save(w, r, user, id)
+}
+
 func (h *Handler) save(w http.ResponseWriter, r *http.Request, user source.UserContext, id int) *httperror.HandlerError {
 	var p payload
 	if err := decode(w, r, &p); err != nil {
@@ -73,35 +123,11 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request, user source.UserC
 		if err := r.Context().Err(); err != nil {
 			return err
 		}
-		// Check grants in the same transaction as the new policy. Unknown IDs
-		// must not confer access to future accounts.
-		conn := h.db.Connection()
-		for _, uid := range ch.next.UserAccesses {
-			if exists, err := tx.KeyExists(users.BucketName, conn.ConvertToKey(int(uid))); err != nil {
-				return err
-			} else if !exists {
-				return errInvalidGrant
-			}
-		}
-		for _, tid := range ch.next.TeamAccesses {
-			if exists, err := tx.KeyExists(team.BucketName, conn.ConvertToKey(int(tid))); err != nil {
-				return err
-			} else if !exists {
-				return errInvalidGrant
-			}
-		}
-		all, err := h.store.List(tx)
-		if err != nil {
-			return err
-		}
-		for _, c := range all {
-			if c.ID != id && strings.EqualFold(c.Name, ch.next.Name) {
-				return errDuplicate
-			}
-		}
+		var current *cred.Credential
 		action := "Created"
 		if id != 0 {
-			current, err := h.store.Read(tx, id)
+			var err error
+			current, err = h.store.Read(tx, id)
 			if err != nil {
 				return err
 			}
@@ -115,6 +141,54 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request, user source.UserC
 			}
 		} else if p.SourceID != 0 {
 			action = fmt.Sprintf("Converted source #%d", p.SourceID)
+		}
+		// Check grants in the same transaction as the new policy. Unknown IDs
+		// must not confer access to future accounts. On updates, silently prune
+		// grants that were already on the credential before the account/team was
+		// deleted so emergency PAT rotation is never blocked.
+		conn := h.db.Connection()
+		if len(ch.next.UserAccesses) > 0 {
+			validUsers := make([]portainer.UserID, 0, len(ch.next.UserAccesses))
+			for _, uid := range ch.next.UserAccesses {
+				exists, err := tx.KeyExists(users.BucketName, conn.ConvertToKey(int(uid)))
+				if err != nil {
+					return err
+				}
+				if !exists {
+					if current != nil && slices.Contains(current.UserAccesses, uid) {
+						continue
+					}
+					return errInvalidGrant
+				}
+				validUsers = append(validUsers, uid)
+			}
+			ch.next.UserAccesses = validUsers
+		}
+		if len(ch.next.TeamAccesses) > 0 {
+			validTeams := make([]portainer.TeamID, 0, len(ch.next.TeamAccesses))
+			for _, tid := range ch.next.TeamAccesses {
+				exists, err := tx.KeyExists(team.BucketName, conn.ConvertToKey(int(tid)))
+				if err != nil {
+					return err
+				}
+				if !exists {
+					if current != nil && slices.Contains(current.TeamAccesses, tid) {
+						continue
+					}
+					return errInvalidGrant
+				}
+				validTeams = append(validTeams, tid)
+			}
+			ch.next.TeamAccesses = validTeams
+		}
+		all, err := h.store.List(tx)
+		if err != nil {
+			return err
+		}
+		for _, c := range all {
+			if c.ID != id && strings.EqualFold(c.Name, ch.next.Name) {
+				return errDuplicate
+			}
 		}
 		var fresh []portainer.Source
 		if ch.verify {
@@ -148,7 +222,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request, user source.UserC
 	if id == 0 {
 		status = http.StatusCreated
 	}
-	return response.JSONWithStatus(w, map[string]any{"id": ch.next.ID, "version": ch.next.Version}, status)
+	return response.JSONWithStatus(w, saveResponse{ID: ch.next.ID, Version: ch.next.Version}, status)
 }
 
 type assignment struct {
@@ -157,6 +231,24 @@ type assignment struct {
 	Version   uint64               `json:"version"`
 }
 
+// @id GitOpsCredentialAssign
+// @summary Assign a Git credential to existing GitOps sources
+// @description Validates and optionally links a saved Git credential to one or more GitOps Git sources.
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @accept json
+// @produce json
+// @param id path int true "Credential ID"
+// @param body body assignment true "Source assignment payload"
+// @success 200 {object} report
+// @failure 400 "Invalid selection"
+// @failure 403 "Access denied"
+// @failure 404 "Credential not found"
+// @failure 409 "Credential or source changed"
+// @failure 500 "Server error"
+// @router /gitops/credentials/{id}/assign [post]
 func (h *Handler) assign(w http.ResponseWriter, r *http.Request, user source.UserContext, id int) *httperror.HandlerError {
 	var p assignment
 	if err := decode(w, r, &p); err != nil {

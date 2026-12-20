@@ -2,6 +2,7 @@ package credentials
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -148,4 +149,68 @@ func (s *Store) RecordEvent(tx portainer.Transaction, id int, event Event) error
 
 func (s *Store) Delete(tx portainer.Transaction, id int) error {
 	return tx.DeleteObject(bucket, s.conn.ConvertToKey(id))
+}
+
+// RemoveUserAccess prunes a deleted user from every stored Git credential's
+// access list without bumping Version or invalidating linked deployments.
+func (s *Store) RemoveUserAccess(tx portainer.Transaction, userID portainer.UserID) error {
+	if userID <= 0 {
+		return nil
+	}
+	if err := tx.SetServiceName(bucket); err != nil {
+		return err
+	}
+	list, err := s.List(tx)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		c := &list[i]
+		if !slices.Contains(c.UserAccesses, userID) {
+			continue
+		}
+		filtered := make([]portainer.UserID, 0, len(c.UserAccesses)-1)
+		for _, id := range c.UserAccesses {
+			if id != userID {
+				filtered = append(filtered, id)
+			}
+		}
+		c.UserAccesses = filtered
+		if err := s.write(tx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RemoveTeamAccess prunes a deleted team from every stored Git credential's
+// access list without bumping Version or invalidating linked deployments.
+func (s *Store) RemoveTeamAccess(tx portainer.Transaction, teamID portainer.TeamID) error {
+	if teamID <= 0 {
+		return nil
+	}
+	if err := tx.SetServiceName(bucket); err != nil {
+		return err
+	}
+	list, err := s.List(tx)
+	if err != nil {
+		return err
+	}
+	for i := range list {
+		c := &list[i]
+		if !slices.Contains(c.TeamAccesses, teamID) {
+			continue
+		}
+		filtered := make([]portainer.TeamID, 0, len(c.TeamAccesses)-1)
+		for _, id := range c.TeamAccesses {
+			if id != teamID {
+				filtered = append(filtered, id)
+			}
+		}
+		c.TeamAccesses = filtered
+		if err := s.write(tx, c); err != nil {
+			return err
+		}
+	}
+	return nil
 }

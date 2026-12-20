@@ -237,3 +237,18 @@ func TestVectorCollectorUTCRotation(t *testing.T) {
 		require.ElementsMatch(t, expected, got)
 	}
 }
+
+func TestRenderCollectorInputNormalizesCRLF(t *testing.T) {
+	crlf := strings.ReplaceAll(collectorInput, "\n", "\r\n")
+	require.Contains(t, crlf, "__TEXT_FIELDS__\r\n")
+
+	renderedEmpty := renderCollectorInput(crlf, accessPattern, "")
+	require.NotContains(t, renderedEmpty, "__TEXT_FIELDS__")
+	require.NotContains(t, renderedEmpty, "__ACCESS_PATTERN__")
+	require.NotContains(t, renderedEmpty, "\r")
+
+	renderedText := renderCollectorInput(crlf, accessPattern, "app = {}\n")
+	require.NotContains(t, renderedText, "__TEXT_FIELDS__")
+	require.Contains(t, renderedText, "app = {}\n")
+	require.NotContains(t, renderedText, "\r")
+}

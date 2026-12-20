@@ -554,7 +554,7 @@ export function FieldEditor({
                           <td>
                             <input
                               className="form-control min-w-[80px]"
-                              maxLength={100}
+                              maxLength={256}
                               aria-label={`${prefix}Default ${row}`}
                               value={f.Default}
                               onChange={(e) =>

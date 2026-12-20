@@ -216,4 +216,137 @@ describe('Git credentials', () => {
     );
     await waitFor(() => expect(apply).toBeDisabled());
   });
+
+  it('syncs credential version when untouched and recovers cleanly from 409 conflicts when dirty', async () => {
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const user = userEvent.setup();
+      const put = vi.fn();
+      let attempt = 0;
+      server.use(
+        http.put('/api/gitops/credentials/1', async ({ request }) => {
+          put(await request.json());
+          attempt += 1;
+          if (attempt === 1) {
+            return HttpResponse.json(
+              {
+                message:
+                  'credential or source changed, refresh and try again',
+              },
+              { status: 409 }
+            );
+          }
+          return HttpResponse.json({ id: 1, version: 4 });
+        }),
+        http.get('/api/gitops/credentials', () =>
+          HttpResponse.json([
+            { ...credential, version: 3, name: 'Platform v3' },
+          ])
+        )
+      );
+
+      const Wrapper = withTestQueryProvider(
+        ({ item }: { item: GitCredential }) => (
+          <CredentialForm credential={item} />
+        )
+      );
+      const { rerender } = render(<Wrapper item={credential} />);
+
+      // Untouched form automatically syncs to the newer version.
+      rerender(
+        <Wrapper item={{ ...credential, version: 3, name: 'Platform v3' }} />
+      );
+      expect(screen.getByLabelText(/^Name/i)).toHaveValue('Platform v3');
+
+      // Dirty form shows conflict warning on 409 and allows reloading the latest version.
+      const nameInput = screen.getByLabelText(/^Name/i);
+      await user.clear(nameInput);
+      await user.type(nameInput, 'Local edit');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      expect(
+        await screen.findByText(/Credential updated elsewhere/i)
+      ).toBeVisible();
+      expect(put.mock.calls[0][0]).toMatchObject({ version: 3 });
+
+      // Server advances to version 4; reload latest resets form and submits version 4.
+      rerender(
+        <Wrapper item={{ ...credential, version: 4, name: 'Platform v4' }} />
+      );
+      await user.click(screen.getByRole('button', { name: 'Reload latest' }));
+      expect(screen.getByLabelText(/^Name/i)).toHaveValue('Platform v4');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      await waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+      expect(put.mock.calls[1][0]).toMatchObject({
+        version: 4,
+        name: 'Platform v4',
+      });
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('does not disable saving when only the optional test repository URL is invalid', async () => {
+    const user = userEvent.setup();
+    const Form = withTestQueryProvider(() => (
+      <CredentialForm credential={credential} />
+    ));
+    render(<Form />);
+    await user.type(
+      screen.getByLabelText('Repository URL'),
+      'https://other.example.com/nope/repo'
+    );
+    expect(
+      screen.getByRole('button', { name: 'Test connection' })
+    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
+  });
+
+  it('keeps assignment usable when a previously selected candidate disappears on refetch', async () => {
+    const user = userEvent.setup();
+    const posted = vi.fn();
+    server.use(
+      http.post('/api/gitops/credentials/1/assign', async ({ request }) => {
+        posted(await request.json());
+        return HttpResponse.json({ success: true, results: [] });
+      })
+    );
+    const second: Candidate = { ...source, id: 4, name: 'Reporting' };
+    const Wrapper = withTestQueryProvider(
+      ({ items }: { items: Candidate[] }) => (
+        <AssignmentForm credential={credential} candidates={items} />
+      )
+    );
+    const { rerender } = render(<Wrapper items={[source, second]} />);
+
+    await user.click(screen.getByLabelText('Payments'));
+    await user.click(screen.getByLabelText('Reporting'));
+    await user.click(
+      screen.getByRole('button', { name: 'Preview assignment' })
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Apply assignment' })
+      ).toBeEnabled()
+    );
+
+    // Candidate 4 disappears after background refresh.
+    rerender(<Wrapper items={[source]} />);
+    expect(
+      screen.getByRole('button', { name: 'Apply assignment' })
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Preview assignment' })
+    ).toBeEnabled();
+    await user.click(
+      screen.getByRole('button', { name: 'Preview assignment' })
+    );
+    await waitFor(() =>
+      expect(posted).toHaveBeenLastCalledWith({
+        sourceIds: [3],
+        version: 2,
+        dryRun: true,
+      })
+    );
+  });
 });

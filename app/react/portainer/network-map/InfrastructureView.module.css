@@ -71,12 +71,16 @@
   border: 0;
 }
 .message {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   padding: 9px 16px;
   border-left: 3px solid #d59d18;
   background: #d59d1812;
   font-size: 13px;
 }
-.message button {
+.editor .message button {
   display: inline-flex;
 }
 .workspace {

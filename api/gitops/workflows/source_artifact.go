@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"errors"
 	"fmt"
 
 	portainer "github.com/portainer/portainer/api"
@@ -238,6 +239,40 @@ func FindOrCreateGitSource(tx gitSourceStore, userContext source.UserContext, sr
 	return tx.Source().FindOrCreateGitSource(userContext, src)
 }
 
+// ErrSourceConnectionChanged is returned when a linked Git source's URL,
+// authentication/credential, or TLS configuration changed while an operation
+// was in flight.
+var ErrSourceConnectionChanged = errors.New("linked Git source connection changed, refresh the stack and try again")
+
+func checkWorkflowGitSourceConnection(src *portainer.Source, cfg *gittypes.RepoConfig) (bool, error) {
+	if src.Git == nil {
+		return false, fmt.Errorf("source %d has no git configuration", src.ID)
+	}
+
+	// Recheck the live source in this transaction. The source may have
+	// been linked or rotated while a stack operation was in flight.
+	connectionChanged := !cfg.Authentication.Equal(src.Git.Authentication) || cfg.TLSSkipVerify != src.Git.TLSSkipVerify
+	if (cfg.URL != src.Git.URL || connectionChanged) &&
+		((src.Git.Authentication != nil && src.Git.Authentication.GitCredentialID != 0) ||
+			(cfg.Authentication != nil && cfg.Authentication.GitCredentialID != 0)) {
+		return true, ErrSourceConnectionChanged
+	}
+
+	return connectionChanged, nil
+}
+
+// ValidateWorkflowGitSourceConnection checks that a linked Git source has not
+// changed its connection settings since cfg was loaded.
+func ValidateWorkflowGitSourceConnection(tx gitSourceStore, userContext source.UserContext, sourceID portainer.SourceID, cfg *gittypes.RepoConfig) error {
+	src, err := tx.Source().Read(userContext, sourceID)
+	if err != nil {
+		return fmt.Errorf("failed to read source: %w", err)
+	}
+
+	_, err = checkWorkflowGitSourceConnection(src, cfg)
+	return err
+}
+
 // SaveWorkflowGitConfig persists URL/auth/TLS on the Source and ref/path/hash on the Artifact
 // matched by matchArtifact. When the URL changes, an existing or new Source is located via
 // FindOrCreateGitSource and the Workflow's SourceID is updated atomically alongside the Artifact fields.
@@ -247,17 +282,9 @@ func SaveWorkflowGitConfig(tx gitSourceStore, userContext source.UserContext, wo
 		return fmt.Errorf("failed to read source: %w", err)
 	}
 
-	if src.Git == nil {
-		return fmt.Errorf("source %d has no git configuration", oldSourceID)
-	}
-
-	// Recheck the live source in this transaction. The source may have
-	// been linked or rotated while a stack operation was in flight.
-	connectionChanged := !cfg.Authentication.Equal(src.Git.Authentication) || cfg.TLSSkipVerify != src.Git.TLSSkipVerify
-	if (cfg.URL != src.Git.URL || connectionChanged) &&
-		((src.Git.Authentication != nil && src.Git.Authentication.GitCredentialID != 0) ||
-			(cfg.Authentication != nil && cfg.Authentication.GitCredentialID != 0)) {
-		return fmt.Errorf("linked Git source connection changed, refresh the stack and try again")
+	connectionChanged, err := checkWorkflowGitSourceConnection(src, cfg)
+	if err != nil {
+		return err
 	}
 
 	newSourceID := oldSourceID

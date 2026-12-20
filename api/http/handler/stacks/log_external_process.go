@@ -28,7 +28,7 @@ awk '/^Uid:/ && $3 == 0 {ok=1} END {exit !ok}' "$proc/status" || exit 47
 tr '\n\000' '\t\n' < "$proc/cmdline" | awk '
 function config(path) {
     if (path == "/config/managed.json") managed++
-    else if (path !~ /^\/[a-zA-Z0-9._+\/-]+$/ || path ~ /^\/config\// || path ~ /\/\.\.?\/|\/\//) bad=1
+    else if (path !~ /^\/[a-zA-Z0-9._+\/-]+$/ || path == "/config" || path ~ /^\/config\// || path ~ /(^|\/)\.\.?($|\/)|\/\//) bad=1
 }
 NR == 1 { next }
 file { config($0); file=0; next }
@@ -41,7 +41,7 @@ value { value=0; next }
 { bad=1 }
 END { exit (bad || file || value || managed != 1) }
 ' || exit 42
-if tr '\n\000' '\t\n' < "$proc/environ" | grep -Eq '^VECTOR_(WATCH_CONFIG=(true|1)|CONFIG_(DIR|JSON|YAML|TOML)=.)'; then
+if tr '\n\000' '\t\n' < "$proc/environ" | grep -Eiq '^VECTOR_(WATCH_CONFIG=(true|1|yes|on)|CONFIG(_(DIR|JSON|YAML|TOML))?=.)'; then
     exit 42
 fi
 # The SIGHUP bit must already be set in the process signal handler mask.

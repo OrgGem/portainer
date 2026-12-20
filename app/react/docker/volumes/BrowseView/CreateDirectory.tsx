@@ -1,5 +1,6 @@
 import { FolderPlus } from 'lucide-react';
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 
 import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 import { notifySuccess } from '@/portainer/services/notifications';
@@ -22,7 +23,16 @@ export function CreateDirectory({
   const [path, setPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const submittingRef = useRef(false);
+  const abortRef = useRef<AbortController | null>(null);
   const validation = validatePath(relativePath, path);
+
+  useEffect(
+    () => () => {
+      abortRef.current?.abort();
+    },
+    []
+  );
 
   return (
     <>
@@ -105,9 +115,12 @@ export function CreateDirectory({
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || validation) {
+    if (submittingRef.current || busy || validation) {
       return;
     }
+    submittingRef.current = true;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setBusy(true);
     setError('');
     try {
@@ -118,15 +131,31 @@ export function CreateDirectory({
           params: { volumeID: volumeId, parent: relativePath, path },
           headers: withAgentTargetHeader(nodeName),
           timeout: 30000,
+          signal: controller.signal,
         }
       );
+      if (controller.signal.aborted) {
+        return;
+      }
       close();
       notifySuccess('Directory ready', path);
       onComplete();
     } catch (e) {
+      if (
+        controller.signal.aborted ||
+        (isAxiosError(e) && e.code === 'ERR_CANCELED')
+      ) {
+        return;
+      }
       setError(parseAxiosError(e, 'Unable to create directory').message);
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+      }
+      submittingRef.current = false;
+      if (!controller.signal.aborted) {
+        setBusy(false);
+      }
     }
   }
 }

@@ -406,7 +406,7 @@ function SearchPanel({
                 types defined in your Elasticsearch index template.
               </p>
               <FieldEditor
-                key={[service, ...(containerIDs ?? ['all'])].join('/')}
+                key={service}
                 elastic={{ environmentId: env.ID, stackId: source.StackID }}
                 parser={parser}
                 format={format}

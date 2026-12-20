@@ -107,6 +107,7 @@ func TestSharing(t *testing.T) {
 func TestReauthorizeScope(t *testing.T) {
 	h, db := setup(t)
 	owner := actor{11, portainer.UnscopedToken, portainer.AdministratorRole}
+	other := actor{21, portainer.UnscopedToken, portainer.AdministratorRole}
 	scoped := actor{11, 1, portainer.AdministratorRole}
 	demoted := actor{11, portainer.UnscopedToken, portainer.StandardUserRole}
 	demoted.check(t, h, "GET", "", "", 403)
@@ -120,10 +121,48 @@ func TestReauthorizeScope(t *testing.T) {
 	require.JSONEq(t, "[]", scoped.check(t, h, "GET", "", "", 200))
 	scoped.check(t, h, "PUT", path, write(1, "edit", "1"), 404)
 	scoped.check(t, h, "DELETE", path+"?revision=1", "", 404)
+
+	// Deleting a referenced environment hides the diagram from collaborators and
+	// endpoint-scoped tokens, while allowing the unscoped owner to inspect,
+	// repair (by dropping the deleted environment), or delete it.
 	require.NoError(t, db.Endpoint().DeleteEndpoint(2))
-	require.JSONEq(t, "[]", owner.check(t, h, "GET", "", "", 200))
+	require.JSONEq(t, "[]", other.check(t, h, "GET", "", "", 200))
+	other.check(t, h, "GET", path, "", 404)
+	other.check(t, h, "PUT", path, write(1, "edit", "1"), 404)
+	other.check(t, h, "DELETE", path+"?revision=1", "", 404)
+	require.JSONEq(t, "[]", scoped.check(t, h, "GET", "", "", 200))
+	scoped.check(t, h, "GET", path, "", 404)
+	scoped.check(t, h, "PUT", path, write(1, "edit", "1"), 404)
+	scoped.check(t, h, "DELETE", path+"?revision=1", "", 404)
+
+	require.Contains(t, owner.check(t, h, "GET", "", "", 200), saved.ID)
+	owner.check(t, h, "GET", path, "", 200)
+	owner.check(t, h, "PUT", path, write(1, "edit", "1,2"), 403)
+	owner.check(t, h, "PUT", path, write(1, "edit", "1"), 200)
+	// Once repaired, collaborators can read the diagram again.
+	other.check(t, h, "GET", path, "", 200)
+}
+
+func TestOwnerCanDeleteFullyOrphanedDiagram(t *testing.T) {
+	h, db := setup(t)
+	owner := actor{11, portainer.UnscopedToken, portainer.AdministratorRole}
+	other := actor{21, portainer.UnscopedToken, portainer.AdministratorRole}
+	scoped := actor{11, 1, portainer.AdministratorRole}
+
+	var saved Diagram
+	require.NoError(t, json.Unmarshal([]byte(owner.check(t, h, "POST", "", write(0, "view", "2"), 200)), &saved))
+	path := "/" + saved.ID
+
+	require.NoError(t, db.Endpoint().DeleteEndpoint(2))
+	require.JSONEq(t, "[]", other.check(t, h, "GET", "", "", 200))
+	other.check(t, h, "GET", path, "", 404)
+	require.JSONEq(t, "[]", scoped.check(t, h, "GET", "", "", 200))
+	scoped.check(t, h, "GET", path, "", 404)
+
+	require.Contains(t, owner.check(t, h, "GET", "", "", 200), saved.ID)
+	owner.check(t, h, "GET", path, "", 200)
+	owner.check(t, h, "DELETE", path+"?revision=1", "", 204)
 	owner.check(t, h, "GET", path, "", 404)
-	owner.check(t, h, "PUT", path, write(1, "edit", "1"), 404)
 }
 
 func TestConcurrentSave(t *testing.T) {

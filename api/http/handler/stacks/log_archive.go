@@ -162,7 +162,7 @@ func (h *Handler) logArchive(w http.ResponseWriter, r *http.Request) *httperror.
 	case reg.HostID != "" && reg.ContainerID != "":
 		err = h.readManagedArchive(ctx, ep, reg, dir, rule.Definition.Format.Codec, q.From, q.Until, visit)
 	case ep.Type == portainer.DockerEnvironment && reg.HostID == "" && reg.ContainerID == "" && h.exports != nil && h.exports.host != nil:
-		err = h.exports.host.VisitArchive(ctx, dir, q.From, q.Until, visit)
+		err = h.exports.host.VisitArchiveCodec(ctx, dir, rule.Definition.Format.Codec, q.From, q.Until, visit)
 	default:
 		return httperror.Conflict("No readable Host archive is configured for this environment.", nil)
 	}

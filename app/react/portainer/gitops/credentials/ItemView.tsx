@@ -25,11 +25,16 @@ export function ItemView() {
   return (
     <>
       <PageHeader
+        title={credential?.name ?? 'Credential'}
         breadcrumbs={[
           { label: 'Git Credentials', link: '^' },
           credential?.name ?? 'Credential',
         ]}
         reload
+        loading={query.isFetching}
+        onReload={() => {
+          query.refetch();
+        }}
       />
       <div className="mx-4 space-y-4 pb-4">
         {query.isLoading && <InlineLoader>Loading credential...</InlineLoader>}

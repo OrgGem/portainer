@@ -1,6 +1,9 @@
+import { useEffect } from 'react';
 import { useFormikContext } from 'formik';
 
+import { useIsPureAdmin } from '@/react/hooks/useUser';
 import { EditDetails } from '@/react/portainer/access-control/EditDetails';
+import { ResourceControlOwnership } from '@/react/portainer/access-control/types';
 
 import { Widget } from '@@/Widget';
 
@@ -9,6 +12,21 @@ import { FormValues } from '../type';
 
 export function AccessControlStep() {
   const { values, errors, setValues } = useFormikContext<FormValues>();
+  const isPureAdmin = useIsPureAdmin();
+  const isPublicVisible =
+    isPureAdmin || values.git.authentication.mode !== 'saved';
+
+  useEffect(() => {
+    if (
+      !isPublicVisible &&
+      values.ownership === ResourceControlOwnership.PUBLIC
+    ) {
+      setValues((current) => ({
+        ...current,
+        ownership: ResourceControlOwnership.PRIVATE,
+      }));
+    }
+  }, [isPublicVisible, setValues, values.ownership]);
 
   return (
     <>
@@ -29,7 +47,7 @@ export function AccessControlStep() {
             }));
           }}
           errors={errors}
-          isPublicVisible
+          isPublicVisible={isPublicVisible}
         />
       </Widget.Body>
     </>

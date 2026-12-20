@@ -10,6 +10,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices/source"
 	gittypes "github.com/portainer/portainer/api/git/types"
 	"github.com/portainer/portainer/api/git/update"
+	"github.com/portainer/portainer/api/gitops/workflows"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/stackutils"
@@ -245,6 +246,9 @@ func (handler *Handler) stackUpdateGit(w http.ResponseWriter, r *http.Request) *
 
 		return err
 	}); err != nil {
+		if errors.Is(err, workflows.ErrSourceConnectionChanged) {
+			return httperror.Conflict(err.Error(), err)
+		}
 		return httperror.InternalServerError("Unable to persist the stack changes inside the database", err)
 	}
 

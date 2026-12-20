@@ -4,6 +4,7 @@ FROM ${AGENT_IMAGE} AS agent
 FROM ${VECTOR_IMAGE}
 COPY --from=agent /app/ /app/
 COPY start-agent.sh /app/start-agent.sh
+RUN sed -i 's/\r$//' /app/start-agent.sh && chmod 0755 /app/start-agent.sh
 WORKDIR /app
 ENV PATH="/app:${PATH}"
 ENTRYPOINT ["/bin/sh", "/app/start-agent.sh"]

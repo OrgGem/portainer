@@ -43,7 +43,11 @@ angular.module('portainer.docker').controller('VolumeController', [
 
     function initView() {
       HttpRequestHelper.setPortainerAgentTargetHeader($transition$.params().nodeName);
-      $scope.showBrowseAction = $scope.applicationState.endpoint.mode.agentProxy && (Authentication.isAdmin() || endpoint.SecuritySettings.allowVolumeBrowserForRegularUsers);
+      const hasStandaloneRole = Boolean(Authentication.getUserDetails().standaloneEndpointRoles?.[endpoint.Id]);
+      $scope.showBrowseAction =
+        $scope.applicationState.endpoint.mode.agentProxy &&
+        (Authentication.isAdmin() ||
+          (hasStandaloneRole ? Authentication.hasAuthorizations(['DockerAgentBrowseList']) : endpoint.SecuritySettings.allowVolumeBrowserForRegularUsers));
 
       VolumeService.volume($transition$.params().id)
         .then(function success(data) {

@@ -1,4 +1,5 @@
 import { deviceKinds, DiagramBody, ExportGraph, Point } from './diagram';
+import { maxDiagramBytes } from './diagramValidation';
 import { fallbackLayout } from './topologyLayout';
 
 export type ExportFormat = 'svg' | 'png' | 'csv' | 'md' | 'json';
@@ -127,8 +128,13 @@ function portable(body: DiagramBody, { nodes, edges, index }: Projection) {
     links,
     positions,
   };
+  const pretty = JSON.stringify(document, null, 2);
+  const content =
+    new TextEncoder().encode(pretty).byteLength > maxDiagramBytes
+      ? JSON.stringify(document)
+      : pretty;
   return {
-    content: JSON.stringify(document, null, 2),
+    content,
     nodes: devices.size,
     edges: links.length,
   };

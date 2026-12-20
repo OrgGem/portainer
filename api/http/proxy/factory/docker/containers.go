@@ -18,6 +18,7 @@ import (
 	"github.com/portainer/portainer/api/logs"
 	"github.com/portainer/portainer/api/stacks/stackutils"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/client"
 	"github.com/segmentio/encoding/json"
 )
@@ -88,17 +89,17 @@ func usesCollectorMounts(binds []string, mounts []PartialMount, ext security.Ext
 	if slices.ContainsFunc(referencedVolumeNames(binds, mounts), docker.IsManagedLogCollectorVolume) {
 		return true
 	}
-	if ext.External == nil {
+	if !ext.HasCollector() {
 		return false
 	}
 	for _, bind := range binds {
 		source, _, ok := strings.Cut(bind, ":")
-		if ok && ext.ProtectsMount(source) {
+		if ok && (ext.ProtectsMount(source) || ext.ProtectsHostPath(source)) {
 			return true
 		}
 	}
 	for _, m := range mounts {
-		if ext.ProtectsMount(m.Source) {
+		if ext.ProtectsMount(m.Source) || (strings.EqualFold(m.Type, "bind") && ext.ProtectsHostPath(m.Source)) {
 			return true
 		}
 		if opts := m.VolumeOptions; opts != nil && opts.DriverConfig != nil && usesCollectorDevice(opts.DriverConfig.Options, ext) {
@@ -106,6 +107,18 @@ func usesCollectorMounts(binds []string, mounts []PartialMount, ext security.Ext
 		}
 	}
 	return false
+}
+
+func containerNamespaceRefs(modes ...string) []string {
+	var refs []string
+	for _, mode := range modes {
+		trimmed := strings.TrimSpace(mode)
+		if len(trimmed) < len("container:") || !strings.EqualFold(trimmed[:len("container:")], "container:") {
+			continue
+		}
+		refs = append(refs, strings.TrimSpace(trimmed[len("container:"):]))
+	}
+	return refs
 }
 
 func CheckContainerBindMountRestrictions(ctx context.Context, binds, volumesFrom []string, mounts []PartialMount, getClient func() (*client.Client, error)) error {
@@ -298,6 +311,8 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 		HostConfig struct {
 			Privileged        bool           `json:"Privileged"`
 			PidMode           string         `json:"PidMode"`
+			IpcMode           string         `json:"IpcMode"`
+			UTSMode           string         `json:"UTSMode"`
 			Devices           []any          `json:"Devices"`
 			DeviceCgroupRules []string       `json:"DeviceCgroupRules"`
 			Sysctls           map[string]any `json:"Sysctls"`
@@ -351,7 +366,18 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 		if usesCollectorMounts(host.Binds, host.Mounts, ext) {
 			return forbiddenResponse, ErrBindMountsForbidden
 		}
-		if len(host.VolumesFrom) > 0 {
+		if ext.HasCollector() {
+			if host.Privileged {
+				return forbiddenResponse, ErrPrivilegedModeForbidden
+			}
+			if strings.EqualFold(strings.TrimSpace(host.PidMode), "host") {
+				return forbiddenResponse, ErrPIDHostNamespaceForbidden
+			}
+		}
+		nsRefs := containerNamespaceRefs(host.NetworkMode, host.PidMode, host.IpcMode, host.UTSMode)
+		volNames := referencedVolumeNames(host.Binds, host.Mounts)
+		needClient := len(host.VolumesFrom) > 0 || len(nsRefs) > 0 || (ext.HasCollector() && len(volNames) > 0 && transport.endpoint != nil)
+		if needClient {
 			cli, err := transport.dockerClientFactory.CreateClient(transport.endpoint, request.Header.Get(portainer.PortainerAgentTargetHeader), nil)
 			if err != nil {
 				return nil, err
@@ -368,6 +394,38 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 				}
 				for _, m := range item.Mounts {
 					if docker.IsManagedLogCollectorVolume(m.Name) {
+						return forbiddenResponse, ErrBindMountsForbidden
+					}
+				}
+			}
+			for _, ref := range nsRefs {
+				if ref == "" {
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+				if ext.ContainerID != "" && (ref == ext.ContainerID || strings.HasPrefix(ext.ContainerID, ref)) {
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+				item, err := cli.ContainerInspect(request.Context(), ref)
+				if err != nil {
+					if errdefs.IsNotFound(err) {
+						continue
+					}
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+				if item.ContainerJSONBase == nil || docker.IsManagedInfrastructureContainer(item) || ext.ProtectsContainer(item.ID, item.Mounts) {
+					return forbiddenResponse, ErrBindMountsForbidden
+				}
+			}
+			if ext.HasCollector() {
+				for _, name := range volNames {
+					vol, err := cli.VolumeInspect(request.Context(), name)
+					if err != nil {
+						if errdefs.IsNotFound(err) {
+							continue
+						}
+						return nil, err
+					}
+					if usesCollectorDevice(vol.Options, ext) {
 						return forbiddenResponse, ErrBindMountsForbidden
 					}
 				}

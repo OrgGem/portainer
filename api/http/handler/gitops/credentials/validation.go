@@ -185,6 +185,23 @@ func event(user source.UserContext, action string) cred.Event {
 	return cred.Event{Action: action, UserID: user.ID(), Timestamp: time.Now().Unix()}
 }
 
+// @id GitOpsCredentialTest
+// @summary Test a Git credential against target repositories
+// @description Runs a live Git read check without persisting changes to the credential.
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @accept json
+// @produce json
+// @param body body payload true "Git credential test payload"
+// @success 200 {object} report
+// @failure 400 "Invalid credential or repository"
+// @failure 403 "Access denied"
+// @failure 404 "Credential or source not found"
+// @failure 409 "Credential changed"
+// @failure 500 "Server error"
+// @router /gitops/credentials/test [post]
 func (h *Handler) test(w http.ResponseWriter, r *http.Request, user source.UserContext, _ int) *httperror.HandlerError {
 	var p payload
 	if err := decode(w, r, &p); err != nil {

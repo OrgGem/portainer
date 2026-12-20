@@ -1,5 +1,7 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from '@uirouter/react';
+import { isAxiosError } from 'axios';
 import { KeyRound, PlugZap } from 'lucide-react';
 
 import { notifySuccess } from '@/portainer/services/notifications';
@@ -15,6 +17,7 @@ import { Widget } from '@@/Widget';
 import { AccessFields } from './AccessFields';
 import {
   Candidate,
+  credentialQueryKeys,
   CredentialPayload,
   GitCredential,
   useDeleteCredential,
@@ -56,12 +59,29 @@ function initialSettings({ credential, source }: Props): CredentialPayload {
 
 export function CredentialForm({ credential, source }: Props) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [settings, setSettings] = useState(() =>
     initialSettings({ credential, source })
   );
   const [scopesText, setScopesText] = useState(settings.scopes.join(', '));
   const [repoUrl, setRepoUrl] = useState('');
   const [token, setToken] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [staleConflict, setStaleConflict] = useState(false);
+
+  useEffect(() => {
+    if (!credential || credential.version === settings.version) {
+      return;
+    }
+    if (!dirty) {
+      const latest = initialSettings({ credential });
+      setSettings(latest);
+      setScopesText(latest.scopes.join(', '));
+      setStaleConflict(false);
+    } else {
+      setStaleConflict(true);
+    }
+  }, [credential, dirty, settings.version]);
   const scopes = scopesText
     .split(',')
     .map((s) =>
@@ -115,6 +135,26 @@ export function CredentialForm({ credential, source }: Props) {
 
   return (
     <form className="form-horizontal space-y-4" onSubmit={handleSubmit}>
+      {credential && staleConflict && (
+        <Alert color="warn" title="Credential updated elsewhere">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              This credential changed on the server (version{' '}
+              {credential.version}). Reload the latest settings before saving
+              your changes.
+            </span>
+            <Button
+              type="button"
+              color="secondary"
+              size="small"
+              data-cy="reload-git-credential"
+              onClick={reloadLatest}
+            >
+              Reload latest
+            </Button>
+          </div>
+        </Alert>
+      )}
       {source && (
         <Alert color="info" title={`Link ${source.name}`}>
           Portainer will test the saved token against {source.url} and replace
@@ -215,6 +255,7 @@ export function CredentialForm({ credential, source }: Props) {
                   required={!credential}
                   onChange={(e) => {
                     test.reset();
+                    setDirty(true);
                     setToken(e.target.value);
                   }}
                 />
@@ -256,6 +297,7 @@ export function CredentialForm({ credential, source }: Props) {
                 placeholder="platform, tools/service-api"
                 onChange={(e) => {
                   test.reset();
+                  setDirty(true);
                   setScopesText(e.target.value);
                 }}
               />
@@ -332,7 +374,7 @@ export function CredentialForm({ credential, source }: Props) {
         <LoadingButton
           type="submit"
           data-cy="save-git-credential"
-          disabled={busy || invalid || !!repoError}
+          disabled={busy || invalid}
           isLoading={save.isLoading}
           loadingText="Saving..."
         >
@@ -375,7 +417,21 @@ export function CredentialForm({ credential, source }: Props) {
 
   function update(values: Partial<CredentialPayload>) {
     test.reset();
+    setDirty(true);
     setSettings((previous) => ({ ...previous, ...values }));
+  }
+
+  function reloadLatest() {
+    if (!credential) {
+      return;
+    }
+    test.reset();
+    const latest = initialSettings({ credential });
+    setSettings(latest);
+    setScopesText(latest.scopes.join(', '));
+    setToken('');
+    setDirty(false);
+    setStaleConflict(false);
   }
 
   function changeProvider(provider: string) {
@@ -391,7 +447,7 @@ export function CredentialForm({ credential, source }: Props) {
 
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || invalid || repoError) {
+    if (busy || invalid) {
       return;
     }
     save.mutate(undefined, {
@@ -399,6 +455,12 @@ export function CredentialForm({ credential, source }: Props) {
         finish(
           credential ? 'Git credential updated' : 'Git credential created'
         ),
+      onError: (err) => {
+        if (isAxiosError(err) && err.response?.status === 409) {
+          setStaleConflict(true);
+          queryClient.invalidateQueries(credentialQueryKeys);
+        }
+      },
     });
   }
 

@@ -2,7 +2,7 @@ import { ColumnDef, RowSelectionState } from '@tanstack/react-table';
 import { Database } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
-import { useIsPureAdmin } from '@/react/hooks/useUser';
+import { hasAuthorizations, useCurrentUser } from '@/react/hooks/useUser';
 import { Environment } from '@/react/portainer/environments/types';
 import { isAgentEnvironment } from '@/react/portainer/environments/utils';
 
@@ -63,12 +63,17 @@ export function StackVolumes({
   isSwarm,
 }: Props) {
   const settings = useTableStateWithoutStorage('name');
-  const isAdmin = useIsPureAdmin();
+  const { user, isPureAdmin } = useCurrentUser();
   const isAgent = isAgentEnvironment(environment.Type);
+  const hasStandaloneRole = Boolean(
+    user.StandaloneEndpointRoles?.[environment.Id]
+  );
   const canBrowse =
     isAgent &&
-    (isAdmin ||
-      !!environment.SecuritySettings?.allowVolumeBrowserForRegularUsers);
+    (isPureAdmin ||
+      (hasStandaloneRole
+        ? hasAuthorizations(user, 'DockerAgentBrowseList', environment.Id)
+        : !!environment.SecuritySettings?.allowVolumeBrowserForRegularUsers));
 
   // Picking a container here must never select it for bulk actions. A new
   // checkbox selection in the containers table takes priority over the picker.

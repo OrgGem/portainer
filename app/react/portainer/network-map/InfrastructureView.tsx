@@ -19,7 +19,7 @@ import { useCopy } from '@@/buttons/CopyButton/useCopy';
 import { Diagram, DiagramBody, Selection } from './diagram';
 import type { Host, Inventory, LocalLink, Resource } from './graph';
 import { browserCables, diagramGraph } from './diagramGraph';
-import { useDiagram } from './useDiagram';
+import { pruneEnvironments, useDiagram } from './useDiagram';
 import {
   InfrastructureCanvas,
   infrastructurePositions,
@@ -71,6 +71,9 @@ export function InfrastructureView(props: Props) {
     environmentIds,
   });
   const { body, base, owner, readOnly, busy, dirty, library } = editor;
+  const missingEnvironments = owner
+    ? body.environmentIds.filter((id) => !environmentIds.includes(id))
+    : [];
   const [selection, select] = useState<Selection>();
   const [mode, setMode] = useState<'inspect' | 'device' | 'cable'>('inspect');
   const [sharing, setSharing] = useState(false);
@@ -160,7 +163,9 @@ export function InfrastructureView(props: Props) {
           maxLength={100}
           disabled={readOnly || busy}
           value={body.name}
-          onChange={(e) => editor.change({ ...body, name: e.target.value })}
+          onChange={(e) =>
+            editor.change({ ...body, name: e.target.value }, 'name')
+          }
         />
         <span className={styles.status} role="status">
           {base?.access === 'private' || !base ? (
@@ -228,7 +233,7 @@ export function InfrastructureView(props: Props) {
       </div>
       {sharing && base && (
         <Sharing
-          key={base.id}
+          key={`${base.id}-${base.access}`}
           diagram={base}
           owner={owner}
           busy={busy || editing}
@@ -324,6 +329,21 @@ export function InfrastructureView(props: Props) {
       {editor.error && (
         <div role="alert" className={styles.message}>
           {editor.error}
+        </div>
+      )}
+      {!!missingEnvironments.length && (
+        <div role="alert" className={styles.message}>
+          Referenced environment(s) #{missingEnvironments.join(', #')} are no
+          longer available.{' '}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              editor.change(pruneEnvironments(body, environmentIds))
+            }
+          >
+            Update to active environments
+          </button>
         </div>
       )}
       {!!stale.length && (

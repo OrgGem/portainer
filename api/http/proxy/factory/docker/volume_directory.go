@@ -18,7 +18,18 @@ func (t *Transport) proxyVolumeDirectory(r *http.Request) (*http.Response, error
 		return textError(http.StatusBadRequest, "Creating a directory requires a Docker Agent")
 	}
 	d, err := volumebrowser.ParseDirectoryRequest(r.URL.RawQuery)
-	if err != nil || r.ContentLength != 0 || r.Header.Get("Upgrade") != "" {
+	hasBody := r.ContentLength > 0
+	if !hasBody && r.ContentLength < 0 && r.Body != nil {
+		var buf [1]byte
+		n, _ := r.Body.Read(buf[:])
+		hasBody = n > 0
+		if !hasBody {
+			_ = r.Body.Close()
+			r.Body = http.NoBody
+			r.ContentLength = 0
+		}
+	}
+	if err != nil || hasBody || r.Header.Get("Upgrade") != "" {
 		return textError(http.StatusBadRequest, "Provide a volume, an existing parent and a relative directory path")
 	}
 

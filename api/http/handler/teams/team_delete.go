@@ -121,6 +121,12 @@ func (handler *Handler) removeTeamAccessPolicies(tx dataservices.DataStoreTx, te
 		}
 	}
 
+	if src := tx.Source(); src != nil {
+		if err := src.RemoveCredentialTeamAccess(teamID); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

@@ -10,6 +10,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/datastore"
 	"github.com/portainer/portainer/api/gitops/credentials"
 
@@ -117,12 +118,21 @@ func TestSavedCredentialRequiresSourceWriteAndCredentialUse(t *testing.T) {
 	c := seedCredential(t, store, ownerID)
 	git := &stubGitService{}
 	h := newTestHandlerWithGit(t, store, git)
-	body := fmt.Sprintf(`{"url":"https://github.com/org/repo","credentialId":%d,"public":true}`, c.ID)
+	// Non-admins cannot re-delegate a restricted shared credential to all users via a public source.
+	publicBody := fmt.Sprintf(`{"url":"https://github.com/org/repo","credentialId":%d,"public":true}`, c.ID)
+	publicReq := buildCreateReq(t, ownerID, []byte(publicBody))
+	serveSourceRequest(t, h, withRoleSecurityContext(publicReq, ownerID, portainer.StandardUserRole), http.StatusForbidden)
+	require.Zero(t, git.callCount)
+
+	body := fmt.Sprintf(`{"url":"https://github.com/org/repo","credentialId":%d}`, c.ID)
 	req := buildCreateReq(t, ownerID, []byte(body))
 	rr := serveSourceRequest(t, h, withRoleSecurityContext(req, ownerID, portainer.StandardUserRole), http.StatusCreated)
 	var src portainer.Source
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &src))
 	id := int(src.ID)
+	// Grant user 3 read access to the source via admin to verify read access does not grant credential rebinding.
+	src.Public = true
+	require.NoError(t, store.Source().Update(source.InsecureNewAdminContext(), src.ID, &src))
 	git.callCount = 0
 
 	// A readable source does not grant permission to rebind the credential.

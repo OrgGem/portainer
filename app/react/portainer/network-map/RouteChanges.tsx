@@ -195,12 +195,16 @@ export function RouteChanges({ history, host, onSelect }: Props) {
                   </td>
                   <td>
                     {row.from.length
-                      ? row.from.map((line) => <div key={line}>{line}</div>)
+                      ? row.from.map((line, index) => (
+                          <div key={`${index}-${line}`}>{line}</div>
+                        ))
                       : '—'}
                   </td>
                   <td>
                     {row.to.length
-                      ? row.to.map((line) => <div key={line}>{line}</div>)
+                      ? row.to.map((line, index) => (
+                          <div key={`${index}-${line}`}>{line}</div>
+                        ))
                       : '—'}
                   </td>
                 </tr>

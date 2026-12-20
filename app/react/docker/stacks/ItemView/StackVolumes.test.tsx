@@ -1,13 +1,16 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { HttpResponse } from 'msw';
 
 import { EnvironmentType } from '@/react/portainer/environments/types';
+import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
 import { withTestRouter } from '@/react/test-utils/withRouter';
 import { withUserProvider } from '@/react/test-utils/withUserProvider';
 import {
   createMockEnvironment,
   createMockUser,
 } from '@/react-tools/test-mocks';
+import { http, server } from '@/setup-tests/server';
 
 import { StackContainer } from './getStackVolumes';
 import { StackVolumes } from './StackVolumes';
@@ -38,18 +41,18 @@ const container: StackContainer = {
   ],
 };
 
-function wrapped() {
-  return withTestRouter(
-    withUserProvider(StackVolumes, createMockUser({ Role: 2 })),
-    {
+function wrapped(user = createMockUser({ Role: 2 })) {
+  return withTestQueryProvider(
+    withTestRouter(withUserProvider(StackVolumes, user), {
       stateConfig: [
         { name: 'docker', url: '/:endpointId/docker' },
         { name: 'docker.volumes', url: '/volumes' },
         { name: 'docker.volumes.volume', url: '/:id?nodeName' },
+        { name: 'docker.volumes.volume.browse', url: '/browse' },
         { name: 'docker.containers', url: '/containers' },
         { name: 'docker.containers.container', url: '/:id?nodeName' },
       ],
-    }
+    })
   );
 }
 
@@ -142,4 +145,55 @@ test('hides Browse for a restricted Agent user and handles empty mounts and quer
   expect(
     screen.getByText('Unable to load the stack containers.')
   ).toBeVisible();
+});
+
+test('gates Browse button on actual volumes.files authorization for standalone roles', async () => {
+  const agent = createMockEnvironment({
+    Id: 8,
+    Type: EnvironmentType.AgentOnDocker,
+    SecuritySettings: {
+      ...environment.SecuritySettings,
+      allowVolumeBrowserForRegularUsers: false,
+    },
+  });
+  server.use(http.get('/api/endpoints/8', () => HttpResponse.json(agent)));
+
+  // Standalone Environment Admin with volumes.files enabled (DockerAgentBrowseList=true) sees Browse
+  // even when allowVolumeBrowserForRegularUsers is false.
+  const Allowed = wrapped(
+    createMockUser({
+      Role: 2,
+      StandaloneEndpointRoles: { 8: 'environment-admin' },
+      EndpointAuthorizations: { 8: { DockerAgentBrowseList: true } },
+    })
+  );
+  const { unmount } = render(
+    <Allowed environment={agent} isError={false} containers={[container]} />
+  );
+  expect(await screen.findByRole('link', { name: 'Browse' })).toBeVisible();
+  unmount();
+
+  // Standalone Environment Admin with volumes.files disabled (DockerAgentBrowseList absent/false)
+  // does not see Browse even when allowVolumeBrowserForRegularUsers is true.
+  const Denied = wrapped(
+    createMockUser({
+      Role: 2,
+      StandaloneEndpointRoles: { 8: 'environment-admin' },
+      EndpointAuthorizations: { 8: {} },
+    })
+  );
+  render(
+    <Denied
+      environment={{
+        ...agent,
+        SecuritySettings: {
+          ...agent.SecuritySettings,
+          allowVolumeBrowserForRegularUsers: true,
+        },
+      }}
+      isError={false}
+      containers={[container]}
+    />
+  );
+  expect(screen.queryByRole('link', { name: 'Browse' })).not.toBeInTheDocument();
 });

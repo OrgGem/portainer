@@ -2,17 +2,65 @@ package browse
 
 import (
 	"errors"
+	"io"
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 
+	"github.com/gorilla/mux"
 	"github.com/portainer/agent/filesystem"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/response"
 	"github.com/portainer/portainer/pkg/volumebrowser"
 )
+
+const (
+	defaultMaxVolumeUploadBytes int64 = 512 << 20 // 512 MiB
+	maxUploadPathFieldBytes     int64 = 16 << 10  // 16 KiB
+)
+
+var errUploadTooLarge = errors.New("uploaded file exceeds maximum allowed size")
+
+func maxVolumeUploadBytes() int64 {
+	raw := os.Getenv("PORTAINER_AGENT_MAX_UPLOAD_BYTES")
+	if raw == "" {
+		return defaultMaxVolumeUploadBytes
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 {
+		return defaultMaxVolumeUploadBytes
+	}
+	return n
+}
+
+type limitedUploadReader struct {
+	r         io.Reader
+	remaining int64
+}
+
+func (l *limitedUploadReader) Read(p []byte) (int, error) {
+	if l.remaining <= 0 {
+		var extra [1]byte
+		n, err := l.r.Read(extra[:])
+		if n > 0 {
+			return 0, errUploadTooLarge
+		}
+		if err != nil {
+			return 0, err
+		}
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.remaining {
+		p = p[:l.remaining]
+	}
+	n, err := l.r.Read(p)
+	l.remaining -= int64(n)
+	return n, err
+}
 
 // Resolve an existing Docker volume on the targeted node. Only the daemon
 // chooses the mountpoint. Never create a missing volume or its _data root.
@@ -32,9 +80,21 @@ func volumeRoot(volume string) (string, *httperror.HandlerError) {
 	return root, nil
 }
 
+func hasUnexpectedBody(r *http.Request) bool {
+	if r.ContentLength > 0 {
+		return true
+	}
+	if r.ContentLength == 0 || r.Body == nil {
+		return false
+	}
+	var b [1]byte
+	n, _ := r.Body.Read(b[:])
+	return n > 0
+}
+
 func (h *Handler) browseMkdir(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	d, err := volumebrowser.ParseDirectoryRequest(r.URL.RawQuery)
-	if err != nil || r.ContentLength != 0 {
+	if err != nil || hasUnexpectedBody(r) {
 		return httperror.BadRequest("Invalid volume or directory path", nil)
 	}
 	root, failure := volumeRoot(d.Volume)
@@ -42,6 +102,14 @@ func (h *Handler) browseMkdir(w http.ResponseWriter, r *http.Request) *httperror
 		return failure
 	}
 	return volumeWriteResult(w, volumebrowser.CreateDirectory(root, d.Parent, d.Path))
+}
+
+func (h *Handler) browseVolumePutV1(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	volume := mux.Vars(r)["id"]
+	if !volumebrowser.ValidVolume(volume) {
+		return httperror.BadRequest("Invalid volume name", nil)
+	}
+	return h.handleVolumePut(w, r, volume)
 }
 
 func (h *Handler) browseVolumePut(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
@@ -56,31 +124,84 @@ func (h *Handler) browseVolumePut(w http.ResponseWriter, r *http.Request) *httpe
 	if len(q["volumeID"]) != 1 || !volumebrowser.ValidVolume(volume) {
 		return httperror.BadRequest("Invalid volume name", nil)
 	}
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		return httperror.BadRequest("Invalid file upload", nil)
-	}
-	form := r.MultipartForm
-	defer form.RemoveAll()
-	if len(form.Value["Path"]) != 1 || len(form.File["file"]) != 1 || len(form.File) != 1 {
-		return httperror.BadRequest("Provide a destination and one file per request", nil)
-	}
-	parent, header := form.Value["Path"][0], form.File["file"][0]
-	// Go strips directory components from FileHeader.Filename. Validate the
-	// original multipart name too, before using it as a single path component.
-	_, params, err := mime.ParseMediaType(header.Header.Get("Content-Disposition"))
-	if err != nil || params["filename"] != header.Filename || volumebrowser.ValidateFile(parent, header.Filename) != nil {
-		return httperror.BadRequest("Invalid upload path or filename", nil)
-	}
+	return h.handleVolumePut(w, r, volume)
+}
+
+// handleVolumePut validates the volume mount first and streams the multipart
+// file directly into the target volume without spooling unbounded bytes to /tmp.
+func (h *Handler) handleVolumePut(w http.ResponseWriter, r *http.Request, volume string) *httperror.HandlerError {
 	root, failure := volumeRoot(volume)
 	if failure != nil {
 		return failure
 	}
-	src, err := header.Open()
+	mr, err := r.MultipartReader()
 	if err != nil {
-		return httperror.InternalServerError("Unable to read the uploaded file", nil)
+		return httperror.BadRequest("Invalid file upload", nil)
 	}
-	defer src.Close()
-	return volumeWriteResult(w, volumebrowser.WriteFile(root, parent, header.Filename, src))
+
+	var (
+		parent  string
+		hasPath bool
+		hasFile bool
+	)
+	limit := maxVolumeUploadBytes()
+
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return httperror.BadRequest("Invalid file upload", nil)
+		}
+
+		switch part.FormName() {
+		case "Path":
+			if hasPath || hasFile {
+				_ = part.Close()
+				return httperror.BadRequest("Provide a destination and one file per request", nil)
+			}
+			raw, readErr := io.ReadAll(io.LimitReader(part, maxUploadPathFieldBytes+1))
+			_ = part.Close()
+			if readErr != nil || int64(len(raw)) > maxUploadPathFieldBytes {
+				return httperror.BadRequest("Invalid upload path or filename", nil)
+			}
+			parent = string(raw)
+			hasPath = true
+
+		case "file":
+			if hasFile || !hasPath {
+				_ = part.Close()
+				return httperror.BadRequest("Provide a destination and one file per request", nil)
+			}
+			filename := part.FileName()
+			// Go strips directory components from Part.FileName. Validate the
+			// original multipart name too, before using it as a single path component.
+			_, params, parseErr := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+			if parseErr != nil || params["filename"] != filename || volumebrowser.ValidateFile(parent, filename) != nil {
+				_ = part.Close()
+				return httperror.BadRequest("Invalid upload path or filename", nil)
+			}
+			writeErr := volumebrowser.WriteFile(root, parent, filename, &limitedUploadReader{r: part, remaining: limit})
+			_ = part.Close()
+			if writeErr != nil {
+				if errors.Is(writeErr, errUploadTooLarge) {
+					return httperror.NewError(http.StatusRequestEntityTooLarge, "Uploaded file exceeds maximum allowed size", nil)
+				}
+				return volumeWriteResult(w, writeErr)
+			}
+			hasFile = true
+
+		default:
+			_ = part.Close()
+			return httperror.BadRequest("Provide a destination and one file per request", nil)
+		}
+	}
+
+	if !hasPath || !hasFile {
+		return httperror.BadRequest("Provide a destination and one file per request", nil)
+	}
+	return response.Empty(w)
 }
 
 func volumeWriteResult(w http.ResponseWriter, err error) *httperror.HandlerError {
@@ -95,7 +216,7 @@ func volumeWriteResult(w http.ResponseWriter, err error) *httperror.HandlerError
 		return httperror.Forbidden("The Agent cannot write here. Check the volume mount and directory permissions", nil)
 	case errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EOPNOTSUPP):
 		return httperror.NewError(http.StatusNotImplemented, "The Agent kernel or filesystem does not support safe volume writes", nil)
-	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.EEXIST):
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.EEXIST), errors.Is(err, syscall.EBUSY):
 		return httperror.Conflict("A path component conflicts with a file, link or nested mount", nil)
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
 		return httperror.NewError(http.StatusInsufficientStorage, "The volume has insufficient free space", nil)

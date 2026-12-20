@@ -25,6 +25,22 @@ var collectorProject string
 //go:embed collector_loki.vrl
 var collectorLoki string
 
+func normalizeVRL(src string) string {
+	return strings.ReplaceAll(src, "\r\n", "\n")
+}
+
+func init() {
+	collectorInput = normalizeVRL(collectorInput)
+	collectorText = normalizeVRL(collectorText)
+	collectorProject = normalizeVRL(collectorProject)
+	collectorLoki = normalizeVRL(collectorLoki)
+	filterProgram = normalizeVRL(filterProgram)
+}
+
+func renderCollectorInput(tmpl, access, text string) string {
+	return strings.NewReplacer("__ACCESS_PATTERN__", access, "__TEXT_FIELDS__\n", text).Replace(normalizeVRL(tmpl))
+}
+
 // CollectorRoute is built from a verified Docker inspection and an approved
 // rule. Never accept a program, filesystem root or sink from the request.
 type CollectorRoute struct {
@@ -132,7 +148,7 @@ func (r CollectorRoute) program() (string, error) {
 			"__TEXT_SENSITIVE__", sensitive.String(),
 		).Replace(collectorText)
 	}
-	input := strings.NewReplacer("__ACCESS_PATTERN__", accessPattern, "__TEXT_FIELDS__\n", text).Replace(collectorInput)
+	input := renderCollectorInput(collectorInput, accessPattern, text)
 	// Keep even quotes, template markers and regex literals out of VRL source.
 	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + input + filterProgram +
 		"if .keep != true || .valid != true { abort }\n}\n" + suffix, nil

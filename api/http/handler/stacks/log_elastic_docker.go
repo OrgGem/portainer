@@ -33,8 +33,12 @@ func writeElasticKey(ctx context.Context, d *client.Client, reg collectorRegistr
 	if key != "" {
 		cmd = []string{installElasticKey, "sh", dest, "/" + tmp}
 	}
+	img := collectorHelperImage(reg)
+	if img == "" {
+		return logexport.ErrInvalid
+	}
 	helper, cleanup, err := newCollectorHelper(ctx, d, &container.Config{
-		Image: reg.InstalledImage, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: cmd,
+		Image: img, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: cmd,
 	}, collectorMount(reg, false, false))
 	if err != nil {
 		return err

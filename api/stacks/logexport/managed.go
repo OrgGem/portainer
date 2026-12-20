@@ -141,14 +141,14 @@ type CollectorRegistration struct {
 	ReplayState                                           string                  `json:",omitempty"`
 	ReplayRows                                            int                     `json:",omitempty"`
 	ReplayReady                                           bool                    `json:",omitempty"`
-	ReplayStarted                                         int64                   `json:",omitempty"`
-	ReturnAt                                              int64                   `json:",omitempty"`
+	ReplayStarted                                         int64                   `json:",omitempty" format:"int64"`
+	ReturnAt                                              int64                   `json:",omitempty" format:"int64"`
 	LocalVersion                                          int                     `json:",omitempty"`
 	LocalExportRoot                                       string                  `json:",omitempty"`
 	Migration                                             string                  `json:",omitempty"`
-	LocalLimit                                            int64                   `json:",omitempty"`
-	CutoverAt                                             int64                   `json:",omitempty"`
-	LastLegacyEvent                                       int64                   `json:",omitempty"`
+	LocalLimit                                            int64                   `json:",omitempty" format:"int64"`
+	CutoverAt                                             int64                   `json:",omitempty" format:"int64"`
+	LastLegacyEvent                                       int64                   `json:",omitempty" format:"int64"`
 	QuotaSuspended                                        bool                    `json:",omitempty"`
 	DesiredDigest, AttemptStart, AttemptSHA               string
 	AttemptReload                                         bool

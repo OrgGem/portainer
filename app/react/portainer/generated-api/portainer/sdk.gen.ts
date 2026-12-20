@@ -288,6 +288,12 @@ import type {
   EndpointSummaryCountsData,
   EndpointSummaryCountsErrors,
   EndpointSummaryCountsResponses,
+  EndpointTopologyData,
+  EndpointTopologyErrors,
+  EndpointTopologyObservedData,
+  EndpointTopologyObservedErrors,
+  EndpointTopologyObservedResponses,
+  EndpointTopologyResponses,
   EndpointUpdateData,
   EndpointUpdateErrors,
   EndpointUpdateRelationsData,
@@ -501,6 +507,27 @@ import type {
   GitOperationRepoFilePreviewData,
   GitOperationRepoFilePreviewErrors,
   GitOperationRepoFilePreviewResponses,
+  GitOpsCredentialAssignData,
+  GitOpsCredentialAssignErrors,
+  GitOpsCredentialAssignResponses,
+  GitOpsCredentialCandidatesData,
+  GitOpsCredentialCandidatesErrors,
+  GitOpsCredentialCandidatesResponses,
+  GitOpsCredentialCreateData,
+  GitOpsCredentialCreateErrors,
+  GitOpsCredentialCreateResponses,
+  GitOpsCredentialDeleteData,
+  GitOpsCredentialDeleteErrors,
+  GitOpsCredentialDeleteResponses,
+  GitOpsCredentialsListData,
+  GitOpsCredentialsListErrors,
+  GitOpsCredentialsListResponses,
+  GitOpsCredentialTestData,
+  GitOpsCredentialTestErrors,
+  GitOpsCredentialTestResponses,
+  GitOpsCredentialUpdateData,
+  GitOpsCredentialUpdateErrors,
+  GitOpsCredentialUpdateResponses,
   GitOpsSourceGetData,
   GitOpsSourceGetErrors,
   GitOpsSourceGetResponses,
@@ -579,6 +606,9 @@ import type {
   LdapCheckData,
   LdapCheckErrors,
   LdapCheckResponses,
+  LogArchiveData,
+  LogArchiveErrors,
+  LogArchiveResponses,
   LogCollectorActionData,
   LogCollectorActionErrors,
   LogCollectorActionResponses,
@@ -591,6 +621,14 @@ import type {
   LogCollectorRetentionData,
   LogCollectorRetentionErrors,
   LogCollectorRetentionResponses,
+  LogElasticsearchCheckData,
+  LogElasticsearchCheckErrors,
+  LogElasticsearchCheckResponses,
+  LogElasticsearchSettingsData,
+  LogElasticsearchSettingsResponses,
+  LogElasticsearchUpdateData,
+  LogElasticsearchUpdateErrors,
+  LogElasticsearchUpdateResponses,
   LogExportNowData,
   LogExportNowErrors,
   LogExportNowResponses,
@@ -626,12 +664,29 @@ import type {
   LogSampleResponses,
   MotdData,
   MotdResponses,
+  NetworkMapCreateData,
+  NetworkMapCreateErrors,
+  NetworkMapCreateResponses,
+  NetworkMapDeleteData,
+  NetworkMapDeleteErrors,
+  NetworkMapDeleteResponses,
+  NetworkMapInspectData,
+  NetworkMapInspectErrors,
+  NetworkMapInspectResponses,
+  NetworkMapListData,
+  NetworkMapListResponses,
+  NetworkMapUpdateData,
+  NetworkMapUpdateErrors,
+  NetworkMapUpdateResponses,
   PatchKubernetesDeploymentData,
   PatchKubernetesDeploymentErrors,
   PatchKubernetesDeploymentResponses,
   PostEndpointGroupsData,
   PostEndpointGroupsErrors,
   PostEndpointGroupsResponses,
+  PostEndpointsByIdDockerV2BrowseMkdirData,
+  PostEndpointsByIdDockerV2BrowseMkdirErrors,
+  PostEndpointsByIdDockerV2BrowseMkdirResponses,
   PostEndpointsByIdDockerV2BrowsePutData,
   PostEndpointsByIdDockerV2BrowsePutErrors,
   PostEndpointsByIdDockerV2BrowsePutResponses,
@@ -1125,6 +1180,12 @@ import {
   zEndpointSnapshotResponse,
   zEndpointSnapshotsResponse,
   zEndpointSummaryCountsResponse,
+  zEndpointTopologyObservedPath,
+  zEndpointTopologyObservedQuery,
+  zEndpointTopologyObservedResponse,
+  zEndpointTopologyPath,
+  zEndpointTopologyQuery,
+  zEndpointTopologyResponse,
   zEndpointUpdateBody,
   zEndpointUpdatePath,
   zEndpointUpdateRelationsBody,
@@ -1284,6 +1345,20 @@ import {
   zGetWebsocketPodQuery,
   zGitOperationRepoFilePreviewBody,
   zGitOperationRepoFilePreviewResponse,
+  zGitOpsCredentialAssignBody,
+  zGitOpsCredentialAssignPath,
+  zGitOpsCredentialAssignResponse,
+  zGitOpsCredentialCandidatesResponse,
+  zGitOpsCredentialCreateBody,
+  zGitOpsCredentialCreateResponse,
+  zGitOpsCredentialDeletePath,
+  zGitOpsCredentialDeleteResponse,
+  zGitOpsCredentialsListResponse,
+  zGitOpsCredentialTestBody,
+  zGitOpsCredentialTestResponse,
+  zGitOpsCredentialUpdateBody,
+  zGitOpsCredentialUpdatePath,
+  zGitOpsCredentialUpdateResponse,
   zGitOpsSourceGetPath,
   zGitOpsSourceGetResponse,
   zGitOpsSourcesCreateGitBody,
@@ -1347,6 +1422,9 @@ import {
   zKubernetesNamespacesToggleSystemResponse,
   zLdapCheckBody,
   zLdapCheckResponse,
+  zLogArchiveBody,
+  zLogArchiveQuery,
+  zLogArchiveResponse,
   zLogCollectorActionBody,
   zLogCollectorActionQuery,
   zLogCollectorActionResponse,
@@ -1357,6 +1435,14 @@ import {
   zLogCollectorRetentionBody,
   zLogCollectorRetentionQuery,
   zLogCollectorRetentionResponse,
+  zLogElasticsearchCheckBody,
+  zLogElasticsearchCheckQuery,
+  zLogElasticsearchCheckResponse,
+  zLogElasticsearchSettingsQuery,
+  zLogElasticsearchSettingsResponse,
+  zLogElasticsearchUpdateBody,
+  zLogElasticsearchUpdateQuery,
+  zLogElasticsearchUpdateResponse,
   zLogExportNowBody,
   zLogExportNowQuery,
   zLogExportNowResponse,
@@ -1384,11 +1470,26 @@ import {
   zLogSampleQuery,
   zLogSampleResponse,
   zMotdResponse,
+  zNetworkMapCreateBody,
+  zNetworkMapCreateResponse,
+  zNetworkMapDeletePath,
+  zNetworkMapDeleteQuery,
+  zNetworkMapDeleteResponse,
+  zNetworkMapInspectPath,
+  zNetworkMapInspectResponse,
+  zNetworkMapListResponse,
+  zNetworkMapUpdateBody,
+  zNetworkMapUpdatePath,
+  zNetworkMapUpdateResponse,
   zPatchKubernetesDeploymentBody,
   zPatchKubernetesDeploymentPath,
   zPatchKubernetesDeploymentResponse,
   zPostEndpointGroupsBody,
   zPostEndpointGroupsResponse,
+  zPostEndpointsByIdDockerV2BrowseMkdirHeaders,
+  zPostEndpointsByIdDockerV2BrowseMkdirPath,
+  zPostEndpointsByIdDockerV2BrowseMkdirQuery,
+  zPostEndpointsByIdDockerV2BrowseMkdirResponse,
   zPostEndpointsByIdDockerV2BrowsePutBody,
   zPostEndpointsByIdDockerV2BrowsePutPath,
   zPostEndpointsByIdDockerV2BrowsePutQuery,
@@ -3761,6 +3862,44 @@ export const endpointAssociationDelete = <ThrowOnError extends boolean = true>(
   });
 
 /**
+ * Create directories inside a Docker volume
+ *
+ * Requires the same volume access as uploading files and an Agent supporting directory creation.
+ */
+export const postEndpointsByIdDockerV2BrowseMkdir = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostEndpointsByIdDockerV2BrowseMkdirData, ThrowOnError>
+): RequestResult<
+  PostEndpointsByIdDockerV2BrowseMkdirResponses,
+  PostEndpointsByIdDockerV2BrowseMkdirErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostEndpointsByIdDockerV2BrowseMkdirResponses,
+    PostEndpointsByIdDockerV2BrowseMkdirErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          headers: zPostEndpointsByIdDockerV2BrowseMkdirHeaders.optional(),
+          path: zPostEndpointsByIdDockerV2BrowseMkdirPath,
+          query: zPostEndpointsByIdDockerV2BrowseMkdirQuery,
+        })
+        .parseAsync(data),
+    responseValidator: async (data) =>
+      await zPostEndpointsByIdDockerV2BrowseMkdirResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/docker/v2/browse/mkdir',
+    ...options,
+  });
+
+/**
  * Upload a file under a specific path on the file system of an environment (endpoint)
  *
  * Use this environment(endpoint) to upload TLS files.
@@ -4230,6 +4369,78 @@ export const endpointSnapshot = <ThrowOnError extends boolean = true>(
   });
 
 /**
+ * Read stored Compose, HAProxy and log mapping metadata
+ *
+ * Administrator only. Returns configuration as of SampledAt (Unix seconds), not live gateway or collector health. Failed layers are omitted and listed in Unavailable.
+ */
+export const endpointTopology = <ThrowOnError extends boolean = true>(
+  options: Options<EndpointTopologyData, ThrowOnError>
+): RequestResult<
+  EndpointTopologyResponses,
+  EndpointTopologyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    EndpointTopologyResponses,
+    EndpointTopologyErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zEndpointTopologyPath,
+          query: zEndpointTopologyQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointTopologyResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/topology',
+    ...options,
+  });
+
+/**
+ * Aggregate completed requests and sessions from managed HAProxy access logs
+ *
+ * Administrator only. From and SampledAt delimit the effective interval in Unix seconds, end exclusive. Returns no individual log records.
+ */
+export const endpointTopologyObserved = <ThrowOnError extends boolean = true>(
+  options: Options<EndpointTopologyObservedData, ThrowOnError>
+): RequestResult<
+  EndpointTopologyObservedResponses,
+  EndpointTopologyObservedErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    EndpointTopologyObservedResponses,
+    EndpointTopologyObservedErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zEndpointTopologyObservedPath,
+          query: zEndpointTopologyObservedQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointTopologyObservedResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/topology/observed',
+    ...options,
+  });
+
+/**
  * Remove multiple environments
  *
  * Remove multiple environments and optionally clean-up associated resources.
@@ -4409,6 +4620,280 @@ export const endpointSummaryCounts = <ThrowOnError extends boolean = true>(
     ],
     url: '/endpoints/summary',
     ...options,
+  });
+
+/**
+ * List reusable Git credentials
+ *
+ * Returns reusable Git credentials accessible to the authenticated user without exposing secret tokens.
+ * **Access policy**: authenticated
+ */
+export const gitOpsCredentialsList = <ThrowOnError extends boolean = true>(
+  options?: Options<GitOpsCredentialsListData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialsListResponses,
+  GitOpsCredentialsListErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GitOpsCredentialsListResponses,
+    GitOpsCredentialsListErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialsListResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials',
+    ...options,
+  });
+
+/**
+ * Create a reusable Git credential
+ *
+ * Creates a new reusable Git credential (optionally converting an existing inline source token).
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialCreate = <ThrowOnError extends boolean = true>(
+  options: Options<GitOpsCredentialCreateData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialCreateResponses,
+  GitOpsCredentialCreateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    GitOpsCredentialCreateResponses,
+    GitOpsCredentialCreateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zGitOpsCredentialCreateBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialCreateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete a Git credential
+ *
+ * Deletes a reusable Git credential if no GitOps sources reference it.
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialDelete = <ThrowOnError extends boolean = true>(
+  options: Options<GitOpsCredentialDeleteData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialDeleteResponses,
+  GitOpsCredentialDeleteErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    GitOpsCredentialDeleteResponses,
+    GitOpsCredentialDeleteErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zGitOpsCredentialDeletePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseValidator: async (data) =>
+      await zGitOpsCredentialDeleteResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials/{id}',
+    ...options,
+  });
+
+/**
+ * Update a reusable Git credential
+ *
+ * Updates metadata, access grants, or rotates the personal access token of an existing Git credential.
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialUpdate = <ThrowOnError extends boolean = true>(
+  options: Options<GitOpsCredentialUpdateData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialUpdateResponses,
+  GitOpsCredentialUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    GitOpsCredentialUpdateResponses,
+    GitOpsCredentialUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zGitOpsCredentialUpdateBody,
+          path: zGitOpsCredentialUpdatePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials/{id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Assign a Git credential to existing GitOps sources
+ *
+ * Validates and optionally links a saved Git credential to one or more GitOps Git sources.
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialAssign = <ThrowOnError extends boolean = true>(
+  options: Options<GitOpsCredentialAssignData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialAssignResponses,
+  GitOpsCredentialAssignErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    GitOpsCredentialAssignResponses,
+    GitOpsCredentialAssignErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zGitOpsCredentialAssignBody,
+          path: zGitOpsCredentialAssignPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialAssignResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials/{id}/assign',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * List Git sources eligible for credential assignment
+ *
+ * Returns GitOps Git sources visible to administrators along with their current credential linkage.
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialCandidates = <ThrowOnError extends boolean = true>(
+  options?: Options<GitOpsCredentialCandidatesData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialCandidatesResponses,
+  GitOpsCredentialCandidatesErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GitOpsCredentialCandidatesResponses,
+    GitOpsCredentialCandidatesErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialCandidatesResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials/candidates',
+    ...options,
+  });
+
+/**
+ * Test a Git credential against target repositories
+ *
+ * Runs a live Git read check without persisting changes to the credential.
+ * **Access policy**: administrator
+ */
+export const gitOpsCredentialTest = <ThrowOnError extends boolean = true>(
+  options: Options<GitOpsCredentialTestData, ThrowOnError>
+): RequestResult<
+  GitOpsCredentialTestResponses,
+  GitOpsCredentialTestErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    GitOpsCredentialTestResponses,
+    GitOpsCredentialTestErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zGitOpsCredentialTestBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGitOpsCredentialTestResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/gitops/credentials/test',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**
@@ -9242,6 +9727,179 @@ export const motd = <ThrowOnError extends boolean = true>(
   });
 
 /**
+ * List visible infrastructure diagrams
+ */
+export const networkMapList = <ThrowOnError extends boolean = true>(
+  options?: Options<NetworkMapListData, ThrowOnError>
+): RequestResult<NetworkMapListResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    NetworkMapListResponses,
+    unknown,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zNetworkMapListResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/network-maps',
+    ...options,
+  });
+
+/**
+ * Save a new infrastructure diagram
+ */
+export const networkMapCreate = <ThrowOnError extends boolean = true>(
+  options: Options<NetworkMapCreateData, ThrowOnError>
+): RequestResult<
+  NetworkMapCreateResponses,
+  NetworkMapCreateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    NetworkMapCreateResponses,
+    NetworkMapCreateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zNetworkMapCreateBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zNetworkMapCreateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/network-maps',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete your own infrastructure diagram
+ */
+export const networkMapDelete = <ThrowOnError extends boolean = true>(
+  options: Options<NetworkMapDeleteData, ThrowOnError>
+): RequestResult<
+  NetworkMapDeleteResponses,
+  NetworkMapDeleteErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).delete<
+    NetworkMapDeleteResponses,
+    NetworkMapDeleteErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zNetworkMapDeletePath,
+          query: zNetworkMapDeleteQuery,
+        })
+        .parseAsync(data),
+    responseValidator: async (data) =>
+      await zNetworkMapDeleteResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/network-maps/{id}',
+    ...options,
+  });
+
+/**
+ * Read a saved infrastructure diagram
+ */
+export const networkMapInspect = <ThrowOnError extends boolean = true>(
+  options: Options<NetworkMapInspectData, ThrowOnError>
+): RequestResult<
+  NetworkMapInspectResponses,
+  NetworkMapInspectErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    NetworkMapInspectResponses,
+    NetworkMapInspectErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zNetworkMapInspectPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zNetworkMapInspectResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/network-maps/{id}',
+    ...options,
+  });
+
+/**
+ * Save a revision of an infrastructure diagram
+ */
+export const networkMapUpdate = <ThrowOnError extends boolean = true>(
+  options: Options<NetworkMapUpdateData, ThrowOnError>
+): RequestResult<
+  NetworkMapUpdateResponses,
+  NetworkMapUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    NetworkMapUpdateResponses,
+    NetworkMapUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zNetworkMapUpdateBody,
+          path: zNetworkMapUpdatePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zNetworkMapUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/network-maps/{id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
  * List Registries
  *
  * List all registries based on the current user authorizations.
@@ -10688,6 +11346,42 @@ export const logMappingUpdate = <ThrowOnError extends boolean = true>(
   });
 
 /**
+ * Search retained Host log files for one saved mapping version
+ *
+ * Global administrators only. From is inclusive and Until is exclusive. For mappings without a saved timestamp, results cover the intersecting UTC hour partitions.
+ */
+export const logArchive = <ThrowOnError extends boolean = true>(
+  options: Options<LogArchiveData, ThrowOnError>
+): RequestResult<LogArchiveResponses, LogArchiveErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LogArchiveResponses,
+    LogArchiveErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogArchiveBody,
+          path: z.never().optional(),
+          query: zLogArchiveQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogArchiveResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/archive',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
  * Inspect the collector and current request
  *
  * Global administrator.
@@ -10828,6 +11522,116 @@ export const logCollectorRetention = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/stacks/log-mappings/collector/retention',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read the managed Elasticsearch connection
+ */
+export const logElasticsearchSettings = <ThrowOnError extends boolean = true>(
+  options: Options<LogElasticsearchSettingsData, ThrowOnError>
+): RequestResult<LogElasticsearchSettingsResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<
+    LogElasticsearchSettingsResponses,
+    unknown,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zLogElasticsearchSettingsQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogElasticsearchSettingsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/elasticsearch',
+    ...options,
+  });
+
+/**
+ * Check the saved Elasticsearch connection from the managed collector
+ *
+ * Global administrator only. Checks cluster health without indexing an event.
+ */
+export const logElasticsearchCheck = <ThrowOnError extends boolean = true>(
+  options: Options<LogElasticsearchCheckData, ThrowOnError>
+): RequestResult<
+  LogElasticsearchCheckResponses,
+  LogElasticsearchCheckErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    LogElasticsearchCheckResponses,
+    LogElasticsearchCheckErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogElasticsearchCheckBody,
+          path: z.never().optional(),
+          query: zLogElasticsearchCheckQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogElasticsearchCheckResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/elasticsearch',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Set or remove the managed Elasticsearch connection
+ *
+ * Global administrator only. Key is a write-only encoded API key. Remove requires all Elasticsearch routes to be stopped.
+ */
+export const logElasticsearchUpdate = <ThrowOnError extends boolean = true>(
+  options: Options<LogElasticsearchUpdateData, ThrowOnError>
+): RequestResult<
+  LogElasticsearchUpdateResponses,
+  LogElasticsearchUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    LogElasticsearchUpdateResponses,
+    LogElasticsearchUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zLogElasticsearchUpdateBody,
+          path: z.never().optional(),
+          query: zLogElasticsearchUpdateQuery,
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zLogElasticsearchUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/stacks/log-mappings/elasticsearch',
     ...options,
     headers: {
       'Content-Type': 'application/json',

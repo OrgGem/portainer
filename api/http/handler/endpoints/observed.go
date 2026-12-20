@@ -59,18 +59,22 @@ func (h *Handler) endpointTopologyObserved(w http.ResponseWriter, r *http.Reques
 	}
 	// Coalesce concurrent authorized readers only. Keep no response or log
 	// cache after completion. Every caller checks endpoint access above.
+	// Decouple the shared singleflight read from the first caller's request
+	// context so one caller canceling or timing out cannot poison peers.
 	timeout := 6 * time.Second
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
-	defer cancel()
+	reqCtx, reqCancel := context.WithTimeout(r.Context(), timeout)
+	defer reqCancel()
 	key := fmt.Sprintf("%d/%d/%d/%s", ep.ID, ep.Type, window, ep.URL)
 	done := h.observations.flight.DoChan(key, func() (any, error) {
+		flightCtx, flightCancel := context.WithTimeout(context.Background(), timeout)
+		defer flightCancel()
 		select {
 		case h.observations.slots <- struct{}{}:
 			defer func() { <-h.observations.slots }()
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-flightCtx.Done():
+			return nil, flightCtx.Err()
 		}
-		return traffic.ReadObserved(ctx, h.DataStore.Connection(), ep.ID, window, func() (*client.Client, error) {
+		return traffic.ReadObserved(flightCtx, h.DataStore.Connection(), ep.ID, window, func() (*client.Client, error) {
 			return h.DockerClientFactory.CreateClient(ep, "", &timeout)
 		}), nil
 	})
@@ -79,7 +83,7 @@ func (h *Handler) endpointTopologyObserved(w http.ResponseWriter, r *http.Reques
 		if result.Err == nil {
 			return response.JSON(w, result.Val)
 		}
-	case <-ctx.Done():
+	case <-reqCtx.Done():
 	}
 	now := time.Now().Unix()
 	return response.JSON(w, traffic.Observed{EndpointID: ep.ID, Window: window, From: now - int64(window), SampledAt: now,

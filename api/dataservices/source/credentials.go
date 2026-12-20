@@ -71,6 +71,9 @@ func (service ServiceTx) prepareCredential(user UserContext, src, previous *port
 	if src.Git.Authentication.Password != "" || src.Type != portainer.SourceTypeGit {
 		return ErrCredentialInvalid
 	}
+	if previous == nil && !user.IsAdmin() && src.Public {
+		return ErrCredentialAccess
+	}
 	if id == credentialID(previous) && src.Git.URL == previous.Git.URL && src.Git.TLSSkipVerify == previous.Git.TLSSkipVerify {
 		return nil
 	}

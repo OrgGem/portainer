@@ -63,6 +63,9 @@ func TestExternalVectorShell(t *testing.T) {
 	run("current", 44)
 	for _, args := range []string{
 		"--config\x00/config/other.json",
+		"--config\x00/config/managed.json\x00--config\x00/config",
+		"--config\x00/config/managed.json\x00-c\x00/etc/..",
+		"--config\x00/config/managed.json\x00-c\x00/etc/.",
 		"--config\x00/config/managed.json\x00--watch-config",
 		"--config\x00/config/managed.json\x00--config-dir\x00/config",
 		"--config\x00/config/managed.json\x00-c\x00/config/managed.json",
@@ -75,8 +78,15 @@ func TestExternalVectorShell(t *testing.T) {
 		run("reload", 42)
 	}
 	write("proc/17/cmdline", "vector\x00-c\x00/config/managed.json\x00")
-	write("proc/17/environ", "A=1\x00VECTOR_WATCH_CONFIG=true\x00")
-	run("reload", 42)
+	for _, env := range []string{
+		"A=1\x00VECTOR_WATCH_CONFIG=true\x00",
+		"VECTOR_WATCH_CONFIG=TRUE\x00",
+		"VECTOR_WATCH_CONFIG=on\x00",
+		"VECTOR_CONFIG=/etc/vector/extra.yaml\x00",
+	} {
+		write("proc/17/environ", env)
+		run("reload", 42)
+	}
 	write("proc/17/environ", "")
 	write("proc/17/status", "Uid:\t0 1000 0 0\nSigCgt:\t0000000000004447\n")
 	run("reload", 47)

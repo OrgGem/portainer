@@ -36,7 +36,10 @@ export function VolumeLink({
         {truncate(name, 40)}
       </Link>
       {isBrowseVisible && (
-        <Authorized authorizations="DockerAgentBrowseList">
+        <Authorized
+          authorizations="DockerAgentBrowseList"
+          environmentId={environmentId}
+        >
           <Button
             className="ml-2"
             icon={Search}

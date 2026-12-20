@@ -220,6 +220,8 @@ type (
 		UpdateSyncStatus(context SourceServiceUserContext, ID portainer.SourceID, status portainer.SourceStatus, statusError string) error
 		Delete(context SourceServiceUserContext, ID portainer.SourceID) error
 		FindOrCreateGitSource(context SourceServiceUserContext, source *portainer.Source) (*portainer.Source, error)
+		RemoveCredentialUserAccess(userID portainer.UserID) error
+		RemoveCredentialTeamAccess(teamID portainer.TeamID) error
 	}
 
 	// StackService represents a service for managing stack data

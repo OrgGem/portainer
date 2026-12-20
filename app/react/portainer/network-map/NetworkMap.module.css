@@ -1,3 +1,6 @@
+:global(network-map-view) {
+  display: block;
+}
 .page {
   --line: #94a3b84d;
   --paper: var(--bg-widget-color, white);

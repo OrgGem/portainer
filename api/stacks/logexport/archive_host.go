@@ -26,15 +26,22 @@ func ArchivePartition(name string) (hour int, codec string, ok bool) {
 }
 
 // VisitArchive reads continuous exports, including handoff replay segments,
-// from the private Local Host root. Enumerate only the requested UTC days.
-// The caller selects the matching hours and limits the aggregate bytes read.
+// from the private Local Host root. Enumerate only the requested UTC days and
+// hours intersecting [from, until).
 func (h *Host) VisitArchive(ctx context.Context, dir string, from, until time.Time, visit func(time.Time, string, int64, io.Reader) error) error {
+	return h.VisitArchiveCodec(ctx, dir, "", from, until, visit)
+}
+
+// VisitArchiveCodec is like VisitArchive but, when codec is non-empty, only
+// opens archive partitions matching that codec extension.
+func (h *Host) VisitArchiveCodec(ctx context.Context, dir, codec string, from, until time.Time, visit func(time.Time, string, int64, io.Reader) error) error {
 	if h == nil || h.root == nil {
 		return ErrStorage
 	}
 	if !from.Before(until) || !fs.ValidPath(dir) || dir == "." || visit == nil {
 		return ErrInvalid
 	}
+	codec = strings.ToLower(strings.TrimSpace(codec))
 	const day = 24 * time.Hour
 	for d := until.UTC().Add(-time.Nanosecond).Truncate(day); !d.Before(from.UTC().Truncate(day)); d = d.Add(-day) {
 		if err := ctx.Err(); err != nil {
@@ -47,7 +54,7 @@ func (h *Host) VisitArchive(ctx context.Context, dir string, from, until time.Ti
 		if err != nil {
 			return ErrStorage
 		}
-		err = visitArchiveDay(ctx, leaf, d, visit)
+		err = visitArchiveDay(ctx, leaf, d, codec, from, until, visit)
 		_ = leaf.Close()
 		if err != nil {
 			return err
@@ -56,7 +63,7 @@ func (h *Host) VisitArchive(ctx context.Context, dir string, from, until time.Ti
 	return nil
 }
 
-func visitArchiveDay(ctx context.Context, root *os.Root, day time.Time, visit func(time.Time, string, int64, io.Reader) error) error {
+func visitArchiveDay(ctx context.Context, root *os.Root, day time.Time, codec string, from, until time.Time, visit func(time.Time, string, int64, io.Reader) error) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return ErrStorage
@@ -74,7 +81,15 @@ func visitArchiveDay(ctx context.Context, root *os.Root, day time.Time, visit fu
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if _, _, ok := ArchivePartition(entry.Name()); !ok {
+		hour, ext, ok := ArchivePartition(entry.Name())
+		if !ok {
+			continue
+		}
+		if codec != "" && ext != codec {
+			continue
+		}
+		at := day.Add(time.Duration(hour) * time.Hour)
+		if !at.Before(until) || !from.Before(at.Add(time.Hour)) {
 			continue
 		}
 		if err := visitArchiveFile(root, dir, day, entry.Name(), visit); err != nil {
@@ -86,12 +101,19 @@ func visitArchiveDay(ctx context.Context, root *os.Root, day time.Time, visit fu
 
 // Recheck against the pinned directory before returning a sample. A writer
 // may append to the active hour. Limit reads to the size seen at the start.
+// Files pruned by retention between ReadDir and opening are skipped.
 func visitArchiveFile(root *os.Root, dir *os.File, day time.Time, name string, visit func(time.Time, string, int64, io.Reader) error) error {
 	before, err := root.Lstat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil || !singleArchiveFile(before) {
 		return ErrStorage
 	}
 	file, err := openArchiveFile(root, dir, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return ErrStorage
 	}

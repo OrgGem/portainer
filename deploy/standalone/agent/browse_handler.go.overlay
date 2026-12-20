@@ -56,6 +56,6 @@ func NewHandlerV1(agentProxy *proxy.AgentProxy, notaryService *security.NotarySe
 	h.Handle("/browse/{id}/rename",
 		notaryService.DigitalSignatureVerification(agentProxy.Redirect(httperror.LoggerHandler(h.browseRenameV1)))).Methods(http.MethodPut)
 	h.Handle("/browse/{id}/put",
-		notaryService.DigitalSignatureVerification(agentProxy.Redirect(httperror.LoggerHandler(h.browsePutV1)))).Methods(http.MethodPost)
+		notaryService.DigitalSignatureVerification(agentProxy.Redirect(httperror.LoggerHandler(h.browseVolumePutV1)))).Methods(http.MethodPost)
 	return h
 }

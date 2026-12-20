@@ -10,6 +10,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/network"
 
 	"github.com/docker/docker/client"
@@ -73,6 +74,21 @@ func (transport *Transport) networkConnectionOperation(request *http.Request, ne
 
 	getClient := func() (*client.Client, error) {
 		return transport.dockerClientFactory.CreateClient(transport.endpoint, request.Header.Get(portainer.PortainerAgentTargetHeader), nil)
+	}
+
+	if connection.Container != "" {
+		cli, err := getClient()
+		if err != nil {
+			return nil, err
+		}
+		protected, inspectErr := transport.isProtectedContainer(request.Context(), cli, connection.Container)
+		logs.CloseAndLogErr(cli)
+		if inspectErr != nil && !errdefs.IsNotFound(inspectErr) {
+			return nil, inspectErr
+		}
+		if inspectErr == nil && protected {
+			return utils.WriteAccessDeniedResponse()
+		}
 	}
 
 	canAccess, err := transport.userCanAccessResources(tokenData.ID, []string{connection.Container}, portainer.ContainerResourceControl, getClient)

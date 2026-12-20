@@ -21,7 +21,27 @@ type Draft = {
   body: DiagramBody;
   undo: DiagramBody[];
   redo: DiagramBody[];
+  lastChange?: string;
 };
+
+export function pruneEnvironments(
+  body: DiagramBody,
+  allowedIds: number[]
+): DiagramBody {
+  const allowed = new Set(allowedIds.map(String));
+  function keepKey(key: string) {
+    const match = /^([1-9][0-9]*)\//.exec(key);
+    return !match || allowed.has(match[1]);
+  }
+  return {
+    ...body,
+    environmentIds: allowedIds,
+    links: body.links.filter((l) => keepKey(l.from) && keepKey(l.to)),
+    positions: Object.fromEntries(
+      Object.entries(body.positions).filter(([key]) => keepKey(key))
+    ),
+  };
+}
 
 function start(body: DiagramBody, base?: Diagram): Draft {
   return { base, original: body, body, undo: [], redo: [] };
@@ -59,10 +79,12 @@ export function useDiagram({
     onSuccess(summaries) {
       if (!base || busy) return;
       const row = summaries.find((d) => d.id === base.id);
+      const isOwner = base.ownerId === userId;
       if (
         !row ||
-        row.body.environmentIds.length !== environmentIds.length ||
-        row.body.environmentIds.some((id) => !environmentIds.includes(id))
+        (!isOwner &&
+          (row.body.environmentIds.length !== environmentIds.length ||
+            row.body.environmentIds.some((id) => !environmentIds.includes(id))))
       ) {
         setDraft(start(newDiagram(environmentIds)));
         setError(
@@ -76,7 +98,9 @@ export function useDiagram({
               : current
           );
         setError(
-          'A newer revision exists. Reload it or save your changes as a private copy.'
+          !isOwner && row.access !== 'edit'
+            ? 'Edit access was removed. Reload the diagram or save your changes as a private copy.'
+            : 'A newer revision exists. Reload it or save your changes as a private copy.'
         );
       }
     },
@@ -91,13 +115,18 @@ export function useDiagram({
   usePreventFormExit(() => pending);
   useEffect(() => onDirty?.(pending), [pending, onDirty]);
 
-  function change(next: DiagramBody) {
+  function change(next: DiagramBody, coalesceKey?: string) {
     if (busy || readOnly) return;
+    const coalesce =
+      !!coalesceKey &&
+      draft.lastChange === coalesceKey &&
+      undo.length > 0;
     setDraft({
       ...draft,
       body: next,
-      undo: [...undo.slice(-29), body],
+      undo: coalesce ? undo : [...undo.slice(-29), body],
       redo: [],
+      lastChange: coalesceKey,
     });
     setError('');
   }
@@ -111,6 +140,7 @@ export function useDiagram({
       body: next,
       undo: back ? undo.slice(0, -1) : [...undo, body],
       redo: back ? [body, ...redo] : redo.slice(1),
+      lastChange: undefined,
     });
     setError('');
   }
@@ -127,7 +157,10 @@ export function useDiagram({
     return true;
   }
 
-  async function run(action: () => Promise<void>) {
+  async function run(
+    action: () => Promise<void>,
+    options?: { preserveDraftOnForbidden?: boolean; onForbidden?: () => void }
+  ) {
     if (busy) return false;
     setBusy(true);
     setError('');
@@ -140,6 +173,8 @@ export function useDiagram({
         setError(
           'A newer revision exists. Reload it or save your changes as a private copy.'
         );
+      } else if (status === 403 && options?.preserveDraftOnForbidden) {
+        options.onForbidden?.();
       } else if (status === 403 || status === 404) {
         setDraft(start(newDiagram(environmentIds)));
         setError(
@@ -163,34 +198,65 @@ export function useDiagram({
     if (!id || !(await discard())) return false;
     return run(async () => {
       const doc = await getDiagram(id);
+      setDraft(start(doc.body, doc));
       if (
         doc.body.environmentIds.length !== environmentIds.length ||
         doc.body.environmentIds.some((env) => !environmentIds.includes(env))
       ) {
         onOpen?.(doc);
-      } else {
-        setDraft(start(doc.body, doc));
       }
     });
   }
 
   async function save(copy = false, access = base?.access) {
-    const next = { ...body, name: body.name.trim() };
-    if (copy)
+    let next = { ...body, name: body.name.trim() };
+    if (copy) {
+      const activeEnvs = next.environmentIds.filter((id) =>
+        environmentIds.includes(id)
+      );
+      const targetEnvs = activeEnvs.length ? activeEnvs : environmentIds;
+      if (
+        targetEnvs.length !== next.environmentIds.length ||
+        next.environmentIds.some((id) => !targetEnvs.includes(id))
+      ) {
+        next = pruneEnvironments(next, targetEnvs);
+      }
       next.name = `${Array.from(next.name).slice(0, 93).join('')} (copy)`;
+    }
     const invalid = validateDiagram(next);
     if (invalid) {
       setError(invalid);
       return false;
     }
-    return run(async () => {
-      const doc = await saveDiagram(
-        next,
-        copy ? undefined : base,
-        copy ? 'private' : access
-      );
-      setDraft(start(doc.body, doc));
-    });
+    return run(
+      async () => {
+        const doc = await saveDiagram(
+          next,
+          copy ? undefined : base,
+          copy ? 'private' : access
+        );
+        setDraft(start(doc.body, doc));
+      },
+      {
+        preserveDraftOnForbidden: true,
+        onForbidden: () => {
+          if (!copy && !owner && base) {
+            setDraft((current) =>
+              current.base?.id === base.id
+                ? { ...current, base: { ...current.base, access: 'view' } }
+                : current
+            );
+            setError(
+              'Edit access was removed. Reload the diagram or save your changes as a private copy.'
+            );
+          } else {
+            setError(
+              'Unable to save because one or more environments are unavailable. Update the environments or save a private copy.'
+            );
+          }
+        },
+      }
+    );
   }
 
   async function remove() {

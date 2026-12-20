@@ -135,3 +135,28 @@ func TestWriteFileRefusesNonRegularOrSharedTargets(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "original", string(data))
 }
+
+func TestVerifyFreshTempDirRejectsNonEmptyOrWideMode(t *testing.T) {
+	root := t.TempDir()
+	openDir := func(p string) int {
+		t.Helper()
+		fd, err := unix.Open(p, unix.O_DIRECTORY|unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = unix.Close(fd) })
+		return fd
+	}
+
+	fresh := filepath.Join(root, "fresh")
+	require.NoError(t, os.Mkdir(fresh, 0700))
+	require.NoError(t, verifyFreshTempDir(openDir(fresh)))
+
+	nonEmpty := filepath.Join(root, "non-empty")
+	require.NoError(t, os.Mkdir(nonEmpty, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(nonEmpty, "secret"), []byte("x"), 0600))
+	require.ErrorIs(t, verifyFreshTempDir(openDir(nonEmpty)), unix.EPERM)
+
+	wide := filepath.Join(root, "wide")
+	require.NoError(t, os.Mkdir(wide, 0755))
+	require.NoError(t, os.Chmod(wide, 0755))
+	require.ErrorIs(t, verifyFreshTempDir(openDir(wide)), unix.EPERM)
+}

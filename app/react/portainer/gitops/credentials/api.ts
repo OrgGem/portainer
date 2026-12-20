@@ -31,6 +31,7 @@ export interface Candidate extends Repository {
   username: string;
   credentialId: number;
   hasInline: boolean;
+  tlsSkipVerify?: boolean;
 }
 
 export interface GitCredential extends Settings {

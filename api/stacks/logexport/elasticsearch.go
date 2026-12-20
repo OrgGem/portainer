@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -28,6 +28,25 @@ type ElasticTarget struct {
 
 var elasticIndex = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
+func isAmbiguousNumericHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		if _, err := strconv.ParseUint(part, 0, 32); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (t ElasticTarget) Valid() bool {
 	u, err := url.Parse(t.Endpoint)
 	if err != nil || len(t.Endpoint) > 2048 || strings.HasSuffix(u.Host, ":") || t.KeyID != "" && !destinationID.MatchString(t.KeyID) {
@@ -40,11 +59,20 @@ func (t ElasticTarget) Valid() bool {
 		}
 	}
 	host := strings.TrimSuffix(u.Hostname(), ".")
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified()) {
+	lowerHost := strings.ToLower(host)
+	if lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") {
+		return false
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+			return false
+		}
+	} else if isAmbiguousNumericHost(host) {
 		return false
 	}
 	return t.EnvironmentID > 0 && label.MatchString(t.Name) && elasticIndex.MatchString(t.IndexPrefix) &&
-		trustedBase(t.Endpoint) && u.Scheme == "https" && !strings.EqualFold(host, "localhost")
+		trustedBase(t.Endpoint) && u.Scheme == "https"
 }
 
 func ParseElasticsearch(raw string) (map[portainer.EndpointID]ElasticTarget, error) {

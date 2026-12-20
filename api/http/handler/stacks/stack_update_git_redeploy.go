@@ -218,7 +218,7 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		}
 	}()
 	cloneCtx, hash := git.WithCheckoutHash(r.Context())
-	clean, err := git.CloneWithBackup(cloneCtx, handler.GitService, handler.FileService, cloneOptions)
+	commitClone, rollbackClone, err := git.CloneWithRestorableBackup(cloneCtx, handler.GitService, handler.FileService, cloneOptions)
 	if err != nil {
 		if persistErr := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 			return persistSourceSyncError(tx, securityContext, sourceID, err)
@@ -229,7 +229,7 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		return httperror.InternalServerError("Unable to clone git repository directory", err)
 	}
 
-	defer clean()
+	defer rollbackClone()
 
 	newHash := *hash
 	if newHash == "" {
@@ -303,11 +303,16 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 	}
 
 	if stack.Type == portainer.KubernetesStack {
+		k8sPostDeploy := func(ctx context.Context, deployErr error) {
+			handedOff = true
+			postDeploy(ctx, deployErr)
+		}
 		// Inline deployment workflow for Kubernetes stacks
-		if err := handler.deployKubernetesStackInline(deploymentConfig, stack, securityContext, gitConfig, sourceID, postDeploy); err != nil {
+		if err := handler.deployKubernetesStackInline(deploymentConfig, stack, securityContext, gitConfig, sourceID, k8sPostDeploy); err != nil {
 			return err
 		}
 
+		commitClone()
 		return handler.writeRoleStackResponse(w, r, stack, nil)
 	}
 
@@ -327,8 +332,13 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 
 		return fillStackGitConfig(tx, userContext, stack)
 	}); err != nil {
+		if errors.Is(err, workflows.ErrSourceConnectionChanged) {
+			return httperror.Conflict(err.Error(), err)
+		}
 		return httperror.InternalServerError("Unable to persist the stack changes inside the database", errors.Wrap(err, "failed to update the stack"))
 	}
+
+	commitClone()
 
 	if deploymentConfig != nil {
 		handedOff = true
@@ -403,6 +413,16 @@ func (handler *Handler) deployKubernetesStackInline(deploymentConfiger deploymen
 	handler.stackCreationMutex.Lock()
 	defer handler.stackCreationMutex.Unlock()
 
+	userContext := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
+	if err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		return workflows.ValidateWorkflowGitSourceConnection(tx, userContext, sourceID, gitConfig)
+	}); err != nil {
+		if errors.Is(err, workflows.ErrSourceConnectionChanged) {
+			return httperror.Conflict(err.Error(), err)
+		}
+		return httperror.InternalServerError("Unable to verify the stack Git source", errors.Wrap(err, "failed to validate stack git source"))
+	}
+
 	deployCtx, cancel := context.WithTimeout(context.Background(), stackutils.InlineDeployTimeout)
 	defer cancel()
 
@@ -420,9 +440,16 @@ func (handler *Handler) deployKubernetesStackInline(deploymentConfiger deploymen
 			return err
 		}
 
-		userContext := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
 		if err := saveStackGitConfig(tx, userContext, stack.WorkflowID, stack.ID, sourceID, 0, gitConfig); err != nil {
-			return err
+			if !errors.Is(err, workflows.ErrSourceConnectionChanged) {
+				return err
+			}
+			// The cluster already received this revision while the linked Source
+			// rotated concurrently. Keep the live Source untouched and persist
+			// only the deployed artifact revision so DB and cluster stay in sync.
+			if err := saveStackGitConfig(tx, userContext, stack.WorkflowID, stack.ID, sourceID, sourceID, gitConfig); err != nil {
+				return err
+			}
 		}
 
 		if err := workflows.SaveStackStatus(tx, userContext, stack.WorkflowID, stack.ID, sourceID, nil); err != nil {

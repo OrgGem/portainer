@@ -64,10 +64,20 @@ func NewHandler(bouncer security.BouncerService, db portainer.Connection) *Handl
 	return h
 }
 
+type endpointAccess uint8
+
+const (
+	endpointUnknown endpointAccess = iota
+	endpointAllowed
+	endpointDeleted
+	endpointDenied
+)
+
 // Each request gets a fresh authorization cache for its single DB transaction.
 type viewer struct {
-	id      portainer.UserID
-	allowed map[portainer.EndpointID]bool
+	id       portainer.UserID
+	unscoped bool
+	allowed  map[portainer.EndpointID]endpointAccess
 }
 
 func (h *Handler) admin(fn func(http.ResponseWriter, *http.Request, viewer) *httperror.HandlerError) http.Handler {
@@ -78,22 +88,48 @@ func (h *Handler) admin(fn func(http.ResponseWriter, *http.Request, viewer) *htt
 		if err != nil || !ctx.IsAdmin || ctx.User == nil || ctx.User.Role != portainer.AdministratorRole {
 			return httperror.Forbidden("Administrator required", nil)
 		}
-		return fn(w, r, viewer{id: ctx.UserID, allowed: make(map[portainer.EndpointID]bool)})
+		scoped, _ := security.RetrieveScopedTokenData(r)
+		unscoped := scoped == nil || scoped.EndpointID == portainer.UnscopedToken
+		return fn(w, r, viewer{
+			id:       ctx.UserID,
+			unscoped: unscoped,
+			allowed:  make(map[portainer.EndpointID]endpointAccess),
+		})
 	}))
 }
 
-func (h *Handler) accessible(tx portainer.ReadTransaction, r *http.Request, v viewer, ids []portainer.EndpointID) bool {
+func (h *Handler) endpointState(tx portainer.ReadTransaction, r *http.Request, v viewer, id portainer.EndpointID) endpointAccess {
+	if state, cached := v.allowed[id]; cached {
+		return state
+	}
+	var ep portainer.Endpoint
+	err := tx.GetObject(endpoint.BucketName, h.db.ConvertToKey(int(id)), &ep)
+	var state endpointAccess
+	switch {
+	case dataservices.IsErrObjectNotFound(err):
+		state = endpointDeleted
+	case err != nil:
+		state = endpointDenied
+	case (ep.Type == portainer.DockerEnvironment || ep.Type == portainer.AgentOnDockerEnvironment) &&
+		ep.ContainerEngine != portainer.ContainerEnginePodman &&
+		h.bouncer.AuthorizedEndpointOperation(r, &ep) == nil:
+		state = endpointAllowed
+	default:
+		state = endpointDenied
+	}
+	v.allowed[id] = state
+	return state
+}
+
+func (h *Handler) accessible(tx portainer.ReadTransaction, r *http.Request, v viewer, ids []portainer.EndpointID, allowDeleted bool) bool {
 	for _, id := range ids {
-		allowed, cached := v.allowed[id]
-		if !cached {
-			var ep portainer.Endpoint
-			allowed = tx.GetObject(endpoint.BucketName, h.db.ConvertToKey(int(id)), &ep) == nil &&
-				(ep.Type == portainer.DockerEnvironment || ep.Type == portainer.AgentOnDockerEnvironment) &&
-				ep.ContainerEngine != portainer.ContainerEnginePodman &&
-				h.bouncer.AuthorizedEndpointOperation(r, &ep) == nil
-			v.allowed[id] = allowed
-		}
-		if !allowed {
+		switch h.endpointState(tx, r, v, id) {
+		case endpointAllowed:
+		case endpointDeleted:
+			if !allowDeleted {
+				return false
+			}
+		default:
 			return false
 		}
 	}
@@ -117,7 +153,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, v viewer) *httper
 	err := h.db.ViewTx(func(tx portainer.Transaction) error {
 		return tx.GetAll(endpoint.NetworkMapsBucket, &Summary{}, func(obj any) (any, error) {
 			row := obj.(*Summary)
-			if row.visibleTo(v) && h.accessible(tx, r, v, row.Body.EnvironmentIDs) {
+			allowDeleted := row.OwnerID == v.id && v.unscoped
+			if row.visibleTo(v) && h.accessible(tx, r, v, row.Body.EnvironmentIDs, allowDeleted) {
 				rows = append(rows, *row)
 			}
 			return &Summary{}, nil
@@ -131,8 +168,11 @@ func (h *Handler) load(tx portainer.ReadTransaction, r *http.Request, v viewer, 
 	if err != nil && !dataservices.IsErrObjectNotFound(err) {
 		return err
 	}
-	// Do not reveal whether a private diagram exists.
-	if err != nil || !d.visibleTo(v) || !h.accessible(tx, r, v, d.Body.EnvironmentIDs) {
+	// Do not reveal whether a private diagram exists. An unscoped owner may
+	// still inspect, repair, or delete their own diagram after a referenced
+	// environment is deleted from Portainer.
+	allowDeleted := d.OwnerID == v.id && v.unscoped
+	if err != nil || !d.visibleTo(v) || !h.accessible(tx, r, v, d.Body.EnvironmentIDs, allowDeleted) {
 		return httperror.NotFound("Diagram unavailable", nil)
 	}
 	return nil
@@ -223,7 +263,7 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request, v viewer, create 
 				return httperror.Conflict("Diagram has changed. Reload before saving.", nil)
 			}
 		}
-		if !h.accessible(tx, r, v, p.Body.EnvironmentIDs) {
+		if !h.accessible(tx, r, v, p.Body.EnvironmentIDs, false) {
 			return httperror.Forbidden("Environment unavailable", nil)
 		}
 		d.Body = p.Body

@@ -7,6 +7,8 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices/source"
+	"github.com/portainer/portainer/api/dataservices/team"
+	users "github.com/portainer/portainer/api/dataservices/user"
 	gittypes "github.com/portainer/portainer/api/git/types"
 	cred "github.com/portainer/portainer/api/gitops/credentials"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -21,9 +23,10 @@ type resource struct {
 
 type candidate struct {
 	resource
-	Username     string `json:"username"`
-	CredentialID int    `json:"credentialId"`
-	HasInline    bool   `json:"hasInline"`
+	Username      string `json:"username"`
+	CredentialID  int    `json:"credentialId"`
+	HasInline     bool   `json:"hasInline"`
+	TLSSkipVerify bool   `json:"tlsSkipVerify"`
 }
 
 type view struct {
@@ -53,6 +56,18 @@ func sourceInfo(s portainer.Source) resource {
 	return resource{ID: int(s.ID), Name: s.Name, URL: gittypes.SanitizeURL(s.Git.URL)}
 }
 
+// @id GitOpsCredentialCandidates
+// @summary List Git sources eligible for credential assignment
+// @description Returns GitOps Git sources visible to administrators along with their current credential linkage.
+// @description **Access policy**: administrator
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @success 200 {array} candidate
+// @failure 403 "Access denied"
+// @failure 500 "Server error"
+// @router /gitops/credentials/candidates [get]
 func (h *Handler) candidates(w http.ResponseWriter, _ *http.Request, user source.UserContext, _ int) *httperror.HandlerError {
 	sources, err := h.db.Source().ReadAll(user, gitSource)
 	if err != nil {
@@ -60,7 +75,7 @@ func (h *Handler) candidates(w http.ResponseWriter, _ *http.Request, user source
 	}
 	result := make([]candidate, 0, len(sources))
 	for _, s := range sources {
-		item := candidate{resource: sourceInfo(s), CredentialID: linkedID(s)}
+		item := candidate{resource: sourceInfo(s), CredentialID: linkedID(s), TLSSkipVerify: s.Git.TLSSkipVerify}
 		if auth := s.Git.Authentication; auth != nil {
 			item.Username = auth.Username
 			item.HasInline = item.CredentialID == 0 && auth.Password != ""
@@ -70,12 +85,56 @@ func (h *Handler) candidates(w http.ResponseWriter, _ *http.Request, user source
 	return response.JSON(w, result)
 }
 
+// @id GitOpsCredentialsList
+// @summary List reusable Git credentials
+// @description Returns reusable Git credentials accessible to the authenticated user without exposing secret tokens.
+// @description **Access policy**: authenticated
+// @tags gitops
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @success 200 {array} view
+// @failure 403 "Access denied"
+// @failure 500 "Server error"
+// @router /gitops/credentials [get]
 func (h *Handler) list(w http.ResponseWriter, _ *http.Request, user source.UserContext, _ int) *httperror.HandlerError {
 	var all []cred.Credential
-	err := h.db.Connection().ViewTx(func(tx portainer.Transaction) error {
+	conn := h.db.Connection()
+	err := conn.ViewTx(func(tx portainer.Transaction) error {
 		var err error
 		all, err = h.store.List(tx)
-		return err
+		if err != nil || !user.IsAdmin() {
+			return err
+		}
+		for i := range all {
+			if len(all[i].UserAccesses) > 0 {
+				kept := make([]portainer.UserID, 0, len(all[i].UserAccesses))
+				for _, uid := range all[i].UserAccesses {
+					exists, err := tx.KeyExists(users.BucketName, conn.ConvertToKey(int(uid)))
+					if err != nil {
+						return err
+					}
+					if exists {
+						kept = append(kept, uid)
+					}
+				}
+				all[i].UserAccesses = kept
+			}
+			if len(all[i].TeamAccesses) > 0 {
+				kept := make([]portainer.TeamID, 0, len(all[i].TeamAccesses))
+				for _, tid := range all[i].TeamAccesses {
+					exists, err := tx.KeyExists(team.BucketName, conn.ConvertToKey(int(tid)))
+					if err != nil {
+						return err
+					}
+					if exists {
+						kept = append(kept, tid)
+					}
+				}
+				all[i].TeamAccesses = kept
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return h.failure(err)
@@ -107,7 +166,9 @@ func (h *Handler) list(w http.ResponseWriter, _ *http.Request, user source.UserC
 		case c.ExpiresAt < now.Format(time.DateOnly):
 			result[i].Status = "expired"
 		case c.ExpiresAt <= now.AddDate(0, 0, 14).Format(time.DateOnly):
-			result[i].Status = "expiring"
+			if result[i].Status != "error" {
+				result[i].Status = "expiring"
+			}
 		}
 	}
 	return response.JSON(w, result)

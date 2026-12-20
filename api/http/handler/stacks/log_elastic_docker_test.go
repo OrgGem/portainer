@@ -38,6 +38,36 @@ func TestElasticKeyTransfer(t *testing.T) {
 	for _, invalid := range []string{"", strings.ToUpper(id), "../managed", uuid.Nil.String(), "{" + id + "}"} {
 		require.ErrorIs(t, writeElasticKey(t.Context(), nil, reg, invalid, key), logexport.ErrInvalid)
 	}
+	t.Run("external collector uses verified ImageID instead of mutable InstalledImage tag", func(t *testing.T) {
+		var helperImage string
+		cli := elasticTestDocker(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/containers/create"):
+				var conf container.CreateRequest
+				assert.NoError(t, json.NewDecoder(r.Body).Decode(&conf))
+				helperImage = conf.Image
+				_, _ = io.WriteString(w, `{"Id":"helper"}`)
+			case strings.HasSuffix(r.URL.Path, "/containers/helper/start"), r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/helper"):
+				w.WriteHeader(http.StatusNoContent)
+			case strings.HasSuffix(r.URL.Path, "/containers/helper/wait"):
+				_, _ = io.WriteString(w, `{"StatusCode":0}`)
+			default:
+				t.Errorf("unexpected Docker API call %s", r.URL.Path)
+				w.WriteHeader(http.StatusNotFound)
+			}
+		})
+		extReg := collectorRegistration{
+			Volume:         "external",
+			InstalledImage: "mutable-tag:latest",
+			External: &logexport.ExternalCollector{
+				ImageID: "sha256:verified-image-digest",
+				Config:  logexport.ExternalMount{Type: "volume", Source: "ext-config"},
+			},
+		}
+		require.NoError(t, writeElasticKey(t.Context(), cli, extReg, id, ""))
+		require.Equal(t, "sha256:verified-image-digest", helperImage)
+	})
 	for _, op := range []string{"install", "remove", "copy denied"} {
 		t.Run(op, func(t *testing.T) {
 			var removed, copied, started atomic.Bool

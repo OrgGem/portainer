@@ -185,10 +185,10 @@ function parseFields(
         };
       }
       defaultVal = String(item.Default);
-      if (defaultVal.length > 100) {
+      if (new TextEncoder().encode(defaultVal).byteLength > 256) {
         return {
           ok: false,
-          error: `${rowLabel} Default exceeds 100 characters.`,
+          error: `${rowLabel} Default exceeds 256 bytes.`,
         };
       }
     }

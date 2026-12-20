@@ -128,7 +128,7 @@ func selectorVolumeLabels(responseObject map[string]any) map[string]any {
 
 func usesCollectorDevice(options map[string]string, ext security.ExternalCollectorResources) bool {
 	for key, value := range options {
-		if strings.EqualFold(key, "device") && ext.ProtectsMount(value) {
+		if strings.EqualFold(key, "device") && (ext.ProtectsMount(value) || ext.ProtectsHostPath(value)) {
 			return true
 		}
 	}
@@ -158,7 +158,9 @@ func checkVolumeBody(request *http.Request, restrictBinds bool, ext security.Ext
 	}
 
 	descriptor := docker.MountDescriptor{Driver: volumeCreateBody.Driver, DriverOpts: volumeCreateBody.DriverOpts}
-	if ext.ProtectsMount(volumeCreateBody.Name) || usesCollectorDevice(volumeCreateBody.DriverOpts, ext) ||
+	if docker.IsManagedLogCollectorVolume(volumeCreateBody.Name) ||
+		ext.ProtectsMount(volumeCreateBody.Name) ||
+		usesCollectorDevice(volumeCreateBody.DriverOpts, ext) ||
 		restrictBinds && docker.IsBindMount(descriptor) {
 		return ErrBindMountsForbidden
 	}
@@ -193,13 +195,11 @@ func (transport *Transport) decorateVolumeResourceCreationOperation(request *htt
 			restrictBinds = !securitySettings.AllowBindMountsForRegularUsers
 		}
 
-		if restrictBinds || ext.External != nil {
-			if err := checkVolumeBody(request, restrictBinds, ext); err != nil {
-				return &http.Response{
-					StatusCode: http.StatusForbidden,
-					Body:       io.NopCloser(bytes.NewBufferString("Access denied: insufficient permissions to create volume with specified configuration")),
-				}, err
-			}
+		if err := checkVolumeBody(request, restrictBinds, ext); err != nil {
+			return &http.Response{
+				StatusCode: http.StatusForbidden,
+				Body:       io.NopCloser(bytes.NewBufferString("Access denied: insufficient permissions to create volume with specified configuration")),
+			}, err
 		}
 	}
 

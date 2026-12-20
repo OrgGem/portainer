@@ -204,3 +204,78 @@ func TestReadObservedReadOnlyWindowAndIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestReadObservedConfirmedAtSurvivesAuditEvictionAndSameSecondReplace(t *testing.T) {
+	_, ds := datastore.MustNewTestStore(t, true, false)
+	db := ds.Connection()
+	now := time.Now().Unix()
+
+	for _, tc := range []struct {
+		name      string
+		editState func(*State)
+		started   int64
+		wantSince int64
+	}{
+		{
+			name: "confirmedAt survives audit ring eviction",
+			editState: func(s *State) {
+				s.Applied.ConfirmedAt = now - 90
+				s.Audit = nil
+				for i := 0; i < 105; i++ {
+					record(s, 1, "draft", fmt.Sprintf("op-%d", i), "Requested")
+				}
+			},
+			started:   now - 300,
+			wantSince: now - 89,
+		},
+		{
+			name: "same-second replacement without confirm audit event",
+			editState: func(s *State) {
+				// Simulate replace() bumping Revision.Number + Created and booting
+				// the replacement proxy container in the same second, with no
+				// "confirm" audit entry recorded for the replaced revision.
+				s.Applied.Number++
+				s.Applied.Created = now - 50
+				s.Applied.ConfirmedAt = now - 50
+				s.Audit = nil
+			},
+			started:   now - 50,
+			wantSince: now - 49,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := observationState(now)
+			tc.editState(&state)
+			require.NoError(t, db.UpdateObject(portainer.TrafficBucket, portainer.TrafficKey(4), &state))
+
+			var gotSince string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/v1.45/info":
+					fmt.Fprintf(w, `{"ID":%q,"OSType":"linux","Swarm":{"LocalNodeState":"inactive"}}`, state.HostID)
+				case "/v1.45/containers/" + state.Pair.Proxy + "/json":
+					fmt.Fprintf(w, `{"Id":%q,"Image":%q,"Config":{"Labels":{%q:%q}},"State":{"Running":true,"StartedAt":%q}}`,
+						state.Pair.Proxy, state.Pair.ProxyID, owner, state.Pair.Token,
+						time.Unix(tc.started, 0).UTC().Format(time.RFC3339Nano))
+				case "/v1.45/containers/" + state.Pair.Proxy + "/logs":
+					gotSince = r.URL.Query().Get("since")
+					line := fmt.Sprintf("%s {\"client_ip\":\"10.0.0.3\",\"method\":\"GET\",\"path\":\"/ok\",\"status\":200,\"bytes\":100,\"duration_ms\":5,\"backend\":%q,\"target\":%q}\n",
+						time.Unix(now-2, 0).UTC().Format(time.RFC3339Nano), backend(state.Applied.Routes[0]), state.Applied.Routes[0].Source)
+					writeDockerStream(w, []byte(line))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			got := ReadObserved(t.Context(), db, 4, 300, func() (*client.Client, error) {
+				return client.NewClientWithOpts(client.WithHost(srv.URL), client.WithVersion("1.45"))
+			})
+			require.Equal(t, "ok", got.Status)
+			require.Equal(t, strconv.FormatInt(tc.wantSince, 10), gotSince)
+			require.Len(t, got.Routes, 1)
+			require.Equal(t, 1, got.Routes[0].Count)
+		})
+	}
+}

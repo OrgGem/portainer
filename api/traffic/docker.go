@@ -671,6 +671,13 @@ func (e engine) replace(v *View, p Pair) error {
 		}
 		return err
 	}
+	if configChanged || nextRev.ConfirmedAt == 0 || nextRev.ConfirmedAt < nextRev.Created {
+		now := time.Now().Unix()
+		if now < nextRev.Created {
+			now = nextRev.Created
+		}
+		nextRev.ConfirmedAt = now
+	}
 	v.Pair = p
 	v.Applied = nextRev
 	if configChanged {

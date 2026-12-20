@@ -23,7 +23,9 @@ export function Assignment({ credential }: { credential: GitCredential }) {
   const candidates = useCandidates();
   const eligible = (candidates.data ?? []).filter(
     (c) =>
-      c.credentialId !== credential.id && matchesRepository(credential, c.url)
+      c.credentialId !== credential.id &&
+      !c.tlsSkipVerify &&
+      matchesRepository(credential, c.url)
   );
 
   return (
@@ -65,10 +67,15 @@ export function AssignmentForm({
     [c.name, c.url, c.username].some((v) => v?.toLowerCase().includes(query))
   );
   const selectedItems = candidates.filter((c) => selected.includes(c.id));
+  const selectedIds = selectedItems.map((c) => c.id);
   const visibleIds = visible.map((c) => c.id);
   const allVisible =
-    !!visible.length && visible.every((c) => selected.includes(c.id));
-  const preview = assign.variables?.dryRun && assign.data?.success;
+    !!visible.length && visible.every((c) => selectedIds.includes(c.id));
+  const previewMatches =
+    !!assign.variables?.dryRun &&
+    !!assign.data?.success &&
+    sameIds(assign.variables.sourceIds, selectedIds);
+  const preview = previewMatches;
   const expired = credential.status === 'expired';
 
   return (
@@ -142,26 +149,23 @@ export function AssignmentForm({
       )}
       {preview && (
         <Alert color="warn">
-          Applying replaces the current authentication for all {selected.length}{' '}
-          selected sources, including any inline tokens. If a connection fails,
-          no changes will be made.
+          Applying replaces the current authentication for all{' '}
+          {selectedIds.length} selected sources, including any inline tokens. If
+          a connection fails, no changes will be made.
         </Alert>
       )}
       <div className="flex flex-wrap items-center gap-2">
-        <span>{selectedItems.length} selected</span>
+        <span>{selectedIds.length} selected</span>
         <LoadingButton
           type="button"
           data-cy="preview-assignment"
           loadingText="Testing..."
-          disabled={
-            assign.isLoading ||
-            !selected.length ||
-            selectedItems.length !== selected.length ||
-            expired
-          }
+          disabled={assign.isLoading || !selectedIds.length || expired}
           isLoading={assign.isLoading && !!assign.variables?.dryRun}
           color="secondary"
-          onClick={() => assign.mutate({ sourceIds: selected, dryRun: true })}
+          onClick={() =>
+            assign.mutate({ sourceIds: selectedIds, dryRun: true })
+          }
         >
           Preview assignment
         </LoadingButton>
@@ -169,12 +173,7 @@ export function AssignmentForm({
           type="button"
           data-cy="apply-assignment"
           loadingText="Applying..."
-          disabled={
-            !preview ||
-            assign.isLoading ||
-            selectedItems.length !== selected.length ||
-            expired
-          }
+          disabled={!preview || assign.isLoading || !selectedIds.length || expired}
           isLoading={assign.isLoading && !assign.variables?.dryRun}
           onClick={apply}
         >
@@ -186,16 +185,18 @@ export function AssignmentForm({
 
   function toggle(ids: number[], checked: boolean) {
     assign.reset();
-    setSelected((current) =>
-      checked
-        ? Array.from(new Set([...current, ...ids]))
-        : current.filter((id) => !ids.includes(id))
-    );
+    const valid = new Set(candidates.map((c) => c.id));
+    setSelected((current) => {
+      const kept = current.filter((id) => valid.has(id));
+      return checked
+        ? Array.from(new Set([...kept, ...ids]))
+        : kept.filter((id) => !ids.includes(id));
+    });
   }
 
   function apply() {
     assign.mutate(
-      { sourceIds: selected, dryRun: false },
+      { sourceIds: selectedIds, dryRun: false },
       {
         onSuccess(result) {
           if (result.success) {
@@ -209,6 +210,14 @@ export function AssignmentForm({
       }
     );
   }
+}
+
+function sameIds(left: number[] | undefined, right: number[]) {
+  if (!left || left.length !== right.length) {
+    return false;
+  }
+  const set = new Set(left);
+  return right.every((id) => set.has(id));
 }
 
 function authenticationLabel(c: Candidate) {

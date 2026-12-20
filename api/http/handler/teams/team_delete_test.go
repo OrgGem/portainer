@@ -8,6 +8,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
+	"github.com/portainer/portainer/api/gitops/credentials"
 	"github.com/portainer/portainer/api/internal/testhelpers"
 	kcli "github.com/portainer/portainer/api/kubernetes/cli"
 
@@ -316,4 +317,34 @@ func TestTeamDelete_removesTeamFromEndpointGroupAccessPolicies(t *testing.T) {
 	require.NoError(t, err)
 	_, stillPresent := updated.TeamAccessPolicies[team.ID]
 	assert.False(t, stillPresent, "deleted team must be removed from endpoint group TeamAccessPolicies")
+}
+
+func TestTeamDelete_prunesGitCredentialAccess(t *testing.T) {
+	t.Parallel()
+
+	_, store := datastore.MustNewTestStore(t, true, true)
+	team := &portainer.Team{Name: "dev"}
+	require.NoError(t, store.Team().Create(team))
+	other := &portainer.Team{Name: "ops"}
+	require.NoError(t, store.Team().Create(other))
+
+	credStore := credentials.New(store.Connection())
+	cred := &credentials.Credential{
+		Name: "team-pat", Provider: "github", ServerURL: "https://github.com",
+		Username: "bot", TeamAccesses: []portainer.TeamID{team.ID, other.ID},
+	}
+	require.NoError(t, store.Connection().UpdateTx(func(tx portainer.Transaction) error {
+		return credStore.Save(tx, cred, "synthetic-pat")
+	}))
+
+	h := newTestTeamHandler(t, store)
+	req := httptest.NewRequest(http.MethodDelete, fmt.Sprintf("/teams/%d", team.ID), nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusNoContent, rr.Code)
+
+	updated, err := credStore.Read(store.Connection(), cred.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []portainer.TeamID{other.ID}, updated.TeamAccesses)
+	assert.Equal(t, cred.Version, updated.Version)
 }

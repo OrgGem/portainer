@@ -137,7 +137,9 @@ export function ExternalVectorSetup({
             !c.Labels?.['io.portainer.log-export.helper'] &&
             !c.Labels?.['io.portainer.log-export.environment']
         )
-        .sort((a, b) => a.Names[0].localeCompare(b.Names[0])),
+        .sort((a, b) =>
+          (a.Names?.[0] ?? a.Id).localeCompare(b.Names?.[0] ?? b.Id)
+        ),
   });
   const selected = containers.data?.find((c) => c.Id === containerId);
   const action = useMutation({
@@ -224,7 +226,7 @@ export function ExternalVectorSetup({
             )}
             {containers.data?.map((container) => (
               <option key={container.Id} value={container.Id}>
-                {container.Names[0]} · {container.Image} ·{' '}
+                {container.Names?.[0] || container.Id} · {container.Image} ·{' '}
                 {container.Id.slice(0, 12)}
               </option>
             ))}
@@ -265,7 +267,7 @@ export function ExternalVectorSetup({
       {selected && (
         <>
           <div className="break-all text-sm">
-            {selected.Names[0]} · <code>{selected.Id}</code>
+            {selected.Names?.[0] || selected.Id} · <code>{selected.Id}</code>
           </div>
           <ExternalMounts
             collector={verified?.External ?? discoveredMounts(selected)}

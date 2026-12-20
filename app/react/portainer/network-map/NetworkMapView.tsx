@@ -336,7 +336,12 @@ function EnvironmentPicker({
           onInfrastructure={setInfrastructure}
           initialDiagram={result.data.denied.length ? undefined : opened}
           onDirty={setDirty}
-          onOpen={(doc) => applySelection(doc.body.environmentIds, doc)}
+          onOpen={(doc) => {
+            const validScope = doc.body.environmentIds.filter((id) =>
+              hosts.some((h) => h.Id === id)
+            );
+            applySelection(validScope.length ? validScope : applied, doc);
+          }}
           initialFocus={
             selected.length === 1 && selected[0].Id === initial
               ? initialFocus

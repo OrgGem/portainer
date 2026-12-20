@@ -40,6 +40,7 @@ type Revision struct {
 	Proxies     []ProxyRoute `json:",omitempty"`
 	Actor       int
 	Created     int64
+	ConfirmedAt int64 `json:",omitempty"`
 }
 
 var domain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)

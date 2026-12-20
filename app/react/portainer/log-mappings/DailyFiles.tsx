@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import type { LogsyncSchedule } from '@api/types.gen';
+
 import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { Rule, Source } from './format';
@@ -521,12 +523,12 @@ export function DailySchedules({
   collector: {
     HostID?: string;
     ContainerID?: string;
-    DailyWorkers?: Record<string, Schedule>;
+    DailyWorkers?: Record<string, LogsyncSchedule>;
   };
 }) {
   const client = useQueryClient();
   const remove = useMutation({
-    mutationFn: async ([id, s]: [string, Schedule]) =>
+    mutationFn: async ([id, s]: [string, LogsyncSchedule]) =>
       request<Status>(environmentId, id, {
         Action: 'disable',
         WorkerID: s.WorkerID,
@@ -550,7 +552,7 @@ export function DailySchedules({
       {entries.map(([id, s]) => (
         <div className="flex flex-wrap items-center gap-3" key={id}>
           <code>
-            {s.Output}/{s.Settings.Pattern}
+            {s.Output}/{s.Settings?.Pattern}
           </code>
           <span>
             {s.Service ? `${s.Service} · ` : ''}rule {id} · v{s.RuleVersion}

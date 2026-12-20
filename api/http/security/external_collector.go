@@ -28,6 +28,18 @@ func ReadExternalCollectorResources(db portainer.ReadTransaction, id portainer.E
 	return resources, err
 }
 
+// HasCollector reports whether any managed or external Vector collector is
+// currently registered for this environment.
+func (r ExternalCollectorResources) HasCollector() bool {
+	return r.ContainerID != "" || r.External != nil
+}
+
+func pathOverlaps(candidate, protected string) bool {
+	p := path.Clean(candidate)
+	target := path.Clean(protected)
+	return p == "/" || p == target || strings.HasPrefix(p, target+"/") || strings.HasPrefix(target, p+"/")
+}
+
 // Protect both shared volumes and overlapping host directories. A bind of a
 // parent directory also includes its private config, data or archive subtree.
 func (r ExternalCollectorResources) ProtectsMount(source string) bool {
@@ -38,11 +50,23 @@ func (r ExternalCollectorResources) ProtectsMount(source string) bool {
 		if m.Type == "volume" && m.Source == source {
 			return true
 		}
-		if m.Type == "bind" && path.IsAbs(source) {
-			p := path.Clean(source)
-			if p == "/" || p == m.Source || strings.HasPrefix(p, m.Source+"/") || strings.HasPrefix(m.Source, p+"/") {
-				return true
-			}
+		if m.Type == "bind" && path.IsAbs(source) && pathOverlaps(source, m.Source) {
+			return true
+		}
+	}
+	return false
+}
+
+// ProtectsHostPath blocks host paths that expose the Docker daemon socket or
+// Docker volume storage (including collector config/keys) while any collector
+// is registered on the environment.
+func (r ExternalCollectorResources) ProtectsHostPath(source string) bool {
+	if !r.HasCollector() || source == "" || !path.IsAbs(source) {
+		return false
+	}
+	for _, sensitive := range []string{"/var/run/docker.sock", "/run/docker.sock", "/var/lib/docker"} {
+		if pathOverlaps(source, sensitive) {
+			return true
 		}
 	}
 	return false

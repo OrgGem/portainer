@@ -269,3 +269,73 @@ func TestConcurrentKeyCreation(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalKeyValidation(t *testing.T) {
+	s := testStore(t)
+	dir := t.TempDir()
+	// Directory instead of regular file must be rejected.
+	t.Setenv(keyFileEnv, dir)
+	if save(s, sample(), "test-token") == nil {
+		t.Fatal("accepted directory as external key")
+	}
+	// Oversized file must be rejected without reading unbounded content.
+	oversized := filepath.Join(dir, "oversized.key")
+	must(t, os.WriteFile(oversized, bytes.Repeat([]byte{2}, keySize*2), 0400))
+	t.Setenv(keyFileEnv, oversized)
+	if save(s, sample(), "test-token") == nil {
+		t.Fatal("accepted oversized external key")
+	}
+	// Valid symlinked key (e.g. Kubernetes Secret mount) must work with group-read (0440),
+	// while world-readable (0444) must be rejected on Unix.
+	realKey := filepath.Join(dir, "real.key")
+	linkKey := filepath.Join(dir, "link.key")
+	must(t, os.WriteFile(realKey, bytes.Repeat([]byte{3}, keySize), 0440))
+	if runtime.GOOS != "windows" {
+		must(t, os.Symlink(realKey, linkKey))
+		t.Setenv(keyFileEnv, linkKey)
+		c := sample()
+		must(t, save(s, c, "test-token"))
+		must(t, os.Chmod(realKey, 0444))
+		if _, err := s.Token(c); !errors.Is(err, errKey) {
+			t.Fatal("accepted world-readable external key")
+		}
+		must(t, os.Chmod(realKey, 0440))
+		plain, err := s.Token(c)
+		must(t, err)
+		if plain != "test-token" {
+			t.Fatal("failed to read valid external symlink key")
+		}
+	}
+}
+
+func TestRemoveUserAndTeamAccess(t *testing.T) {
+	s := testStore(t)
+	c := sample()
+	c.UserAccesses = []portainer.UserID{2, 5, 2}
+	c.TeamAccesses = []portainer.TeamID{3, 7, 3}
+	must(t, save(s, c, "original-token"))
+	if len(c.UserAccesses) != 2 || len(c.TeamAccesses) != 2 {
+		t.Fatalf("expected deduplicated grants, got users=%v teams=%v", c.UserAccesses, c.TeamAccesses)
+	}
+	versionBefore := c.Version
+	sealedBefore := append([]byte(nil), c.sealed...)
+
+	must(t, s.conn.UpdateTx(func(tx portainer.Transaction) error {
+		if err := s.RemoveUserAccess(tx, 2); err != nil {
+			return err
+		}
+		return s.RemoveTeamAccess(tx, 7)
+	}))
+
+	stored, err := s.Read(s.conn, c.ID)
+	must(t, err)
+	if stored.Version != versionBefore || !bytes.Equal(stored.sealed, sealedBefore) {
+		t.Fatal("pruning deleted grants must preserve version and ciphertext")
+	}
+	if len(stored.UserAccesses) != 1 || stored.UserAccesses[0] != 5 {
+		t.Fatalf("unexpected user accesses after prune: %v", stored.UserAccesses)
+	}
+	if len(stored.TeamAccesses) != 1 || stored.TeamAccesses[0] != 3 {
+		t.Fatalf("unexpected team accesses after prune: %v", stored.TeamAccesses)
+	}
+}

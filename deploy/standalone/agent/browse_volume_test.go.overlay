@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/require"
 )
 
@@ -24,6 +25,13 @@ func TestVolumeBrowserDirectoryAndUpload(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/browse/put?"+query, body)
 		req.Header.Set("Content-Type", typ)
 		return serve(h.browseVolumePut, req).Code
+	}
+	putV1 := func(volume, dir, file, content string) int {
+		body, typ := multipartForm(t, dir, file, []byte(content))
+		req := httptest.NewRequest(http.MethodPost, "/browse/"+volume+"/put", body)
+		req.Header.Set("Content-Type", typ)
+		req = mux.SetURLVars(req, map[string]string{"id": volume})
+		return serve(h.browseVolumePutV1, req).Code
 	}
 
 	require.Equal(t, 400, mkdir("parent=/&path=folder"))
@@ -42,12 +50,31 @@ func TestVolumeBrowserDirectoryAndUpload(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "one", "two", "file"))
 	require.NoError(t, err)
 	require.Equal(t, "x", string(data))
+
+	// v1 volume put must enforce the same hardened WriteFile checks and truncation.
+	require.Equal(t, 204, putV1("app", "/one/two", "file", "v1-ok"))
+	data, err = os.ReadFile(filepath.Join(root, "one", "two", "file"))
+	require.NoError(t, err)
+	require.Equal(t, "v1-ok", string(data))
+	require.Equal(t, 400, putV1("app", "/one", "../escape", "x"))
+
+	// Enforce bounded streaming upload limit without corrupting existing files.
+	t.Setenv("PORTAINER_AGENT_MAX_UPLOAD_BYTES", "4")
+	require.Equal(t, 413, put("volumeID=app", "/one/two", "file", "12345"))
+	require.Equal(t, 413, putV1("app", "/one/two", "file", "12345"))
+	data, err = os.ReadFile(filepath.Join(root, "one", "two", "file"))
+	require.NoError(t, err)
+	require.Equal(t, "v1-ok", string(data))
+	t.Setenv("PORTAINER_AGENT_MAX_UPLOAD_BYTES", "")
+
 	require.Equal(t, 409, mkdir("volumeID=app&parent=/one&path=two/file/nested"))
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(root, "link")))
 	require.Equal(t, 409, mkdir("volumeID=app&parent=/&path=link/folder"))
 	require.Equal(t, 409, put("volumeID=app", "/link", "file", "x"))
+	require.Equal(t, 409, putV1("app", "/link", "file", "x"))
 
 	stubGetVolumeMountpoint(t, "", errors.New("unavailable"))
 	require.Equal(t, 404, mkdir("volumeID=app&parent=/&path=dir"))
 	require.Equal(t, 404, put("volumeID=app", "/", "file", "x"))
+	require.Equal(t, 404, putV1("app", "/", "file", "x"))
 }

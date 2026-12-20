@@ -76,6 +76,85 @@ export type ContainersContainerGpusResponse = {
   gpus?: string;
 };
 
+export type CredentialsEvent = {
+  action?: string;
+  timestamp?: number;
+  userId?: number;
+};
+
+export type CredentialsAssignment = {
+  dryRun?: boolean;
+  sourceIds?: Array<number>;
+  version?: number;
+};
+
+export type CredentialsCandidate = {
+  credentialId?: number;
+  hasInline?: boolean;
+  id?: number;
+  name?: string;
+  tlsSkipVerify?: boolean;
+  url?: string;
+  username?: string;
+};
+
+export type CredentialsCheckResult = {
+  error?: string;
+  sourceId?: number;
+  success?: boolean;
+  url?: string;
+};
+
+export type CredentialsPayload = {
+  expiresAt?: string;
+  id?: number;
+  name?: string;
+  provider?: string;
+  repoUrl?: string;
+  scopes?: Array<string>;
+  serverUrl?: string;
+  sourceId?: number;
+  teamAccesses?: Array<number>;
+  token?: string;
+  userAccesses?: Array<number>;
+  username?: string;
+  version?: number;
+};
+
+export type CredentialsReport = {
+  results?: Array<CredentialsCheckResult>;
+  success?: boolean;
+};
+
+export type CredentialsResource = {
+  id?: number;
+  name?: string;
+  url?: string;
+};
+
+export type CredentialsSaveResponse = {
+  id?: number;
+  version?: number;
+};
+
+export type CredentialsView = {
+  canManage?: boolean;
+  expiresAt?: string;
+  history?: Array<CredentialsEvent>;
+  id?: number;
+  name?: string;
+  provider?: string;
+  scopes?: Array<string>;
+  serverUrl?: string;
+  sources?: Array<CredentialsResource>;
+  status?: string;
+  teamAccesses?: Array<number>;
+  userAccesses?: Array<number>;
+  username?: string;
+  version?: number;
+  workflows?: Array<CredentialsResource>;
+};
+
 export type CustomtemplatesCustomTemplateFromFileContentPayload = {
   /**
    * Description of the template
@@ -753,6 +832,23 @@ export type EndpointsRegistryAccessPayload = {
   UserAccessPolicies?: PortainerUserAccessPolicies;
 };
 
+export type EndpointsTopologyResponse = {
+  EndpointID?: number;
+  History?: Array<TrafficTopology>;
+  Logs?: LogexportTopology;
+  SampledAt?: number;
+  Stacks?: Array<EndpointsTopologyStack>;
+  Traffic?: TrafficTopology;
+  Unavailable?: Array<string>;
+};
+
+export type EndpointsTopologyStack = {
+  CreationDate?: number;
+  ID?: number;
+  Name?: string;
+  Status?: PortainerStackStatus;
+};
+
 export type GithubComPortainerPortainerPkgLibhelmReleaseHook = {
   /**
    * DeletePolicies are the policies that indicate when to delete the hook
@@ -825,6 +921,7 @@ export type GitopsRepositoryFilePreviewPayload = {
 export type GittypesGitAuthentication = {
   AuthorizationType?: number;
   GitCredentialID?: number;
+  GitCredentialVersion?: number;
   Password?: string;
   Provider?: number;
   Username?: string;
@@ -2030,6 +2127,22 @@ export type LdapCheckPayload = {
   LDAPSettings?: PortainerLdapSettings;
 };
 
+export type LogexportArchiveEntry = {
+  ContainerID?: string;
+  ContainerName?: string;
+  Line?: string;
+  Message?: string;
+  Stream?: string;
+  Timestamp?: string;
+};
+
+export type LogexportArchiveFields = {
+  ContainerID?: boolean;
+  ContainerName?: boolean;
+  Stream?: boolean;
+  Time?: boolean;
+};
+
 export type LogexportChange = {
   Action?: string;
   Binding?: string;
@@ -2135,23 +2248,18 @@ export type LogexportDestination = {
   Name?: string;
 };
 
+export type LogexportElasticTarget = {
+  Endpoint?: string;
+  EnvironmentID?: number;
+  IndexPrefix?: string;
+  KeyID?: string;
+  Name?: string;
+};
+
 export type LogexportExpiration = {
   Days?: number;
   NoncurrentDays?: number;
   Prefix?: string;
-};
-
-export type LogexportField = {
-  Default?: string;
-  Enabled?: boolean;
-  Name?: string;
-  Source?: string;
-  Type?: string;
-};
-
-export type LogexportFileCount = {
-  Bytes?: number;
-  Files?: number;
 };
 
 export type LogexportExternalCollector = {
@@ -2167,6 +2275,19 @@ export type LogexportExternalMount = {
   ReadOnly?: boolean;
   Source?: string;
   Type?: string;
+};
+
+export type LogexportField = {
+  Default?: string;
+  Enabled?: boolean;
+  Name?: string;
+  Source?: string;
+  Type?: string;
+};
+
+export type LogexportFileCount = {
+  Bytes?: number;
+  Files?: number;
 };
 
 export type LogexportFilter = {
@@ -2252,6 +2373,32 @@ export type LogexportTemplate = {
   SourceID?: string;
 };
 
+export type LogexportTopology = {
+  AppliedRevision?: number;
+  ContainerID?: string;
+  DesiredRevision?: number;
+  LastVerified?: number;
+  Managed?: boolean;
+  Rules?: Array<LogexportTopologyRule>;
+  SyncState?: string;
+};
+
+export type LogexportTopologyRule = {
+  /**
+   * nil means there is no usable acknowledgement. An empty set is a
+   * confirmed revision without any routes for this exact rule generation.
+   */
+  AppliedContainers?: Array<string>;
+  ContainerIDs?: Array<string>;
+  DestinationID?: string;
+  Enabled?: boolean;
+  ID?: string;
+  Kind?: string;
+  Service?: string;
+  SourceID?: string;
+  Status?: string;
+};
+
 export type LogexportWorkerChange = {
   Confirm?: boolean;
   Days?: number;
@@ -2282,6 +2429,28 @@ export type LogexportWorkerStatus = {
   Written?: number;
 };
 
+export type LogsyncSchedule = {
+  Output?: string;
+  RuleVersion?: number;
+  Service?: string;
+  Settings?: LogsyncSettings;
+  WorkerID?: string;
+};
+
+export type LogsyncSettings = {
+  At?: string;
+  EveryMinutes?: number;
+  Left?: LogsyncTrim;
+  Pattern?: string;
+  Right?: LogsyncTrim;
+  Timezone?: string;
+};
+
+export type LogsyncTrim = {
+  Characters?: string;
+  Mode?: string;
+};
+
 export type MotdMotd = {
   ContentLayout?: {
     [key: string]: string;
@@ -2290,6 +2459,74 @@ export type MotdMotd = {
   Message?: string;
   Style?: string;
   Title?: string;
+};
+
+export type NetworkmapsBody = {
+  devices?: Array<NetworkmapsDevice>;
+  environmentIds?: Array<number>;
+  links?: Array<NetworkmapsCable>;
+  name?: string;
+  positions?: {
+    [key: string]: NetworkmapsPoint;
+  };
+  version?: number;
+};
+
+export type NetworkmapsDiagram = {
+  access?: string;
+  body?: NetworkmapsBody;
+  id?: string;
+  ownerId?: number;
+  revision?: number;
+  updatedAt?: number;
+};
+
+export type NetworkmapsSummary = {
+  access?: string;
+  body?: {
+    environmentIds?: Array<number>;
+    name?: string;
+  };
+  id?: string;
+  ownerId?: number;
+  revision?: number;
+  updatedAt?: number;
+};
+
+export type NetworkmapsCable = {
+  from?: string;
+  fromPort?: string;
+  id?: string;
+  kind?: string;
+  label?: string;
+  to?: string;
+  toPort?: string;
+  vlan?: number;
+};
+
+export type NetworkmapsDevice = {
+  id?: string;
+  kind?: string;
+  name?: string;
+  note?: string;
+  parentId?: string;
+  ports?: Array<NetworkmapsPort>;
+};
+
+export type NetworkmapsPayload = {
+  access?: string;
+  body?: NetworkmapsBody;
+  revision?: number;
+};
+
+export type NetworkmapsPoint = {
+  x?: number;
+  y?: number;
+};
+
+export type NetworkmapsPort = {
+  name?: string;
+  vlan?: number;
 };
 
 export const Oauth2AuthStyle = {
@@ -5436,6 +5673,37 @@ export type SslSslUpdatePayload = {
   Key?: string;
 };
 
+export type StacksArchiveRequest = {
+  ContainerID?: string;
+  ContainerName?: string;
+  From?: string;
+  Limit?: number;
+  RuleID?: string;
+  RuleVersion?: number;
+  Search?: string;
+  Service?: string;
+  Stream?: string;
+  Until?: string;
+};
+
+export type StacksArchiveResponse = {
+  Entries?: Array<LogexportArchiveEntry>;
+  Fields?: LogexportArchiveFields;
+  Files?: number;
+  Matched?: number;
+  Partial?: boolean;
+  Scanned?: number;
+  Skipped?: number;
+  Truncated?: boolean;
+};
+
+export type StacksArchiveVersion = {
+  Codec?: string;
+  Fields?: LogexportArchiveFields;
+  Service?: string;
+  Version?: number;
+};
+
 export type StacksCatalogItem = {
   BatchMiB?: number;
   BatchSeconds?: number;
@@ -5469,9 +5737,18 @@ export type StacksCollectorStatus = {
   BlockingRules?: Array<string>;
   ContainerID?: string;
   CutoverAt?: number;
+  DailyWorkers?: {
+    [key: string]: LogsyncSchedule;
+  };
   DesiredDigest?: string;
   DesiredRevision?: number;
   Digest?: string;
+  /**
+   * Connection metadata is tied to this collector and its private config volume.
+   */
+  ElasticConnection?: LogexportElasticTarget;
+  ElasticRetiredKey?: string;
+  ElasticVersion?: number;
   External?: LogexportExternalCollector;
   Failures?: number;
   FileSHA?: string;
@@ -5606,6 +5883,36 @@ export type StacksComposeStackFromGitRepositoryPayload = {
 
 export type StacksCreateKubernetesStackResponse = {
   Output?: string;
+};
+
+export type StacksElasticCheck = {
+  Version?: number;
+};
+
+export type StacksElasticCheckResult = {
+  OK?: boolean;
+};
+
+export type StacksElasticSettings = {
+  APIKey?: boolean;
+  Active?: boolean;
+  Configured?: boolean;
+  Endpoint?: string;
+  IndexPrefix?: string;
+  Locked?: boolean;
+  Managed?: boolean;
+  Name?: string;
+  Version?: number;
+};
+
+export type StacksElasticUpdate = {
+  APIKey?: boolean;
+  Endpoint?: string;
+  IndexPrefix?: string;
+  Key?: string;
+  Name?: string;
+  Remove?: boolean;
+  Version?: number;
 };
 
 export type StacksExportJob = {
@@ -5761,6 +6068,7 @@ export type StacksLogReplica = {
 };
 
 export type StacksLogRow = {
+  ArchiveVersions?: Array<StacksArchiveVersion>;
   Codec?: string;
   ConditionCount?: number;
   ConfigVersion?: number;
@@ -6280,6 +6588,72 @@ export type TemplatesFileResponse = {
 export type TemplatesListResponse = {
   templates?: Array<PortainerTemplate>;
   version?: string;
+};
+
+export type TrafficObserved = {
+  ContainerID?: string;
+  EndpointID?: number;
+  From?: number;
+  Revision?: number;
+  Routes?: Array<TrafficObservedRoute>;
+  SampledAt?: number;
+  Skipped?: number;
+  Status?: string;
+  Truncated?: boolean;
+  Window?: number;
+};
+
+export type TrafficObservedRoute = {
+  AverageMs?: number;
+  Bytes?: number;
+  CanaryCount?: number;
+  Count?: number;
+  DurationCount?: number;
+  Enabled?: boolean;
+  Http2xx?: number;
+  Http3xx?: number;
+  Http4xx?: number;
+  Http5xx?: number;
+  ID?: string;
+  LastSeen?: number;
+  P95Ms?: number;
+  TCP?: boolean;
+};
+
+export type TrafficTopology = {
+  ContainerID?: string;
+  Created?: number;
+  Installed?: boolean;
+  NetworkMode?: string;
+  Revision?: number;
+  Routes?: Array<TrafficTopologyRoute>;
+  Status?: string;
+};
+
+export type TrafficTopologyRoute = {
+  AccessLog?: boolean;
+  Address?: string;
+  HTTPSPort?: number;
+  Host?: string;
+  ID?: string;
+  Kind?: string;
+  Maintenance?: boolean;
+  Path?: string;
+  Port?: number;
+  Redirect?: boolean;
+  Targets?: Array<TrafficTopologyTarget>;
+};
+
+export type TrafficTopologyTarget = {
+  Address?: string;
+  Backup?: boolean;
+  Canary?: boolean;
+  CreationDate?: number;
+  Port?: number;
+  Service?: string;
+  StackID?: number;
+  TLS?: boolean;
+  Weight?: number;
 };
 
 export type UnstructuredUnstructured = {
@@ -14205,6 +14579,8 @@ export type WorkflowsWorkflowStatusObject = {
 export type KubernetesK8sDeploymentWriteRequest2 =
   KubernetesK8sDeploymentWriteRequest;
 
+export type CredentialsPayload2 = CredentialsPayload;
+
 /**
  * Ingress controllers
  */
@@ -16595,6 +16971,70 @@ export type EndpointAssociationDeleteResponses = {
 export type EndpointAssociationDeleteResponse =
   EndpointAssociationDeleteResponses[keyof EndpointAssociationDeleteResponses];
 
+export type PostEndpointsByIdDockerV2BrowseMkdirData = {
+  body?: never;
+  headers?: {
+    /**
+     * Docker node hosting this volume
+     */
+    'X-PortainerAgent-Target'?: string;
+  };
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query: {
+    /**
+     * Docker volume name
+     */
+    volumeID: string;
+    /**
+     * Existing directory in the volume, starting with /
+     */
+    parent: string;
+    /**
+     * Relative directory path, for example reports/2026/weekly
+     */
+    path: string;
+  };
+  url: '/endpoints/{id}/docker/v2/browse/mkdir';
+};
+
+export type PostEndpointsByIdDockerV2BrowseMkdirErrors = {
+  /**
+   * Invalid volume or path
+   */
+  400: unknown;
+  /**
+   * Access denied or read-only mount
+   */
+  403: unknown;
+  /**
+   * Volume or parent not found
+   */
+  404: unknown;
+  /**
+   * A path component is not a directory or is a symbolic link
+   */
+  409: unknown;
+  /**
+   * Agent does not support directory creation
+   */
+  501: unknown;
+};
+
+export type PostEndpointsByIdDockerV2BrowseMkdirResponses = {
+  /**
+   * Directory exists
+   */
+  204: void;
+};
+
+export type PostEndpointsByIdDockerV2BrowseMkdirResponse =
+  PostEndpointsByIdDockerV2BrowseMkdirResponses[keyof PostEndpointsByIdDockerV2BrowseMkdirResponses];
+
 export type PostEndpointsByIdDockerV2BrowsePutData = {
   body: {
     /**
@@ -17242,6 +17682,82 @@ export type EndpointSnapshotResponses = {
 export type EndpointSnapshotResponse =
   EndpointSnapshotResponses[keyof EndpointSnapshotResponses];
 
+export type EndpointTopologyData = {
+  body?: never;
+  path: {
+    /**
+     * Environment ID
+     */
+    id: number;
+  };
+  query?: {
+    /**
+     * Comma-separated subset of stacks,traffic,logs,history. Defaults to stacks,traffic,logs.
+     */
+    layers?: string;
+  };
+  url: '/endpoints/{id}/topology';
+};
+
+export type EndpointTopologyErrors = {
+  /**
+   * Invalid environment or layer
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+};
+
+export type EndpointTopologyResponses = {
+  /**
+   * OK
+   */
+  200: EndpointsTopologyResponse;
+};
+
+export type EndpointTopologyResponse =
+  EndpointTopologyResponses[keyof EndpointTopologyResponses];
+
+export type EndpointTopologyObservedData = {
+  body?: never;
+  path: {
+    /**
+     * Environment ID
+     */
+    id: number;
+  };
+  query?: {
+    /**
+     * Window in seconds
+     */
+    window?: 60 | 300 | 900 | 3600;
+  };
+  url: '/endpoints/{id}/topology/observed';
+};
+
+export type EndpointTopologyObservedErrors = {
+  /**
+   * Invalid environment or window
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+};
+
+export type EndpointTopologyObservedResponses = {
+  /**
+   * OK
+   */
+  200: TrafficObserved;
+};
+
+export type EndpointTopologyObservedResponse =
+  EndpointTopologyObservedResponses[keyof EndpointTopologyObservedResponses];
+
 export type EndpointDeleteBatchData = {
   /**
    * List of environments to delete, with optional deleteCluster flag to clean-up associated resources (cloud environments only)
@@ -17395,6 +17911,289 @@ export type EndpointSummaryCountsResponses = {
 
 export type EndpointSummaryCountsResponse =
   EndpointSummaryCountsResponses[keyof EndpointSummaryCountsResponses];
+
+export type GitOpsCredentialsListData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gitops/credentials';
+};
+
+export type GitOpsCredentialsListErrors = {
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialsListResponses = {
+  /**
+   * OK
+   */
+  200: Array<CredentialsView>;
+};
+
+export type GitOpsCredentialsListResponse =
+  GitOpsCredentialsListResponses[keyof GitOpsCredentialsListResponses];
+
+export type GitOpsCredentialCreateData = {
+  /**
+   * Git credential payload
+   */
+  body: CredentialsPayload2;
+  path?: never;
+  query?: never;
+  url: '/gitops/credentials';
+};
+
+export type GitOpsCredentialCreateErrors = {
+  /**
+   * Invalid request or connection check failed
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Source not found
+   */
+  404: unknown;
+  /**
+   * Duplicate name or concurrent change
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialCreateResponses = {
+  /**
+   * Created
+   */
+  201: CredentialsSaveResponse;
+};
+
+export type GitOpsCredentialCreateResponse =
+  GitOpsCredentialCreateResponses[keyof GitOpsCredentialCreateResponses];
+
+export type GitOpsCredentialDeleteData = {
+  body?: never;
+  path: {
+    /**
+     * Credential ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/gitops/credentials/{id}';
+};
+
+export type GitOpsCredentialDeleteErrors = {
+  /**
+   * Invalid credential ID
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Credential not found
+   */
+  404: unknown;
+  /**
+   * Credential is still linked to sources
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialDeleteResponses = {
+  /**
+   * No Content
+   */
+  204: void;
+};
+
+export type GitOpsCredentialDeleteResponse =
+  GitOpsCredentialDeleteResponses[keyof GitOpsCredentialDeleteResponses];
+
+export type GitOpsCredentialUpdateData = {
+  /**
+   * Git credential payload
+   */
+  body: CredentialsPayload2;
+  path: {
+    /**
+     * Credential ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/gitops/credentials/{id}';
+};
+
+export type GitOpsCredentialUpdateErrors = {
+  /**
+   * Invalid request or connection check failed
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Credential not found
+   */
+  404: unknown;
+  /**
+   * Duplicate name or version conflict
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialUpdateResponses = {
+  /**
+   * OK
+   */
+  200: CredentialsSaveResponse;
+};
+
+export type GitOpsCredentialUpdateResponse =
+  GitOpsCredentialUpdateResponses[keyof GitOpsCredentialUpdateResponses];
+
+export type GitOpsCredentialAssignData = {
+  /**
+   * Source assignment payload
+   */
+  body: CredentialsAssignment;
+  path: {
+    /**
+     * Credential ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/gitops/credentials/{id}/assign';
+};
+
+export type GitOpsCredentialAssignErrors = {
+  /**
+   * Invalid selection
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Credential not found
+   */
+  404: unknown;
+  /**
+   * Credential or source changed
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialAssignResponses = {
+  /**
+   * OK
+   */
+  200: CredentialsReport;
+};
+
+export type GitOpsCredentialAssignResponse =
+  GitOpsCredentialAssignResponses[keyof GitOpsCredentialAssignResponses];
+
+export type GitOpsCredentialCandidatesData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/gitops/credentials/candidates';
+};
+
+export type GitOpsCredentialCandidatesErrors = {
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialCandidatesResponses = {
+  /**
+   * OK
+   */
+  200: Array<CredentialsCandidate>;
+};
+
+export type GitOpsCredentialCandidatesResponse =
+  GitOpsCredentialCandidatesResponses[keyof GitOpsCredentialCandidatesResponses];
+
+export type GitOpsCredentialTestData = {
+  /**
+   * Git credential test payload
+   */
+  body: CredentialsPayload;
+  path?: never;
+  query?: never;
+  url: '/gitops/credentials/test';
+};
+
+export type GitOpsCredentialTestErrors = {
+  /**
+   * Invalid credential or repository
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Credential or source not found
+   */
+  404: unknown;
+  /**
+   * Credential changed
+   */
+  409: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+};
+
+export type GitOpsCredentialTestResponses = {
+  /**
+   * OK
+   */
+  200: CredentialsReport;
+};
+
+export type GitOpsCredentialTestResponse =
+  GitOpsCredentialTestResponses[keyof GitOpsCredentialTestResponses];
 
 export type GitOperationRepoFilePreviewData = {
   /**
@@ -23174,6 +23973,169 @@ export type MotdResponses = {
 
 export type MotdResponse = MotdResponses[keyof MotdResponses];
 
+export type NetworkMapListData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/network-maps';
+};
+
+export type NetworkMapListResponses = {
+  /**
+   * OK
+   */
+  200: Array<NetworkmapsSummary>;
+};
+
+export type NetworkMapListResponse =
+  NetworkMapListResponses[keyof NetworkMapListResponses];
+
+export type NetworkMapCreateData = {
+  /**
+   * Diagram with revision 0
+   */
+  body: NetworkmapsPayload;
+  path?: never;
+  query?: never;
+  url: '/network-maps';
+};
+
+export type NetworkMapCreateErrors = {
+  /**
+   * Invalid diagram
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+};
+
+export type NetworkMapCreateResponses = {
+  /**
+   * OK
+   */
+  200: NetworkmapsDiagram;
+};
+
+export type NetworkMapCreateResponse =
+  NetworkMapCreateResponses[keyof NetworkMapCreateResponses];
+
+export type NetworkMapDeleteData = {
+  body?: never;
+  path: {
+    /**
+     * Diagram ID
+     */
+    id: string;
+  };
+  query: {
+    /**
+     * Current revision
+     */
+    revision: number;
+  };
+  url: '/network-maps/{id}';
+};
+
+export type NetworkMapDeleteErrors = {
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Diagram unavailable
+   */
+  404: unknown;
+  /**
+   * Revision conflict
+   */
+  409: unknown;
+};
+
+export type NetworkMapDeleteResponses = {
+  /**
+   * Deleted
+   */
+  204: void;
+};
+
+export type NetworkMapDeleteResponse =
+  NetworkMapDeleteResponses[keyof NetworkMapDeleteResponses];
+
+export type NetworkMapInspectData = {
+  body?: never;
+  path: {
+    /**
+     * Diagram ID
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/network-maps/{id}';
+};
+
+export type NetworkMapInspectErrors = {
+  /**
+   * Diagram unavailable
+   */
+  404: unknown;
+};
+
+export type NetworkMapInspectResponses = {
+  /**
+   * OK
+   */
+  200: NetworkmapsDiagram;
+};
+
+export type NetworkMapInspectResponse =
+  NetworkMapInspectResponses[keyof NetworkMapInspectResponses];
+
+export type NetworkMapUpdateData = {
+  /**
+   * Diagram with current revision
+   */
+  body: NetworkmapsPayload;
+  path: {
+    /**
+     * Diagram ID
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/network-maps/{id}';
+};
+
+export type NetworkMapUpdateErrors = {
+  /**
+   * Invalid diagram
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Diagram unavailable
+   */
+  404: unknown;
+  /**
+   * Revision conflict
+   */
+  409: unknown;
+};
+
+export type NetworkMapUpdateResponses = {
+  /**
+   * OK
+   */
+  200: NetworkmapsDiagram;
+};
+
+export type NetworkMapUpdateResponse =
+  NetworkMapUpdateResponses[keyof NetworkMapUpdateResponses];
+
 export type RegistryListData = {
   body?: never;
   path?: never;
@@ -24763,6 +25725,49 @@ export type LogMappingUpdateResponses = {
 export type LogMappingUpdateResponse =
   LogMappingUpdateResponses[keyof LogMappingUpdateResponses];
 
+export type LogArchiveData = {
+  /**
+   * Host rule, saved version, service, interval and filters
+   */
+  body: StacksArchiveRequest;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/archive';
+};
+
+export type LogArchiveErrors = {
+  /**
+   * Invalid search
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Archive unavailable
+   */
+  409: unknown;
+  /**
+   * Too many searches
+   */
+  429: unknown;
+};
+
+export type LogArchiveResponses = {
+  /**
+   * OK
+   */
+  200: StacksArchiveResponse;
+};
+
+export type LogArchiveResponse = LogArchiveResponses[keyof LogArchiveResponses];
+
 export type LogCollectorData = {
   body?: never;
   path?: never;
@@ -24968,6 +25973,92 @@ export type LogCollectorRetentionResponses = {
 
 export type LogCollectorRetentionResponse =
   LogCollectorRetentionResponses[keyof LogCollectorRetentionResponses];
+
+export type LogElasticsearchSettingsData = {
+  body?: never;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/elasticsearch';
+};
+
+export type LogElasticsearchSettingsResponses = {
+  /**
+   * OK
+   */
+  200: StacksElasticSettings;
+};
+
+export type LogElasticsearchSettingsResponse =
+  LogElasticsearchSettingsResponses[keyof LogElasticsearchSettingsResponses];
+
+export type LogElasticsearchCheckData = {
+  /**
+   * Last observed connection version
+   */
+  body: StacksElasticCheck;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/elasticsearch';
+};
+
+export type LogElasticsearchCheckErrors = {
+  /**
+   * Version changed or Elasticsearch cluster health check failed
+   */
+  409: unknown;
+};
+
+export type LogElasticsearchCheckResponses = {
+  /**
+   * OK
+   */
+  200: StacksElasticCheckResult;
+};
+
+export type LogElasticsearchCheckResponse =
+  LogElasticsearchCheckResponses[keyof LogElasticsearchCheckResponses];
+
+export type LogElasticsearchUpdateData = {
+  /**
+   * Connection settings including the last observed version
+   */
+  body: StacksElasticUpdate;
+  path?: never;
+  query: {
+    /**
+     * Docker environment ID
+     */
+    environmentId: number;
+  };
+  url: '/stacks/log-mappings/elasticsearch';
+};
+
+export type LogElasticsearchUpdateErrors = {
+  /**
+   * Version changed, connection locked, or collector unavailable
+   */
+  409: unknown;
+};
+
+export type LogElasticsearchUpdateResponses = {
+  /**
+   * OK
+   */
+  200: StacksElasticSettings;
+};
+
+export type LogElasticsearchUpdateResponse =
+  LogElasticsearchUpdateResponses[keyof LogElasticsearchUpdateResponses];
 
 export type LogRetentionData = {
   body?: never;

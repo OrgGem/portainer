@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
@@ -136,6 +137,7 @@ func (h *Handler) gitSourceUpdate(w http.ResponseWriter, r *http.Request) *httpe
 		if preVerifiedConnection {
 			src.Status = portainer.SourceStatusHealthy
 			src.StatusError = ""
+			src.LastSync = time.Now().Unix()
 		} else {
 			src.Status = portainer.SourceStatusUnknown
 			src.StatusError = ""

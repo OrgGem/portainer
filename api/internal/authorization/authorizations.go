@@ -496,6 +496,12 @@ func (service *Service) RemoveTeamAccessPolicies(tx dataservices.DataStoreTx, te
 		}
 	}
 
+	if src := tx.Source(); src != nil {
+		if err := src.RemoveCredentialTeamAccess(teamID); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
@@ -563,6 +569,12 @@ func (service *Service) RemoveUserAccessPolicies(tx dataservices.DataStoreTx, us
 			if err := tx.Registry().Update(registry.ID, &registry); err != nil {
 				return err
 			}
+		}
+	}
+
+	if src := tx.Source(); src != nil {
+		if err := src.RemoveCredentialUserAccess(userID); err != nil {
+			return err
 		}
 	}
 

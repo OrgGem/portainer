@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,23 +61,41 @@ func createKey(path string) error {
 // Automatic generation is allowed only while the credential bucket is empty.
 func (s *Store) cipher(empty bool) (cipher.AEAD, error) {
 	path := os.Getenv(keyFileEnv)
+	var info os.FileInfo
+	var err error
 	if path == "" {
 		if s.conn.GetStorePath() == "" {
 			return nil, errKey
 		}
 		path = filepath.Join(s.conn.GetStorePath(), keyFileName)
-		info, err := os.Lstat(path)
+		info, err = os.Lstat(path)
 		if empty && errors.Is(err, os.ErrNotExist) {
 			if err := createKey(path); err != nil {
 				return nil, errKey
 			}
 			info, err = os.Lstat(path)
 		}
-		if err != nil || !info.Mode().IsRegular() || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+		if err != nil || !info.Mode().IsRegular() || info.Size() != keySize || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+			return nil, errKey
+		}
+	} else {
+		// External keys may be symlinked (e.g. Kubernetes Secret mounts),
+		// but must still resolve to a regular, exact-size, non-world-accessible file.
+		info, err = os.Stat(path)
+		if err != nil || !info.Mode().IsRegular() || info.Size() != keySize || (runtime.GOOS != "windows" && info.Mode().Perm()&0007 != 0) {
 			return nil, errKey
 		}
 	}
-	key, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errKey
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil || !os.SameFile(info, finfo) || !finfo.Mode().IsRegular() || finfo.Size() != keySize {
+		return nil, errKey
+	}
+	key, err := io.ReadAll(io.LimitReader(f, keySize+1))
 	defer clear(key)
 	if err != nil || len(key) != keySize {
 		return nil, errKey

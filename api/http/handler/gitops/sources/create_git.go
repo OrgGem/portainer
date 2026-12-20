@@ -95,6 +95,9 @@ func (h *Handler) gitSourceCreate(w http.ResponseWriter, r *http.Request) *httpe
 	}
 
 	userContext := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
+	if !userContext.IsAdmin() && payload.CredentialID != nil && payload.Public {
+		return httperror.Forbidden("Only administrators can create public sources using a shared Git credential", nil)
+	}
 	src, handlerErr := h.prepareGitSource(userContext, payload)
 	if handlerErr != nil {
 		return handlerErr

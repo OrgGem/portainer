@@ -119,3 +119,15 @@ func (service *Service) FindOrCreateGitSource(context UserContext, source *porta
 
 	return result, err
 }
+
+func (service *Service) RemoveCredentialUserAccess(userID portainer.UserID) error {
+	return service.base.Connection.UpdateTx(func(tx portainer.Transaction) error {
+		return service.Tx(tx).RemoveCredentialUserAccess(userID)
+	})
+}
+
+func (service *Service) RemoveCredentialTeamAccess(teamID portainer.TeamID) error {
+	return service.base.Connection.UpdateTx(func(tx portainer.Transaction) error {
+		return service.Tx(tx).RemoveCredentialTeamAccess(teamID)
+	})
+}

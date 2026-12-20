@@ -17,6 +17,9 @@ var gatewayContainerID = regexp.MustCompile("^[0-9a-f]{64}$")
 // Audit events use whole seconds. Skip the second containing the switch
 // because the old and new revisions can share a backend name.
 func confirmedFrom(s State) int64 {
+	if s.Applied.ConfirmedAt > 0 && s.Applied.ConfirmedAt >= s.Applied.Created {
+		return s.Applied.ConfirmedAt + 1
+	}
 	for _, event := range s.Audit {
 		if event.Action == "confirm" && event.Result == "Synced" &&
 			event.Revision == s.Applied.Number && event.Operation == s.Applied.Marker && event.At >= s.Applied.Created {

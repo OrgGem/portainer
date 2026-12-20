@@ -12,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/git/update"
+	"github.com/portainer/portainer/api/gitops/workflows"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/registryutils"
 	k "github.com/portainer/portainer/api/kubernetes"
@@ -106,6 +107,9 @@ func (handler *Handler) updateKubernetesStack(tx dataservices.DataStoreTx, r *ht
 		stack.AutoUpdate = resolveAutoUpdate(r, stack.AutoUpdate, payload.AutoUpdate, payload.ClearAutoUpdate)
 
 		if err := saveStackGitConfig(tx, userContext, stack.WorkflowID, stack.ID, sourceID, targetNewSourceID, gitConfig); err != nil {
+			if errors.Is(err, workflows.ErrSourceConnectionChanged) {
+				return nil, nil, httperror.Conflict(err.Error(), err)
+			}
 			return nil, nil, httperror.InternalServerError("Unable to update source git config", err)
 		}
 

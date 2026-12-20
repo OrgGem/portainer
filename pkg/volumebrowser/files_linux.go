@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"syscall"
 
 	"golang.org/x/sys/unix"
 )
@@ -77,7 +78,9 @@ func makeDirectory(dir int, name string) error {
 	}
 	fd, err := openAt(dir, tmp, unix.O_DIRECTORY|unix.O_RDONLY)
 	if err == nil {
-		err = inherit(fd, &parent, 0775)
+		if err = verifyFreshTempDir(fd); err == nil {
+			err = inherit(fd, &parent, 0775)
+		}
 		unix.Close(fd)
 	}
 	if err == nil {
@@ -87,6 +90,37 @@ func makeDirectory(dir int, name string) error {
 		unix.Unlinkat(dir, tmp, unix.AT_REMOVEDIR)
 	}
 	return err
+}
+
+// verifyFreshTempDir ensures the opened temporary directory still matches a
+// newly created, empty 0700 directory owned by this process before changing
+// ownership/mode, preventing a non-root parent owner from swapping in a
+// private directory between Mkdirat and openAt.
+func verifyFreshTempDir(fd int) error {
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR ||
+		st.Uid != uint32(os.Geteuid()) ||
+		st.Gid != uint32(os.Getegid()) ||
+		st.Mode&07077 != 0 {
+		return unix.EPERM
+	}
+	buf := make([]byte, 4096)
+	for {
+		n, err := unix.ReadDirent(fd, buf)
+		if err != nil {
+			return err
+		}
+		if n <= 0 {
+			return nil
+		}
+		_, _, names := syscall.ParseDirent(buf[:n], -1, nil)
+		if len(names) > 0 {
+			return unix.EPERM
+		}
+	}
 }
 
 // Apply ownership before mode to avoid exposing intermediate file contents.
@@ -166,10 +200,10 @@ func WriteFile(root, parent, name string, src io.Reader) error {
 	}()
 	file := os.NewFile(uintptr(fd), tmp)
 	if _, err = io.Copy(file, src); err == nil {
-		err = inherit(fd, &source, mask)
+		err = file.Sync()
 	}
 	if err == nil {
-		err = file.Sync()
+		err = inherit(fd, &source, mask)
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr

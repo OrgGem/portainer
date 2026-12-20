@@ -43,10 +43,15 @@ function CreateContent({ sourceId }: { sourceId?: number }) {
     return <InlineLoader>Loading source...</InlineLoader>;
   }
   const item = candidates.data?.find((source) => source.id === sourceId);
-  if (candidates.isError || !item?.hasInline || !repository(item.url)) {
+  if (
+    candidates.isError ||
+    !item?.hasInline ||
+    item.tlsSkipVerify ||
+    !repository(item.url)
+  ) {
     return (
       <Alert color="error">
-        Select an HTTPS Git source with its own saved token to create a
+        Select a verified HTTPS Git source with its own saved token to create a
         credential.
       </Alert>
     );

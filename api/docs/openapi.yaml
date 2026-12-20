@@ -2,104 +2,151 @@ openapi: 3.0.0
 info:
   contact:
     email: info@portainer.io
-  description: >
-    The Portainer API is an HTTP API served by Portainer. It is used by the
-    Portainer UI, and anything you can do in the UI can also be done via the
-    HTTP API.
+  description: "The Portainer API is an HTTP API served by Portainer. It is used
+    by the Portainer UI, and anything you can do in the UI can also be done via
+    the HTTP API.\r
 
+    \r
 
-    API examples are available in the [Portainer documentation](https://documentation.portainer.io/api/api-examples/)
+    API examples are available in the [Portainer
+    documentation](https://documentation.portainer.io/api/api-examples/)\r
 
+    \r
 
-    You can find out more about Portainer [on our website](http://portainer.io) and get some support on [Slack](http://portainer.io/slack/).
+    You can find out more about Portainer [on our
+    website](http://portainer.io) and get some support on
+    [Slack](http://portainer.io/slack/).\r
 
+    \r
 
-    # Authentication
+    # Authentication\r
 
+    \r
 
-    Most of the API endpoints require authentication, as well as some level of authorization.
+    Most of the API endpoints require authentication, as well as some level
+    of authorization.\r
 
-    Portainer uses JSON Web Tokens to manage authentication. You must provide a token in the **Authorization** header of each request using the **Bearer** scheme.
+    Portainer uses JSON Web Tokens to manage authentication. You must
+    provide a token in the **Authorization** header of each request using the
+    **Bearer** scheme.\r
 
+    \r
 
-    Example:
+    Example:\r
 
+    \r
 
-    ```
+    ```\r
 
-    Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOjEsImV4cCI6MTQ5OTM3NjE1NH0.NJ6vE8FY1WG6jsRQzfMqeatJ4vh2TWAeeYfDhP71YEE
+    Bearer
+    eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsIn\
+    JvbGUiOjEsImV4cCI6MTQ5OTM3NjE1NH0.NJ6vE8FY1WG6jsRQzfMqeatJ4vh2TWAeeYfDhP71Y\
+    EE\r
 
-    ```
+    ```\r
 
+    \r
 
-    # Security
+    # Security\r
 
+    \r
 
-    Each API endpoint has an associated access policy, documented in its description.
+    Each API endpoint has an associated access policy, documented in its
+    description.\r
 
+    \r
 
-    The following policies are available:
+    The following policies are available:\r
 
+    \r
 
-    - Public access
+    - Public access\r
 
-    - Authenticated access
+    - Authenticated access\r
 
-    - Restricted access
+    - Restricted access\r
 
-    - Administrator access
+    - Administrator access\r
 
+    \r
 
-    ### Public access
+    ### Public access\r
 
+    \r
 
-    No authentication is required.
+    No authentication is required.\r
 
+    \r
 
-    ### Authenticated access
+    ### Authenticated access\r
 
+    \r
 
-    Authentication is required.
+    Authentication is required.\r
 
+    \r
 
-    ### Restricted access
+    ### Restricted access\r
 
+    \r
 
-    Authentication is required. Additional checks may apply to verify access to the resource, and returned data may be filtered.
+    Authentication is required. Additional checks may apply to verify access
+    to the resource, and returned data may be filtered.\r
 
+    \r
 
-    ### Administrator access
+    ### Administrator access\r
 
+    \r
 
-    Authentication and an administrator role are both required.
+    Authentication and an administrator role are both required.\r
 
+    \r
 
-    # Execute Docker requests
+    # Execute Docker requests\r
 
+    \r
 
-    Portainer does not expose dedicated endpoints for managing Docker resources (create a container, remove a volume, etc).
+    Portainer does not expose dedicated endpoints for managing Docker
+    resources (create a container, remove a volume, etc).\r
 
+    \r
 
-    Instead, it acts as a reverse-proxy to the Docker HTTP API, allowing you to execute Docker requests via the Portainer HTTP API.
+    Instead, it acts as a reverse-proxy to the Docker HTTP API, allowing you
+    to execute Docker requests via the Portainer HTTP API.\r
 
+    \r
 
-    To do so, use the `/endpoints/{id}/docker` endpoint. Note that this endpoint is not documented below due to Swagger limitations. It has a restricted access policy, so authentication is still required. Any request made to this endpoint is proxied to the Docker API of the associated environment - request and response objects are identical to those in the [Docker official documentation](https://docs.docker.com/engine/api).
+    To do so, use the `/endpoints/{id}/docker` endpoint. Note that this
+    endpoint is not documented below due to Swagger limitations. It has a
+    restricted access policy, so authentication is still required. Any request
+    made to this endpoint is proxied to the Docker API of the associated
+    environment - request and response objects are identical to those in the
+    [Docker official documentation](https://docs.docker.com/engine/api).\r
 
+    \r
 
-    # Private Registry
+    # Private Registry\r
 
+    \r
 
-    When using a private registry, include a Base64-encoded JSON string in the request header. The header parameter name is `X-Registry-Auth` and the value should encode the following structure: ‘{"registryId":\<registryId\>}’ where `<registryId>` is the ID of the registry where the repository was created.
+    When using a private registry, include a Base64-encoded JSON string in
+    the request header. The header parameter name is `X-Registry-Auth` and the
+    value should encode the following structure:
+    ‘{\"registryId\":\\<registryId\\>}’ where `<registryId>` is the ID of the
+    registry where the repository was created.\r
 
+    \r
 
-    Example encoded value:
+    Example encoded value:\r
 
+    \r
 
-    ```
+    ```\r
 
-    eyJyZWdpc3RyeUlkIjoxfQ==
+    eyJyZWdpc3RyeUlkIjoxfQ==\r
 
-    ```
+    ```\r\n"
   license:
     name: zlib
     url: https://github.com/portainer/portainer/blob/HEAD/LICENSE
@@ -2360,6 +2407,59 @@ paths:
       summary: De-association an edge environment(endpoint)
       tags:
         - endpoints
+  "/endpoints/{id}/docker/v2/browse/mkdir":
+    post:
+      description: Requires the same volume access as uploading files and an Agent
+        supporting directory creation.
+      parameters:
+        - description: Environment identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+        - description: Docker volume name
+          in: query
+          name: volumeID
+          required: true
+          schema:
+            type: string
+        - description: Existing directory in the volume, starting with /
+          in: query
+          name: parent
+          required: true
+          schema:
+            type: string
+        - description: Relative directory path, for example reports/2026/weekly
+          in: query
+          name: path
+          required: true
+          schema:
+            type: string
+        - description: Docker node hosting this volume
+          in: header
+          name: X-PortainerAgent-Target
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Directory exists
+        "400":
+          description: Invalid volume or path
+        "403":
+          description: Access denied or read-only mount
+        "404":
+          description: Volume or parent not found
+        "409":
+          description: A path component is not a directory or is a symbolic link
+        "501":
+          description: Agent does not support directory creation
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Create directories inside a Docker volume
+      tags:
+        - endpoints
   "/endpoints/{id}/docker/v2/browse/put":
     post:
       description: |-
@@ -3074,6 +3174,84 @@ paths:
       summary: Snapshots an environment(endpoint)
       tags:
         - endpoints
+  "/endpoints/{id}/topology":
+    get:
+      description: Administrator only. Returns configuration as of SampledAt (Unix
+        seconds), not live gateway or collector health. Failed layers are
+        omitted and listed in Unavailable.
+      operationId: EndpointTopology
+      parameters:
+        - description: Environment ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+        - description: Comma-separated subset of stacks,traffic,logs,history. Defaults to
+            stacks,traffic,logs.
+          in: query
+          name: layers
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/endpoints.topologyResponse"
+        "400":
+          description: Invalid environment or layer
+        "403":
+          description: Access denied
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Read stored Compose, HAProxy and log mapping metadata
+      tags:
+        - endpoints
+  "/endpoints/{id}/topology/observed":
+    get:
+      description: Administrator only. From and SampledAt delimit the effective
+        interval in Unix seconds, end exclusive. Returns no individual log
+        records.
+      operationId: EndpointTopologyObserved
+      parameters:
+        - description: Environment ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+        - description: Window in seconds
+          in: query
+          name: window
+          schema:
+            type: integer
+            enum:
+              - 60
+              - 300
+              - 900
+              - 3600
+            default: 300
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/traffic.Observed"
+        "400":
+          description: Invalid environment or window
+        "403":
+          description: Access denied
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Aggregate completed requests and sessions from managed HAProxy access
+        logs
+      tags:
+        - endpoints
   /endpoints/delete:
     post:
       description: >-
@@ -3198,14 +3376,15 @@ paths:
         - endpoints
   /gitops/credentials:
     get:
-      description: |-
-        Returns credential metadata for administrators and users with direct or team grants.
-        Only administrators can see grants, history and usage. Tokens are never returned.
+      description: >-
+        Returns reusable Git credentials accessible to the authenticated user
+        without exposing secret tokens.
+
         **Access policy**: authenticated
       operationId: GitOpsCredentialsList
       responses:
         "200":
-          description: Available credentials
+          description: OK
           content:
             application/json:
               schema:
@@ -3213,59 +3392,174 @@ paths:
                   $ref: "#/components/schemas/credentials.view"
                 type: array
         "403":
-          description: Authentication required
+          description: Access denied
         "500":
           description: Server error
       security:
         - ApiKeyAuth: []
         - jwt: []
-      summary: List available Git credentials
+      summary: List reusable Git credentials
       tags:
         - gitops
     post:
+      description: >-
+        Creates a new reusable Git credential (optionally converting an existing
+        inline source token).
+
+        **Access policy**: administrator
+      operationId: GitOpsCredentialCreate
+      requestBody:
+        $ref: "#/components/requestBodies/credentials.payload"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.saveResponse"
+        "400":
+          description: Invalid request or connection check failed
+        "403":
+          description: Access denied
+        "404":
+          description: Source not found
+        "409":
+          description: Duplicate name or concurrent change
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Create a reusable Git credential
+      tags:
+        - gitops
+  "/gitops/credentials/{id}":
+    delete:
       description: |-
-        Supply a new token or convert a source with manual authentication using sourceId.
-        Conversion verifies the original repository before saving the credential and relinking the source atomically.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsCreate
+        Deletes a reusable Git credential if no GitOps sources reference it.
+        **Access policy**: administrator
+      operationId: GitOpsCredentialDelete
+      parameters:
+        - description: Credential ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Invalid credential ID
+        "403":
+          description: Access denied
+        "404":
+          description: Credential not found
+        "409":
+          description: Credential is still linked to sources
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Delete a Git credential
+      tags:
+        - gitops
+    put:
+      description: >-
+        Updates metadata, access grants, or rotates the personal access token of
+        an existing Git credential.
+
+        **Access policy**: administrator
+      operationId: GitOpsCredentialUpdate
+      parameters:
+        - description: Credential ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        $ref: "#/components/requestBodies/credentials.payload"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.saveResponse"
+        "400":
+          description: Invalid request or connection check failed
+        "403":
+          description: Access denied
+        "404":
+          description: Credential not found
+        "409":
+          description: Duplicate name or version conflict
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Update a reusable Git credential
+      tags:
+        - gitops
+  "/gitops/credentials/{id}/assign":
+    post:
+      description: >-
+        Validates and optionally links a saved Git credential to one or more
+        GitOps Git sources.
+
+        **Access policy**: administrator
+      operationId: GitOpsCredentialAssign
+      parameters:
+        - description: Credential ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/credentials.createPayload"
+              $ref: "#/components/schemas/credentials.assignment"
+        description: Source assignment payload
         required: true
       responses:
-        "201":
-          description: Credential created
+        "200":
+          description: OK
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/credentials.saved"
+                $ref: "#/components/schemas/credentials.report"
         "400":
-          description: Invalid request, invalid grant or failed source check
+          description: Invalid selection
         "403":
-          description: Administrator access required
+          description: Access denied
         "404":
-          description: Source not found
+          description: Credential not found
         "409":
-          description: Duplicate name or source changed during verification
+          description: Credential or source changed
         "500":
           description: Server error
       security:
         - ApiKeyAuth: []
         - jwt: []
-      summary: Create a Git credential
+      summary: Assign a Git credential to existing GitOps sources
       tags:
         - gitops
   /gitops/credentials/candidates:
     get:
-      description: |-
-        Returns all Git sources with their current authentication mode. Only sources with hasInline can be converted.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsCandidates
+      description: >-
+        Returns GitOps Git sources visible to administrators along with their
+        current credential linkage.
+
+        **Access policy**: administrator
+      operationId: GitOpsCredentialCandidates
       responses:
         "200":
-          description: Git sources
+          description: OK
           content:
             application/json:
               schema:
@@ -3273,169 +3567,49 @@ paths:
                   $ref: "#/components/schemas/credentials.candidate"
                 type: array
         "403":
-          description: Administrator access required
+          description: Access denied
         "500":
           description: Server error
       security:
         - ApiKeyAuth: []
         - jwt: []
-      summary: List Git sources for conversion or assignment
+      summary: List Git sources eligible for credential assignment
       tags:
         - gitops
   /gitops/credentials/test:
     post:
       description: |-
-        Provide credential settings and a repository URL for a new token. For a saved credential, supply id and version.
-        Omitting repoUrl checks all linked sources or the original source during conversion. A failed Git check returns success=false.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsTest
+        Runs a live Git read check without persisting changes to the credential.
+        **Access policy**: administrator
+      operationId: GitOpsCredentialTest
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/credentials.testPayload"
+              $ref: "#/components/schemas/credentials.payload"
+        description: Git credential test payload
         required: true
       responses:
         "200":
-          description: Repository checks completed
+          description: OK
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/credentials.report"
         "400":
-          description: Invalid settings or missing target repository
+          description: Invalid credential or repository
         "403":
-          description: Administrator access required
+          description: Access denied
         "404":
           description: Credential or source not found
         "409":
-          description: Credential version changed
+          description: Credential changed
         "500":
           description: Server error
       security:
         - ApiKeyAuth: []
         - jwt: []
-      summary: Test Git credential access
-      tags:
-        - gitops
-  /gitops/credentials/{id}:
-    put:
-      description: |-
-        Replace settings using the current version. Keep the same serverUrl and omit token to retain the existing token.
-        Changing the token, username, scopes or expiry requires successful checks of all linked sources before saving.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsUpdate
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/credentials.updatePayload"
-        required: true
-      parameters:
-        - description: Credential identifier
-          in: path
-          name: id
-          required: true
-          schema:
-            minimum: 1
-            type: integer
-      responses:
-        "200":
-          description: Credential updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/credentials.saved"
-        "400":
-          description: Invalid grant, invalid settings or failed repository check
-        "403":
-          description: Administrator access required
-        "404":
-          description: Credential not found
-        "409":
-          description: Duplicate name, stale version or changed source
-        "500":
-          description: Server error
-      security:
-        - ApiKeyAuth: []
-        - jwt: []
-      summary: Update a Git credential or rotate its token
-      tags:
-        - gitops
-    delete:
-      description: |-
-        Unlink all sources from this credential before deletion.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsDelete
-      parameters:
-        - description: Credential identifier
-          in: path
-          name: id
-          required: true
-          schema:
-            minimum: 1
-            type: integer
-      responses:
-        "204":
-          description: Credential deleted
-        "400":
-          description: Invalid credential ID
-        "403":
-          description: Administrator access required
-        "404":
-          description: Credential not found
-        "409":
-          description: Credential still in use
-        "500":
-          description: Server error
-      security:
-        - ApiKeyAuth: []
-        - jwt: []
-      summary: Delete an unused Git credential
-      tags:
-        - gitops
-  /gitops/credentials/{id}/assign:
-    post:
-      description: |-
-        Set dryRun to true to preview the assignment. Applying it checks all selected sources again.
-        A failed check returns success=false and leaves all source bindings unchanged.
-        **Access policy**: global administrator
-      operationId: GitOpsCredentialsAssign
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/credentials.assignment"
-        required: true
-      parameters:
-        - description: Credential identifier
-          in: path
-          name: id
-          required: true
-          schema:
-            minimum: 1
-            type: integer
-      responses:
-        "200":
-          description: Repository checks completed
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/credentials.report"
-        "400":
-          description: Invalid or duplicate source selection
-        "403":
-          description: Administrator access required
-        "404":
-          description: Credential not found
-        "409":
-          description: Stale credential, changed source or conflicting binding
-        "500":
-          description: Server error
-      security:
-        - ApiKeyAuth: []
-        - jwt: []
-      summary: Validate or assign a Git credential to sources
+      summary: Test a Git credential against target repositories
       tags:
         - gitops
   /gitops/repo/file/preview:
@@ -9309,6 +9483,142 @@ paths:
       summary: fetches the message of the day
       tags:
         - motd
+  /network-maps:
+    get:
+      operationId: NetworkMapList
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/networkmaps.Summary"
+                type: array
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: List visible infrastructure diagrams
+      tags:
+        - endpoints
+    post:
+      operationId: NetworkMapCreate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/networkmaps.payload"
+        description: Diagram with revision 0
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/networkmaps.Diagram"
+        "400":
+          description: Invalid diagram
+        "403":
+          description: Access denied
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Save a new infrastructure diagram
+      tags:
+        - endpoints
+  "/network-maps/{id}":
+    delete:
+      operationId: NetworkMapDelete
+      parameters:
+        - description: Diagram ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Current revision
+          in: query
+          name: revision
+          required: true
+          schema:
+            type: integer
+      responses:
+        "204":
+          description: Deleted
+        "403":
+          description: Access denied
+        "404":
+          description: Diagram unavailable
+        "409":
+          description: Revision conflict
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Delete your own infrastructure diagram
+      tags:
+        - endpoints
+    get:
+      operationId: NetworkMapInspect
+      parameters:
+        - description: Diagram ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/networkmaps.Diagram"
+        "404":
+          description: Diagram unavailable
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Read a saved infrastructure diagram
+      tags:
+        - endpoints
+    put:
+      operationId: NetworkMapUpdate
+      parameters:
+        - description: Diagram ID
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/networkmaps.payload"
+        description: Diagram with current revision
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/networkmaps.Diagram"
+        "400":
+          description: Invalid diagram
+        "403":
+          description: Access denied
+        "404":
+          description: Diagram unavailable
+        "409":
+          description: Revision conflict
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Save a revision of an infrastructure diagram
+      tags:
+        - endpoints
   /registries:
     get:
       description: >-
@@ -10807,6 +11117,47 @@ paths:
       summary: Update a draft, destination or routing intent
       tags:
         - stacks
+  /stacks/log-mappings/archive:
+    post:
+      description: Global administrators only. From is inclusive and Until is
+        exclusive. For mappings without a saved timestamp, results cover the
+        intersecting UTC hour partitions.
+      operationId: LogArchive
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/stacks.archiveRequest"
+        description: Host rule, saved version, service, interval and filters
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stacks.archiveResponse"
+        "400":
+          description: Invalid search
+        "403":
+          description: Access denied
+        "409":
+          description: Archive unavailable
+        "429":
+          description: Too many searches
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Search retained Host log files for one saved mapping version
+      tags:
+        - stacks
   /stacks/log-mappings/collector:
     get:
       description: Global administrator.
@@ -10860,8 +11211,7 @@ paths:
           required: true
           schema:
             type: string
-        - description: Required for configure, upgrade and downgrade. Full ID of the
-            paused collector.
+        - description: Full ID for external actions and managed container maintenance.
           in: query
           name: containerId
           schema:
@@ -10892,13 +11242,16 @@ paths:
               - upgrade
               - downgrade
               - configure
+              - check-external
+              - connect
+              - disconnect
       requestBody:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/runtimeoptions.Options"
-        description: Additional mounts, environment and bridge network for install,
-          preflight, migrate or configure. Omit to retain saved settings.
+              $ref: "#/components/schemas/stacks.collectorPayload"
+        description: Container settings for installation or maintenance. For
+          check-external provide Name, for connect include the verified FileSHA.
       responses:
         "200":
           description: Success
@@ -10998,6 +11351,95 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Preview or confirm a host worker retention policy
+      tags:
+        - stacks
+  /stacks/log-mappings/elasticsearch:
+    get:
+      operationId: LogElasticsearchSettings
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stacks.elasticSettings"
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Read the managed Elasticsearch connection
+      tags:
+        - stacks
+    post:
+      description: Global administrator only. Checks cluster health without indexing
+        an event.
+      operationId: LogElasticsearchCheck
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/stacks.elasticCheck"
+        description: Last observed connection version
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stacks.elasticCheckResult"
+        "409":
+          description: Version changed or Elasticsearch cluster health check failed
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Check the saved Elasticsearch connection from the managed collector
+      tags:
+        - stacks
+    put:
+      description: Global administrator only. Key is a write-only encoded API key.
+        Remove requires all Elasticsearch routes to be stopped.
+      operationId: LogElasticsearchUpdate
+      parameters:
+        - description: Docker environment ID
+          in: query
+          name: environmentId
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/stacks.elasticUpdate"
+        description: Connection settings including the last observed version
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/stacks.elasticSettings"
+        "409":
+          description: Version changed, connection locked, or collector unavailable
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Set or remove the managed Elasticsearch connection
       tags:
         - stacks
   /stacks/log-mappings/retention:
@@ -13137,6 +13579,13 @@ components:
             $ref: "#/components/schemas/kubernetes.K8sDeploymentWriteRequest"
       description: Deployment definition
       required: true
+    credentials.payload:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/credentials.payload"
+      description: Git credential payload
+      required: true
     kubernetes.K8sIngressControllerArray:
       content:
         application/json:
@@ -13296,280 +13745,159 @@ components:
         gpus:
           type: string
       type: object
+    credentials.Event:
+      properties:
+        action:
+          type: string
+        timestamp:
+          type: integer
+        userId:
+          type: integer
+      type: object
     credentials.assignment:
       properties:
+        dryRun:
+          type: boolean
         sourceIds:
           items:
-            minimum: 1
             type: integer
-          minItems: 1
-          uniqueItems: true
           type: array
         version:
-          description: Current credential version. Refresh it from the credential list after a conflict.
-          minimum: 1
           type: integer
-        dryRun:
-          description: Set to true to validate without changing sources. False applies all bindings
-            only after every check passes.
-          default: false
-          type: boolean
-      required:
-        - sourceIds
-        - version
       type: object
     credentials.candidate:
-      allOf:
-        - $ref: "#/components/schemas/credentials.resource"
-        - properties:
-            credentialId:
-              description: Linked credential ID, or zero for a public or manually authenticated
-                source.
-              minimum: 0
-              type: integer
-            hasInline:
-              description: A manually configured token is available for conversion.
-              type: boolean
-            username:
-              type: string
-          required:
-            - credentialId
-            - hasInline
-            - username
-          type: object
-    credentials.createPayload:
-      description: Supply either token or sourceId.
-      allOf:
-        - $ref: "#/components/schemas/credentials.settings"
-        - properties:
-            sourceId:
-              description: Use the manual token of this Git source. Omit token when supplying sourceId.
-              minimum: 1
-              type: integer
-            token:
-              description: Write-only personal access token. The server never returns it.
-              format: password
-              writeOnly: true
-              type: string
-          type: object
-      oneOf:
-        - required:
-            - token
-        - required:
-            - sourceId
+      properties:
+        credentialId:
+          type: integer
+        hasInline:
+          type: boolean
+        id:
+          type: integer
+        name:
+          type: string
+        tlsSkipVerify:
+          type: boolean
+        url:
+          type: string
+        username:
+          type: string
+      type: object
+    credentials.checkResult:
+      properties:
+        error:
+          type: string
+        sourceId:
+          type: integer
+        success:
+          type: boolean
+        url:
+          type: string
+      type: object
+    credentials.payload:
+      properties:
+        expiresAt:
+          type: string
+        id:
+          type: integer
+        name:
+          type: string
+        provider:
+          type: string
+        repoUrl:
+          type: string
+        scopes:
+          items:
+            type: string
+          type: array
+        serverUrl:
+          type: string
+        sourceId:
+          type: integer
+        teamAccesses:
+          items:
+            type: integer
+          type: array
+        token:
+          type: string
+        userAccesses:
+          items:
+            type: integer
+          type: array
+        username:
+          type: string
+        version:
+          type: integer
+      type: object
     credentials.report:
       properties:
-        success:
-          description: True when every repository passed validation.
-          type: boolean
         results:
           items:
-            properties:
-              sourceId:
-                description: Zero when checking a repository URL directly.
-                minimum: 0
-                type: integer
-              url:
-                type: string
-              success:
-                type: boolean
-              error:
-                description: Failure details when the check failed.
-                type: string
-            required:
-              - sourceId
-              - url
-              - success
-            type: object
+            $ref: "#/components/schemas/credentials.checkResult"
           type: array
-      required:
-        - success
-        - results
+        success:
+          type: boolean
       type: object
     credentials.resource:
       properties:
         id:
-          minimum: 1
           type: integer
         name:
           type: string
         url:
-          description: Repository URL for sources.
           type: string
-      required:
-        - id
-        - name
       type: object
-    credentials.saved:
+    credentials.saveResponse:
       properties:
         id:
-          minimum: 1
           type: integer
         version:
-          description: Credential version after the save.
-          minimum: 1
           type: integer
-      required:
-        - id
-        - version
       type: object
-    credentials.settings:
+    credentials.view:
       properties:
+        canManage:
+          type: boolean
+        expiresAt:
+          type: string
+        history:
+          items:
+            $ref: "#/components/schemas/credentials.Event"
+          type: array
+        id:
+          type: integer
         name:
-          description: Unique credential name.
-          minLength: 1
           type: string
         provider:
-          enum:
-            - github
-            - gitlab
-            - bitbucket
-            - gitea
-            - forgejo
-            - generic
-          type: string
-        serverUrl:
-          description: Exact HTTPS origin, with optional port. All linked sources require verified
-            TLS.
-          example: https://github.com
-          format: uri
-          type: string
-        username:
-          minLength: 1
           type: string
         scopes:
-          description: Namespace or repository path prefixes. An empty list grants access to the
-            whole origin.
           items:
-            example: operations/app
             type: string
-          nullable: true
           type: array
-        expiresAt:
-          description: Inclusive UTC expiry date in YYYY-MM-DD format or an empty string for no
-            expiry.
+        serverUrl:
           type: string
-        userAccesses:
-          description: Existing users allowed to bind this credential. Grants are visible only to
-            administrators.
+        sources:
           items:
-            minimum: 1
-            type: integer
-          nullable: true
+            $ref: "#/components/schemas/credentials.resource"
           type: array
+        status:
+          type: string
         teamAccesses:
-          description: Existing teams allowed to bind this credential. Grants are visible only to
-            administrators.
           items:
-            minimum: 1
             type: integer
-          nullable: true
           type: array
-      required:
-        - name
-        - provider
-        - serverUrl
-        - username
+        userAccesses:
+          items:
+            type: integer
+          type: array
+        username:
+          type: string
+        version:
+          type: integer
+        workflows:
+          items:
+            $ref: "#/components/schemas/credentials.resource"
+          type: array
       type: object
-    credentials.testPayload:
-      allOf:
-        - $ref: "#/components/schemas/credentials.settings"
-        - properties:
-            id:
-              description: Existing credential ID. Supply its current version when present.
-              minimum: 1
-              type: integer
-            version:
-              description: Current credential version. Refresh it from the credential list after
-                a conflict.
-              minimum: 1
-              type: integer
-            sourceId:
-              description: Use the manual token of this Git source. Omit token when supplying sourceId.
-              minimum: 1
-              type: integer
-            token:
-              description: Write-only personal access token. The server never returns it.
-              format: password
-              writeOnly: true
-              type: string
-            repoUrl:
-              description: HTTPS repository to check. Omit to check all linked sources or the source
-                being converted.
-              type: string
-          type: object
-    credentials.updatePayload:
-      allOf:
-        - $ref: "#/components/schemas/credentials.settings"
-        - properties:
-            version:
-              description: Current credential version. Refresh it from the credential list after
-                a conflict.
-              minimum: 1
-              type: integer
-            token:
-              description: Write-only personal access token. The server never returns it.
-              format: password
-              writeOnly: true
-              type: string
-          required:
-            - version
-          type: object
-    credentials.view:
-      allOf:
-        - $ref: "#/components/schemas/credentials.settings"
-        - $ref: "#/components/schemas/credentials.saved"
-        - properties:
-            status:
-              description: Aggregated source health or expiry status. Expiring means the credential
-                expires within 14 days.
-              enum:
-                - unknown
-                - healthy
-                - error
-                - expiring
-                - expired
-              type: string
-            canManage:
-              description: True for global administrators.
-              type: boolean
-            sources:
-              description: Linked sources. Empty for non-administrators.
-              items:
-                $ref: "#/components/schemas/credentials.resource"
-              type: array
-            workflows:
-              description: Distinct workflows using linked sources. Empty for non-administrators.
-              items:
-                $ref: "#/components/schemas/credentials.resource"
-              type: array
-            history:
-              description: Recent events. Visible only to administrators.
-              items:
-                properties:
-                  action:
-                    type: string
-                  userId:
-                    minimum: 1
-                    type: integer
-                  timestamp:
-                    description: Unix time in seconds.
-                    minimum: 0
-                    format: int64
-                    type: integer
-                required:
-                  - action
-                  - userId
-                  - timestamp
-                type: object
-              nullable: true
-              type: array
-          required:
-            - status
-            - canManage
-            - sources
-            - workflows
-          type: object
     customtemplates.customTemplateFromFileContentPayload:
       properties:
         Description:
@@ -14771,6 +15099,42 @@ components:
         UserAccessPolicies:
           $ref: "#/components/schemas/portainer.UserAccessPolicies"
       type: object
+    endpoints.topologyResponse:
+      properties:
+        EndpointID:
+          type: integer
+        History:
+          items:
+            $ref: "#/components/schemas/traffic.Topology"
+          type: array
+        Logs:
+          $ref: "#/components/schemas/logexport.Topology"
+        SampledAt:
+          format: int64
+          type: integer
+        Stacks:
+          items:
+            $ref: "#/components/schemas/endpoints.topologyStack"
+          type: array
+        Traffic:
+          $ref: "#/components/schemas/traffic.Topology"
+        Unavailable:
+          items:
+            type: string
+          type: array
+      type: object
+    endpoints.topologyStack:
+      properties:
+        CreationDate:
+          format: int64
+          type: integer
+        ID:
+          type: integer
+        Name:
+          type: string
+        Status:
+          $ref: "#/components/schemas/portainer.StackStatus"
+      type: object
     filesystem.DirEntry:
       properties:
         Content:
@@ -14869,9 +15233,6 @@ components:
           example: 0
           type: integer
         GitCredentialVersion:
-          description: Server-resolved version of the linked Git credential.
-          minimum: 1
-          readOnly: true
           type: integer
         Password:
           type: string
@@ -16706,6 +17067,32 @@ components:
         LDAPSettings:
           $ref: "#/components/schemas/portainer.LDAPSettings"
       type: object
+    logexport.ArchiveEntry:
+      properties:
+        ContainerID:
+          type: string
+        ContainerName:
+          type: string
+        Line:
+          type: string
+        Message:
+          type: string
+        Stream:
+          type: string
+        Timestamp:
+          type: string
+      type: object
+    logexport.ArchiveFields:
+      properties:
+        ContainerID:
+          type: boolean
+        ContainerName:
+          type: boolean
+        Stream:
+          type: boolean
+        Time:
+          type: boolean
+      type: object
     logexport.Change:
       properties:
         Action:
@@ -16809,6 +17196,10 @@ components:
       type: object
     logexport.Definition:
       properties:
+        ContainerIDs:
+          items:
+            type: string
+          type: array
         DestinationID:
           type: string
         Filter:
@@ -16897,6 +17288,19 @@ components:
         Name:
           type: string
       type: object
+    logexport.ElasticTarget:
+      properties:
+        Endpoint:
+          type: string
+        EnvironmentID:
+          type: integer
+        IndexPrefix:
+          type: string
+        KeyID:
+          type: string
+        Name:
+          type: string
+      type: object
     logexport.Expiration:
       properties:
         Days:
@@ -16906,6 +17310,30 @@ components:
           format: int32
           type: integer
         Prefix:
+          type: string
+      type: object
+    logexport.ExternalCollector:
+      properties:
+        Config:
+          $ref: "#/components/schemas/logexport.ExternalMount"
+        ContainerName:
+          type: string
+        Data:
+          $ref: "#/components/schemas/logexport.ExternalMount"
+        Exports:
+          $ref: "#/components/schemas/logexport.ExternalMount"
+        ImageID:
+          type: string
+        Name:
+          type: string
+      type: object
+    logexport.ExternalMount:
+      properties:
+        ReadOnly:
+          type: boolean
+        Source:
+          type: string
+        Type:
           type: string
       type: object
     logexport.Field:
@@ -17056,6 +17484,8 @@ components:
           type: boolean
         Parser:
           type: string
+        Raw:
+          type: string
       type: object
     logexport.Template:
       properties:
@@ -17066,6 +17496,57 @@ components:
         Name:
           type: string
         SourceID:
+          type: string
+      type: object
+    logexport.Topology:
+      properties:
+        AppliedRevision:
+          format: int64
+          type: integer
+        ContainerID:
+          type: string
+        DesiredRevision:
+          format: int64
+          type: integer
+        LastVerified:
+          format: int64
+          type: integer
+        Managed:
+          type: boolean
+        Rules:
+          items:
+            $ref: "#/components/schemas/logexport.TopologyRule"
+          type: array
+        SyncState:
+          type: string
+      type: object
+    logexport.TopologyRule:
+      properties:
+        AppliedContainers:
+          description: >-
+            nil means there is no usable acknowledgement. An empty set is a
+
+            confirmed revision without any routes for this exact rule generation.
+          items:
+            type: string
+          type: array
+        ContainerIDs:
+          items:
+            type: string
+          type: array
+        DestinationID:
+          type: string
+        Enabled:
+          type: boolean
+        ID:
+          type: string
+        Kind:
+          type: string
+        Service:
+          type: string
+        SourceID:
+          type: string
+        Status:
           type: string
       type: object
     logexport.WorkerChange:
@@ -17119,6 +17600,41 @@ components:
           format: int64
           type: integer
       type: object
+    logsync.Schedule:
+      properties:
+        Output:
+          type: string
+        RuleVersion:
+          type: integer
+        Service:
+          type: string
+        Settings:
+          $ref: "#/components/schemas/logsync.Settings"
+        WorkerID:
+          type: string
+      type: object
+    logsync.Settings:
+      properties:
+        At:
+          type: string
+        EveryMinutes:
+          type: integer
+        Left:
+          $ref: "#/components/schemas/logsync.Trim"
+        Pattern:
+          type: string
+        Right:
+          $ref: "#/components/schemas/logsync.Trim"
+        Timezone:
+          type: string
+      type: object
+    logsync.Trim:
+      properties:
+        Characters:
+          type: string
+        Mode:
+          type: string
+      type: object
     motd.Motd:
       properties:
         ContentLayout:
@@ -17135,6 +17651,125 @@ components:
           type: string
         Title:
           type: string
+      type: object
+    networkmaps.Body:
+      properties:
+        devices:
+          items:
+            $ref: "#/components/schemas/networkmaps.device"
+          type: array
+        environmentIds:
+          items:
+            type: integer
+          type: array
+        links:
+          items:
+            $ref: "#/components/schemas/networkmaps.cable"
+          type: array
+        name:
+          type: string
+        positions:
+          additionalProperties:
+            $ref: "#/components/schemas/networkmaps.point"
+          type: object
+        version:
+          type: integer
+      type: object
+    networkmaps.Diagram:
+      properties:
+        access:
+          type: string
+        body:
+          $ref: "#/components/schemas/networkmaps.Body"
+        id:
+          type: string
+        ownerId:
+          type: integer
+        revision:
+          type: integer
+        updatedAt:
+          type: integer
+      type: object
+    networkmaps.Summary:
+      properties:
+        access:
+          type: string
+        body:
+          properties:
+            environmentIds:
+              items:
+                type: integer
+              type: array
+            name:
+              type: string
+          type: object
+        id:
+          type: string
+        ownerId:
+          type: integer
+        revision:
+          type: integer
+        updatedAt:
+          type: integer
+      type: object
+    networkmaps.cable:
+      properties:
+        from:
+          type: string
+        fromPort:
+          type: string
+        id:
+          type: string
+        kind:
+          type: string
+        label:
+          type: string
+        to:
+          type: string
+        toPort:
+          type: string
+        vlan:
+          type: integer
+      type: object
+    networkmaps.device:
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        note:
+          type: string
+        parentId:
+          type: string
+        ports:
+          items:
+            $ref: "#/components/schemas/networkmaps.port"
+          type: array
+      type: object
+    networkmaps.payload:
+      properties:
+        access:
+          type: string
+        body:
+          $ref: "#/components/schemas/networkmaps.Body"
+        revision:
+          type: integer
+      type: object
+    networkmaps.point:
+      properties:
+        x:
+          type: integer
+        y:
+          type: integer
+      type: object
+    networkmaps.port:
+      properties:
+        name:
+          type: string
+        vlan:
+          type: integer
       type: object
     oauth2.AuthStyle:
       enum:
@@ -20737,8 +21372,6 @@ components:
         authentication:
           $ref: "#/components/schemas/sources.GitAuthenticationPayload"
         credentialId:
-          description: Saved credential to bind. Requires use permission and verified HTTPS. Omit authentication.
-          minimum: 1
           type: integer
         interval:
           type: string
@@ -20769,9 +21402,6 @@ components:
         clearAuthentication:
           type: boolean
         credentialId:
-          description: Saved credential to bind. Requires use permission and verified HTTPS. Omit authentication
-            and clearAuthentication.
-          minimum: 1
           type: integer
         interval:
           type: string
@@ -20929,9 +21559,6 @@ components:
     sources.gitAuthInfo:
       properties:
         credentialId:
-          description: Saved credential linked to this source, when present.
-          minimum: 1
-          readOnly: true
           type: integer
         username:
           type: string
@@ -20947,6 +21574,61 @@ components:
           type: boolean
         Key:
           type: string
+      type: object
+    stacks.archiveRequest:
+      properties:
+        ContainerID:
+          type: string
+        ContainerName:
+          type: string
+        From:
+          type: string
+        Limit:
+          type: integer
+        RuleID:
+          type: string
+        RuleVersion:
+          type: integer
+        Search:
+          type: string
+        Service:
+          type: string
+        Stream:
+          type: string
+        Until:
+          type: string
+      type: object
+    stacks.archiveResponse:
+      properties:
+        Entries:
+          items:
+            $ref: "#/components/schemas/logexport.ArchiveEntry"
+          type: array
+        Fields:
+          $ref: "#/components/schemas/logexport.ArchiveFields"
+        Files:
+          type: integer
+        Matched:
+          type: integer
+        Partial:
+          type: boolean
+        Scanned:
+          type: integer
+        Skipped:
+          type: integer
+        Truncated:
+          type: boolean
+      type: object
+    stacks.archiveVersion:
+      properties:
+        Codec:
+          type: string
+        Fields:
+          $ref: "#/components/schemas/logexport.ArchiveFields"
+        Service:
+          type: string
+        Version:
+          type: integer
       type: object
     stacks.catalogItem:
       properties:
@@ -20965,6 +21647,25 @@ components:
         Prefix:
           type: string
         Region:
+          type: string
+      type: object
+    stacks.collectorPayload:
+      properties:
+        Env:
+          items:
+            $ref: "#/components/schemas/runtimeoptions.Variable"
+          type: array
+        FileSHA:
+          type: string
+        Mounts:
+          items:
+            $ref: "#/components/schemas/runtimeoptions.Mount"
+          type: array
+        Name:
+          type: string
+        Network:
+          type: string
+        NetworkID:
           type: string
       type: object
     stacks.collectorStatus:
@@ -21005,6 +21706,10 @@ components:
         CutoverAt:
           format: int64
           type: integer
+        DailyWorkers:
+          additionalProperties:
+            $ref: "#/components/schemas/logsync.Schedule"
+          type: object
         DesiredDigest:
           type: string
         DesiredRevision:
@@ -21012,6 +21717,17 @@ components:
           type: integer
         Digest:
           type: string
+        ElasticConnection:
+          allOf:
+            - $ref: "#/components/schemas/logexport.ElasticTarget"
+          description: Connection metadata is tied to this collector and its private
+            config volume.
+        ElasticRetiredKey:
+          type: string
+        ElasticVersion:
+          type: integer
+        External:
+          $ref: "#/components/schemas/logexport.ExternalCollector"
         Failures:
           format: int32
           type: integer
@@ -21230,6 +21946,54 @@ components:
       properties:
         Output:
           type: string
+      type: object
+    stacks.elasticCheck:
+      properties:
+        Version:
+          type: integer
+      type: object
+    stacks.elasticCheckResult:
+      properties:
+        OK:
+          type: boolean
+      type: object
+    stacks.elasticSettings:
+      properties:
+        APIKey:
+          type: boolean
+        Active:
+          type: boolean
+        Configured:
+          type: boolean
+        Endpoint:
+          type: string
+        IndexPrefix:
+          type: string
+        Locked:
+          type: boolean
+        Managed:
+          type: boolean
+        Name:
+          type: string
+        Version:
+          type: integer
+      type: object
+    stacks.elasticUpdate:
+      properties:
+        APIKey:
+          type: boolean
+        Endpoint:
+          type: string
+        IndexPrefix:
+          type: string
+        Key:
+          type: string
+        Name:
+          type: string
+        Remove:
+          type: boolean
+        Version:
+          type: integer
       type: object
     stacks.exportJob:
       properties:
@@ -21498,6 +22262,10 @@ components:
       type: object
     stacks.logRow:
       properties:
+        ArchiveVersions:
+          items:
+            $ref: "#/components/schemas/stacks.archiveVersion"
+          type: array
         Codec:
           type: string
         ConditionCount:
@@ -22247,6 +23015,136 @@ components:
           type: array
         version:
           type: string
+      type: object
+    traffic.Observed:
+      properties:
+        ContainerID:
+          type: string
+        EndpointID:
+          type: integer
+        From:
+          format: int64
+          type: integer
+        Revision:
+          type: integer
+        Routes:
+          items:
+            $ref: "#/components/schemas/traffic.ObservedRoute"
+          type: array
+        SampledAt:
+          format: int64
+          type: integer
+        Skipped:
+          type: integer
+        Status:
+          type: string
+        Truncated:
+          type: boolean
+        Window:
+          type: integer
+      type: object
+    traffic.ObservedRoute:
+      properties:
+        AverageMs:
+          format: float64
+          type: number
+        Bytes:
+          format: int64
+          type: integer
+        CanaryCount:
+          type: integer
+        Count:
+          type: integer
+        DurationCount:
+          type: integer
+        Enabled:
+          type: boolean
+        Http2xx:
+          type: integer
+        Http3xx:
+          type: integer
+        Http4xx:
+          type: integer
+        Http5xx:
+          type: integer
+        ID:
+          type: string
+        LastSeen:
+          format: int64
+          type: integer
+        P95Ms:
+          type: integer
+        TCP:
+          type: boolean
+      type: object
+    traffic.Topology:
+      properties:
+        ContainerID:
+          type: string
+        Created:
+          format: int64
+          type: integer
+        Installed:
+          type: boolean
+        NetworkMode:
+          type: string
+        Revision:
+          type: integer
+        Routes:
+          items:
+            $ref: "#/components/schemas/traffic.TopologyRoute"
+          type: array
+        Status:
+          type: string
+      type: object
+    traffic.TopologyRoute:
+      properties:
+        AccessLog:
+          type: boolean
+        Address:
+          type: string
+        HTTPSPort:
+          type: integer
+        Host:
+          type: string
+        ID:
+          type: string
+        Kind:
+          type: string
+        Maintenance:
+          type: boolean
+        Path:
+          type: string
+        Port:
+          type: integer
+        Redirect:
+          type: boolean
+        Targets:
+          items:
+            $ref: "#/components/schemas/traffic.TopologyTarget"
+          type: array
+      type: object
+    traffic.TopologyTarget:
+      properties:
+        Address:
+          type: string
+        Backup:
+          type: boolean
+        Canary:
+          type: boolean
+        CreationDate:
+          format: int64
+          type: integer
+        Port:
+          type: integer
+        Service:
+          type: string
+        StackID:
+          type: integer
+        TLS:
+          type: boolean
+        Weight:
+          type: integer
       type: object
     unstructured.Unstructured:
       properties:

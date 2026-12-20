@@ -24,6 +24,13 @@ func TestElasticCatalogAndScope(t *testing.T) {
 	for _, invalid := range []string{
 		strings.Replace(elasticCatalog, "https:", "http:", 1),
 		strings.Replace(elasticCatalog, "logs.example.org", "localhost", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "es.localhost", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "127.1", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "2130706433", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "0x7f000001", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "0177.0.0.1", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "[::ffff:127.0.0.1]", 1),
+		strings.Replace(elasticCatalog, "logs.example.org", "169.254.169.254", 1),
 		strings.Replace(elasticCatalog, "logs.example.org", "user@logs.example.org", 1),
 		strings.Replace(elasticCatalog, "orders", "{{ id }}", 1),
 		strings.Replace(elasticCatalog, "orders", "../other", 1),

@@ -113,7 +113,7 @@ export function LogMappingsView() {
         ? archives[0]
         : undefined
       : archives.find((r) => r.ID === viewer);
-  if (current && !query.isError) {
+  if (current) {
     return (
       <>
         <PageHeader
@@ -122,6 +122,12 @@ export function LogMappingsView() {
         />
         <Widget>
           <WidgetBody>
+            {query.isError && (
+              <p role="alert" className="text-warning mb-3 text-sm">
+                Background refresh failed. Showing the last loaded archive
+                definition.
+              </p>
+            )}
             <ArchiveViewer
               key={`${current.Environment.ID}/${current.ID}/${current.Version}`}
               row={current}

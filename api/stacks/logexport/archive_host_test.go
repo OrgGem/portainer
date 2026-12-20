@@ -84,3 +84,33 @@ func TestVisitArchiveSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestVisitArchiveSkipsOutOfWindowCodecAndVanishedFiles(t *testing.T) {
+	h := retentionHost(t)
+	dir := strings.TrimSuffix(testPrefix+testStack, "/")
+	from := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
+	until := time.Date(2026, 12, 8, 22, 0, 0, 0, time.UTC)
+
+	// Valid partitions in the requested window.
+	putExport(t, h, dir+"/2026/12/08/21.jsonl", from.Add(time.Hour), "hour-21")
+	putExport(t, h, dir+"/2026/12/08/20.jsonl", from, "hour-20")
+	// Out-of-window hour and wrong-codec file in the same UTC day replaced with
+	// symlinks that would trigger ErrStorage if opened.
+	require.NoError(t, h.root.Symlink("21.jsonl", dir+"/2026/12/08/01.jsonl"))
+	require.NoError(t, h.root.Symlink("21.jsonl", dir+"/2026/12/08/21.csv"))
+
+	var seen []string
+	err := h.VisitArchiveCodec(t.Context(), dir, "jsonl", from, until, func(day time.Time, name string, _ int64, src io.Reader) error {
+		b, err := io.ReadAll(src)
+		require.NoError(t, err)
+		seen = append(seen, name+":"+string(b))
+		// Entries are visited in reverse lexical order, so 21.jsonl runs before
+		// 20.jsonl. Simulate retention pruning 20.jsonl after ReadDir enumerated it.
+		if name == "21.jsonl" {
+			require.NoError(t, h.root.Remove(dir+"/2026/12/08/20.jsonl"))
+		}
+		return nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"21.jsonl:hour-21"}, seen)
+}

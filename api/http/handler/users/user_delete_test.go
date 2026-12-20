@@ -7,6 +7,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
+	"github.com/portainer/portainer/api/gitops/credentials"
 	cli "github.com/portainer/portainer/api/kubernetes/cli"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -135,4 +136,33 @@ func Test_deleteUserRemovesAccessTokens(t *testing.T) {
 		require.NoError(t, err)
 		is.Empty(keys)
 	})
+}
+
+func Test_deleteUserPrunesGitCredentialAccess(t *testing.T) {
+	t.Parallel()
+
+	_, store := datastore.MustNewTestStore(t, true, true)
+	user := &portainer.User{ID: 2, Username: "standard", Role: portainer.StandardUserRole}
+	require.NoError(t, store.User().Create(user))
+	other := &portainer.User{ID: 3, Username: "other", Role: portainer.StandardUserRole}
+	require.NoError(t, store.User().Create(other))
+
+	credStore := credentials.New(store.Connection())
+	cred := &credentials.Credential{
+		Name: "shared-pat", Provider: "github", ServerURL: "https://github.com",
+		Username: "bot", UserAccesses: []portainer.UserID{user.ID, other.ID},
+	}
+	require.NoError(t, store.Connection().UpdateTx(func(tx portainer.Transaction) error {
+		return credStore.Save(tx, cred, "synthetic-pat")
+	}))
+
+	h, _, _ := newTestHandler(t, store)
+	rr := httptest.NewRecorder()
+	require.Nil(t, h.deleteUser(rr, user))
+	assert.Equal(t, http.StatusNoContent, rr.Code)
+
+	updated, err := credStore.Read(store.Connection(), cred.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []portainer.UserID{other.ID}, updated.UserAccesses)
+	assert.Equal(t, cred.Version, updated.Version)
 }
