@@ -30,6 +30,13 @@ The workflow uses the repository's `GITHUB_TOKEN` with `packages: write`. The re
 
 For an existing Compose deployment, set `PORTAINER_IMAGE` to the published server image and run `docker compose -f deploy/standalone/compose.yaml pull` followed by `docker compose -f deploy/standalone/compose.yaml up -d --no-build`. Preserve the project name, data volume, settings, storage mounts and [Git credential encryption key](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục). Update the companion Agent on each remote host. The published server references the matching logsync image for [scheduled daily files](LOG-DAILY.md).
 
+## 2.45.5-custom.6
+
+- **Git credentials & GitOps reliability:** Pruned deleted user/team IDs on Git credential update/rotation and cascaded cleanup when users or teams are deleted; added optimistic concurrency (`409 Conflict`) handling with conflict recovery banners; rolled back `stackGitRedeploy` cleanly on failure or mid-apply credential rotation (`409 Conflict`); enforced non-admin shared-credential source wizard flow and preserved `"error"` status over `"expiring"`.
+- **Collector, Agent & Volume Browser security:** Hardened Managed/External Vector collector WebSocket, proxy, and image/command checks plus Elasticsearch URL SSRF guards; hardened Companion Agent v1/v2 volume browser against path traversal and `makeDirectory` TOCTOU races; enforced 512 MiB streaming upload limit; gated `StackVolumes` Browse links by real `volumes.files` permission and guarded `CreateDirectory` against aborts/double-submits.
+- **Network Map, Observed Traffic & Archive retention:** Detached Observed Traffic `singleflight` context from individual caller cancellations and tracked `Revision.ConfirmedAt`; enabled owner recovery/delete for orphaned Network Map diagrams with environment pruning, collaborator `403` draft preservation, undo coalescing, and clean single-row flex banner + `<network-map-view>` block hit-testing; filtered Local Host Archive files by hour/codec before `Lstat`/`open` and kept `ArchiveViewer` mounted across transient poll errors.
+- **OpenAPI, SDK & CI coverage:** Added `.gitattributes` LF rules for VRL/shell/test fixtures, annotated `/gitops/credentials` routes and `int64` logexport timestamps in Swagger/OpenAPI, regenerated TypeScript SDK/Zod schemas with zero `tsc` errors, and expanded `container-release.yml` to run full Go/Vitest suites, Companion Agent overlay tests/builds, and `swagger-cli validate`.
+
 ## 2.45.3-custom.8
 
 - Managed Vector Collector installation and image maintenance now support selecting any local Docker image containing `vector` on the target host or entering a custom image reference to pull and install, without hardcoded image name or SHA-256 allowlist checks.
