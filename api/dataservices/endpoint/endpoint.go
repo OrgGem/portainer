@@ -13,6 +13,9 @@ import (
 // BucketName represents the name of the bucket where this service stores data.
 const BucketName = "endpoints"
 
+// NetworkMapsBucket stores administrator-authored cross-environment diagrams.
+const NetworkMapsBucket = "networkMaps"
+
 // Service represents a service for managing environment(endpoint) data.
 type Service struct {
 	connection portainer.Connection
@@ -39,6 +42,9 @@ func NewService(connection portainer.Connection) (*Service, error) {
 		return nil, err
 	}
 	if err := connection.SetServiceName(portainer.TrafficBucket); err != nil {
+		return nil, err
+	}
+	if err := connection.SetServiceName(NetworkMapsBucket); err != nil {
 		return nil, err
 	}
 	s := &Service{

@@ -94,6 +94,16 @@ func (rt *logRuntime) update(id string, update func(*runtimeStatus)) {
 	update(&s)
 	rt.status[id] = s
 }
+
+// LogTopologyTargets shares the immutable catalogs loaded at startup. The map
+// can check approved destination bindings without consulting any external API.
+func (h *Handler) LogTopologyTargets() logexport.TopologyTargets {
+	if h.exports == nil {
+		return logexport.TopologyTargets{}
+	}
+	return logexport.TopologyTargets{S3: h.exports.catalog, Loki: h.exports.search, Elasticsearch: h.exports.elastic}
+}
+
 func (h *Handler) StartLogExports(ctx context.Context) {
 	root := os.Getenv("PORTAINER_LOG_EXPORT_ROOT")
 	binary := os.Getenv("PORTAINER_VECTOR_BINARY")
@@ -130,10 +140,10 @@ func (h *Handler) StartLogExports(ctx context.Context) {
 }
 
 func (h *Handler) exportTargets(ctx context.Context, ep *portainer.Endpoint, c logexport.Config, manual string) ([]exportTarget, error) {
-	return h.exportTargetsWithClient(ctx, nil, ep, c, manual)
+	return h.exportTargetsWithClient(ctx, nil, ep, c, manual, collectorRegistration{})
 }
 
-func (h *Handler) exportTargetsWithClient(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config, manual string) ([]exportTarget, error) {
+func (h *Handler) exportTargetsWithClient(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config, manual string, reg collectorRegistration) ([]exportTarget, error) {
 	stacks, err := h.DataStore.Stack().ReadAll()
 	if err != nil {
 		return nil, err
@@ -149,10 +159,10 @@ func (h *Handler) exportTargetsWithClient(ctx context.Context, d *client.Client,
 		var search *logexport.LokiTarget
 		var elastic *logexport.ElasticTarget
 		if c.ElasticRule(rule) {
-			if manual != "" || h.exports == nil {
+			if manual != "" {
 				continue
 			}
-			v, ok := h.exports.elastic[ep.ID]
+			v, ok := reg.ElasticsearchTarget(ep.ID, h.elasticCatalog())
 			if !ok || v.Fingerprint() != c.SearchBindings[rule.Definition.DestinationID] {
 				continue
 			}
@@ -202,11 +212,11 @@ func (h *Handler) exportTargetsWithClient(ctx context.Context, d *client.Client,
 				stack = &stacks[i]
 			}
 			for _, replica := range src.Containers {
-				if stack != nil && !composeServiceName.MatchString(replica.Service) {
+				if replica.ID == reg.ContainerID || stack != nil && !composeServiceName.MatchString(replica.Service) {
 					continue
 				}
 				d := rule.Definition
-				if d.Service != "" && d.Service != replica.Service {
+				if !d.IncludesContainer(replica.ID) || d.Service != "" && d.Service != replica.Service {
 					continue
 				}
 				if d.Service == "" && replica.Service != "" && slices.ContainsFunc(c.Rules, func(other logexport.Rule) bool {

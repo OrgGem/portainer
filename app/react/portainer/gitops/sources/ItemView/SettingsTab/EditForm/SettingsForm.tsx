@@ -29,12 +29,14 @@ export function SettingsForm({ source, onCancel }: Props) {
 
   usePreventFormExit(() => !!formikRef.current?.dirty);
 
+  const auth = source.connection.authentication;
   const initialValues: SettingsFormValues = {
     name: source.name ?? '',
     url: source.url ?? '',
     tlsSkipVerify: source.connection.tlsSkipVerify ?? false,
-    authEnabled: !!source.connection.authentication,
-    username: source.connection.authentication?.username ?? '',
+    mode: auth?.credentialId ? 'saved' : auth ? 'manual' : 'none',
+    credentialId: auth?.credentialId,
+    username: auth?.credentialId ? '' : (auth?.username ?? ''),
     password: '',
     pollingEnabled: !!source.interval,
     interval: source.interval ?? '',
@@ -44,7 +46,7 @@ export function SettingsForm({ source, onCancel }: Props) {
     <Formik
       innerRef={formikRef}
       initialValues={initialValues}
-      validationSchema={validationSchema}
+      validationSchema={validationSchema(initialValues.mode === 'manual')}
       onSubmit={(values, { setSubmitting }) => {
         const payload = buildUpdatePayload(values, initialValues);
 

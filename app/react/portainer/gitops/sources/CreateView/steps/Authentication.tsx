@@ -18,17 +18,19 @@ export function Authentication() {
     <FormSection title="Authentication">
       <GitAuthentication
         values={authentication}
+        url={values.git.url}
         errors={errors.git?.authentication}
         onChange={(changed) =>
           setValues((old) => ({
             ...old,
             git: {
               ...old.git,
+              tlsSkipVerify:
+                changed.mode === 'saved' ? false : old.git.tlsSkipVerify,
               authentication: { ...old.git.authentication, ...changed },
             },
           }))
         }
-        toggleDataCy="git-auth-toggle"
       />
     </FormSection>
   );

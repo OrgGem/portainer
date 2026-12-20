@@ -4,6 +4,7 @@ import { gitOpsSourcesDelete } from '@api/sdk.gen';
 
 import { withError } from '@/react-tools/react-query';
 
+import { credentialQueryKeys } from '../../credentials/api';
 import { Source } from '../types';
 
 import { sourceQueryKeys } from './query-keys';
@@ -20,6 +21,7 @@ export function useDeleteSourceMutation() {
     onSuccess: (_, id) => {
       queryClient.removeQueries({ queryKey: sourceQueryKeys.detail(id) });
       queryClient.invalidateQueries({ queryKey: sourceQueryKeys.all });
+      queryClient.invalidateQueries({ queryKey: credentialQueryKeys });
     },
     ...withError('Unable to delete source'),
   });

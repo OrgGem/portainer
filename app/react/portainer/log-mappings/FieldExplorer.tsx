@@ -25,7 +25,8 @@ export type SampleTarget = {
 export function useLogSample(
   parser: string,
   target?: SampleTarget,
-  templateId?: string
+  templateId?: string,
+  prefix = ''
 ) {
   const [text, setText] = useState<string>();
   const [live, setLive] = useState<SampleBatch>();
@@ -70,11 +71,14 @@ export function useLogSample(
         timeout: 10000,
       });
       setLive({
-        Samples: (data.Samples ?? []).map(({ Parser, Fields, Limited }) => ({
-          Parser: Parser ?? parser,
-          Fields: Fields ?? {},
-          Limited: !!Limited,
-        })),
+        Samples: (data.Samples ?? []).map(
+          ({ Parser, Fields, Limited, Raw }) => ({
+            Raw,
+            Parser: Parser ?? parser,
+            Fields: Fields ?? {},
+            Limited: !!Limited,
+          })
+        ),
         Skipped: data.Skipped ?? 0,
       });
     } catch (err) {
@@ -98,6 +102,7 @@ export function useLogSample(
               className="btn btn-default btn-xs"
               disabled={busy}
               type="button"
+              aria-label={prefix + 'Paste logs'}
               onClick={() => reset('')}
             >
               Paste logs
@@ -107,6 +112,7 @@ export function useLogSample(
                 className="btn btn-default btn-xs"
                 type="button"
                 disabled={busy}
+                aria-label={prefix + 'Use example'}
                 onClick={() => reset()}
               >
                 Use example
@@ -118,7 +124,7 @@ export function useLogSample(
           <>
             <div className="flex flex-wrap items-center gap-2">
               <select
-                aria-label="Sample container"
+                aria-label={prefix + 'Sample container'}
                 className="form-control min-w-0 flex-1"
                 disabled={busy}
                 value={container}
@@ -144,6 +150,7 @@ export function useLogSample(
                 disabled={
                   busy || !target.replicas.some((c) => c.ID === container)
                 }
+                aria-label={prefix + (busy ? 'Reading…' : 'Read recent logs')}
                 onClick={read}
               >
                 {busy ? 'Reading…' : 'Read recent logs'}
@@ -161,15 +168,20 @@ export function useLogSample(
             <textarea
               className="form-control font-mono"
               aria-label={
-                parser === 'json' || parser === 'postgres'
+                prefix +
+                (parser === 'json' || parser === 'postgres'
                   ? 'Sample JSON'
-                  : 'Sample logs'
+                  : 'Sample logs')
               }
               value={input}
               maxLength={32768}
               rows={6}
               onChange={(e) => reset(e.target.value)}
-              placeholder="Paste a JSON object, JSON lines or access logs"
+              placeholder={
+                parser === 'text'
+                  ? '2026-12-20T08:15:22Z INFO checkout order=842 status=201'
+                  : 'Paste a JSON object, JSON lines or access logs'
+              }
             />
             <small>
               Pasted logs stay in this browser. Use one event per line or a
@@ -177,6 +189,19 @@ export function useLogSample(
             </small>
           </details>
         )}
+        {parser === 'text' && (
+          <small className="block">
+            Detect timestamps, log levels, IPv4 addresses and key=value pairs.
+            Choose message to keep the full line.
+          </small>
+        )}
+        {live &&
+          current?.Parser === 'text' &&
+          typeof current.Fields.message === 'string' && (
+            <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-all text-xs">
+              {current.Fields.message}
+            </pre>
+          )}
         {error && (
           <div role="alert" className="text-danger">
             {error}
@@ -194,7 +219,7 @@ export function useLogSample(
             <label>
               Event{' '}
               <select
-                aria-label="Sample event"
+                aria-label={prefix + 'Sample event'}
                 className="form-control"
                 value={batch.Samples[index] ? index : 0}
                 onChange={(e) => select(Number(e.target.value))}
@@ -227,11 +252,17 @@ export function useLogSample(
 export function FieldExplorer({
   sample,
   fields,
+  single = false,
+  prefix = '',
+  disabled,
   change,
 }: {
+  single?: boolean;
+  prefix?: string;
+  disabled?: boolean;
   sample: LogSample;
   fields: Field[];
-  change: (next: Field[]) => void;
+  change: (next: Field[], index?: number) => void;
 }) {
   const [search, setSearch] = useState('');
   const query = search.trim().toLowerCase();
@@ -259,19 +290,24 @@ export function FieldExplorer({
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>Detected fields · {keys.length}</strong>
-        <button
-          type="button"
-          className="btn btn-default btn-xs"
-          disabled={!available.length || full}
-          onClick={() => change(includeFields(fields, available, sample))}
-        >
-          Add all shown
-        </button>
+        {single ? (
+          <small>Choose one field for the .log file</small>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-default btn-xs"
+            aria-label={prefix + 'Add all shown'}
+            disabled={disabled || !available.length || full}
+            onClick={() => change(includeFields(fields, available, sample))}
+          >
+            Add all shown
+          </button>
+        )}
       </div>
       <input
         className="form-control"
         type="search"
-        aria-label="Find detected fields"
+        aria-label={prefix + 'Find detected fields'}
         value={search}
         placeholder="Find fields, e.g. ip or status"
         onChange={(e) => setSearch(e.target.value)}
@@ -281,25 +317,44 @@ export function FieldExplorer({
           <button
             type="button"
             key={k}
-            aria-label={'Add ' + k}
+            aria-label={prefix + (single ? 'Use ' : 'Add ') + k}
             disabled={
+              disabled ||
               selected.has(k) ||
               (fields.length >= 64 && !fields.some((f) => f.Source === k))
             }
-            onClick={() => change(includeFields(fields, [k], sample))}
+            onClick={() => {
+              const next = includeFields(fields, [k], sample);
+              change(
+                next,
+                next.findIndex((f) => f.Source === k)
+              );
+            }}
           >
             <span>{k}</span>
             <span>{String(sample.Fields[k] ?? 'null').slice(0, 100)}</span>
-            <span>{selected.has(k) ? 'Added' : '+ Add'}</span>
+            <span>
+              {selected.has(k)
+                ? single
+                  ? 'Selected'
+                  : 'Added'
+                : single
+                  ? 'Use'
+                  : '+ Add'}
+            </span>
           </button>
         ))}
         {!keys.length && <small>No fields found in this event.</small>}
       </div>
-      {full && <small>Choose individual fields to stay within 64 rows.</small>}
-      <small>
-        Use the client address recorded by your application or trusted proxy.
-        Forwarded headers may contain multiple addresses.
-      </small>
+      {!single && full && (
+        <small>Choose individual fields to stay within 64 rows.</small>
+      )}
+      {keys.some(clientAddress) && (
+        <small>
+          Use the client address recorded by your application or trusted proxy.
+          Forwarded headers may contain multiple addresses.
+        </small>
+      )}
     </div>
   );
 }

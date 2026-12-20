@@ -1,15 +1,11 @@
 import { CellContext, Column } from '@tanstack/react-table';
-import { Search } from 'lucide-react';
 
-import { truncate } from '@/portainer/filters/filters';
 import { getValueAsArrayOfStrings } from '@/portainer/helpers/array';
-import { Authorized } from '@/react/hooks/useUser';
 
-import { Button } from '@@/buttons';
-import { Link } from '@@/Link';
 import { MultipleSelectionFilter } from '@@/datatables/Filter';
 import { UnusedBadge } from '@@/Badge/UnusedBadge';
 
+import { VolumeLink } from '../../../VolumeLink';
 import { DecoratedVolume } from '../../types';
 import { getTableMeta } from '../tableMeta';
 
@@ -78,38 +74,11 @@ function Cell({
 
   return (
     <div className="flex gap-2">
-      <Link
-        to=".volume"
-        params={{
-          id: item.Name,
-          nodeName: item.NodeName,
-        }}
-        data-cy={`volume-link-${name}`}
-        title={name}
-      >
-        {truncate(name, 40)}
-      </Link>
-      {isBrowseVisible && (
-        <Authorized authorizations="DockerAgentBrowseList">
-          <Button
-            className="ml-2"
-            icon={Search}
-            color="primary"
-            size="xsmall"
-            as={Link}
-            props={{
-              to: 'docker.volumes.volume.browse',
-              params: {
-                id: item.Name,
-                nodeName: item.NodeName,
-              },
-            }}
-            data-cy={`volume-browse-button-${name}`}
-          >
-            Browse
-          </Button>
-        </Authorized>
-      )}
+      <VolumeLink
+        name={name}
+        nodeName={item.NodeName}
+        isBrowseVisible={isBrowseVisible}
+      />
       {item.dangling && <UnusedBadge />}
     </div>
   );

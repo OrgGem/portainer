@@ -14,7 +14,8 @@ import (
 )
 
 type gitAuthInfo struct {
-	Username string `json:"username"`
+	Username     string `json:"username"`
+	CredentialID int    `json:"credentialId,omitempty"`
 }
 
 type connectionInfo struct {
@@ -127,6 +128,7 @@ func buildGitAuthInfo(auth *gittypes.GitAuthentication) *gitAuthInfo {
 		return nil
 	}
 	return &gitAuthInfo{
-		Username: auth.Username,
+		Username:     auth.Username,
+		CredentialID: auth.GitCredentialID,
 	}
 }

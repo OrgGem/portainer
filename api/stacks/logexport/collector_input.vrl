@@ -41,6 +41,7 @@ if cfg.parser == "postgres" {
 }
 meta.app = app
 redact = r'(?i)\b(password|passwd|[\w-]*token|secret|authorization|api[_-]?key|cookie|private[_-]?key)["\x27]?\s*[:=]\s*.*'
+__TEXT_FIELDS__
 if is_object(cfg.filter) {
   . = {"mode": cfg.filter.Mode}
   # Build the complete array here so VRL can infer the element types.

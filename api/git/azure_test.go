@@ -726,3 +726,11 @@ func Test_azureClient_HidesNetworkErrors(t *testing.T) {
 
 	assert.NotContains(t, err.Error(), "127.0.0.1")
 }
+
+func TestAzureRoutingRequiresMatchingHost(t *testing.T) {
+	t.Parallel()
+	require.True(t, IsAzureUrl("git@ssh.dev.azure.com:v3/Org/Project/Repository"))
+	require.False(t, IsAzureUrl("https://github.com/org/dev.azure.com"))
+	require.False(t, IsAzureUrl("https://dev.azure.com.example.org/org/project/_git/repo"))
+	require.False(t, IsAzureUrl("https://dev.azure.com:8443/org/project/_git/repo"))
+}

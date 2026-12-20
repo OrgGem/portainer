@@ -38,13 +38,41 @@ func newCollectorHelper(ctx context.Context, d *client.Client, conf *container.C
 	return v.ID, func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := d.ContainerRemove(cleanup, v.ID, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+		if err := d.ContainerRemove(cleanup, v.ID, container.RemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
 			log.Warn().Str("helper", v.ID).Msg("Failed to remove temporary Vector helper")
 		}
 	}, nil
 }
 
-const probeScript = `result=$(vector vrl -q -i /config/expressions.json '` + logexport.RegexProbe + `' 2>/dev/null)
+func collectorHelperImage(reg collectorRegistration) string {
+	if reg.External != nil {
+		return reg.External.ImageID
+	}
+	return resolveCollectorImage(reg.InstalledImage)
+}
+
+// Reuse only the actual mounts of the inspected container. Never derive
+// external volume names from the archive ID or an untrusted request.
+func collectorMount(reg collectorRegistration, data, readOnly bool) mount.Mount {
+	m := mount.Mount{Type: mount.TypeVolume, Source: reg.Volume + "-config", Target: "/config", ReadOnly: readOnly}
+	if data {
+		m.Source = reg.Volume + "-data"
+		m.Target = "/var/lib/vector"
+	}
+	if reg.External != nil {
+		source := reg.External.Config
+		if data {
+			source = reg.External.Data
+		}
+		m.Type, m.Source = mount.Type(source.Type), source.Source
+	}
+	if m.Type == mount.TypeVolume {
+		m.VolumeOptions = &mount.VolumeOptions{NoCopy: true}
+	}
+	return m
+}
+
+const probeScript = `result=$(vector vrl -q -i /expressions.json '` + logexport.RegexProbe + `' 2>/dev/null)
 case "$result" in
   0) ;;
   *[!0-9]*|'') exit 1 ;;
@@ -52,17 +80,28 @@ case "$result" in
 esac
 `
 
-const promoteScript = `vector validate --no-environment /config/candidate.json >/dev/null 2>&1
-mv /config/candidate.json /config/managed.json`
+// Scratch files live in the disposable helper, never in the shared mount.
+// Replace the reserved file atomically and fail closed on an operator edit.
+const promoteScript = `vector validate --no-environment /candidate.json >/dev/null 2>&1
+umask 077
+tmp=$(mktemp /config/.portainer-XXXXXXXX)
+trap 'rm -f "$tmp"' EXIT
+cat /candidate.json > "$tmp"
+if [ -n "$1" ]; then
+    test -f /config/managed.json && test ! -L /config/managed.json || exit 43
+    current=$(sha256sum /config/managed.json)
+    test "${current%% *}" = "$1" || test "${current%% *}" = "$2" || test "${current%% *}" = "$3" || exit 43
+fi
+mv -fT "$tmp" /config/managed.json`
 
 // Only the private ACK volume is writable here. Trim before the next
 // activation, after recording the previous counter. Truncating in place keeps
 // any still-open append descriptor attached to the correct file.
-func trimAcknowledgements(ctx context.Context, d *client.Client, volume, image string) error {
+func trimAcknowledgements(ctx context.Context, d *client.Client, reg collectorRegistration) error {
 	const script = `test ! -L "$1" && test -f "$1" && : > "$1"`
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: image,
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: collectorHelperImage(reg),
 		Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", logexport.AckFile},
-	}, mount.Mount{Type: mount.TypeVolume, Source: volume + "-data", Target: "/var/lib/vector"})
+	}, collectorMount(reg, true, false))
 	if err != nil {
 		return err
 	}
@@ -74,7 +113,11 @@ func writeCollectorConfig(ctx context.Context, d *client.Client, volume string, 
 	return writeImageConfig(ctx, d, volume, collectorImage, config, rules)
 }
 func writeImageConfig(ctx context.Context, d *client.Client, volume, image string, config []byte, rules []logexport.Rule) error {
-	img := resolveCollectorImage(image)
+	return stageCollector(ctx, d, collectorRegistration{Volume: volume, InstalledImage: image}, config, rules)
+}
+
+func stageCollector(ctx context.Context, d *client.Client, reg collectorRegistration, config []byte, rules []logexport.Rule) error {
+	img := collectorHelperImage(reg)
 	if !validCollectorImage(img) {
 		return logexport.ErrInvalid
 	}
@@ -82,14 +125,21 @@ func writeImageConfig(ctx context.Context, d *client.Client, volume, image strin
 	if err != nil {
 		return err
 	}
-	script := "trap 'rm -f /config/expressions.json /config/candidate.json' EXIT\n" + probeScript
+	script := probeScript
 	files := map[string][]byte{"expressions.json": expressions}
 	if config != nil {
 		files["candidate.json"] = config
 		script += promoteScript
 	}
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: img, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script}},
-		mount.Mount{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config"})
+	fileSHA, attempt := "", ""
+	if reg.External != nil {
+		if !externalDigest.MatchString(reg.FileSHA) {
+			return logexport.ErrInvalid
+		}
+		fileSHA, attempt = reg.FileSHA, reg.AttemptSHA
+	}
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: img, Entrypoint: []string{"/bin/sh", "-ec"}, Cmd: []string{script, "sh", fileSHA, attempt, reg.ExternalStagedSHA}},
+		collectorMount(reg, false, config == nil))
 	if err != nil {
 		return err
 	}
@@ -107,7 +157,7 @@ func writeImageConfig(ctx context.Context, d *client.Client, volume, image strin
 	if err := tw.Close(); err != nil {
 		return err
 	}
-	if err := d.CopyToContainer(ctx, id, "/config", &buf, container.CopyToContainerOptions{}); err != nil {
+	if err := d.CopyToContainer(ctx, id, "/", &buf, container.CopyToContainerOptions{}); err != nil {
 		return err
 	}
 	return runCollectorHelper(ctx, d, id, where)
@@ -127,6 +177,9 @@ func runCollectorHelper(ctx context.Context, d *client.Client, id string, where 
 		}
 		return err
 	case result, ok := <-done:
+		if ok && result.StatusCode == 43 {
+			return fmt.Errorf("%w: external managed.json changed. Restore the last verified file before syncing", logexport.ErrInvalid)
+		}
 		if ok && result.StatusCode == 42 {
 			r, err := d.ContainerLogs(ctx, id, container.LogsOptions{ShowStdout: true, Tail: "1"})
 			if err == nil {
@@ -154,10 +207,9 @@ type collectorReader struct {
 	id     string
 }
 
-func openReader(ctx context.Context, d *client.Client, volume, image string) (collectorReader, func(), error) {
-	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: image, Cmd: []string{"--version"}},
-		mount.Mount{Type: mount.TypeVolume, Source: volume + "-config", Target: "/config", ReadOnly: true},
-		mount.Mount{Type: mount.TypeVolume, Source: volume + "-data", Target: "/var/lib/vector", ReadOnly: true})
+func openReader(ctx context.Context, d *client.Client, reg collectorRegistration) (collectorReader, func(), error) {
+	id, cleanup, err := newCollectorHelper(ctx, d, &container.Config{Image: collectorHelperImage(reg), Cmd: []string{"--version"}},
+		collectorMount(reg, false, true), collectorMount(reg, true, true))
 	return collectorReader{client: d, id: id}, cleanup, err
 }
 

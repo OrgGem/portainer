@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { History } from 'lucide-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCurrentStateAndParams } from '@uirouter/react';
 
@@ -14,7 +15,9 @@ import styles from './Logs.module.css';
 import { mappingInventory, Row, presets } from './format';
 import { CollectorPanel } from './CollectorPanel';
 import { S3Panel } from './S3Panel';
+import { ElasticsearchPanel } from './ElasticsearchPanel';
 import { RetentionPanel } from './RetentionPanel';
+import { ArchiveViewer } from './ArchiveViewer';
 import { LogEditor } from './LogEditor';
 import { changeMapping } from './routing';
 
@@ -31,8 +34,11 @@ export function LogMappingsView() {
   const { params } = useCurrentStateAndParams();
   const paramEnv = String(params.environmentId || '');
   const paramSearch = String(params.search || '');
-  const paramKey = `${paramEnv}\0${paramSearch}`;
+  const archiveLink = params.archive === '1';
+  const paramKey = `${paramEnv}\0${paramSearch}\0${archiveLink}`;
   const editorEnvId = Number(params.environmentId);
+  // Direct links select a matching archive but never start a file scan.
+  const [viewer, setViewer] = useState(archiveLink ? 'auto' : '');
   const [syncedKey, setSyncedKey] = useState(paramKey);
   const [filters, setFilters] = useState({
     ...empty,
@@ -44,14 +50,17 @@ export function LogMappingsView() {
   if (syncedKey !== paramKey) {
     const next = { ...empty, environmentId: paramEnv, q: paramSearch };
     setSyncedKey(paramKey);
+    setViewer(archiveLink ? 'auto' : '');
     setFilters(next);
     apply(next);
     setOffset(0);
   }
-  const [collectors, setCollectors] = useState(false);
-  const [retention, setRetention] = useState(false);
-  const [s3, setS3] = useState(false);
-  const [library, setLibrary] = useState(false);
+  const [panel, setPanel] = useState<
+    'collectors' | 's3' | 'elasticsearch' | 'retention' | 'library'
+  >();
+  function togglePanel(name: typeof panel) {
+    setPanel((current) => (current === name ? undefined : name));
+  }
   const query = useQuery({
     queryKey: ['log-mappings', 'inventory', applied, offset],
     queryFn: async () =>
@@ -79,6 +88,7 @@ export function LogMappingsView() {
     cacheTime: 0,
   });
   function search(next: typeof filters) {
+    setViewer('');
     setFilters(next);
     apply(next);
     setOffset(0);
@@ -93,6 +103,36 @@ export function LogMappingsView() {
       (e) => !e.Agent && (!e.Managed || e.SharedHost)
     ) || [];
   const templates = [...presets, ...(data?.Templates || [])];
+  const archives = data?.Global
+    ? data.Items.filter((r) => r.ArchiveVersions?.length)
+    : [];
+  const current =
+    viewer === 'auto'
+      ? archives.length === 1 &&
+        archives[0].Containers.some((c) => c.ID === paramSearch)
+        ? archives[0]
+        : undefined
+      : archives.find((r) => r.ID === viewer);
+  if (current && !query.isError) {
+    return (
+      <>
+        <PageHeader
+          title="Archived logs"
+          breadcrumbs={['Log mappings', 'Archived logs']}
+        />
+        <Widget>
+          <WidgetBody>
+            <ArchiveViewer
+              key={`${current.Environment.ID}/${current.ID}/${current.Version}`}
+              row={current}
+              initialContainer={applied.q}
+              onClose={() => setViewer('')}
+            />
+          </WidgetBody>
+        </Widget>
+      </>
+    );
+  }
   return (
     <>
       <PageHeader title="Log mappings" breadcrumbs={['Log mappings']} />
@@ -115,8 +155,10 @@ export function LogMappingsView() {
               <div>
                 <h3>Log export rules</h3>
                 <p>
-                  Archive logs on the host or Amazon S3. Send live application
-                  logs to Loki or Elasticsearch.
+                  Archive logs on the host or Amazon S3. Send live logs to Loki
+                  or Elasticsearch.
+                  {data?.Global &&
+                    ' Choose View logs to search a Host archive.'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
@@ -124,13 +166,8 @@ export function LogMappingsView() {
                   <button
                     type="button"
                     className="btn btn-default"
-                    aria-expanded={collectors}
-                    onClick={() => {
-                      setCollectors(!collectors);
-                      setLibrary(false);
-                      setS3(false);
-                      setRetention(false);
-                    }}
+                    aria-expanded={panel === 'collectors'}
+                    onClick={() => togglePanel('collectors')}
                   >
                     Collectors
                   </button>
@@ -139,13 +176,8 @@ export function LogMappingsView() {
                   <button
                     type="button"
                     className="btn btn-default"
-                    aria-expanded={s3}
-                    onClick={() => {
-                      setCollectors(false);
-                      setS3(!s3);
-                      setRetention(false);
-                      setLibrary(false);
-                    }}
+                    aria-expanded={panel === 's3'}
+                    onClick={() => togglePanel('s3')}
                   >
                     S3 destinations
                   </button>
@@ -154,13 +186,18 @@ export function LogMappingsView() {
                   <button
                     type="button"
                     className="btn btn-default"
-                    aria-expanded={retention}
-                    onClick={() => {
-                      setS3(false);
-                      setCollectors(false);
-                      setRetention(!retention);
-                      setLibrary(false);
-                    }}
+                    aria-expanded={panel === 'elasticsearch'}
+                    onClick={() => togglePanel('elasticsearch')}
+                  >
+                    Elasticsearch
+                  </button>
+                )}
+                {data?.Global && (
+                  <button
+                    type="button"
+                    className="btn btn-default"
+                    aria-expanded={panel === 'retention'}
+                    onClick={() => togglePanel('retention')}
                   >
                     Retention
                   </button>
@@ -168,33 +205,35 @@ export function LogMappingsView() {
                 <button
                   className="btn btn-default"
                   type="button"
-                  aria-expanded={library}
-                  onClick={() => {
-                    setS3(false);
-                    setCollectors(false);
-                    setLibrary(!library);
-                    setRetention(false);
-                  }}
+                  aria-expanded={panel === 'library'}
+                  onClick={() => togglePanel('library')}
                 >
                   Templates · {templates.length}
                 </button>
               </div>
             </div>
-            {collectors && data?.Global && eligible.length > 0 && (
+            {panel === 'collectors' && data?.Global && eligible.length > 0 && (
               <CollectorPanel
                 key={applied.environmentId}
                 environments={eligible}
                 initial={applied.environmentId}
               />
             )}
-            {s3 && data?.Global && (
+            {panel === 's3' && data?.Global && (
               <S3Panel
                 key={applied.environmentId}
                 environments={data.Environments}
                 initial={applied.environmentId}
               />
             )}
-            {retention &&
+            {panel === 'elasticsearch' && data?.Global && (
+              <ElasticsearchPanel
+                key={applied.environmentId}
+                environments={data.Environments}
+                initial={applied.environmentId}
+              />
+            )}
+            {panel === 'retention' &&
               data?.Global &&
               (eligible.some(
                 (e) =>
@@ -213,7 +252,7 @@ export function LogMappingsView() {
                   initial={applied.environmentId}
                 />
               ))}
-            {library && (
+            {panel === 'library' && (
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 {templates.map((t) => (
                   <div
@@ -233,7 +272,7 @@ export function LogMappingsView() {
                       type="button"
                       onClick={() => {
                         search({ ...empty, template: t.ID });
-                        setLibrary(false);
+                        setPanel(undefined);
                       }}
                     >
                       Show rules
@@ -288,7 +327,7 @@ export function LogMappingsView() {
                   {
                     key: 'codec',
                     label: 'Format',
-                    values: ['JSONL', 'CSV', 'TSV'],
+                    values: ['JSONL', 'CSV', 'TSV', 'LOG'],
                   },
                   {
                     key: 'status',
@@ -319,7 +358,9 @@ export function LogMappingsView() {
                   >
                     <option value="">All</option>
                     {f.values.map((v) => (
-                      <option key={v}>{v}</option>
+                      <option key={v} value={v}>
+                        {v === 'LOG' ? 'Raw text (.log)' : v}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -340,6 +381,13 @@ export function LogMappingsView() {
                 Template filter ·{' '}
                 {templates.find((t) => t.ID === applied.template)?.Name ||
                   applied.template}
+              </div>
+            )}
+            {viewer === 'auto' && data && (
+              <div role="status" className={styles.estimate}>
+                {archives.length
+                  ? 'Select View logs on the Host rule you want to search.'
+                  : 'No searchable Host archive for this container. Clear the filters to find older service mappings.'}
               </div>
             )}
             {query.isLoading && <p>Loading mappings…</p>}
@@ -379,6 +427,7 @@ export function LogMappingsView() {
                           'Destination / Path',
                           'Format / Template',
                           'Status',
+                          ...(archives.length ? ['Archive'] : []),
                         ].map((label) => (
                           <th key={label}>{label}</th>
                         ))}
@@ -493,6 +542,21 @@ export function LogMappingsView() {
                               </div>
                             )}
                           </td>
+                          {archives.length > 0 && (
+                            <td>
+                              {row.ArchiveVersions?.length ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-default btn-sm inline-flex items-center gap-2 whitespace-nowrap"
+                                  onClick={() => setViewer(row.ID)}
+                                >
+                                  <History size={14} aria-hidden /> View logs
+                                </button>
+                              ) : (
+                                '—'
+                              )}
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>

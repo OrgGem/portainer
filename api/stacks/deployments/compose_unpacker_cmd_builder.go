@@ -53,6 +53,13 @@ var funcmap = map[StackRemoteOperation]buildCmdFunc{
 
 // build the unpacker cmd for stack based on stackOperation
 func (d *stackDeployer) buildUnpackerCmdForStack(stack *portainer.Stack, operation StackRemoteOperation, opts unpackerCmdBuilderOptions) ([]string, error) {
+	// The remote unpacker accepts Git secrets only as container command
+	// arguments. Never pass a server-managed credential to the Agent.
+	if cfg := opts.gitConfig; cfg != nil && cfg.Authentication != nil && cfg.Authentication.GitCredentialID != 0 &&
+		operation != OperationSwarmUndeploy && operation != OperationSwarmStop {
+		return nil, fmt.Errorf("saved Git credentials are unavailable for remote compose-unpacker operations")
+	}
+
 	fn := funcmap[operation]
 	if fn == nil {
 		return nil, fmt.Errorf("unknown stack operation %s", operation)

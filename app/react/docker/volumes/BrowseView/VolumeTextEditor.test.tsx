@@ -6,6 +6,8 @@ import { vi } from 'vitest';
 import { server } from '@/setup-tests/server';
 import { withTestRouter } from '@/react/test-utils/withRouter';
 
+import editorStyles from '@@/CodeEditor/CodeEditor.module.css';
+
 import { VolumeTextEditor } from './VolumeTextEditor';
 import {
   editableContent,
@@ -15,17 +17,20 @@ import {
 
 vi.mock('@uiw/react-codemirror', () => ({
   default: ({
+    className,
     value,
     onChange,
     readOnly,
     onKeyDown,
   }: {
+    className?: string;
     value: string;
     onChange(value: string): void;
     readOnly: boolean;
     onKeyDown: React.KeyboardEventHandler;
   }) => (
     <textarea
+      className={className}
       aria-label="File content"
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -62,6 +67,12 @@ function setup(content = '{"enabled":true}\n', file = 'app.json') {
   );
   return { close, saved };
 }
+
+test('loads the shared CodeMirror theme variables for selection highlighting', async () => {
+  setup();
+  const editor = await screen.findByLabelText('File content');
+  expect(editor).toHaveClass(editorStyles.root);
+});
 
 test('saves the latest keystrokes, file version, nested path and explicit agent target', async () => {
   const requests: unknown[] = [];

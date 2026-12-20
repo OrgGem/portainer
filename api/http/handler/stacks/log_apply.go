@@ -72,7 +72,17 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 		status.Problem = "Cannot read approved rules"
 		return status
 	}
-	routes, err := h.collectorRoutes(ctx, d, ep, c)
+	previous := status.collectorRegistration
+	var routes []logexport.CollectorRoute
+	if status.External == nil || !status.Paused {
+		routes, err = h.collectorRoutes(ctx, d, ep, c)
+	}
+	// Even if inventory is temporarily unavailable, a revocation must be
+	// actionable without stopping a container that may also run the Agent.
+	if err != nil && status.External != nil && (status.PendingStop || h.approvalRevoked(c)) {
+		status.Paused, status.PendingStop, status.SyncState = true, true, "Pending"
+		routes, err = nil, nil
+	}
 	if err != nil {
 		status.Problem = "Cannot verify Docker sources. Retrying without applying an incomplete list"
 		if status.PendingStop || h.approvalRevoked(c) {
@@ -85,6 +95,11 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 	oldCapacity := status.PendingCapacity
 	routes, status.PendingCapacity = limitRoutes(routes, status.ActiveRoutes)
 	cfg, err := logexport.CollectorConfig(routes)
+	if err != nil && status.External != nil && hasRevocation(status, routes) {
+		status.Paused, status.PendingStop, status.SyncState = true, true, "Pending"
+		routes = nil
+		cfg, err = logexport.CollectorConfig(nil)
+	}
 	if err != nil {
 		status.Problem = "Invalid collector configuration"
 		if hasRevocation(status, routes) {
@@ -99,7 +114,7 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 	}
 	target := &dockerApply{d: d, ep: ep.ID, reg: status.collectorRegistration}
 	defer target.close()
-	if oldQuota == status.QuotaSuspended && oldCapacity == status.PendingCapacity && status.Running && status.SyncState == "Synced" && status.AppliedRevision == status.DesiredRevision &&
+	if oldQuota == status.QuotaSuspended && oldCapacity == status.PendingCapacity && status.Running && (status.SyncState == "Synced" || status.External != nil && status.Paused && status.SyncState == "Paused") && status.AppliedRevision == status.DesiredRevision &&
 		status.Digest == logical && !status.PendingStop && action == "reconcile" && v.State.StartedAt == status.StartedAt {
 		if time.Since(time.Unix(status.LastVerified, 0)) < 5*time.Minute {
 			return status
@@ -123,7 +138,6 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 		return status
 	}
 
-	previous := status.collectorRegistration
 	save := func(next collectorRegistration) error {
 		err := h.DataStore.Connection().UpdateTx(func(tx portainer.Transaction) error {
 			var current collectorRegistration
@@ -150,6 +164,9 @@ func (h *Handler) applyCollector(ctx context.Context, ep *portainer.Endpoint, d 
 	// budget. Recovery is bounded independently of the HTTP connection.
 	recovery, cancel := context.WithTimeout(context.WithoutCancel(ctx), 22*time.Second)
 	defer cancel()
+	// Rollback may follow a successfully staged but unacknowledged candidate.
+	target.reg.AttemptSHA = status.AttemptSHA
+	target.reg.ExternalStagedSHA = status.ExternalStagedSHA
 	return restoreCollector(recovery, target, status, save, func() ([]logexport.CollectorRoute, error) {
 		latest, err := logexport.Read(h.DataStore, ep.ID)
 		if err != nil {
@@ -180,6 +197,10 @@ func (h *Handler) approvalRevoked(c logexport.Config) bool {
 }
 
 func stopForRevocation(ctx context.Context, d *client.Client, s *collectorStatus) {
+	if s.External != nil {
+		s.Problem += ". External Vector may still be exporting. Verify its configuration immediately"
+		return
+	}
 	if !s.Running {
 		return
 	}
@@ -311,6 +332,20 @@ func runRevision(ctx context.Context, target revisionTarget, s collectorStatus, 
 	if err != nil {
 		return fail("Cannot build managed configuration")
 	}
+	// Before replacing the durable attempt, remember which known file is
+	// actually present. A crash or validation error before the next atomic
+	// rename must leave this file eligible for a safe retry.
+	if s.External != nil && s.AttemptSHA != "" && s.AttemptSHA != s.FileSHA {
+		current, err := target.read(ctx, "/config/managed.json")
+		if err != nil {
+			return fail("Cannot verify the previous external Vector file")
+		}
+		observed := digestOf(current)
+		if observed != s.FileSHA && observed != s.AttemptSHA && observed != s.ExternalStagedSHA {
+			return fail("External managed.json changed. Restore the previous configuration before syncing")
+		}
+		s.ExternalStagedSHA = observed
+	}
 	s.AttemptSHA = digestOf(body)
 	if save(s.collectorRegistration) != nil {
 		return fail("Cannot persist pending configuration")
@@ -394,6 +429,7 @@ func confirmRevision(s collectorStatus, logical, generation string, counter uint
 	s.ReloadCount = counter
 	s.LastVerified = time.Now().Unix()
 	s.FileSHA = s.AttemptSHA
+	s.ExternalStagedSHA = ""
 	s.Running = true
 	if rollback {
 		// Only the previous revision was verified. Leave the desired
@@ -430,17 +466,21 @@ func confirmRevision(s collectorStatus, logical, generation string, counter uint
 	s.PendingStop = false
 	s.StoppingRules = nil
 	s.SyncState = "Synced"
+	if s.External != nil && s.Paused {
+		s.SyncState = "Paused"
+	}
 	s.LastError = ""
 	s.Problem = ""
 	return s
 }
 
 type dockerApply struct {
-	d       *client.Client
-	ep      portainer.EndpointID
-	reg     collectorRegistration
-	reader  collectorReader
-	cleanup func()
+	d           *client.Client
+	ep          portainer.EndpointID
+	reg         collectorRegistration
+	reader      collectorReader
+	cleanup     func()
+	verifyChild bool
 }
 
 func (t *dockerApply) close() {
@@ -450,17 +490,17 @@ func (t *dockerApply) close() {
 }
 func (t *dockerApply) stage(ctx context.Context, body []byte, rules []logexport.Rule) error {
 	if t.reader.trim {
-		if err := trimAcknowledgements(ctx, t.d, t.reg.Volume, t.reg.InstalledImage); err != nil {
+		if err := trimAcknowledgements(ctx, t.d, t.reg); err != nil {
 			return err
 		}
 		t.reader.trim = false
 	}
-	return writeImageConfig(ctx, t.d, t.reg.Volume, t.reg.InstalledImage, body, rules)
+	return stageCollector(ctx, t.d, t.reg, body, rules)
 }
 func (t *dockerApply) read(ctx context.Context, path string) ([]byte, error) {
 	if t.cleanup == nil {
 		var err error
-		t.reader, t.cleanup, err = openReader(ctx, t.d, t.reg.Volume, t.reg.InstalledImage)
+		t.reader, t.cleanup, err = openReader(ctx, t.d, t.reg)
 		if err != nil {
 			return nil, err
 		}
@@ -477,9 +517,21 @@ func (t *dockerApply) process(ctx context.Context) (string, error) {
 		!v.State.Running || v.State.Restarting || v.State.Paused || v.State.StartedAt == "" {
 		return "", logexport.ErrInvalid
 	}
+	if t.verifyChild {
+		if err := externalVectorCurrent(ctx, t.d, t.reg.ContainerID); err != nil {
+			return "", err
+		}
+	}
 	return v.State.StartedAt, nil
 }
 func (t *dockerApply) activate(ctx context.Context, reload bool) error {
+	if t.reg.External != nil {
+		if !reload {
+			return logexport.ErrInvalid
+		}
+		t.verifyChild = true
+		return externalVectorProcess(ctx, t.d, t.reg.ContainerID, true)
+	}
 	if reload {
 		return t.d.ContainerKill(ctx, t.reg.ContainerID, "SIGHUP")
 	}
@@ -489,6 +541,9 @@ func (t *dockerApply) activate(ctx context.Context, reload bool) error {
 	return t.d.ContainerStart(ctx, t.reg.ContainerID, container.StartOptions{})
 }
 func (t *dockerApply) halt(ctx context.Context) error {
+	if t.reg.External != nil {
+		return logexport.ErrInvalid
+	}
 	if err := stopCollector(ctx, t.d, t.reg.ContainerID); err != nil {
 		return err
 	}

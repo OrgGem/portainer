@@ -102,13 +102,38 @@ type ReplayCursor struct {
 	Count int
 }
 
+// ExternalMount is derived from Docker inspect. Source is a volume name
+// or an absolute host directory, never a path supplied in the API request.
+type ExternalMount struct {
+	Type     string
+	Source   string
+	ReadOnly bool
+}
+
+type ExternalCollector struct {
+	Name          string
+	ContainerName string
+	ImageID       string
+	Config        ExternalMount
+	Data          ExternalMount
+	Exports       ExternalMount
+}
+
 // CollectorRegistration extends the existing on-disk record in place.
 type CollectorRegistration struct {
-	DailyWorkers     map[string]logsync.Schedule `json:",omitempty"`
-	Runtime          *runtimeoptions.Options     `json:",omitempty"`
-	JSONFileSegments map[string]int64            `json:",omitempty"`
-	ImageChange      *ImageChange                `json:",omitempty"`
-	Storage          *CollectorStorage           `json:",omitempty"`
+	External *ExternalCollector `json:",omitempty"`
+	// An interrupted promotion can leave this revision on disk while a new
+	// attempt is being prepared. FileSHA remains the last acknowledged file.
+	ExternalStagedSHA string `json:",omitempty" swaggerignore:"true"`
+	// Connection metadata is tied to this collector and its private config volume.
+	ElasticConnection *ElasticTarget              `json:",omitempty"`
+	ElasticVersion    int                         `json:",omitempty"`
+	ElasticRetiredKey string                      `json:",omitempty"`
+	DailyWorkers      map[string]logsync.Schedule `json:",omitempty"`
+	Runtime           *runtimeoptions.Options     `json:",omitempty"`
+	JSONFileSegments  map[string]int64            `json:",omitempty"`
+	ImageChange       *ImageChange                `json:",omitempty"`
+	Storage           *CollectorStorage           `json:",omitempty"`
 	// Request survives retries and rollback. OperationID identifies a single
 	// Vector attempt, which can change while fulfilling this request.
 	Request                                               *RoutingRequest         `json:",omitempty"`

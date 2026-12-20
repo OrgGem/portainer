@@ -65,6 +65,22 @@ func scalar(v any, kind string) any {
 	}
 	return nil
 }
+
+var rawLineEscapes = strings.NewReplacer("\r", `\r`, "\n", `\n`)
+
+// Keep one physical line per event. Only remove a matching outer quote
+// pair, preserving whitespace and any quotes inside the message.
+func unquoteLogValue(value any) any {
+	s, ok := value.(string)
+	if !ok {
+		return value
+	}
+	if len(s) >= 2 && s[0] == '"' && s[len(s)-1] == '"' {
+		s = s[1 : len(s)-1]
+	}
+	return s
+}
+
 func (f Format) csvLine(values []string) ([]byte, error) {
 	var buf bytes.Buffer
 	w := csv.NewWriter(&buf)
@@ -99,7 +115,7 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
-	metadata := eventMetadata(e, app)
+	metadata := d.eventMetadata(e, app)
 	values := map[string]any{}
 	var cells []string
 	size := 0
@@ -111,9 +127,16 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 		if strings.HasPrefix(f.Source, "app.") {
 			raw = lookup(app, f.Source)
 		}
+		if d.Format.Codec == "LOG" {
+			raw = unquoteLogValue(raw)
+		}
 		v := scalar(raw, f.Type)
 		if v == nil && f.Default != "" {
-			v = scalar(f.Default, f.Type)
+			var fallback any = f.Default
+			if d.Format.Codec == "LOG" {
+				fallback = unquoteLogValue(fallback)
+			}
+			v = scalar(fallback, f.Type)
 		}
 		if sensitive.MatchString(f.Source) {
 			v = nil
@@ -125,15 +148,27 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 		if v != nil {
 			s = scalarText(v)
 		}
+		if d.Format.Codec == "LOG" {
+			if len(cells) > 0 || f.Type != "string" {
+				return nil, ErrInvalid
+			}
+			s = rawLineEscapes.Replace(s)
+		}
 		size += len(s)
 		if size > 256<<10 {
 			return nil, ErrLimit
 		}
 		values[f.Name] = v
-		if _, ok := v.(string); ok && formula.MatchString(s) {
+		if _, ok := v.(string); ok && d.Format.Codec != "LOG" && formula.MatchString(s) {
 			s = "'" + s
 		}
 		cells = append(cells, s)
+	}
+	if d.Format.Codec == "LOG" {
+		if len(cells) != 1 {
+			return nil, ErrInvalid
+		}
+		return []byte(cells[0] + "\n"), nil
 	}
 	if d.Format.Codec == "JSONL" {
 		data, err := json.Marshal(values)
@@ -146,7 +181,11 @@ func (d Definition) EncodeWithFilter(e Event, engine *FilterEngine) ([]byte, err
 // The auto parser is reserved for unfiltered, mixed text/JSON Loki streams.
 func (d Definition) filteredInput(e Event, engine *FilterEngine) (map[string]any, error) {
 	var app map[string]any
-	if d.Parser == "access" {
+	if d.Parser == "text" {
+		if d.needsTextFields() {
+			app = textFields(e.Message)
+		}
+	} else if d.Parser == "access" {
 		var err error
 		app, err = accessFields(e.Message)
 		if err != nil {
@@ -170,9 +209,9 @@ func (d Definition) filteredInput(e Event, engine *FilterEngine) (map[string]any
 	return app, nil
 }
 
-func eventMetadata(e Event, app map[string]any) map[string]any {
+func (d Definition) eventMetadata(e Event, app map[string]any) map[string]any {
 	var message any = e.Message
-	if app != nil {
+	if app != nil && d.Parser != "text" {
 		message = app["message"]
 	}
 	metadata := map[string]any{"timestamp": e.Time.UTC().Format(time.RFC3339Nano), "environment": e.Environment, "container_name": e.ContainerName, "container_id": e.ContainerID, "stream": e.Stream, "message": message, "level": app["level"]}

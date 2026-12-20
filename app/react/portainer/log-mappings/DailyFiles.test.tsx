@@ -87,6 +87,9 @@ test('previews independent trim settings and never sends the sample to a worker'
   const name = await screen.findByLabelText(
     'Filename pattern including extension'
   );
+  expect(
+    screen.getByText(/single-field records before trimming/)
+  ).toBeVisible();
   fireEvent.change(name, { target: { value: 'order_{YYYYMMDD}.log' } });
   fireEvent.change(
     screen.getByLabelText('File date for preview or manual sync'),
@@ -103,7 +106,7 @@ test('previews independent trim settings and never sends the sample to a worker'
     ' sample!! '
   );
   await user.click(screen.getByText('Preview output'));
-  expect(await screen.findByText('"sample"')).toBeVisible();
+  expect(await screen.findByText('sample')).toBeVisible();
   expect(screen.getByText('order_20240201.log')).toBeVisible();
   expect(sent[0]).toMatchObject({
     Action: 'preview',

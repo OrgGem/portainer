@@ -8,6 +8,7 @@ import { ContainerListViewModel } from '@/react/docker/containers/types';
 import { ResourceControlViewModel } from '@/react/portainer/access-control/models/ResourceControlViewModel';
 import { useContainers } from '@/react/docker/containers/queries/useContainers';
 import { notifySuccess } from '@/portainer/services/notifications';
+import { NetworkMapLink } from '@/react/portainer/network-map/NetworkMapLink';
 
 import { PageHeader } from '@@/PageHeader';
 
@@ -64,7 +65,9 @@ export function ItemView() {
           },
         ]}
         reload
-      />
+      >
+        <NetworkMapLink kind="network" id={network.Id} />
+      </PageHeader>
       <NetworkDetailsTable
         network={networkQuery.data}
         onRemoveNetworkClicked={onRemoveNetworkClicked}

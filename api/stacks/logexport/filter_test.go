@@ -41,6 +41,8 @@ func TestArchiveFilterValidationAndHistory(t *testing.T) {
 		require.ErrorIs(t, c.apply(change, "a", nil, true), ErrInvalid)
 	}
 	d.Parser = "text"
+	require.NoError(t, d.ValidateFilter())
+	d.Parser = "auto"
 	require.ErrorIs(t, d.ValidateFilter(), ErrInvalid)
 }
 func TestPostgresJSONLog(t *testing.T) {

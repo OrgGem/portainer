@@ -1,0 +1,40 @@
+# Standalone Vector on a host with an existing Portainer Agent.
+# Mount the directory, not the individual file. Preserve any existing file.
+services:
+  seed:
+    image: &vector_image ${VECTOR_IMAGE:-timberio/vector:0.63.0-alpine}
+    network_mode: none
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        test ! -L /config/managed.json
+        if [ ! -e /config/managed.json ]; then
+          cp /bootstrap.json /config/managed.json
+        fi
+        test -f /config/managed.json
+    volumes:
+      - ./managed.json:/bootstrap.json:ro
+      - settings:/config
+    labels:
+      io.portainer.log-export.exclude: "true"
+
+  collector:
+    image: *vector_image
+    restart: unless-stopped
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    command: ["--config", "/config/managed.json", "--threads", "1"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - settings:/config:ro
+      - data:/var/lib/vector
+      - exports:/exports
+    labels:
+      io.portainer.log-export.exclude: "true"
+
+volumes:
+  settings:
+  data:
+  exports:

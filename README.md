@@ -2,6 +2,54 @@
   <img title="portainer" src='https://github.com/portainer/portainer/blob/HEAD/app/assets/images/portainer-github-banner.png?raw=true' />
 </p>
 
+# OrgGem Portainer for Docker Standalone
+
+This fork builds on Portainer CE 2.45.5. The `codex/standalone-stack-controls` branch adds tools for running Compose stacks on a local Docker socket and on hosts connected through Portainer Agent. See the [standalone deployment guide in Vietnamese](deploy/standalone/README.md) for permissions, Docker Desktop and upgrades.
+
+| Where to start | What you can do |
+| --- | --- |
+| [App Delivery → Git Credentials](deploy/standalone/gitops/GIT-CREDENTIALS.md) | Reuse a Git account across sources, limit it to a server and repository paths, grant access to users or teams, and rotate a token after checking every linked repository. |
+| [Stacks → Deployments](deploy/standalone/gitops/README.md) | Review changes, enable approval per stack and track deployments on Local and Agent. |
+| [Network map](deploy/standalone/NETWORK-MAP.md) | Explore services, containers, networks and volumes across environments. Share infrastructure diagrams and compare configured routes with traffic observed by [HAProxy](deploy/standalone/traffic/README.md). |
+| [Global Monitoring](deploy/standalone/METRICS.md) | Check host health and rank services by resource usage. Automatic refresh waits at least 30 seconds after the previous request finishes. |
+| [Log mappings](deploy/standalone/LOG-MAPPINGS.md) | Search collected Host logs by time and container, preview raw or structured logs, and export with [managed](deploy/standalone/LOG-AGENT.md) or [external Vector](deploy/standalone/LOG-EXTERNAL-VECTOR.md). See [daily files](deploy/standalone/LOG-DAILY.md), [S3](deploy/standalone/LOG-S3.md), [Loki](deploy/standalone/observability/README.md) and [Elasticsearch](deploy/standalone/LOG-ELASTICSEARCH.md). |
+| [Stacks and volumes](deploy/standalone/VOLUME-TEXT-EDITOR.md) | Find volumes by stack or container. In the volume browser, edit text, create nested directories and upload multiple files. |
+
+## Test this branch on a Linux Docker host
+
+Use a test host with Docker Engine, BuildKit and Compose v2. The server controls the Docker socket and mounts the host root read-only for metrics. The default Compose project is `portainer-custom`. If that project already exists, back up its data and stack configuration directory before upgrading.
+
+```sh
+git clone --branch codex/standalone-stack-controls --single-branch https://github.com/OrgGem/portainer.git
+cd portainer
+sudo install -d -m 0700 /var/lib/portainer-stack-configs
+docker compose -f deploy/standalone/compose.yaml up -d --build
+docker compose -f deploy/standalone/compose.yaml logs portainer
+```
+
+Open [https://localhost:9445](https://localhost:9445) on the Docker host. On a fresh instance, use the setup token from the server logs to create the administrator. For a remote test host, forward the loopback port with `ssh -L 9445:127.0.0.1:9445 user@host`.
+
+Build the matching components from the same checkout when you need them.
+
+```sh
+# Companion Agent for remote host metrics, volume writes and managed builds
+docker build -t orggem/portainer-agent:local -f deploy/standalone/agent/Dockerfile .
+# Worker for scheduled daily log files
+docker build -t orggem/portainer-logsync:local -f deploy/standalone/logsync/Dockerfile .
+```
+
+Install the appropriate images on each target Docker host. Building an image on the server does not update running Agents. A [branch push](.github/workflows/container-release.yml) runs validation. [Publishing images to GHCR](deploy/standalone/RELEASE.md) requires a matching release tag.
+
+### Reuse Git credentials
+
+1. As a global administrator, open **App Delivery → Git Credentials → Add credential**. Use the HTTPS origin, a username and a read-only personal access token. Restrict the repository scope and select the users or teams allowed to reuse it.
+2. In **Sources → Add new**, enter the repository URL and choose **Saved credential**. For an existing HTTPS source with a manual token, use **Settings → Save as credential**.
+3. Open **Assign sources** to preview and apply a batch. **Usage** shows affected sources and workflows. A failed repository check leaves the previous bindings and token in place.
+
+**Before moving data to another host**, back up the credential encryption key separately from the database. The default file is `/data/git-credentials.key`. If you configured `PORTAINER_GIT_CREDENTIAL_KEY_FILE`, preserve that exact key. Only Portainer Server needs it. See [backup and restore instructions](deploy/standalone/gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục).
+
+## Upstream Portainer
+
 **Portainer Community Edition** is a free, lightweight container management UI for Docker, Swarm, Podman, Kubernetes, and ACI environments. It is provided as-is, at no cost, for the convenience of homelab operators, hobbyists, students, and anyone experimenting with containers on their own hardware.
 
 **Portainer Business Edition** builds on the same open-source base and adds the features, hardening, and commercial support that production and enterprise environments require (RBAC, GitOps, edge management, audit, SSO, and more).
@@ -18,13 +66,13 @@ It is provided without support, without warranty (express or implied), and witho
 
 If you need Portainer in a production or business-critical context, or you want commercial support, use Portainer Business Edition.
 
-## Latest version
+## Latest upstream version
 
 Portainer CE is updated periodically, with no guarantees on cadence, and is provided as-is and without support. Business Edition releases will be more frequent than Community Edition.
 
 [![latest version](https://img.shields.io/github/v/release/portainer/portainer?color=%2344cc11&label=Latest%20release&style=for-the-badge)](https://github.com/portainer/portainer/releases/latest)
 
-## Getting started
+## Getting started with upstream Portainer
 
 - [Deploy Portainer](https://docs.portainer.io/start/install-ce)
 - [Documentation](https://docs.portainer.io)

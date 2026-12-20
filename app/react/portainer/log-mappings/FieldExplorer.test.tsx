@@ -310,8 +310,12 @@ test('switches two-way between Visual fields and Raw JSON/YAML config with live 
   await user.clear(rawInput);
   await user.type(rawInput, '{{invalid');
   expect(rawInput).toHaveAttribute('aria-invalid', 'true');
-  expect(screen.getByRole('button', { name: 'Save draft rule' })).toBeDisabled();
-  expect(screen.getByText('Fix the raw config to preview output.')).toBeVisible();
+  expect(
+    screen.getByRole('button', { name: 'Save draft rule' })
+  ).toBeDisabled();
+  expect(
+    screen.getByText('Fix the raw config to preview output.')
+  ).toBeVisible();
 
   await user.click(screen.getByRole('tab', { name: 'Visual' }));
   expect(
@@ -375,4 +379,47 @@ test('switches two-way between Visual fields and Raw JSON/YAML config with live 
       },
     },
   });
+});
+
+test('plain log discovery keeps message separate and mirrors Vector field names and limits', () => {
+  const input = `[2026-04-05T12:15:18.456Z] [WARN] 203.0.113.9:80 user=app_a status=500 trace.id=old,trace-id=abc-123 note="hello world" message='deadline exceeded' token=omit`;
+  const [event, fallback, long] = parseSamples(
+    [input, 'worker started', 'INFO id=42 ' + '界'.repeat(2800)].join('\n'),
+    'text'
+  ).Samples;
+  expect(event.Fields).toMatchObject({
+    'app.timestamp': '2026-04-05T12:15:18.456Z',
+    'app.client_ip': '203.0.113.9',
+    'app.level': 'WARN',
+    level: 'WARN',
+    'app.user': 'app_a',
+    'app.status': '500',
+    'app.trace_id': 'abc-123',
+    'app.note': 'hello world',
+    'app.message': 'deadline exceeded',
+    message: input.replace('omit', '[REDACTED]'),
+  });
+  expect(JSON.stringify(event)).not.toContain('omit');
+  expect(fallback.Fields.message).toBe('worker started');
+  expect(long.Limited).toBe(true);
+  expect(long.Fields['app.id']).toBeUndefined();
+  const many = Array.from({ length: 66 }, (_, i) => 'k' + i + '=v');
+  const [limited] = parseSamples(many.join(' '), 'text').Samples;
+  expect(limited.Fields['app.k63']).toBe('v');
+  expect(limited.Fields['app.k64']).toBeUndefined();
+});
+
+test('plain text suggests a JSON parser without exposing hidden fields in a second copy', () => {
+  const json = '{"message":"hello","status":200}';
+  const [record, privateKey, privateAssignment] = parseSamples(
+    [json, '{"\\u0074oken":"omit"}', '{"message":"\\u0074oken=omit"}'].join(
+      '\n'
+    ),
+    'text'
+  ).Samples;
+  expect(record.Parser).toBe('json');
+  expect(record.Raw).toBe(json);
+  expect(privateKey.Raw).toBeUndefined();
+  expect(privateAssignment.Raw).toBeUndefined();
+  expect(JSON.stringify([privateKey, privateAssignment])).not.toContain('omit');
 });

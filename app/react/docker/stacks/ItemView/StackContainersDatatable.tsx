@@ -1,4 +1,6 @@
+import { RowSelectionState } from '@tanstack/react-table';
 import { Box } from 'lucide-react';
+import { useState } from 'react';
 
 import { ContainerListViewModel } from '@/react/docker/containers/types';
 import { createStore } from '@/react/docker/containers/ListView/ContainersDatatable/datatable-store';
@@ -22,6 +24,7 @@ import { useTableState } from '@@/datatables/useTableState';
 
 import { RowProvider } from '../../containers/ListView/ContainersDatatable/RowContext';
 
+import { StackVolumes } from './StackVolumes';
 import { useComposeStackContainers } from './useComposeStackContainers';
 
 const storageKey = 'stack-containers';
@@ -40,6 +43,7 @@ export interface Props {
 }
 
 export function StackContainersDatatable({ stackName }: Props) {
+  const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const environmentQuery = useCurrentEnvironment();
   const tableState = useTableState(settingsStore, storageKey);
 
@@ -67,6 +71,11 @@ export function StackContainersDatatable({ stackName }: Props) {
           titleIcon={Box}
           settingsManager={tableState}
           columns={columns}
+          extendTableOptions={(options) => ({
+            ...options,
+            state: { ...options.state, rowSelection },
+            onRowSelectionChange: setRowSelection,
+          })}
           renderTableActions={(selectedRows) => (
             <ContainersDatatableActions
               selectedItems={selectedRows}
@@ -93,9 +102,15 @@ export function StackContainersDatatable({ stackName }: Props) {
             </>
           )}
           dataset={containersQuery.data || []}
-          isLoading={!containersQuery.data}
+          isLoading={containersQuery.isLoading}
         />
       </TableSettingsProvider>
+      <StackVolumes
+        environment={environment}
+        containers={containersQuery.data}
+        isError={containersQuery.isError}
+        rowSelection={rowSelection}
+      />
     </RowProvider>
   );
 }

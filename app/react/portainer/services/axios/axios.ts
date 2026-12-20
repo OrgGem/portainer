@@ -17,7 +17,10 @@ import {
   portainerAgentManagerOperation,
   portainerAgentTargetHeader,
 } from '@/portainer/services/http-request.helper';
-import { dockerMaxAPIVersionInterceptor } from '@/portainer/services/dockerMaxApiVersionInterceptor';
+import {
+  dockerMaxAPIVersionInterceptor,
+  isAgentBrowseRequest,
+} from '@/portainer/services/dockerMaxApiVersionInterceptor';
 
 export { parseAxiosError } from './utils/parseAxiosError';
 
@@ -105,7 +108,11 @@ loadProgressBar(undefined, axios);
 export const agentTargetHeader = 'X-PortainerAgent-Target';
 
 export function agentInterceptor(config: InternalAxiosRequestConfig) {
-  if (!config.url || !config.url.includes('/docker/')) {
+  if (
+    !config.url ||
+    !config.url.includes('/docker/') ||
+    isAgentBrowseRequest(config.url)
+  ) {
     return config;
   }
 

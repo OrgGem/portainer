@@ -38,6 +38,6 @@ export function useTestSourceConnection(
     enabled: !!payload,
     retry: false,
     refetchOnWindowFocus: false,
-    staleTime: 5000,
+    cacheTime: 0,
   });
 }

@@ -4,7 +4,7 @@ import { FormValues } from './type';
 import { validateGitConnection, validationSchema } from './validation';
 
 const baseAuth = {
-  authEnabled: false,
+  mode: 'none' as const,
 };
 
 const validGitValues = {
@@ -69,14 +69,14 @@ describe('validateGitConnection (pick schema — no connectionOk)', () => {
 });
 
 describe('validationSchema git.authentication', () => {
-  it('requires username and password when authEnabled is true', async () => {
+  it('requires username and password in manual mode', async () => {
     const schema = validationSchema();
     const result = await schema.isValid({
       name: 'src',
       type: 'git',
       git: {
         ...validGitValues,
-        authentication: { ...baseAuth, authEnabled: true },
+        authentication: { ...baseAuth, mode: 'manual' },
       },
       authorizedTeams: [],
       authorizedUsers: [],
@@ -85,7 +85,7 @@ describe('validationSchema git.authentication', () => {
     expect(result).toBe(false);
   });
 
-  it('passes when authEnabled is false and no credentials provided', async () => {
+  it('passes in public mode and no credentials provided', async () => {
     const schema = validationSchema();
     const result = await schema.isValid({
       name: 'src',
@@ -98,7 +98,7 @@ describe('validationSchema git.authentication', () => {
     expect(result).toBe(true);
   });
 
-  it('passes when authEnabled is true and credentials are provided', async () => {
+  it('passes in manual mode and credentials are provided', async () => {
     const schema = validationSchema();
     const result = await schema.isValid({
       name: 'src',
@@ -107,7 +107,7 @@ describe('validationSchema git.authentication', () => {
         ...validGitValues,
         authentication: {
           ...baseAuth,
-          authEnabled: true,
+          mode: 'manual',
           username: 'alice',
           password: 'secret',
         },
@@ -243,5 +243,42 @@ describe('validationSchema full git (requires connectionOk)', () => {
       ownership: ResourceControlOwnership.ADMINISTRATORS,
     } satisfies FormValues);
     expect(result).toBe(false);
+  });
+});
+
+describe('saved credentials', () => {
+  const git = {
+    ...validGitValues,
+    authentication: { mode: 'saved', credentialId: 7 },
+  };
+
+  it('does not require manual fields for a saved credential', async () => {
+    expect(await validateGitConnection().isValid(git)).toBe(true);
+  });
+
+  it('requires TLS verification when using a saved credential', async () => {
+    expect(
+      await validateGitConnection().isValid({ ...git, tlsSkipVerify: true })
+    ).toBe(false);
+  });
+
+  it.each([undefined, 0, -1, 1.2])(
+    'rejects invalid ID %s',
+    async (credentialId) => {
+      expect(
+        await validateGitConnection().isValid({
+          ...git,
+          authentication: { mode: 'saved', credentialId },
+        })
+      ).toBe(false);
+    }
+  );
+
+  it.each([
+    'http://github.com/org/repo',
+    'https://user@github.com/org/repo',
+    'https://github.com/org/repo?ref=main',
+  ])('rejects unsupported URL %s', async (url) => {
+    expect(await validateGitConnection().isValid({ ...git, url })).toBe(false);
   });
 });

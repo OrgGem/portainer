@@ -131,7 +131,7 @@ func TestVectorArchive(t *testing.T) {
 	}))
 	defer server.Close()
 	engine := NewFilterEngine(t.Context(), binary)
-	for _, ext := range []string{"jsonl", "csv", "tsv"} {
+	for _, ext := range []string{"jsonl", "csv", "tsv", "log"} {
 		sink := archiveTarget.vectorConfig(testHost, ext)
 		sink["endpoint"] = server.URL
 		sink["force_path_style"] = true
@@ -140,6 +140,9 @@ func TestVectorArchive(t *testing.T) {
 		require.NoError(t, err)
 		def := sampleDefinition()
 		def.Format.Codec = strings.ToUpper(ext)
+		if ext == "log" {
+			def.Format.Fields = []Field{{Source: "message", Name: "line", Type: "string", Enabled: true}}
+		}
 		def.Filter = &Filter{"AND", []Condition{{"app.status", "equals", "201"}}}
 		_, err = def.EncodeWithFilter(Event{Message: `{"status":503}`}, engine)
 		require.ErrorIs(t, err, ErrFiltered)
@@ -170,9 +173,19 @@ func TestVectorArchive(t *testing.T) {
 		decoded, err := io.ReadAll(z)
 		require.NoError(t, err)
 		require.Equal(t, line, decoded)
+		if ext == "log" {
+			require.Equal(t, "Hà Nội, updated\n", string(decoded))
+		}
 		require.NoError(t, z.Close())
 	}
-	require.EqualValues(t, 4, requests.Load())
+	require.EqualValues(t, 5, requests.Load())
+}
+
+func TestPlainLogArchive(t *testing.T) {
+	require.Equal(t, "text/plain", ContentType("log"))
+	sink := archiveTarget.vectorConfig(testHost, "log")
+	require.Equal(t, "text/plain", sink["content_type"])
+	require.Equal(t, "log.gz", sink["filename_extension"])
 }
 
 func TestArchiveBatchPolicy(t *testing.T) {

@@ -1,0 +1,100 @@
+.editor .tools,
+.key,
+.status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.editor .tools {
+  padding: 10px 16px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.editor .tools > button,
+.editor .tools > select {
+  padding: 5px 9px;
+  min-height: 32px;
+  max-width: min(100%, 235px);
+}
+.editor .tools > input {
+  flex: 1 1 185px;
+  min-width: 0;
+  height: 32px;
+  border-radius: 6px;
+  padding: 5px 9px;
+  background: var(--paper);
+  color: inherit;
+  border: 1px solid var(--line);
+}
+.editor .name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.editor .tools .save,
+.editor .tools .save:hover:not(:disabled) {
+  color: white;
+  background: #1961bb;
+  border-color: #1961bb;
+}
+.editor .tools button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.key,
+.status {
+  font-size: 12px;
+  gap: 5px;
+  opacity: 0.9;
+}
+.key {
+  margin-left: auto;
+}
+.key i {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: #0d9488;
+}
+.key i + i {
+  margin-left: 8px;
+  background: var(--accent);
+}
+.editor .share {
+  background: #2875cf0a;
+  padding: 0 16px 10px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.editor .share .tools {
+  padding-inline: 0;
+  border: 0;
+}
+.message {
+  padding: 9px 16px;
+  border-left: 3px solid #d59d18;
+  background: #d59d1812;
+  font-size: 13px;
+}
+.message button {
+  display: inline-flex;
+}
+.workspace {
+  display: flex;
+  height: max(560px, var(--topology-height));
+  overflow: hidden;
+  border-radius: 0 0 12px 12px;
+}
+@media (max-width: 980px) {
+  .workspace {
+    height: auto;
+    flex-direction: column;
+  }
+  .workspace > div:first-child {
+    height: 490px;
+    flex: none;
+  }
+  .key {
+    margin-left: 0;
+  }
+}

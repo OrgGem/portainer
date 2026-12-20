@@ -1,0 +1,105 @@
+package browse
+
+import (
+	"errors"
+	"mime"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"syscall"
+
+	"github.com/portainer/agent/filesystem"
+	httperror "github.com/portainer/portainer/pkg/libhttp/error"
+	"github.com/portainer/portainer/pkg/libhttp/response"
+	"github.com/portainer/portainer/pkg/volumebrowser"
+)
+
+// Resolve an existing Docker volume on the targeted node. Only the daemon
+// chooses the mountpoint. Never create a missing volume or its _data root.
+func volumeRoot(volume string) (string, *httperror.HandlerError) {
+	mount, err := getVolumeMountpointFunc(volume)
+	if err != nil || !filepath.IsAbs(mount) || filepath.Clean(mount) == "/" {
+		return "", httperror.NotFound("Docker volume is unavailable on this node", nil)
+	}
+	root, err := filesystem.BuildPathToFileInsideVolumeFromMountpoint(mount, "")
+	if errors.Is(err, filesystem.ErrSystemVolumePathNotMounted) {
+		// Alternate Docker data roots may be mounted at the default Agent path.
+		root, err = filesystem.BuildPathToFileInsideVolume(volume, "")
+	}
+	if err != nil {
+		return "", httperror.NotFound("Docker volume is not mounted on this Agent", nil)
+	}
+	return root, nil
+}
+
+func (h *Handler) browseMkdir(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	d, err := volumebrowser.ParseDirectoryRequest(r.URL.RawQuery)
+	if err != nil || r.ContentLength != 0 {
+		return httperror.BadRequest("Invalid volume or directory path", nil)
+	}
+	root, failure := volumeRoot(d.Volume)
+	if failure != nil {
+		return failure
+	}
+	return volumeWriteResult(w, volumebrowser.CreateDirectory(root, d.Parent, d.Path))
+}
+
+func (h *Handler) browseVolumePut(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return httperror.BadRequest("Invalid upload parameters", nil)
+	}
+	if !q.Has("volumeID") {
+		return h.browsePut(w, r) // The separate, administrator-only host browser.
+	}
+	volume := q.Get("volumeID")
+	if len(q["volumeID"]) != 1 || !volumebrowser.ValidVolume(volume) {
+		return httperror.BadRequest("Invalid volume name", nil)
+	}
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		return httperror.BadRequest("Invalid file upload", nil)
+	}
+	form := r.MultipartForm
+	defer form.RemoveAll()
+	if len(form.Value["Path"]) != 1 || len(form.File["file"]) != 1 || len(form.File) != 1 {
+		return httperror.BadRequest("Provide a destination and one file per request", nil)
+	}
+	parent, header := form.Value["Path"][0], form.File["file"][0]
+	// Go strips directory components from FileHeader.Filename. Validate the
+	// original multipart name too, before using it as a single path component.
+	_, params, err := mime.ParseMediaType(header.Header.Get("Content-Disposition"))
+	if err != nil || params["filename"] != header.Filename || volumebrowser.ValidateFile(parent, header.Filename) != nil {
+		return httperror.BadRequest("Invalid upload path or filename", nil)
+	}
+	root, failure := volumeRoot(volume)
+	if failure != nil {
+		return failure
+	}
+	src, err := header.Open()
+	if err != nil {
+		return httperror.InternalServerError("Unable to read the uploaded file", nil)
+	}
+	defer src.Close()
+	return volumeWriteResult(w, volumebrowser.WriteFile(root, parent, header.Filename, src))
+}
+
+func volumeWriteResult(w http.ResponseWriter, err error) *httperror.HandlerError {
+	// The Agent error writer also serializes err.Error(). Keep host paths out
+	// of the response and give the operator an actionable volume-level error.
+	switch {
+	case err == nil:
+		return response.Empty(w)
+	case errors.Is(err, syscall.ENOENT):
+		return httperror.NotFound("Volume mount or parent directory not found. Refresh the directory and try again", nil)
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM), errors.Is(err, syscall.EROFS):
+		return httperror.Forbidden("The Agent cannot write here. Check the volume mount and directory permissions", nil)
+	case errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EOPNOTSUPP):
+		return httperror.NewError(http.StatusNotImplemented, "The Agent kernel or filesystem does not support safe volume writes", nil)
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, syscall.EXDEV), errors.Is(err, syscall.ENOTDIR), errors.Is(err, syscall.EISDIR), errors.Is(err, syscall.EEXIST):
+		return httperror.Conflict("A path component conflicts with a file, link or nested mount", nil)
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return httperror.NewError(http.StatusInsufficientStorage, "The volume has insufficient free space", nil)
+	default:
+		return httperror.InternalServerError("Unable to write to the volume", nil)
+	}
+}

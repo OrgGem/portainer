@@ -1,0 +1,21 @@
+if length(raw) <= 8192 {
+  text_line = replace(raw, redact, "$1=[REDACTED]")
+  app = parse_regex(text_line, r'__TEXT_STAMP__') ?? {}
+  app = merge(app, parse_regex(text_line, r'__TEXT_SEVERITY__') ?? {})
+  app = merge(app, parse_regex(text_line, r'__TEXT_ADDRESS__') ?? {})
+  pairs = parse_regex_all(text_line, r'__TEXT_PAIR__') ?? []
+  for_each(pairs) -> |idx, pair| {
+    if idx < 64 {
+      key = replace(string!(pair.key), r'[.-]', "_")
+      if !includes(["__proto__", "constructor", "prototype"], key) && !match(key, r'__TEXT_SENSITIVE__') {
+        val = string!(pair.value)
+        if match(val, r'^["\x27]') {
+          val = replace(val, r'^["\x27]|["\x27]$', "")
+        }
+        app = set!(app, [key], val)
+      }
+    }
+  }
+  meta.app = app
+  meta.level = app.level
+}

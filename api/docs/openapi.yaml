@@ -3196,6 +3196,248 @@ paths:
       summary: Get environment summary counts
       tags:
         - endpoints
+  /gitops/credentials:
+    get:
+      description: |-
+        Returns credential metadata for administrators and users with direct or team grants.
+        Only administrators can see grants, history and usage. Tokens are never returned.
+        **Access policy**: authenticated
+      operationId: GitOpsCredentialsList
+      responses:
+        "200":
+          description: Available credentials
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/credentials.view"
+                type: array
+        "403":
+          description: Authentication required
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: List available Git credentials
+      tags:
+        - gitops
+    post:
+      description: |-
+        Supply a new token or convert a source with manual authentication using sourceId.
+        Conversion verifies the original repository before saving the credential and relinking the source atomically.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsCreate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/credentials.createPayload"
+        required: true
+      responses:
+        "201":
+          description: Credential created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.saved"
+        "400":
+          description: Invalid request, invalid grant or failed source check
+        "403":
+          description: Administrator access required
+        "404":
+          description: Source not found
+        "409":
+          description: Duplicate name or source changed during verification
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Create a Git credential
+      tags:
+        - gitops
+  /gitops/credentials/candidates:
+    get:
+      description: |-
+        Returns all Git sources with their current authentication mode. Only sources with hasInline can be converted.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsCandidates
+      responses:
+        "200":
+          description: Git sources
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: "#/components/schemas/credentials.candidate"
+                type: array
+        "403":
+          description: Administrator access required
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: List Git sources for conversion or assignment
+      tags:
+        - gitops
+  /gitops/credentials/test:
+    post:
+      description: |-
+        Provide credential settings and a repository URL for a new token. For a saved credential, supply id and version.
+        Omitting repoUrl checks all linked sources or the original source during conversion. A failed Git check returns success=false.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsTest
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/credentials.testPayload"
+        required: true
+      responses:
+        "200":
+          description: Repository checks completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.report"
+        "400":
+          description: Invalid settings or missing target repository
+        "403":
+          description: Administrator access required
+        "404":
+          description: Credential or source not found
+        "409":
+          description: Credential version changed
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Test Git credential access
+      tags:
+        - gitops
+  /gitops/credentials/{id}:
+    put:
+      description: |-
+        Replace settings using the current version. Keep the same serverUrl and omit token to retain the existing token.
+        Changing the token, username, scopes or expiry requires successful checks of all linked sources before saving.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsUpdate
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/credentials.updatePayload"
+        required: true
+      parameters:
+        - description: Credential identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          description: Credential updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.saved"
+        "400":
+          description: Invalid grant, invalid settings or failed repository check
+        "403":
+          description: Administrator access required
+        "404":
+          description: Credential not found
+        "409":
+          description: Duplicate name, stale version or changed source
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Update a Git credential or rotate its token
+      tags:
+        - gitops
+    delete:
+      description: |-
+        Unlink all sources from this credential before deletion.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsDelete
+      parameters:
+        - description: Credential identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: Credential deleted
+        "400":
+          description: Invalid credential ID
+        "403":
+          description: Administrator access required
+        "404":
+          description: Credential not found
+        "409":
+          description: Credential still in use
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Delete an unused Git credential
+      tags:
+        - gitops
+  /gitops/credentials/{id}/assign:
+    post:
+      description: |-
+        Set dryRun to true to preview the assignment. Applying it checks all selected sources again.
+        A failed check returns success=false and leaves all source bindings unchanged.
+        **Access policy**: global administrator
+      operationId: GitOpsCredentialsAssign
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/credentials.assignment"
+        required: true
+      parameters:
+        - description: Credential identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          description: Repository checks completed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/credentials.report"
+        "400":
+          description: Invalid or duplicate source selection
+        "403":
+          description: Administrator access required
+        "404":
+          description: Credential not found
+        "409":
+          description: Stale credential, changed source or conflicting binding
+        "500":
+          description: Server error
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Validate or assign a Git credential to sources
+      tags:
+        - gitops
   /gitops/repo/file/preview:
     post:
       description: |-
@@ -13054,6 +13296,280 @@ components:
         gpus:
           type: string
       type: object
+    credentials.assignment:
+      properties:
+        sourceIds:
+          items:
+            minimum: 1
+            type: integer
+          minItems: 1
+          uniqueItems: true
+          type: array
+        version:
+          description: Current credential version. Refresh it from the credential list after a conflict.
+          minimum: 1
+          type: integer
+        dryRun:
+          description: Set to true to validate without changing sources. False applies all bindings
+            only after every check passes.
+          default: false
+          type: boolean
+      required:
+        - sourceIds
+        - version
+      type: object
+    credentials.candidate:
+      allOf:
+        - $ref: "#/components/schemas/credentials.resource"
+        - properties:
+            credentialId:
+              description: Linked credential ID, or zero for a public or manually authenticated
+                source.
+              minimum: 0
+              type: integer
+            hasInline:
+              description: A manually configured token is available for conversion.
+              type: boolean
+            username:
+              type: string
+          required:
+            - credentialId
+            - hasInline
+            - username
+          type: object
+    credentials.createPayload:
+      description: Supply either token or sourceId.
+      allOf:
+        - $ref: "#/components/schemas/credentials.settings"
+        - properties:
+            sourceId:
+              description: Use the manual token of this Git source. Omit token when supplying sourceId.
+              minimum: 1
+              type: integer
+            token:
+              description: Write-only personal access token. The server never returns it.
+              format: password
+              writeOnly: true
+              type: string
+          type: object
+      oneOf:
+        - required:
+            - token
+        - required:
+            - sourceId
+    credentials.report:
+      properties:
+        success:
+          description: True when every repository passed validation.
+          type: boolean
+        results:
+          items:
+            properties:
+              sourceId:
+                description: Zero when checking a repository URL directly.
+                minimum: 0
+                type: integer
+              url:
+                type: string
+              success:
+                type: boolean
+              error:
+                description: Failure details when the check failed.
+                type: string
+            required:
+              - sourceId
+              - url
+              - success
+            type: object
+          type: array
+      required:
+        - success
+        - results
+      type: object
+    credentials.resource:
+      properties:
+        id:
+          minimum: 1
+          type: integer
+        name:
+          type: string
+        url:
+          description: Repository URL for sources.
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    credentials.saved:
+      properties:
+        id:
+          minimum: 1
+          type: integer
+        version:
+          description: Credential version after the save.
+          minimum: 1
+          type: integer
+      required:
+        - id
+        - version
+      type: object
+    credentials.settings:
+      properties:
+        name:
+          description: Unique credential name.
+          minLength: 1
+          type: string
+        provider:
+          enum:
+            - github
+            - gitlab
+            - bitbucket
+            - gitea
+            - forgejo
+            - generic
+          type: string
+        serverUrl:
+          description: Exact HTTPS origin, with optional port. All linked sources require verified
+            TLS.
+          example: https://github.com
+          format: uri
+          type: string
+        username:
+          minLength: 1
+          type: string
+        scopes:
+          description: Namespace or repository path prefixes. An empty list grants access to the
+            whole origin.
+          items:
+            example: operations/app
+            type: string
+          nullable: true
+          type: array
+        expiresAt:
+          description: Inclusive UTC expiry date in YYYY-MM-DD format or an empty string for no
+            expiry.
+          type: string
+        userAccesses:
+          description: Existing users allowed to bind this credential. Grants are visible only to
+            administrators.
+          items:
+            minimum: 1
+            type: integer
+          nullable: true
+          type: array
+        teamAccesses:
+          description: Existing teams allowed to bind this credential. Grants are visible only to
+            administrators.
+          items:
+            minimum: 1
+            type: integer
+          nullable: true
+          type: array
+      required:
+        - name
+        - provider
+        - serverUrl
+        - username
+      type: object
+    credentials.testPayload:
+      allOf:
+        - $ref: "#/components/schemas/credentials.settings"
+        - properties:
+            id:
+              description: Existing credential ID. Supply its current version when present.
+              minimum: 1
+              type: integer
+            version:
+              description: Current credential version. Refresh it from the credential list after
+                a conflict.
+              minimum: 1
+              type: integer
+            sourceId:
+              description: Use the manual token of this Git source. Omit token when supplying sourceId.
+              minimum: 1
+              type: integer
+            token:
+              description: Write-only personal access token. The server never returns it.
+              format: password
+              writeOnly: true
+              type: string
+            repoUrl:
+              description: HTTPS repository to check. Omit to check all linked sources or the source
+                being converted.
+              type: string
+          type: object
+    credentials.updatePayload:
+      allOf:
+        - $ref: "#/components/schemas/credentials.settings"
+        - properties:
+            version:
+              description: Current credential version. Refresh it from the credential list after
+                a conflict.
+              minimum: 1
+              type: integer
+            token:
+              description: Write-only personal access token. The server never returns it.
+              format: password
+              writeOnly: true
+              type: string
+          required:
+            - version
+          type: object
+    credentials.view:
+      allOf:
+        - $ref: "#/components/schemas/credentials.settings"
+        - $ref: "#/components/schemas/credentials.saved"
+        - properties:
+            status:
+              description: Aggregated source health or expiry status. Expiring means the credential
+                expires within 14 days.
+              enum:
+                - unknown
+                - healthy
+                - error
+                - expiring
+                - expired
+              type: string
+            canManage:
+              description: True for global administrators.
+              type: boolean
+            sources:
+              description: Linked sources. Empty for non-administrators.
+              items:
+                $ref: "#/components/schemas/credentials.resource"
+              type: array
+            workflows:
+              description: Distinct workflows using linked sources. Empty for non-administrators.
+              items:
+                $ref: "#/components/schemas/credentials.resource"
+              type: array
+            history:
+              description: Recent events. Visible only to administrators.
+              items:
+                properties:
+                  action:
+                    type: string
+                  userId:
+                    minimum: 1
+                    type: integer
+                  timestamp:
+                    description: Unix time in seconds.
+                    minimum: 0
+                    format: int64
+                    type: integer
+                required:
+                  - action
+                  - userId
+                  - timestamp
+                type: object
+              nullable: true
+              type: array
+          required:
+            - status
+            - canManage
+            - sources
+            - workflows
+          type: object
     customtemplates.customTemplateFromFileContentPayload:
       properties:
         Description:
@@ -14351,6 +14867,11 @@ components:
           type: integer
         GitCredentialID:
           example: 0
+          type: integer
+        GitCredentialVersion:
+          description: Server-resolved version of the linked Git credential.
+          minimum: 1
+          readOnly: true
           type: integer
         Password:
           type: string
@@ -20215,6 +20736,10 @@ components:
           type: boolean
         authentication:
           $ref: "#/components/schemas/sources.GitAuthenticationPayload"
+        credentialId:
+          description: Saved credential to bind. Requires use permission and verified HTTPS. Omit authentication.
+          minimum: 1
+          type: integer
         interval:
           type: string
         name:
@@ -20243,6 +20768,11 @@ components:
           $ref: "#/components/schemas/sources.GitAuthenticationUpdatePayload"
         clearAuthentication:
           type: boolean
+        credentialId:
+          description: Saved credential to bind. Requires use permission and verified HTTPS. Omit authentication
+            and clearAuthentication.
+          minimum: 1
+          type: integer
         interval:
           type: string
         name:
@@ -20398,6 +20928,11 @@ components:
       type: object
     sources.gitAuthInfo:
       properties:
+        credentialId:
+          description: Saved credential linked to this source, when present.
+          minimum: 1
+          readOnly: true
+          type: integer
         username:
           type: string
       type: object

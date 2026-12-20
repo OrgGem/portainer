@@ -1,5 +1,5 @@
-import { CornerLeftUp, File as FileIcon, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { CornerLeftUp, File as FileIcon } from 'lucide-react';
+import { ReactNode, useState } from 'react';
 
 import { Authorized } from '@/react/hooks/useUser';
 
@@ -26,8 +26,7 @@ interface Props {
   onDelete: (fileName: string) => void;
   onEditText?: (file: FileData) => void;
 
-  isUploadAllowed: boolean;
-  onFileSelectedForUpload: (file: File) => void;
+  writeActions?: ReactNode;
 }
 
 function goToParent(onClick: () => void): FileData {
@@ -60,8 +59,7 @@ export function FilesTable({
   onBrowse,
   onDelete,
   onDownload,
-  isUploadAllowed,
-  onFileSelectedForUpload,
+  writeActions,
   onEditText,
 }: Props) {
   const [isEditState, setIsEditState] = useState(
@@ -103,35 +101,13 @@ export function FilesTable({
       )}
       disableSelect
       data-cy="files-datatable"
-      renderTableActions={() => {
-        if (!isUploadAllowed) {
-          return null;
-        }
-
-        return (
+      renderTableActions={() =>
+        writeActions && (
           <Authorized authorizations="DockerAgentBrowsePut">
-            <div className="flex flex-row items-center">
-              <Button
-                color="light"
-                icon={Upload}
-                as="label"
-                data-cy="docker-agent-file-upload-button"
-              >
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      onFileSelectedForUpload(file);
-                    }
-                  }}
-                />
-              </Button>
-            </div>
+            <div className="flex items-center gap-2">{writeActions}</div>
           </Authorized>
-        );
-      }}
+        )
+      }
     />
   );
 }

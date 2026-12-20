@@ -16,6 +16,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/git"
+	gittypes "github.com/portainer/portainer/api/git/types"
 	"github.com/portainer/portainer/api/git/update"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/workflows"
@@ -279,7 +280,10 @@ func redeployWhenChangedSecondStage(
 	}
 	reason = "Git fetch failed"
 	if stack.GitApprovalRequired {
-		username, password := git.GetCredentials(gitConfig.Authentication)
+		username, password, err := gittypes.ResolveCredentials(gitConfig.Authentication, gitConfig.URL, gitConfig.TLSSkipVerify)
+		if err != nil {
+			return err
+		}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		hash, err := gitService.LatestCommitID(checkCtx, gitConfig.URL, gitConfig.ReferenceName, username, password, gitConfig.TLSSkipVerify)

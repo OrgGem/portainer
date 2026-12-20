@@ -15,7 +15,10 @@ func CheckoutForReview(ctx context.Context, dir string, cfg *gittypes.RepoConfig
 	if err := ssrf.CheckURL(ctx, cfg.URL); err != nil {
 		return "", err
 	}
-	user, password := GetCredentials(cfg.Authentication)
+	user, password, err := gittypes.ResolveCredentials(cfg.Authentication, cfg.URL, cfg.TLSSkipVerify)
+	if err != nil {
+		return "", err
+	}
 	opts := &git.CloneOptions{
 		URL: cfg.URL, ReferenceName: plumbing.ReferenceName(cfg.ReferenceName),
 		Depth: 1, SingleBranch: true, Tags: git.NoTags, InsecureSkipTLS: cfg.TLSSkipVerify,

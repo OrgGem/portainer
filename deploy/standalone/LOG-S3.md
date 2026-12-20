@@ -38,6 +38,8 @@ Sau khi liên kết, màn hình hiển thị đường dẫn gốc như `s3://co
 - `continuous/stack-42/payments/access/api/rule-<id>/v3/YYYY/MM/DD/HH/<batch>.csv.gz`
 - `manual/stack-42/payments/access/api/rule-<id>/v3/<job-id>.jsonl.gz`
 
+Với **Raw text (.log)**, tên object kết thúc bằng `.log.gz`, có `Content-Type` là `text/plain` và `Content-Encoding` là `gzip`. Sau giải nén, mỗi dòng chứa giá trị của một trường, chẳng hạn `message` hoặc `app.note` trong [ví dụ tách trường từ văn bản](LOG-MAPPINGS.md#tách-trường-từ-văn-bản-và-ghi-file-log).
+
 Cấu hình hai quy tắc S3 Lifecycle theo prefix. Ví dụ bên dưới minh họa thời hạn 30 và 7 ngày cho production. **Thay ID, xác minh prefix trên UI, kiểm tra yêu cầu lưu trữ và hợp nhất với các quy tắc đã có trước khi áp dụng trong AWS.** Chính sách có thể áp dụng cả với object cũ. Ghi đè toàn bộ cấu hình bucket có thể làm mất các quy tắc hiện hữu.
 
 ```json

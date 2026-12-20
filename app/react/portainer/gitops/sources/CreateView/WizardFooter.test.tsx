@@ -51,7 +51,7 @@ const initialFormValues: FormValues = {
   git: {
     url: '',
     connectionOk: false,
-    authentication: { authEnabled: false },
+    authentication: { mode: 'none' },
     polling: { enabled: false, interval: '' },
   },
   authorizedTeams: [],
@@ -65,7 +65,7 @@ const validFormValues: FormValues = {
   git: {
     url: 'https://github.com/org/repo.git',
     connectionOk: true,
-    authentication: { authEnabled: false },
+    authentication: { mode: 'none' },
     polling: { enabled: false, interval: '' },
   },
   authorizedTeams: [],

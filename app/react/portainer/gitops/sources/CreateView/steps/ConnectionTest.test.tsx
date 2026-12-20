@@ -16,7 +16,7 @@ const baseGitValues: FormValues['git'] = {
   tlsSkipVerify: false,
   connectionOk: false,
   authentication: {
-    authEnabled: false,
+    mode: 'none',
   },
   polling: { enabled: false, interval: '' },
 };
@@ -26,7 +26,7 @@ const invalidGitValues: FormValues['git'] = {
   tlsSkipVerify: false,
   connectionOk: false,
   authentication: {
-    authEnabled: false,
+    mode: 'none',
   },
   polling: { enabled: false, interval: '' },
 };
@@ -85,6 +85,29 @@ describe('ConnectionTest', () => {
       expect(screen.getByText('Connection successful')).toBeVisible();
     });
     expect(screen.queryByText('Testing connection...')).not.toBeInTheDocument();
+  });
+
+  it('tests a saved credential by ID with no inline credentials', async () => {
+    const capture = vi.fn();
+    server.use(
+      http.post('/api/gitops/sources/test', async ({ request }) => {
+        capture(await request.json());
+        return HttpResponse.json({ success: true });
+      })
+    );
+    renderConnectionTest({
+      ...baseGitValues,
+      authentication: { mode: 'saved', credentialId: 7 },
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    await waitFor(() => {
+      expect(screen.getByText('Connection successful')).toBeVisible();
+    });
+    expect(capture).toHaveBeenCalledWith({
+      url: baseGitValues.url,
+      tlsSkipVerify: false,
+      credentialId: 7,
+    });
   });
 
   it('shows success alert when gitOpsSourcesTest returns success:true', async () => {

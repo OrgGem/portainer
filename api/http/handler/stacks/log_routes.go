@@ -3,6 +3,7 @@ package stacks
 import (
 	"net/http"
 
+	"github.com/portainer/portainer/api/docker/runtimeoptions"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 )
 
@@ -38,6 +39,15 @@ func (h *Handler) logMappingUpdate(w http.ResponseWriter, r *http.Request) *http
 	return h.logMappings(w, r)
 }
 
+// The action selects either container settings or an external connection.
+//
+//nolint:unused // Swagger schema. The two payloads are decoded separately.
+type collectorPayload struct {
+	runtimeoptions.Options
+	Name    string `json:",omitempty"`
+	FileSHA string `json:",omitempty"`
+}
+
 // @id LogCollectorAction
 // @summary Manage the Vector collector
 // @description Global administrator.
@@ -48,10 +58,10 @@ func (h *Handler) logMappingUpdate(w http.ResponseWriter, r *http.Request) *http
 // @param environmentId query int true "Docker environment ID"
 // @param hostId query string true "Confirmed Docker daemon ID"
 // @accept json
-// @param body body runtimeoptions.Options false "Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings."
-// @param containerId query string false "Required for configure, upgrade and downgrade. Full ID of the paused collector."
+// @param body body collectorPayload false "Container settings for installation or maintenance. For check-external provide Name, for connect include the verified FileSHA."
+// @param containerId query string false "Full ID for external actions and managed container maintenance."
 // @param image query string false "Optional Vector image reference (local tag or remote image to pull) for install, preflight, migrate, or upgrade."
-// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert,upgrade,downgrade,configure)
+// @param action query string true "Collector action" Enums(install,sync,stop,start,remove,preflight,migrate,accept,return,revert,upgrade,downgrade,configure,check-external,connect,disconnect)
 // @success 200 {object} collectorStatus "Success"
 // @failure 400 "Invalid request"
 // @failure 403 "Access denied"

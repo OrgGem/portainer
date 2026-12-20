@@ -12,6 +12,7 @@ import { queryKeys } from '@/react/common/stacks/queries/query-keys';
 import { notifyError } from '@/portainer/services/notifications';
 import { useUpdateStackResourcesOnDeployment } from '@/react/docker/stacks/ItemView/useUpdateStackResourcesOnDeployment';
 import { useCurrentUser, useIsPureAdmin } from '@/react/hooks/useUser';
+import { NetworkMapLink } from '@/react/portainer/network-map/NetworkMapLink';
 
 import { PageHeader } from '@@/PageHeader';
 
@@ -64,7 +65,12 @@ export function ItemView() {
       <PageHeader
         title="Stack details"
         breadcrumbs={[{ label: 'Stacks', link: '^' }, stackName]}
-      />
+      >
+        {(stack?.Type ?? stackType) === StackType.DockerCompose &&
+          (!isOrphaned || isOrphanedRunning) && (
+            <NetworkMapLink kind="project" id={stack?.Name || stackName} />
+          )}
+      </PageHeader>
       <StackDetails
         isExternal={isExternal}
         isOrphaned={isOrphaned}

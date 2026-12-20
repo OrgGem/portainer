@@ -24,3 +24,6 @@ go.work.sum
 /deploy/standalone/LOCALHOST.md
 __pycache__/
 
+# Local reference checkouts and the server's Git credential encryption key.
+/rep_references/
+git-credentials.key

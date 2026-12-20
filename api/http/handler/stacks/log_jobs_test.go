@@ -38,7 +38,13 @@ func TestExportNowFraming(t *testing.T) {
 	buf.Reset()
 	require.NoError(t, writeExport(def, nil, jobOptions{Array: true}, &exportStats{}, write, func(func(logexport.Event) error) error { return nil }))
 	require.JSONEq(t, "[]", buf.String())
+	buf.Reset()
+	def.Format.Codec = "LOG"
+	def.Format.Fields[0].Enabled = false
+	require.NoError(t, writeExport(def, nil, jobOptions{}, &exportStats{}, write, read))
+	require.Equal(t, "a,b\nok\n", buf.String())
 }
+
 func TestRuntimeRejectsUnprivilegedRequests(t *testing.T) {
 	h, _, _, _ := managedFixture(t)
 	for _, method := range []string{"GET", "POST"} {

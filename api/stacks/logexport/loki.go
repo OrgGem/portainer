@@ -98,8 +98,59 @@ func (t LokiTarget) Dashboard(stack portainer.StackID, service, container string
 	return t.GrafanaURL + "/d/" + t.DashboardUID + "/portainer-logs?" + params.Encode()
 }
 
-// Loki routing is independent of archive fields and never accepts an arbitrary
-// output path, encoding or extra columns from a client.
+// MaxElasticContainers is bounded by the collector's total replica route budget.
+const MaxElasticContainers = 32
+
+// IncludesContainer compares full Docker IDs. A selected replica never
+// follows a replacement container with the same name or Compose labels.
+func (d Definition) IncludesContainer(id string) bool {
+	return len(d.ContainerIDs) == 0 || slices.Contains(d.ContainerIDs, id)
+}
+
+func (d Definition) restrictedSearch() bool {
+	return d.Filter != nil || len(d.ContainerIDs) > 0 || len(d.Format.Fields) > 0
+}
+
+// Only Elasticsearch accepts a custom document shape or pinned stack replicas.
+// Other routing and storage properties are always derived by the server.
+func searchDefinition(change Change, kind string) (Definition, error) {
+	svc := change.Definition.Service
+	parser := change.Definition.Parser
+	if parser == "" {
+		parser = "auto"
+	}
+	definition := Definition{Service: svc, Stream: "both", Parser: parser, Filter: change.Definition.Filter, TemplateID: strings.ToLower(kind), Format: Format{Codec: "JSONL"}}
+	if kind == ElasticKind {
+		input := change.Definition
+		input.Parser = parser
+		if err := input.ValidateElasticMapping(); err != nil {
+			return Definition{}, err
+		}
+		if len(input.Format.Fields) > 0 {
+			definition.Format = input.Format
+		}
+		if len(input.ContainerIDs) > 0 {
+			if !strings.HasPrefix(change.SourceID, "stack/") || len(input.ContainerIDs) > MaxElasticContainers {
+				return Definition{}, fmt.Errorf("%w: select up to %d containers in this stack", ErrInvalid, MaxElasticContainers)
+			}
+			ids := slices.Clone(input.ContainerIDs)
+			slices.Sort(ids)
+			for i, id := range ids {
+				if !containerDirectory.MatchString("container-"+id) || i > 0 && id == ids[i-1] {
+					return Definition{}, fmt.Errorf("%w: select distinct Docker container IDs", ErrInvalid)
+				}
+			}
+			definition.ContainerIDs = ids
+		}
+	} else if !slices.Contains([]string{"auto", "json", "postgres"}, parser) || len(change.Definition.ContainerIDs) > 0 {
+		return Definition{}, ErrInvalid
+	}
+	if err := definition.ValidateFilter(); err != nil {
+		return Definition{}, err
+	}
+	return definition, nil
+}
+
 func (c *Config) startSearch(change Change, name string, services []string, global bool) error {
 	kind := change.Kind
 	if kind == "" {
@@ -109,22 +160,16 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 		return ErrInvalid
 	}
 	sameKind := func(r Rule) bool { return c.SearchRule(r) && c.ElasticRule(r) == (kind == ElasticKind) }
-	svc := change.Definition.Service
-	parser := change.Definition.Parser
-	if parser == "" {
-		parser = "auto"
-	}
-	if !slices.Contains([]string{"auto", "json", "postgres"}, parser) {
-		return ErrInvalid
-	}
-	if err := change.Definition.ValidateFilter(); err != nil {
+	definition, err := searchDefinition(change, kind)
+	if err != nil {
 		return err
 	}
-	// Do not let a whole-stack fallback silently resume unfiltered delivery
-	// when a service-specific filter stops (or vice versa).
+	svc := definition.Service
+	// A wider fallback must never silently resume unfiltered delivery when
+	// a service-specific filter, field projection or replica selection stops.
 	for _, r := range c.Rules {
 		if r.EnabledBy != 0 && r.SourceID == change.SourceID && sameKind(r) &&
-			(svc == "" || r.Definition.Service == "") && (r.Definition.Filter != nil || change.Definition.Filter != nil) {
+			(svc == "" || r.Definition.Service == "") && (r.Definition.restrictedSearch() || definition.restrictedSearch()) {
 			return fmt.Errorf("%w: stop overlapping stack or service %s exports first", ErrInvalid, kind)
 		}
 	}
@@ -149,7 +194,7 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 		c.Destinations = append(c.Destinations, Destination{dest, change.Name, kind})
 		c.SearchBindings[dest] = change.Binding
 	}
-	definition := Definition{Service: svc, DestinationID: dest, Stream: "both", Parser: parser, Filter: change.Definition.Filter, TemplateID: strings.ToLower(kind), Format: Format{Codec: "JSONL"}}
+	definition.DestinationID = dest
 	reuseIdx := -1
 	for i, r := range c.Rules {
 		if r.SourceID == change.SourceID && r.Definition.Service == svc && sameKind(r) {
@@ -163,10 +208,10 @@ func (c *Config) startSearch(change Change, name string, services []string, glob
 	}
 	if reuseIdx >= 0 {
 		r := c.Rules[reuseIdx]
-		if r.Definition.Filter != nil && definition.Filter == nil && change.Definition.Parser == "" {
-			return fmt.Errorf("%w: explicitly choose a search input to clear a filter", ErrInvalid)
-		}
 		if !reflect.DeepEqual(r.Definition, definition) {
+			if r.Definition.restrictedSearch() && change.Definition.Parser == "" {
+				return fmt.Errorf("%w: explicitly choose a search input to change an existing restriction", ErrInvalid)
+			}
 			c.Rules[reuseIdx].Version++
 			c.Rules[reuseIdx].Definition = definition
 		}

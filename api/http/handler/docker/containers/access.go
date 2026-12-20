@@ -27,8 +27,10 @@ func (h *Handler) authorizeContainer(r *http.Request, endpoint *portainer.Endpoi
 	if err != nil {
 		return "", httperror.NotFound("Container not found", err)
 	}
-	if !ctx.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedInfrastructureContainer(item) {
-		return "", httperror.Forbidden("Managed infrastructure containers can only be modified by global administrators", nil)
+	if !ctx.IsAdmin && r.Method != http.MethodGet {
+		if denied := h.checkInfrastructureAccess(endpoint.ID, item); denied != nil {
+			return "", denied
+		}
 	}
 	labels := map[string]string{}
 	if item.Config != nil {
@@ -46,4 +48,15 @@ func (h *Handler) authorizeContainer(r *http.Request, endpoint *portainer.Endpoi
 		return "", httperror.Forbidden("Container access denied", nil)
 	}
 	return item.ID, nil
+}
+
+func (h *Handler) checkInfrastructureAccess(endpointID portainer.EndpointID, item containertypes.InspectResponse) *httperror.HandlerError {
+	ext, err := security.ReadExternalCollectorResources(h.dataStore.Connection(), endpointID)
+	if err != nil {
+		return httperror.InternalServerError("Unable to verify collector registration", err)
+	}
+	if item.ContainerJSONBase == nil || dockertypes.IsManagedInfrastructureContainer(item) || ext.ProtectsContainer(item.ID, item.Mounts) {
+		return httperror.Forbidden("Managed infrastructure containers can only be modified by global administrators", nil)
+	}
+	return nil
 }

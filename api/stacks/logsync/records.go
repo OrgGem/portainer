@@ -7,20 +7,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path"
 	"strings"
 	"unicode/utf8"
 )
 
 const maxRecord = 4 << 20
 
-func (j Job) checkRecord(line string) error {
+func (j Job) delimitedToLog() bool {
+	return (j.Codec == "CSV" || j.Codec == "TSV") && strings.EqualFold(path.Ext(j.Pattern), ".log")
+}
+
+func (j Job) decodeRecord(line string) (string, error) {
 	if !utf8.ValidString(line) {
-		return errors.New("invalid UTF-8 in archive")
+		return "", errors.New("invalid UTF-8 in archive")
 	}
 	switch j.Codec {
 	case "JSONL":
 		if !json.Valid([]byte(line)) {
-			return errors.New("invalid JSONL record")
+			return "", errors.New("invalid JSONL record")
 		}
 	case "CSV", "TSV":
 		r := csv.NewReader(strings.NewReader(line))
@@ -29,24 +34,40 @@ func (j Job) checkRecord(line string) error {
 		} else {
 			r.Comma = rune(j.Separator[0])
 		}
-		if _, err := r.Read(); err != nil {
-			return errors.New("invalid delimited record")
+		fields, err := r.Read()
+		if err != nil {
+			return "", errors.New("invalid delimited record")
 		}
 		if _, err := r.Read(); err != io.EOF {
-			return errors.New("expected one delimited record")
+			return "", errors.New("expected one delimited record")
+		}
+		if len(fields) == 1 && j.delimitedToLog() && strings.HasPrefix(line, `"`) && strings.HasSuffix(line, `"`) {
+			// Decode exactly one CSV wrapper. Use the validated wire bytes
+			// because csv.Reader normalizes embedded CRLF to LF.
+			return strings.ReplaceAll(line[1:len(line)-1], `""`, `"`), nil
 		}
 	}
-	return nil
+	return line, nil
 }
 
 func (j Job) Transform(line string) (string, error) {
+	// Preview also accepts an arbitrary sample, including an empty line.
+	if j.delimitedToLog() {
+		if decoded, err := j.decodeRecord(line); err == nil {
+			line = decoded
+		}
+	}
+	return j.trimRecord(line)
+}
+
+func (j Job) trimRecord(line string) (string, error) {
 	out := j.Line(line)
 	if out == line {
 		return out, nil
 	}
 	pattern := strings.ToUpper(j.Pattern)
 	if strings.HasSuffix(pattern, ".{EXT}") || strings.HasSuffix(pattern, "."+j.Codec) {
-		if j.checkRecord(out) != nil {
+		if _, err := j.decodeRecord(out); err != nil {
 			return "", errors.New("trim would break the structured output. Use .log or .txt for plain text")
 		}
 	}
@@ -73,17 +94,18 @@ func (j Job) copyRecords(dst io.Writer, src io.Reader) (int64, error) {
 			return rows, errors.New("archive record exceeds 4 MiB")
 		}
 		record = append(record, chunk...)
-		if j.Codec != "JSONL" {
+		if j.Codec == "CSV" || j.Codec == "TSV" {
 			quotes += bytes.Count(chunk, []byte{'"'})
 		}
 		if err == bufio.ErrBufferFull || quotes%2 != 0 {
 			continue
 		}
 		line := strings.TrimSuffix(string(record[:len(record)-1]), "\r")
-		if err := j.checkRecord(line); err != nil {
+		line, err = j.decodeRecord(line)
+		if err != nil {
 			return rows, err
 		}
-		out, err := j.Transform(line)
+		out, err := j.trimRecord(line)
 		if err != nil {
 			return rows, err
 		}

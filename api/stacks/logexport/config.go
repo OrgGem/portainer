@@ -38,7 +38,8 @@ type Destination struct {
 	ID, Name, Kind string
 }
 type Definition struct {
-	Filter                                                   *Filter `json:",omitempty"`
+	ContainerIDs                                             []string `json:",omitempty"`
+	Filter                                                   *Filter  `json:",omitempty"`
 	Service, DestinationID, Path, Stream, Parser, TemplateID string
 	Format                                                   Format
 }
@@ -118,7 +119,7 @@ func validDefault(f Field) bool {
 }
 
 func (f Format) Validate() error {
-	if !slices.Contains([]string{"CSV", "TSV", "JSONL"}, f.Codec) || !slices.Contains([]string{",", ";", "|"}, f.Separator) || len(f.Fields) > 64 {
+	if !slices.Contains([]string{"CSV", "TSV", "JSONL", "LOG"}, f.Codec) || !slices.Contains([]string{",", ";", "|"}, f.Separator) || len(f.Fields) > 64 {
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
@@ -127,6 +128,9 @@ func (f Format) Validate() error {
 			return fmt.Errorf("%w: check field names, sources and defaults", ErrInvalid)
 		}
 		if v.Enabled {
+			if f.Codec == "LOG" && (v.Type != "string" || len(seen) > 0) {
+				return fmt.Errorf("%w: raw text requires one string field", ErrInvalid)
+			}
 			if seen[v.Name] {
 				return fmt.Errorf("%w: duplicate output name", ErrInvalid)
 			}
@@ -145,6 +149,9 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 	}
 	src := change.SourceID
 	d := change.Definition
+	if len(d.ContainerIDs) > 0 && (change.Action != "start-search" || change.Kind != ElasticKind) {
+		return fmt.Errorf("%w: only Elasticsearch can select individual stack containers", ErrInvalid)
+	}
 	switch change.Action {
 	case "start-search":
 		if err := c.startSearch(change, name, services, global); err != nil {
@@ -224,7 +231,7 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 		if !slices.ContainsFunc(c.Destinations, func(t Destination) bool { return t.ID == d.DestinationID }) {
 			return ErrInvalid
 		}
-		if !slices.Contains([]string{"application", "http", "compact", "deployment", "tabular", "postgres", "access", "haproxy"}, d.TemplateID) && !slices.ContainsFunc(c.Templates, func(t Template) bool { return t.SourceID == src && t.ID == d.TemplateID }) {
+		if !slices.Contains([]string{"application", "http", "compact", "deployment", "tabular", "postgres", "access", "haproxy", "container-archive", "raw-text"}, d.TemplateID) && !slices.ContainsFunc(c.Templates, func(t Template) bool { return t.SourceID == src && t.ID == d.TemplateID }) {
 			return ErrInvalid
 		}
 		if err := d.ValidateFilter(); err != nil {
@@ -232,9 +239,6 @@ func (c *Config) apply(change Change, name string, services []string, global boo
 		}
 		if err := d.Format.Validate(); err != nil {
 			return err
-		}
-		if d.Parser == "text" && slices.ContainsFunc(d.Format.Fields, func(f Field) bool { return f.Enabled && strings.HasPrefix(f.Source, "app.") }) {
-			return fmt.Errorf("%w: app fields require structured input", ErrInvalid)
 		}
 		for _, r := range c.Rules {
 			if r.SourceID == src && r.ID != change.ID && r.Definition.DestinationID == d.DestinationID && r.Definition.Service == d.Service {

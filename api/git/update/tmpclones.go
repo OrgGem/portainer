@@ -31,6 +31,8 @@ type tmpClonesKey struct {
 	username, password string
 	provider           gittypes.GitProvider
 	authType           gittypes.GitCredentialAuthType
+	credentialID       int
+	credentialVersion  uint64
 	hash               string
 }
 
@@ -199,6 +201,7 @@ func newTmpClonesKey(req RepoRequest, hash string) tmpClonesKey {
 	key := tmpClonesKey{url: req.URL, ref: req.ReferenceName, tlsSkipVerify: req.TLSSkipVerify, hash: hash}
 
 	if a := req.Authentication; a != nil {
+		key.credentialID, key.credentialVersion = a.GitCredentialID, a.GitCredentialVersion
 		key.username, key.password, key.provider, key.authType = a.Username, a.Password, a.Provider, a.AuthorizationType
 	}
 

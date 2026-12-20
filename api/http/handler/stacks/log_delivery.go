@@ -195,7 +195,7 @@ func probeLoopback(ctx context.Context, d *client.Client, reg collectorRegistrat
 	if len(payload) > 0 {
 		script = `exec wget -Y off -T 10 -qO- --post-data="$1" ` + base + "/retention"
 	}
-	id, image := reg.ContainerID, resolveCollectorImage(reg.InstalledImage)
+	id, image := reg.ContainerID, collectorHelperImage(reg)
 	if !validCollectorImage(image) {
 		return nil, logexport.ErrInvalid
 	}
@@ -208,7 +208,7 @@ func probeLoopback(ctx context.Context, d *client.Client, reg collectorRegistrat
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if err := d.ContainerRemove(cleanup, helper.ID, container.RemoveOptions{Force: true}); err != nil {
+		if err := d.ContainerRemove(cleanup, helper.ID, container.RemoveOptions{Force: true, RemoveVolumes: true}); err != nil {
 			log.Warn().Str("helper", helper.ID).Msg("Cannot remove collector probe")
 		}
 	}()

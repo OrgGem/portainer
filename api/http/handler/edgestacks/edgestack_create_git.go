@@ -168,11 +168,9 @@ func (handler *Handler) storeManifestFromGitRepository(ctx context.Context, tx d
 	}
 
 	projectPath = handler.FileService.GetEdgeStackProjectPath(stackFolder)
-	repositoryUsername := ""
-	repositoryPassword := ""
-	if repositoryConfig.Authentication != nil && repositoryConfig.Authentication.Password != "" {
-		repositoryUsername = repositoryConfig.Authentication.Username
-		repositoryPassword = repositoryConfig.Authentication.Password
+	repositoryUsername, repositoryPassword, err := gittypes.ResolveCredentials(repositoryConfig.Authentication, repositoryConfig.URL, repositoryConfig.TLSSkipVerify)
+	if err != nil {
+		return "", "", "", NewGitSyncSourceError(sourceID, "Unable to use Git source credentials", err)
 	}
 
 	if err := handler.GitService.CloneRepository(

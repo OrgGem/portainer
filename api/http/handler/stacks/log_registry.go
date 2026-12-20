@@ -125,6 +125,9 @@ func (h *Handler) unregisterCollector(ep portainer.EndpointID, reg collectorRegi
 }
 
 func ownsCollector(v container.InspectResponse, reg collectorRegistration, id portainer.EndpointID) bool {
+	if reg.External != nil {
+		return matchesExternal(v, reg, id)
+	}
 	img := resolveCollectorImage(reg.InstalledImage)
 	if v.ContainerJSONBase == nil || v.ID == "" || v.ID != reg.ContainerID || v.Config == nil || v.State == nil ||
 		v.Name != "/"+collectorName || v.Config.Image != img || v.Config.Labels[collectorLabel] != strconv.Itoa(int(id)) {

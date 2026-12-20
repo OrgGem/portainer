@@ -30,8 +30,15 @@ const (
 )
 
 func IsAzureUrl(s string) bool {
-	return strings.Contains(s, azureDevOpsHost) ||
-		strings.Contains(s, visualStudioHostSuffix)
+	if strings.HasPrefix(strings.TrimPrefix(s, "ssh://"), "git@ssh.dev.azure.com:") {
+		return true
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Host)
+	return host == azureDevOpsHost || strings.HasSuffix(host, visualStudioHostSuffix)
 }
 
 type azureOptions struct {
@@ -66,8 +73,9 @@ func NewAzureClient() *azureClient {
 
 func newHttpClientForAzure(insecureSkipVerify bool) *http.Client {
 	return &http.Client{
-		Transport: ssrf.NewTransport(crypto.CreateTLSConfiguration(insecureSkipVerify)),
-		Timeout:   300 * time.Second,
+		Transport:     ssrf.NewTransport(crypto.CreateTLSConfiguration(insecureSkipVerify)),
+		Timeout:       300 * time.Second,
+		CheckRedirect: CheckGitRedirect,
 	}
 }
 

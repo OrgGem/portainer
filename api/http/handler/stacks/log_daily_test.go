@@ -99,7 +99,7 @@ func TestDailyWorkerMountsAndOwnership(t *testing.T) {
 	reg := collectorRegistration{Volume: "exports"}
 	const out = "/srv/logs/daily"
 	for _, p := range []string{"/", "relative", "/var/lib/docker/volumes/export", "/srv/test/../logs", "/srv/archive/dir", "/srv/archive", "/etc/logs", "/proc/1", "/srv/logs\n"} {
-		require.False(t, validDailyOutput(p, "/srv/archive"), p)
+		require.False(t, validCollectorDirectory(p, "/srv/archive"), p)
 	}
 	j := logsync.Job{Codec: "JSONL", Settings: logsync.Settings{Pattern: "db_{YYYY}{MM}{DD}.jsonl"}}
 	reg.Storage = &logexport.CollectorStorage{HostWorker: true}
@@ -129,6 +129,39 @@ func TestDailyWorkerMountsAndOwnership(t *testing.T) {
 		_, err := h.commitLogChange(t.Context(), ep, logDetails{logEnvironment: logEnvironment{ID: ep.ID}}, logexport.Change{ID: dailyID, Action: a}, logSource{})
 		require.ErrorContains(t, err, "disable scheduled")
 	}
+}
+
+func TestExternalDailyArchiveAndProtectedMounts(t *testing.T) {
+	reg := collectorRegistration{
+		Volume: "external-abc",
+		External: &logexport.ExternalCollector{
+			Config:  logexport.ExternalMount{Type: "bind", Source: "/srv/vector/config", ReadOnly: true},
+			Data:    logexport.ExternalMount{Type: "bind", Source: "/srv/vector/data"},
+			Exports: logexport.ExternalMount{Type: "bind", Source: "/srv/vector/exports"},
+		},
+	}
+	job := logsync.Job{Archive: reg.Volume}
+	for _, dir := range []string{"/srv/vector", "/srv/vector/config", "/srv/vector/data", "/srv/vector/exports", "/srv/vector/config/daily", "/srv/vector/data/daily", "/srv/vector/exports/daily"} {
+		_, _, err := dailyContainer(reg, dailyID, "image", dir, job, "")
+		require.Error(t, err, dir)
+	}
+	const output = "/srv/vector/exports-daily"
+	cfg, host, err := dailyContainer(reg, dailyID, "image", output, job, "")
+	require.NoError(t, err)
+	require.Equal(t, reg.Volume, cfg.Labels["io.portainer.log-sync.archive"])
+	require.Equal(t, []mount.Mount{
+		{Type: mount.TypeBind, Source: "/srv/vector/exports", Target: "/archive", ReadOnly: true},
+		{Type: mount.TypeBind, Source: output, Target: "/daily"},
+	}, host.Mounts)
+
+	reg.Volume = "custom-archive"
+	job.Archive = reg.Volume
+	reg.External.Exports = logexport.ExternalMount{Type: "volume", Source: reg.Volume}
+	_, host, err = dailyContainer(reg, dailyID, "image", output, job, "")
+	require.NoError(t, err)
+	require.Equal(t, mount.Mount{Type: mount.TypeVolume, Source: reg.Volume, Target: "/archive", ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}}, host.Mounts[0])
+	_, _, err = dailyContainer(reg, dailyID, "image", "/srv/vector/data", job, "")
+	require.Error(t, err)
 }
 
 // Isolated Linux daemon only. A stopped fixture provides the three registered

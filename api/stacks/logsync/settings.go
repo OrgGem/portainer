@@ -89,7 +89,7 @@ func (s Settings) Validate(codec string) error {
 		}
 	}
 	switch codec {
-	case "JSONL", "CSV", "TSV":
+	case "JSONL", "CSV", "TSV", "LOG":
 	default:
 		return errors.New("invalid Host archive codec")
 	}

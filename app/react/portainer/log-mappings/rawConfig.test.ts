@@ -54,6 +54,32 @@ describe('rawConfig serialization and parsing', () => {
     }
   });
 
+  test('requires a single enabled string for raw output, including in YAML', () => {
+    const fields = [{ Source: 'app.status', Type: 'integer', Enabled: false }];
+    const valid = parseRawMapping(
+      JSON.stringify({
+        Codec: 'LOG',
+        Fields: [...fields, { Source: 'message' }],
+      }),
+      'json'
+    );
+    if (!valid.ok) throw new Error(valid.error);
+    const yaml = serializeRawMapping(valid.format, undefined, 'yaml');
+    expect(parseRawMapping(yaml, 'yaml')).toEqual(valid);
+    for (const Fields of [
+      fields,
+      [{ Source: 'app.status', Type: 'integer' }],
+      [{ Source: 'message' }, { Source: 'app.detail' }],
+    ]) {
+      expect(
+        parseRawMapping(JSON.stringify({ Codec: 'LOG', Fields }), 'yaml')
+      ).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('exactly one enabled string field'),
+      });
+    }
+  });
+
   test('applies sensible defaults for omitted Name, Type, Enabled, Default, and Filter Mode', () => {
     const yaml = [
       'codec: JSONL',

@@ -3,13 +3,12 @@ import angular from 'angular';
 angular.module('portainer.agent').factory('VolumeBrowserService', VolumeBrowserServiceFactory);
 
 /* @ngInject */
-function VolumeBrowserServiceFactory(StateManager, Browse, BrowseVersion1, API_ENDPOINT_ENDPOINTS, Upload) {
+function VolumeBrowserServiceFactory(StateManager, Browse, BrowseVersion1) {
   return {
     ls,
     get,
     delete: deletePath,
     rename,
-    upload,
   };
 
   function getAgentApiVersion() {
@@ -40,21 +39,5 @@ function VolumeBrowserServiceFactory(StateManager, Browse, BrowseVersion1, API_E
       NewFilePath: newPath,
     };
     return getBrowseService().rename({ endpointId, volumeID: volumeId, version: getAgentApiVersion() }, payload).$promise;
-  }
-
-  function upload(endpointId, path, file, volumeId, onProgress) {
-    const agentVersion = StateManager.getAgentApiVersion();
-    if (agentVersion < 2) {
-      throw new Error('upload is not supported on this agent version');
-    }
-
-    const url = `${API_ENDPOINT_ENDPOINTS}/${endpointId}/docker/v${agentVersion}/browse/put?volumeID=${volumeId}`;
-
-    return new Promise((resolve, reject) => {
-      Upload.upload({
-        url: url,
-        data: { file, Path: path },
-      }).then(resolve, reject, onProgress);
-    });
   }
 }

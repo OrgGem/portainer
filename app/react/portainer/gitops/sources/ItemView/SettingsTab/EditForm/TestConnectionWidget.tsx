@@ -14,7 +14,8 @@ interface Props {
 }
 
 export function TestConnectionWidget({ sourceId }: Props) {
-  const { values, initialValues } = useFormikContext<SettingsFormValues>();
+  const { values, initialValues, isValid, isValidating } =
+    useFormikContext<SettingsFormValues>();
 
   const payload = buildUpdatePayload(values, initialValues);
 
@@ -32,6 +33,7 @@ export function TestConnectionWidget({ sourceId }: Props) {
         <TestConnectionButton
           sourceId={sourceId}
           payload={payload}
+          disabled={!isValid || isValidating}
           data-cy="source-test-connection-settings-btn"
           showError
         />

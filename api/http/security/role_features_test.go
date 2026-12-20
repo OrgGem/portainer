@@ -28,6 +28,7 @@ func TestSavedRolePolicyImmediatelyEnforcesProxyAndHelpers(t *testing.T) {
 		{"containers.console", "GET", "/api/websocket/exec?endpointId=1"},
 		{"containers.console", "POST", "/api/endpoints/1/docker/exec/id/start"},
 		{"volumes.files", "PUT", "/api/endpoints/1/docker/v2/browse/text?volumeID=data"},
+		{"volumes.files", "POST", "/api/endpoints/1/docker/v2/browse/mkdir?volumeID=data&parent=/&path=app/logs"},
 		{"stacks.view", "GET", "/api/stacks/1"},
 		{"config.apply", "POST", "/api/stacks/1/configurations/rev/rollback"},
 		{"vault.view", "GET", "/api/stacks/vault/mappings"},

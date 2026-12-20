@@ -6,14 +6,16 @@ import (
 )
 
 type normalizedGitSource struct {
-	url      string
-	username string
-	password string
+	url          string
+	credentialID int
+	username     string
+	password     string
 }
 
 func (a *normalizedGitSource) Equal(b *normalizedGitSource) bool {
 	return a != nil && b != nil &&
 		a.url == b.url &&
+		a.credentialID == b.credentialID &&
 		a.username == b.username &&
 		a.password == b.password
 }
@@ -31,6 +33,9 @@ func normalizeGitSource(src *portainer.Source) (*normalizedGitSource, error) {
 
 	username, password := "", ""
 	if src.Git.Authentication != nil {
+		if id := src.Git.Authentication.GitCredentialID; id != 0 {
+			return &normalizedGitSource{url: url, credentialID: id}, nil
+		}
 		username = src.Git.Authentication.Username
 		password = src.Git.Authentication.Password
 	}

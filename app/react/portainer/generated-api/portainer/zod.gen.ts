@@ -959,6 +959,21 @@ export const zLogexportFileCount = z.object({
   Files: z.int().optional(),
 });
 
+export const zLogexportExternalMount = z.object({
+  ReadOnly: z.boolean().optional(),
+  Source: z.string().optional(),
+  Type: z.string().optional(),
+});
+
+export const zLogexportExternalCollector = z.object({
+  Config: zLogexportExternalMount.optional(),
+  ContainerName: z.string().optional(),
+  Data: zLogexportExternalMount.optional(),
+  Exports: zLogexportExternalMount.optional(),
+  ImageID: z.string().optional(),
+  Name: z.string().optional(),
+});
+
 export const zLogexportFilter = z.object({
   Conditions: z.array(zLogexportCondition).optional(),
   Mode: z.string().optional(),
@@ -2799,6 +2814,7 @@ export const zSourcesGitAuthenticationUpdatePayload = z.object({
 export const zSourcesGitSourceCreatePayload = z.object({
   administratorsOnly: z.boolean().optional(),
   authentication: zSourcesGitAuthenticationPayload.optional(),
+  credentialId: z.int().optional(),
   interval: z.string().optional(),
   name: z.string().optional(),
   public: z.boolean().optional(),
@@ -2811,6 +2827,7 @@ export const zSourcesGitSourceCreatePayload = z.object({
 export const zSourcesGitSourceUpdatePayload = z.object({
   authentication: zSourcesGitAuthenticationUpdatePayload.optional(),
   clearAuthentication: z.boolean().optional(),
+  credentialId: z.int().optional(),
   interval: z.string().optional(),
   name: z.string().optional(),
   tlsSkipVerify: z.boolean().optional(),
@@ -2834,6 +2851,7 @@ export const zSourcesSourceType = z.enum(['git', 'helm', 'oci']);
 export const zSourcesStatus = z.enum(['unknown', 'healthy', 'error']);
 
 export const zSourcesGitAuthInfo = z.object({
+  credentialId: z.int().optional(),
   username: z.string().optional(),
 });
 
@@ -3059,6 +3077,15 @@ export const zStacksLocalReport = z.object({
   Version: z.int().optional(),
 });
 
+export const zStacksCollectorPayload = z.object({
+  Env: z.array(zRuntimeoptionsVariable).optional(),
+  FileSHA: z.string().optional(),
+  Mounts: z.array(zRuntimeoptionsMount).optional(),
+  Name: z.string().optional(),
+  Network: z.string().optional(),
+  NetworkID: z.string().optional(),
+});
+
 export const zStacksCollectorStatus = z.object({
   ActiveRoutes: z.array(z.string()).nullish(),
   Applied: z.coerce
@@ -3123,6 +3150,7 @@ export const zStacksCollectorStatus = z.object({
     })
     .optional(),
   Digest: z.string().optional(),
+  External: zLogexportExternalCollector.optional(),
   Failures: z
     .int()
     .min(-2147483648, {
@@ -8691,9 +8719,9 @@ export const zLogCollectorQuery = z.object({
 export const zLogCollectorResponse = zStacksCollectorStatus;
 
 /**
- * Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings.
+ * Container settings for installation or maintenance. For check-external provide Name, for connect include the verified FileSHA.
  */
-export const zLogCollectorActionBody = zRuntimeoptionsOptions;
+export const zLogCollectorActionBody = zStacksCollectorPayload;
 
 export const zLogCollectorActionQuery = z.object({
   environmentId: z.int(),
@@ -8714,6 +8742,9 @@ export const zLogCollectorActionQuery = z.object({
     'upgrade',
     'downgrade',
     'configure',
+    'check-external',
+    'connect',
+    'disconnect',
   ]),
 });
 

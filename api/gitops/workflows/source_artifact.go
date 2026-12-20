@@ -251,6 +251,15 @@ func SaveWorkflowGitConfig(tx gitSourceStore, userContext source.UserContext, wo
 		return fmt.Errorf("source %d has no git configuration", oldSourceID)
 	}
 
+	// Recheck the live source in this transaction. The source may have
+	// been linked or rotated while a stack operation was in flight.
+	connectionChanged := !cfg.Authentication.Equal(src.Git.Authentication) || cfg.TLSSkipVerify != src.Git.TLSSkipVerify
+	if (cfg.URL != src.Git.URL || connectionChanged) &&
+		((src.Git.Authentication != nil && src.Git.Authentication.GitCredentialID != 0) ||
+			(cfg.Authentication != nil && cfg.Authentication.GitCredentialID != 0)) {
+		return fmt.Errorf("linked Git source connection changed, refresh the stack and try again")
+	}
+
 	newSourceID := oldSourceID
 
 	if cfg.URL != src.Git.URL {
@@ -268,7 +277,7 @@ func SaveWorkflowGitConfig(tx gitSourceStore, userContext source.UserContext, wo
 		}
 
 		newSourceID = newSrc.ID
-	} else if !gitAuthEqual(cfg.Authentication, src.Git.Authentication) || cfg.TLSSkipVerify != src.Git.TLSSkipVerify {
+	} else if connectionChanged {
 		src.Git.Authentication = cfg.Authentication
 		src.Git.TLSSkipVerify = cfg.TLSSkipVerify
 
@@ -283,14 +292,6 @@ func SaveWorkflowGitConfig(tx gitSourceStore, userContext source.UserContext, wo
 		Path:     cfg.ConfigFilePath,
 		Hash:     cfg.ConfigHash,
 	})
-}
-
-func gitAuthEqual(a, b *gittypes.GitAuthentication) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-
-	return *a == *b
 }
 
 // SaveWorkflowArtifact replaces the ArtifactFile referencing oldSourceID on the Artifact matched by

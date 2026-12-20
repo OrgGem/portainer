@@ -44,7 +44,15 @@ function confirmed(
   )
     return false;
   if (current.SyncState === 'Paused')
-    return request.action === 'stop' && current.Paused && !current.Running;
+    return (
+      request.action === 'stop' &&
+      current.Paused &&
+      (current.External
+        ? current.Running &&
+          current.AppliedRevision === current.DesiredRevision &&
+          (current.AppliedRevision ?? 0) >= request.Revision
+        : !current.Running)
+    );
   return (
     current.Running &&
     current.SyncState === 'Synced' &&

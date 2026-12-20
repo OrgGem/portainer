@@ -8,12 +8,14 @@ import { withTestRouter } from '@/react/test-utils/withRouter';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
 
 import {
+  changeCodec,
   field,
   preview,
   presets,
   validate,
   readSample,
   readPostgresSample,
+  selectLogField,
   postgresExample,
   sampleDecision,
   validateFilter,
@@ -52,6 +54,52 @@ test('formats typed fields, missing values and CSV special characters', () => {
   expect(
     preview(presets[4].Format, readSample(example), false).output
   ).toContain('\tstdout\t');
+});
+
+test('raw lines retain punctuation and spaces, remove a single quote pair and escape line breaks', () => {
+  const format = changeCodec(presets[0].Format, 'LOG');
+  function renderLine(message: string) {
+    return preview(format, { message }, false, true).output;
+  }
+  expect(renderLine('"=42, "ok"\r\nnext"')).toBe('=42, "ok"\\r\\nnext');
+  expect(renderLine('""ok""')).toBe('"ok"');
+  expect(renderLine(' "ok" ')).toBe(' "ok" ');
+  expect(renderLine('ok"')).toBe('ok"');
+  expect(renderLine('"')).toBe('"');
+  expect(renderLine('password=secret')).toBe('password=[REDACTED]');
+  expect(renderLine('"token=secret"')).toBe('token=[REDACTED]');
+  const fallback = { ...field('message'), Default: '"token=secret"' };
+  expect(preview({ ...format, Fields: [fallback] }, {}, false).output).toBe(
+    'token=[REDACTED]'
+  );
+});
+
+test('raw output selects one string field and preserves unselected mappings', () => {
+  const format = changeCodec(presets[0].Format, 'LOG');
+  expect(format.Fields.filter((f) => f.Enabled)).toEqual([field('message')]);
+  expect(format.Fields[0]).toEqual({ ...field('timestamp'), Enabled: false });
+  expect(presets[0].Format.Fields[0].Enabled).toBe(true);
+  const custom = { ...field('app.status', 0), Name: 'code', Default: '500' };
+  const selected = selectLogField(
+    { ...format, Fields: [field('message'), custom] },
+    1
+  );
+  expect(validate(selected)).toBe('');
+  expect(selected.Fields[1]).toEqual({ ...custom, Type: 'string' });
+  expect(preview(selected, { 'app.status': 200 }, false).output).toBe('200');
+  expect(preview(selected, {}, false).output).toBe('500');
+});
+
+test('raw format prefers message over a timestamp but keeps a single selected string', () => {
+  const disabled = { ...field('message'), Enabled: false };
+  const original = {
+    Codec: 'CSV',
+    Separator: '|',
+    Fields: [field('timestamp'), disabled],
+  };
+  expect(changeCodec(original, 'LOG').Fields[1]).toEqual(field('message'));
+  const custom = { ...original, Fields: [field('app.line'), disabled] };
+  expect(changeCodec(custom, 'LOG')).toEqual({ ...custom, Codec: 'LOG' });
 });
 
 test('edits and saves a scoped rule without sending preview data', async () => {
@@ -146,7 +194,8 @@ test('edits and saves a scoped rule without sending preview data', async () => {
   await user.selectOptions(screen.getByLabelText('Match conditions'), 'OR');
   expect(screen.getByText('Sample matches filter')).toBeVisible();
   await user.selectOptions(screen.getByLabelText('Input'), 'text');
-  expect(save).toBeDisabled();
+  expect(save).toBeEnabled();
+  expect(screen.getByLabelText('Filter field 1')).toHaveValue('app.user');
   await user.selectOptions(screen.getByLabelText('Input'), 'postgres');
   await user.click(save);
   await waitFor(() => expect(saved).toHaveLength(2));
@@ -163,7 +212,7 @@ test('edits and saves a scoped rule without sending preview data', async () => {
   expect(screen.queryByLabelText('Filter value 1')).not.toBeInTheDocument();
 });
 
-test('filters the inventory by replica id and environment', async () => {
+test('filters the inventory by replica id, environment and raw output', async () => {
   const requests: URLSearchParams[] = [];
   server.use(
     http.get('/api/stacks/log-mappings', ({ request }) => {
@@ -193,6 +242,9 @@ test('filters the inventory by replica id and environment', async () => {
   await user.click(screen.getByText('All rules for abc123'));
   await waitFor(() => expect(requests.at(-1)?.get('q')).toBe('abc123'));
   expect(requests.at(-1)?.get('environmentId')).toBe('7');
+  await user.selectOptions(screen.getByLabelText('Format'), 'LOG');
+  await user.click(screen.getByRole('button', { name: 'Apply filters' }));
+  await waitFor(() => expect(requests.at(-1)?.get('codec')).toBe('LOG'));
 });
 
 test('PostgreSQL samples distinguish completed statements, SQL errors and other events', () => {

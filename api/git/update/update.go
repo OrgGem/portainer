@@ -10,7 +10,6 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/filesystem"
-	"github.com/portainer/portainer/api/git"
 	gittypes "github.com/portainer/portainer/api/git/types"
 	"github.com/rs/zerolog/log"
 )
@@ -27,7 +26,10 @@ func UpdateGitObject(ctx context.Context, gitService portainer.GitService, objId
 		Str("object", objId).
 		Msg("the object has a git config, try to poll from git repository")
 
-	username, password := git.GetCredentials(gitConfig.Authentication)
+	username, password, err := gittypes.ResolveCredentials(gitConfig.Authentication, gitConfig.URL, gitConfig.TLSSkipVerify)
+	if err != nil {
+		return false, "", err
+	}
 
 	fetchCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	newHash, err := gitService.LatestCommitID(

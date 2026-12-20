@@ -18,6 +18,7 @@ import { parseAxiosError } from '@/portainer/services/axios/axios';
 
 import { DailySchedules } from './DailyFiles';
 import { DeliveryPanel } from './DeliveryPanel';
+import { ExternalMounts, ExternalVectorSetup } from './ExternalVector';
 import { Environment } from './format';
 import styles from './Logs.module.css';
 
@@ -36,8 +37,12 @@ const actions = {
   stop: 'Stop Vector',
   sync: 'Sync configuration',
   remove: 'Remove collector',
+  disconnect: 'Disconnect Vector',
 };
-type Action = LogCollectorActionData['query']['action'];
+type Action = Exclude<
+  LogCollectorActionData['query']['action'],
+  'check-external' | 'connect'
+>;
 type PendingAction = Action | 'change-image';
 
 const confirmation: Record<PendingAction, string> = {
@@ -65,7 +70,52 @@ const confirmation: Record<PendingAction, string> = {
   stop: 'Pause log delivery for every stack on this host. Missed events will not be replayed.',
   sync: 'Apply the latest rules and wait for Vector to confirm. Collectors without hot reload will restart and may miss events.',
   start: 'Resume continuous delivery for all enabled rules on this host.',
+  disconnect:
+    'Release the collector registration. The container, mounts and idle configuration will stay on the Docker host.',
 };
+
+const externalActions = {
+  ...actions,
+  stop: 'Pause log routes',
+  start: 'Resume log routes',
+};
+
+const externalConfirmation = {
+  ...confirmation,
+  stop: 'Apply an idle configuration to pause all Portainer log routes on this host. The container keeps running. Events during the pause are not replayed.',
+  start: 'Reload Vector with the currently approved log routes.',
+  sync: 'Apply the latest configuration and wait for Vector to confirm the reload. The container keeps running.',
+};
+
+function externalControls(
+  data: LogCollectorResponse & { DailyWorkers?: Record<string, unknown> }
+): PendingAction[] {
+  if (data.Offline) return [];
+  const blockingRules = data.Missing
+    ? data.BlockingRules?.filter((id) => !data.StoppingRules?.includes(id))
+    : data.BlockingRules;
+  const idle =
+    !blockingRules?.length && !Object.keys(data.DailyWorkers || {}).length;
+  if (data.Missing) return idle ? ['disconnect'] : [];
+  if (!data.Running) return [];
+  const controls: PendingAction[] = ['sync'];
+  if (!data.Paused) controls.push('stop');
+  else if (data.SyncState === 'Paused' && !data.PendingStop && !data.Problem)
+    controls.push('start');
+  if (
+    idle &&
+    !data.PendingStop &&
+    !data.ActiveRoutes?.length &&
+    !data.PendingRoutes?.length &&
+    !data.Problem &&
+    data.AppliedRevision &&
+    data.AppliedRevision === data.DesiredRevision &&
+    (data.SyncState === 'Paused' || data.SyncState === 'Synced')
+  ) {
+    controls.push('disconnect');
+  }
+  return controls;
+}
 
 export function CollectorPanel({
   environments,
@@ -112,6 +162,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   const client = useQueryClient();
   const [check, setCheck] = useState<LogCollectorResponse>();
   const [pending, confirm] = useState<PendingAction>();
+  const [setupExternal, setSetupExternal] = useState(false);
   const [selectedImage, setSelectedImage] = useState('');
   const [runtime, setRuntime] = useState<ContainerOptions>();
   const trimmedImage = selectedImage.trim();
@@ -135,6 +186,13 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
     refetchOnWindowFocus: false,
   });
   const data = query.data;
+  function updated(next: LogCollectorResponse) {
+    setSetupExternal(false);
+    client.setQueryData(key, next);
+    client.invalidateQueries(['log-runtime', environmentId]);
+    client.invalidateQueries(['log-elasticsearch', environmentId]);
+    client.invalidateQueries(['log-mappings']);
+  }
   const change = useMutation({
     mutationFn: async (action: PendingAction) => {
       try {
@@ -161,6 +219,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               action: apiAction,
               hostId: data.HostID,
               containerId:
+                data.External ||
                 action === 'configure' ||
                 action === 'upgrade' ||
                 action === 'downgrade' ||
@@ -187,9 +246,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       ) {
         setSelectedImage('');
       }
-      client.setQueryData(key, state);
-      client.invalidateQueries(['log-runtime', environmentId]);
-      client.invalidateQueries(['log-mappings']);
+      updated(state);
     },
     onSettled: () => {
       confirm(undefined);
@@ -202,6 +259,23 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         {query.isLoading ? 'Checking Docker…' : 'Cannot contact Docker.'}
       </p>
     );
+  const canConnect =
+    !!data.HostID && !data.ContainerID && !data.Offline && !data.LocalPilot;
+  if (canConnect && setupExternal && data.HostID) {
+    return (
+      <ExternalVectorSetup
+        key={data.HostID}
+        environmentId={environmentId}
+        hostId={data.HostID}
+        cancel={() => setSetupExternal(false)}
+        refresh={(next) => {
+          if (next) updated(next);
+          query.refetch();
+        }}
+      />
+    );
+  }
+  const external = data.External;
   const readers = Object.values(data.Readers || {}).reduce(
     (total, n) => total + n,
     0
@@ -220,7 +294,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
   const available: PendingAction[] = [];
   const canPickInstallImage = Boolean(
     (data.HostID && !data.ContainerID && !data.Problem) ||
-    (data.ContainerID && data.Missing && !data.ImageChange)
+    (!external && data.ContainerID && data.Missing && !data.ImageChange)
   );
   if (data.HostID && !data.ContainerID && !data.Problem) {
     if (data.LocalPilot) {
@@ -228,7 +302,9 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       if (report && report.Blockers?.length === 0) available.push('migrate');
     } else available.push('install');
   }
-  if (data.ImageChange) {
+  if (external) {
+    available.push(...externalControls(data));
+  } else if (data.ImageChange) {
     // The server resolves interrupted image maintenance on reconciliation.
   } else if (data.ContainerID && data.Missing) available.push('install');
   else if (data.ContainerID) {
@@ -285,17 +361,34 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               ? 'Missing'
               : data.Problem && !data.Running
                 ? 'Check collector'
-                : data.Running
-                  ? 'Running'
-                  : data.Paused
-                    ? 'Paused'
-                    : data.ContainerID
-                      ? 'Stopped'
-                      : 'Not installed'}
+                : external && data.Paused && data.SyncState === 'Paused'
+                  ? 'Routes paused'
+                  : data.Running
+                    ? 'Running'
+                    : data.Paused
+                      ? 'Paused'
+                      : data.ContainerID
+                        ? 'Stopped'
+                        : 'Not installed'}
         </span>
         <strong>
-          Vector {data.ImageVersion || (data.ContainerID ? '' : '0.63.0')}
+          {external
+            ? `External Vector · ${external.Name}`
+            : `Vector ${data.ImageVersion || (data.ContainerID ? '' : '0.63.0')}`}
         </strong>
+        {canConnect && (
+          <button
+            type="button"
+            className="btn btn-default"
+            disabled={change.isLoading || !!pending}
+            onClick={() => {
+              change.reset();
+              setSetupExternal(true);
+            }}
+          >
+            Connect external Vector
+          </button>
+        )}
         {data.Running && <span>{readers} configured replica routes</span>}
         {!!data.Applied && (
           <span className="text-muted text-sm">
@@ -332,7 +425,10 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
       )}
       {!!data.BlockingRules?.length && (
         <details>
-          <summary>{data.BlockingRules.length} rules blocking removal</summary>
+          <summary>
+            {data.BlockingRules.length} rules blocking{' '}
+            {external ? 'disconnect' : 'removal'}
+          </summary>
           <ul>
             {data.BlockingRules.map((id) => (
               <li key={id}>
@@ -370,7 +466,8 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           {data.ContainerID && (
             <>
               {' '}
-              · portainer-vector · <code>{data.ContainerID.slice(0, 12)}</code>
+              · {external?.ContainerName ?? 'portainer-vector'} ·{' '}
+              <code>{data.ContainerID.slice(0, 12)}</code>
             </>
           )}
           {data.InstalledImage && (
@@ -379,6 +476,17 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
             </div>
           )}
         </div>
+      )}
+      {external && (
+        <>
+          <ExternalMounts collector={external} />
+          <p className="text-sm">
+            Portainer controls <code>/config/managed.json</code> and reloads
+            Vector. Manage the container and its mounts on the Docker host. Stop
+            all rules and daily schedules and remove any Elasticsearch API key
+            before disconnecting.
+          </p>
+        </>
       )}
       {data.LocalPilot && (
         <p>
@@ -465,7 +573,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
         </p>
       )}
       <DailySchedules environmentId={environmentId} collector={data} />
-      {data.Volume && (
+      {!external && data.Volume && (
         <div className="break-all text-sm">
           Host exports · <code>{data.LocalExportRoot || data.Volume}</code>{' '}
           mounted at <code>/exports</code>. Monitor free space on this host.
@@ -517,6 +625,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           )}
         </>
       ) : (
+        !external &&
         data.ContainerID && (
           <>
             <SettingsSummary options={data.Runtime} />
@@ -538,10 +647,11 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               change.isLoading ||
               !!pending ||
               (a === 'configure' && !runtime && !data.Problem) ||
-              (!!runtime &&
+              (!external &&
+                !!runtime &&
                 available.includes('configure') &&
                 a !== 'configure') ||
-              (!!runtime && !!settingsError(runtime)) ||
+              (!external && !!runtime && !!settingsError(runtime)) ||
               ((a === 'install' || a === 'preflight' || a === 'migrate') &&
                 imageInvalid)
             }
@@ -560,7 +670,7 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
               }
             }}
           >
-            {actions[a]}
+            {external ? externalActions[a] : actions[a]}
           </button>
         ))}
         <button
@@ -572,9 +682,18 @@ function DockerCollector({ environmentId }: { environmentId: number }) {
           Refresh
         </button>
       </div>
-      {pending && (
+      {pending && available.includes(pending) && (
         <div className={styles.estimate}>
-          <p>{confirmation[pending]}</p>
+          {data.Missing && pending === 'disconnect' ? (
+            <p role="alert">
+              Disconnect the missing collector? Remove stale managed.json and
+              Elasticsearch key files from the original mounts before reuse.
+            </p>
+          ) : (
+            <p>
+              {external ? externalConfirmation[pending] : confirmation[pending]}
+            </p>
+          )}
           {(pending === 'install' || pending === 'migrate') && (
             <p className="break-all text-sm">
               Image ·{' '}

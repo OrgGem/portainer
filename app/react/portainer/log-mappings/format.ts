@@ -34,8 +34,8 @@ export type LogFilter = Required<Omit<LogexportFilter, 'Conditions'>> & {
   Conditions: FilterCondition[];
 };
 export type Definition = Required<
-  Omit<LogexportDefinition, 'Filter' | 'Format'>
-> & { Filter?: LogFilter; Format: Format };
+  Omit<LogexportDefinition, 'Filter' | 'Format' | 'ContainerIDs'>
+> & { ContainerIDs?: string[]; Filter?: LogFilter; Format: Format };
 export type Rule = Required<
   Omit<LogexportRule, 'Definition' | 'Previous' | 'EnabledBy' | 'EnabledAt'>
 > & {
@@ -67,14 +67,31 @@ export type Details = Environment & {
   Sources: Source[];
   Config: Config;
 };
+export type ArchiveVersion = {
+  Version: number;
+  Codec: string;
+  Service: string;
+  Fields: {
+    Time: boolean;
+    ContainerID: boolean;
+    ContainerName: boolean;
+    Stream: boolean;
+  };
+};
 export type Row = Required<
   Omit<
     StacksLogRow,
-    'ConditionCount' | 'FilterMode' | 'SyncState' | 'Environment' | 'Containers'
+    | 'ConditionCount'
+    | 'FilterMode'
+    | 'SyncState'
+    | 'Environment'
+    | 'Containers'
+    | 'ArchiveVersions'
   >
 > &
   Pick<StacksLogRow, 'ConditionCount' | 'FilterMode' | 'SyncState'> & {
     Environment: Environment;
+    ArchiveVersions?: ArchiveVersion[];
     Containers: Replica[];
   };
 type Inventory = Pick<StacksLogMappingViews, 'Global'> & {
@@ -244,6 +261,13 @@ function preset(
     },
   };
 }
+export const containerArchive = preset(
+  'container-archive',
+  'Container archive JSON',
+  'JSONL',
+  'timestamp container_id container_name service stream level message'
+);
+
 export const presets = [
   preset(
     'application',
@@ -301,7 +325,62 @@ export const presets = [
     'JSONL',
     'timestamp app.client_ip app.method app.path app.status app.bytes app.duration_ms app.target app.backend'
   ),
+  containerArchive,
+  preset('raw-text', 'Raw text', 'LOG', 'message'),
 ];
+
+export function selectLogField(format: Format, index: number): Format {
+  return {
+    ...format,
+    Codec: 'LOG',
+    Fields: format.Fields.map((f, i) =>
+      i === index
+        ? { ...f, Enabled: true, Type: 'string' }
+        : { ...f, Enabled: false }
+    ),
+  };
+}
+
+export function changeCodec(format: Format, Codec: string): Format {
+  if (Codec !== 'LOG') return { ...format, Codec };
+  if (!format.Fields.length)
+    return { ...format, Codec, Fields: [field('message')] };
+  // Keep an existing single string mapping. Otherwise prefer message content
+  // over metadata, even when the previous format had disabled that row.
+  const enabled = format.Fields.filter((f) => f.Enabled);
+  if (enabled.length === 1 && enabled[0].Type === 'string')
+    return selectLogField(format, format.Fields.indexOf(enabled[0]));
+  const choice =
+    enabled.find((f) => f.Source === 'message') ??
+    enabled.find((f) => f.Source === 'app.message') ??
+    format.Fields.find(
+      (f) => f.Source === 'message' || f.Source === 'app.message'
+    ) ??
+    enabled.find((f) => f.Type === 'string') ??
+    enabled[0] ??
+    format.Fields[0];
+  return selectLogField(format, format.Fields.indexOf(choice));
+}
+
+// The collector partitions a stack archive by service. Identifying a replica
+// requires Docker metadata even when an application uses the same output name.
+export function withSearchFields(fields: Field[], stack: boolean) {
+  const sources = stack ? ['timestamp', 'container_id'] : ['timestamp'];
+  return sources.reduce((result, source) => {
+    const item = field(source);
+    function matches(f: Field) {
+      return f.Source === source && f.Type === item.Type;
+    }
+    if (result.some((f) => f.Enabled && matches(f))) return result;
+    const saved = result.find(matches);
+    if (saved && !result.some((f) => f.Enabled && f.Name === saved.Name)) {
+      return result.map((f) => (f === saved ? { ...f, Enabled: true } : f));
+    }
+    for (let i = 2; result.some((f) => f.Name === item.Name); i += 1)
+      item.Name = `${source}_${i}`;
+    return [...result, item];
+  }, fields);
+}
 
 export const postgresExample = JSON.stringify(
   {
@@ -409,10 +488,20 @@ export function sampleDecision(
   if (results.includes(any)) return any;
   return results.includes(undefined) ? undefined : !any;
 }
-function convert(value: unknown, type: string) {
+function convert(value: unknown, type: string, codec?: string) {
   if (value === undefined || value === null) return null;
   const s = String(value);
-  if (type === 'string') return redactValue(s);
+  if (type === 'string') {
+    // Redaction can consume the closing quote of a sensitive assignment.
+    if (
+      codec === 'LOG' &&
+      s.length >= 2 &&
+      s.startsWith('"') &&
+      s.endsWith('"')
+    )
+      return redactValue(s.slice(1, -1));
+    return redactValue(s);
+  }
   if (type === 'boolean')
     return ['true', 'false'].includes(s) ? s === 'true' : null;
   if (type === 'timestamp')
@@ -436,6 +525,11 @@ function cell(value: unknown, sep: string, managed: boolean) {
     : s;
 }
 export function validate(format: Format) {
+  if (format.Codec === 'LOG') {
+    const enabled = format.Fields.filter((f) => f.Enabled);
+    if (enabled.length !== 1 || enabled[0].Type !== 'string')
+      return 'Raw text requires exactly one enabled string field.';
+  }
   const used = new Set<string>();
   for (const [i, f] of format.Fields.entries()) {
     const keys = f.Source.split('.');
@@ -459,6 +553,7 @@ export function validate(format: Format) {
   }
   return used.size ? '' : 'Enable at least one field.';
 }
+
 export function preview(
   format: Format,
   data: Record<string, unknown>,
@@ -471,10 +566,10 @@ export function preview(
   const values = fields.map((f) => {
     if (sensitivePath.test(f.Source))
       return f.Type === 'string' ? '[REDACTED]' : null;
-    const value = convert(data[f.Source], f.Type);
+    const value = convert(data[f.Source], f.Type, format.Codec);
     if (value !== null) return value;
     missing += 1;
-    return f.Default === '' ? null : convert(f.Default, f.Type);
+    return f.Default === '' ? null : convert(f.Default, f.Type, format.Codec);
   });
   const sep = format.Codec === 'TSV' ? '\t' : format.Separator;
   const output =
@@ -484,6 +579,10 @@ export function preview(
           null,
           pretty ? 2 : 0
         )
-      : values.map((v) => cell(v, sep, managed)).join(sep);
+      : format.Codec === 'LOG'
+        ? String(values[0] ?? '')
+            .replace(/\r/g, '\\r')
+            .replace(/\n/g, '\\n')
+        : values.map((v) => cell(v, sep, managed)).join(sep);
   return { output, missing, names, values };
 }

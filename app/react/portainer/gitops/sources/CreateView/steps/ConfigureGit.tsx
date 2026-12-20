@@ -14,7 +14,8 @@ import { Authentication } from './Authentication';
 import { ConnectionTest } from './ConnectionTest';
 
 export function ConfigureGit() {
-  const { values, setFieldValue, errors } = useFormikContext<FormValues>();
+  const { values, setFieldValue, setValues, errors } =
+    useFormikContext<FormValues>();
 
   if (values.type !== 'git') {
     return null;
@@ -35,7 +36,19 @@ export function ConfigureGit() {
           data-cy="repository-url-input"
           placeholder="https://github.com/org/repo"
           required
-          onChange={({ target: { value } }) => setFieldValue('git.url', value)}
+          onChange={({ target: { value } }) =>
+            setValues((old) => ({
+              ...old,
+              git: {
+                ...old.git,
+                url: value,
+                authentication: {
+                  ...old.git.authentication,
+                  credentialId: undefined,
+                },
+              },
+            }))
+          }
         />
       </FormControl>
 
@@ -43,6 +56,7 @@ export function ConfigureGit() {
         label="Skip TLS Verification"
         labelClass="col-sm-3 col-lg-2"
         name="TLSSkipVerify"
+        disabled={values.git.authentication.mode === 'saved'}
         checked={values.git.tlsSkipVerify || false}
         onChange={(value) => setFieldValue('git.tlsSkipVerify', value)}
         tooltip="Enabling this will allow skipping TLS validation for any self-signed certificate."

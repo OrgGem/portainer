@@ -2,6 +2,8 @@ package git
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -35,9 +37,8 @@ type Service struct {
 	git   RepoManager
 
 	cacheEnabled bool
-	// Cache the result of repository refs, key is repository URL
-	repoRefCache *lru.Cache
-	// Cache the result of repository file tree, key is the concatenated string of repository URL and ref value
+	// Cache refs and files per repository, credential and query.
+	repoRefCache  *lru.Cache
 	repoFileCache *lru.Cache
 }
 
@@ -180,8 +181,9 @@ func (service *Service) ListRefsWithAuth(
 		// Should remove the cache explicitly, so that the following normal list can show the correct result
 		service.repoRefCache.Remove(cacheKey)
 		// Remove file caches pointed to the same repository
+		prefix := repositoryCachePrefix(repositoryURL)
 		for _, fileCacheKey := range service.repoFileCache.Keys() {
-			if key, ok := fileCacheKey.(string); ok && strings.HasPrefix(key, repositoryURL) {
+			if key, ok := fileCacheKey.(string); ok && strings.HasPrefix(key, prefix) {
 				service.repoFileCache.Remove(key)
 			}
 		}
@@ -316,9 +318,20 @@ func (service *Service) purgeCache() {
 	}
 }
 
-// GenerateCacheKey generates a cache key from the given parts.
-func GenerateCacheKey(names ...string) string {
-	return strings.Join(names, "-")
+// Keep credentials (including userinfo in legacy URLs) out of long-lived
+// cache and singleflight keys. A repository prefix allows targeted refresh.
+func repositoryCachePrefix(repositoryURL string) string {
+	return fmt.Sprintf("%x:", sha256.Sum256([]byte(repositoryURL)))
+}
+
+func GenerateCacheKey(repositoryURL string, parts ...string) string {
+	h := sha256.New()
+	for _, part := range parts {
+		// Length framing keeps different username/token pairs distinct.
+		fmt.Fprintf(h, "%d:%s", len(part), part)
+	}
+
+	return repositoryCachePrefix(repositoryURL) + fmt.Sprintf("%x", h.Sum(nil))
 }
 
 func matchExtensions(target string, exts []string) bool {

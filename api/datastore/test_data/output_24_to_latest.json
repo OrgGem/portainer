@@ -100,8 +100,10 @@
   ],
   "extension": null,
   "gitDeploymentRuns": null,
+  "git_credentials": null,
   "helm_user_repository": null,
   "logExportDrafts": null,
+  "networkMaps": null,
   "pending_actions": null,
   "registries": [
     {
@@ -859,6 +861,7 @@
       "Name": "hello"
     }
   ],
+  "trafficGateways": null,
   "tunnel_server": {
     "PrivateKeySeed": ""
   },

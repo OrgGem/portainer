@@ -34,7 +34,7 @@ type manifest struct {
 	Rows, Bytes                               int64
 }
 
-var hourFile = regexp.MustCompile(`^([01][0-9]|2[0-3])(?:\.replay-[0-9a-f]{64})?\.(jsonl|csv|tsv)$`)
+var hourFile = regexp.MustCompile(`^([01][0-9]|2[0-3])(?:\.replay-[0-9a-f]{64})?\.(jsonl|csv|tsv|log)$`)
 
 func realDirectory(root *os.Root, dir string) error {
 	prefix := ""
@@ -352,6 +352,10 @@ func (j Job) Run(archive, output, date string, now time.Time) (Result, error) {
 		return res, nil
 	}
 	projection, _ := json.Marshal([]Trim{j.Left, j.Right})
+	if j.delimitedToLog() {
+		// Rebuild daily files that were published before single-cell decoding.
+		projection = append(projection, "decode-single-cell"...)
+	}
 	key := fmt.Sprintf("%x", sha256.Sum256(projection))
 	if exists && old.Pending == "" && old.Projection == key && slices.Equal(old.Segments, list) {
 		res.Rows, res.Bytes, res.Status = old.Rows, old.Bytes, "Unchanged"

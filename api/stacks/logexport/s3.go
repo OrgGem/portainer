@@ -94,7 +94,7 @@ func (c Config) S3Target(catalog []S3Target, env portainer.EndpointID, id string
 }
 
 func ContentType(ext string) string {
-	return map[string]string{"json": "application/json", "jsonl": "application/x-ndjson", "csv": "text/csv", "tsv": "text/tab-separated-values"}[ext]
+	return map[string]string{"json": "application/json", "jsonl": "application/x-ndjson", "csv": "text/csv", "tsv": "text/tab-separated-values", "log": "text/plain"}[ext]
 }
 
 // The Go SDK and Vector use the same workload identity. Do not fall back to

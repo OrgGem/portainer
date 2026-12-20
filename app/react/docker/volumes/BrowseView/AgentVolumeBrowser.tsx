@@ -8,6 +8,9 @@ import { EnvironmentType } from '@/react/portainer/environments/types';
 import { createPersistedStore } from '@@/datatables/types';
 import { useTableState } from '@@/datatables/useTableState';
 
+import { CreateDirectory } from './CreateDirectory';
+import { VolumeUpload } from './VolumeUpload';
+import { validVolumeName } from './volumePaths';
 import { VolumeTextEditor } from './VolumeTextEditor';
 
 const tableKey = 'host-browser';
@@ -16,8 +19,9 @@ const settingsStore = createPersistedStore(tableKey, 'Name');
 
 interface Props extends Omit<
   ComponentProps<typeof FilesTable>,
-  'onSearchChange' | 'tableState' | 'title' | 'onEditText'
+  'writeActions' | 'tableState' | 'title' | 'onEditText'
 > {
+  isUploadAllowed: boolean;
   relativePath: string;
   endpointId: number;
   volumeId: string;
@@ -32,7 +36,6 @@ export function AgentVolumeBrowser({
   onBrowse,
   onDelete,
   onDownload,
-  onFileSelectedForUpload,
   onGoToParent,
   onRename,
   isUploadAllowed,
@@ -43,9 +46,13 @@ export function AgentVolumeBrowser({
 }: Props) {
   const tableState = useTableState(settingsStore, tableKey);
   const environmentQuery = useEnvironment(endpointId);
-  const canEditText =
+  const type = environmentQuery.data?.Type;
+  const canWrite =
     isUploadAllowed &&
-    environmentQuery.data?.Type === EnvironmentType.AgentOnDocker;
+    validVolumeName(volumeId) &&
+    (type === EnvironmentType.AgentOnDocker ||
+      type === EnvironmentType.EdgeAgentOnDocker);
+  const canEditText = canWrite && type === EnvironmentType.AgentOnDocker;
   const [editing, setEditing] = useState<FileData | null>(null);
   const filePath = editing
     ? `${relativePath === '/' ? '' : relativePath}/${editing.Name}`
@@ -62,8 +69,27 @@ export function AgentVolumeBrowser({
         onBrowse={onBrowse}
         onDownload={onDownload}
         onDelete={onDelete}
-        isUploadAllowed={isUploadAllowed}
-        onFileSelectedForUpload={onFileSelectedForUpload}
+        writeActions={
+          canWrite && (
+            <>
+              <CreateDirectory
+                key={relativePath}
+                endpointId={endpointId}
+                volumeId={volumeId}
+                relativePath={relativePath}
+                nodeName={nodeName}
+                onComplete={onFileSaved}
+              />
+              <VolumeUpload
+                endpointId={endpointId}
+                volumeId={volumeId}
+                relativePath={relativePath}
+                nodeName={nodeName}
+                onComplete={onFileSaved}
+              />
+            </>
+          )
+        }
         onGoToParent={onGoToParent}
         onEditText={canEditText ? setEditing : undefined}
       />

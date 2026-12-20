@@ -332,9 +332,10 @@ function DailyForm({
           </label>
           <div className="text-sm">
             Use <code>{'{YYYYMMDD}'}</code> or <code>{'{YYYY}-{MM}-{DD}'}</code>
-            . <code>{'{ext}'}</code> keeps the source extension. Use{' '}
-            <code>.log</code> for plain text or omit the extension. Changing the
-            name does not convert the codec.
+            . <code>{'{ext}'}</code> keeps the source extension. A{' '}
+            <code>.log</code> filename removes the outer CSV or TSV quotes from
+            single-field records before trimming. Other records keep their
+            encoding.
           </div>
           <div className="grid gap-3 md:grid-cols-3">
             <label>
@@ -483,10 +484,7 @@ function DailyForm({
           </small>
           {sample && (
             <div>
-              Trimmed line{' '}
-              <code className={styles.output}>
-                {JSON.stringify(preview.Line)}
-              </code>
+              Trimmed line <code className={styles.output}>{preview.Line}</code>
             </div>
           )}
         </div>

@@ -122,11 +122,12 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		}
 	}
 	var options *runtimeoptions.Options
+	var external *externalRequest
 	action := "status"
 	requestedImage := normalizeCollectorImage(q.Get("image"))
 	if r.Method == http.MethodPost {
 		action = q.Get("action")
-		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade", "configure"}, action) || q.Get("hostId") == "" {
+		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade", "configure", "check-external", "connect", "disconnect"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
 		if r.Body != nil {
@@ -136,10 +137,17 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 			}
 			if len(bytes.TrimSpace(raw)) > 0 {
 				r.Body = io.NopCloser(bytes.NewReader(raw))
-				if !slices.Contains([]string{"install", "preflight", "migrate", "configure"}, action) || decodeControlPayload(w, r, &options, 65536) != nil || options == nil {
+				if action == "check-external" || action == "connect" {
+					if decodeControlPayload(w, r, &external, 4096) != nil || external == nil || !external.valid(action) {
+						return httperror.BadRequest("Provide a connection name and the checked configuration digest when connecting", nil)
+					}
+				} else if !slices.Contains([]string{"install", "preflight", "migrate", "configure"}, action) || decodeControlPayload(w, r, &options, 65536) != nil || options == nil {
 					return httperror.BadRequest("Invalid collector container settings", nil)
 				}
 			}
+		}
+		if (action == "check-external" || action == "connect") && external == nil {
+			return httperror.BadRequest("External Vector connection settings required", nil)
 		}
 		if action == "configure" && options == nil {
 			return httperror.BadRequest("Container settings required", nil)
@@ -159,8 +167,11 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	status := h.manageCollectorWithImage(ctx, ep, action, q.Get("hostId"), q.Get("containerId"), requestedImage, options)
+	status := h.manageCollectorAction(ctx, ep, action, q.Get("hostId"), q.Get("containerId"), requestedImage, options, external)
 	status.Runtime = status.Runtime.Public()
+	status.ElasticConnection = nil
+	status.ElasticRetiredKey = ""
+	status.ExternalStagedSHA = ""
 	if status.ContainerID != "" {
 		status.InstalledImage = resolveCollectorImage(status.InstalledImage)
 		status.ImageVersion = imageVersion(status.InstalledImage)
@@ -374,12 +385,11 @@ func jsonFileSegment(cfg container.LogConfig) int64 {
 }
 
 func (h *Handler) collectorRoutes(ctx context.Context, d *client.Client, ep *portainer.Endpoint, c logexport.Config) ([]logexport.CollectorRoute, error) {
-	targets, err := h.exportTargetsWithClient(ctx, d, ep, c, "")
+	reg, err := h.registration(ep.ID)
 	if err != nil {
 		return nil, err
 	}
-
-	reg, err := h.registration(ep.ID)
+	targets, err := h.exportTargetsWithClient(ctx, d, ep, c, "", reg)
 	if err != nil {
 		return nil, err
 	}
@@ -424,6 +434,10 @@ func (h *Handler) manageCollectorForID(ctx context.Context, ep *portainer.Endpoi
 	return h.manageCollectorWithImage(ctx, ep, action, hostID, expectedID, "", nil)
 }
 func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.Endpoint, action, hostID, expectedID, requestedImage string, options *runtimeoptions.Options) (status collectorStatus) {
+	return h.manageCollectorAction(ctx, ep, action, hostID, expectedID, requestedImage, options, nil)
+}
+
+func (h *Handler) manageCollectorAction(ctx context.Context, ep *portainer.Endpoint, action, hostID, expectedID, requestedImage string, options *runtimeoptions.Options, external *externalRequest) (status collectorStatus) {
 	lock := h.collectorLock(ep.ID)
 	lock.Lock()
 	defer lock.Unlock()
@@ -449,6 +463,15 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		return fail("Cannot load collector registration")
 	}
 	status.collectorRegistration = reg
+	if reg.External != nil {
+		if !externalActionAllowed(action, reg.ContainerID, expectedID) {
+			return fail("Confirm the exact external Vector container. Its lifecycle is managed outside Portainer")
+		}
+	} else if action == "disconnect" {
+		return fail("No external Vector connection")
+	} else if expectedID != "" && (action == "sync" || action == "start" || action == "stop") && expectedID != reg.ContainerID {
+		return fail("Collector changed. Refresh before applying this action")
+	}
 	if len(reg.DailyWorkers) > 0 && (action == "remove" || action == "return" || action == "revert") {
 		return fail("Disable scheduled daily files before removing or handing back the collector")
 	}
@@ -464,6 +487,11 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		status.Paused = true
 		status.ReturnAt = 0
 		status.SyncState = "Pausing"
+		if reg.External != nil {
+			status.DesiredRevision++
+			status.SyncState = "Pending"
+			status.PendingStop = true
+		}
 		if save() != nil {
 			return fail("Cannot save requested pause")
 		}
@@ -495,6 +523,12 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 	mu := hostLock.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
+	if action == "connect" || action == "check-external" {
+		return h.connectExternal(ctx, d, ep, status, action, expectedID, external)
+	}
+	if reg.External != nil {
+		return h.manageExternal(ctx, d, ep, status, action)
+	}
 	if reg.ImageChange != nil {
 		if action != "reconcile" {
 			return fail("Image maintenance is pending. Wait for host reconciliation")
@@ -512,6 +546,11 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		return fail("Cannot inspect Vector container")
 	}
 	if !missing {
+		if action == "status" && reg.ContainerID == "" && v.Config != nil && v.Config.Labels[collectorLabel] == "" {
+			// A user-provided Vector may itself be named portainer-vector.
+			status.AvailableImages = listVectorImages(ctx, d)
+			return status
+		}
 		if !ownsCollector(v, reg, ep.ID) {
 			return fail("Name portainer-vector is already in use by another container or environment")
 		}
@@ -714,6 +753,16 @@ func (h *Handler) manageCollectorWithImage(ctx context.Context, ep *portainer.En
 		c, err := logexport.Read(h.DataStore, ep.ID)
 		if err != nil || slices.ContainsFunc(c.Rules, func(rule logexport.Rule) bool { return rule.EnabledBy != 0 }) {
 			return fail("Stop enabled export rules before removing their collector")
+		}
+		if reg.ElasticRetiredKey != "" || reg.ElasticConnection != nil && reg.ElasticConnection.KeyID != "" {
+			if missing || v.Image == "" {
+				return fail("Verify the Vector container before clearing the Elasticsearch key")
+			}
+			helper := reg
+			helper.InstalledImage = v.Image
+			if reg.ElasticRetiredKey != "" && writeElasticKey(ctx, d, helper, reg.ElasticRetiredKey, "") != nil || reg.ElasticConnection != nil && reg.ElasticConnection.KeyID != "" && writeElasticKey(ctx, d, helper, reg.ElasticConnection.KeyID, "") != nil {
+				return fail("Cannot clear Elasticsearch credentials from the collector")
+			}
 		}
 		if stopCollector(ctx, d, status.ContainerID) != nil || d.ContainerRemove(ctx, status.ContainerID, container.RemoveOptions{}) != nil || h.unregisterCollector(ep.ID, reg) != nil {
 			return fail("Could not remove registered collector")

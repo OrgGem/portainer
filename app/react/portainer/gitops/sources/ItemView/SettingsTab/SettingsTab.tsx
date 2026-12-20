@@ -22,7 +22,7 @@ export function SettingsTab({ source, isEditing, onEditingChange }: Props) {
   return (
     <>
       <ConnectionDetailsWidget source={source} />
-      <AuthWidget auth={source?.connection.authentication} />
+      <AuthWidget source={source} />
       <PollingWidget interval={source.interval} />
       <SyncStatusWidget source={source} />
     </>

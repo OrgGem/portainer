@@ -1,11 +1,53 @@
-# Edit / Save nhanh file trong volume
+# Quản lý file trong Docker volume
 
 Trong **Volumes → Browse**, chọn **Edit text** cạnh file. Cửa sổ editor có số
 dòng, tô màu JSON/YAML, **Save**, **Reload file**, **Close** và phím
 **Ctrl/Cmd+S**. Save giữ cửa sổ mở và hiện **Saved and verified** sau khi đọc lại
 đúng nội dung. Danh sách file được refresh sau khi lưu.
 
-## Phạm vi
+## Tạo thư mục và tải nhiều file
+
+Vào **Volumes → Browse** trên node chứa volume. **Create directory** nhận
+đường dẫn tương đối, ví dụ `test_sub1/test_sub_sub1/final_sub_directory`.
+Agent tạo lần lượt các thư mục còn thiếu trong thư mục đang mở. Có thể nhập
+lại cùng đường dẫn. Nếu một bước gặp lỗi, các thư mục đã tạo vẫn được giữ lại.
+
+**Upload files** cho phép chọn nhiều file ở thư mục gốc hoặc thư mục con.
+Tối đa ba file được gửi đồng thời tới đúng node và thư mục lúc chọn file.
+File trùng tên trong cùng lượt chọn bị bỏ qua và báo lỗi. File thông thường
+đã có sẵn trong volume sẽ được thay thế khi upload thành công. Kiểm tra
+**Upload results** nếu có file thất bại. Danh sách được tải lại một lần
+sau khi có ít nhất một file thành công.
+
+### Cấu hình Agent và quyền ghi
+
+- Dùng đồng bộ bản Server và [Agent của repo](agent/Dockerfile) trên node đích
+  để tạo thư mục và áp dụng các kiểm tra ghi file dưới đây. Agent cũ vẫn nhận
+  từng request upload v2 theo hành vi của phiên bản đó. Khi Agent chưa hỗ trợ
+  tạo thư mục, Portainer yêu cầu cập nhật Agent.
+- Agent Linux cần kernel có `openat2` (từ 5.6) và filesystem hỗ trợ
+  `renameat2` với `RENAME_NOREPLACE`. Mount volume cần ghi vào Agent theo
+  đường dẫn Docker trả về trong `Mountpoint`. Có thể giữ `/host` chỉ đọc và
+  chỉ cấp mount ghi cho từng volume cần quản lý. Việc một container ứng dụng
+  gắn volume ở chế độ chỉ đọc không quyết định quyền ghi của Agent.
+- UI, Server và Agent kiểm tra đường dẫn tạo thư mục. Mỗi tên tối đa 255 byte
+  UTF-8, cả đường dẫn tính từ gốc volume tối đa 4096 byte và 64 cấp.
+  Không dùng đường dẫn tuyệt đối, phần rỗng, `.`, `..`, dấu hai chấm, gạch
+  chéo ngược, ký tự điều khiển hoặc khoảng trắng ở đầu và cuối mỗi tên.
+- Agent kiểm tra lại volume qua Docker trên node đích. Thao tác tạo thư mục
+  và upload v2 từ chối symbolic link và mount lồng bên dưới volume.
+  File upload được ghi vào file tạm cùng thư mục rồi đổi tên khi ghi xong.
+  Agent từ chối ghi đè thư mục, file đặc biệt và file có nhiều hard link.
+- Thư mục và file mới kế thừa UID/GID của thư mục cha. Quyền lấy từ thư mục
+  cha, giới hạn ở `0775` cho thư mục và `0664` cho file mới. Thư mục đã có
+  giữ nguyên quyền. Nếu ứng dụng chạy bằng UID khác chủ volume, hãy chuẩn bị
+  thư mục cha với UID/GID phù hợp. Upload thay file có thể đổi inode.
+- **Create directory** dùng cùng quyền ghi với **Upload files**. Request
+  `POST /api/endpoints/{id}/docker/v2/browse/mkdir` cần ba tham số query
+  `volumeID`, `parent` (thư mục hiện tại, ví dụ `/`) và `path` (đường dẫn
+  tương đối). Agent trả `204` khi thư mục đã sẵn sàng.
+
+## Phạm vi của Edit text
 
 - Portainer CE tùy chỉnh 2.45.3, environment **Docker Agent**, Agent **2.45.3**
   đã kiểm thử. Dùng Agent chính thức, không cần image Agent tùy chỉnh.

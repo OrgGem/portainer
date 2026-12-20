@@ -1,5 +1,4 @@
 import { useQueryClient } from '@tanstack/react-query';
-import _ from 'lodash';
 
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { useEnvironment } from '@/react/portainer/environments/queries';
@@ -47,7 +46,11 @@ export function useSwarmStackResources(
     { enabled, select: (tasks) => tasks.map((t) => new TaskViewModel(t)) }
   );
   const containersQuery = useContainers(environmentId, {
-    enabled: enabled && isAgent,
+    enabled,
+    select: (containers) =>
+      containers.filter(
+        (container) => container.Labels?.[SWARM_STACK_NAME_LABEL] === stackName
+      ),
   });
 
   const containerQueryIsLoading = isAgent && containersQuery.isLoading;
@@ -55,6 +58,7 @@ export function useSwarmStackResources(
   if (!servicesQuery.data || !tasksQuery.data || containerQueryIsLoading) {
     return {
       data: undefined,
+      containersQuery,
       isLoading: true,
     };
   }
@@ -71,18 +75,14 @@ export function useSwarmStackResources(
 
   return {
     data,
+    containersQuery,
     isLoading: false,
     refetch: () =>
-      Promise.all(
-        _.compact([
-          queryClient.invalidateQueries(servicesQueryKeys.list(environmentId)),
-          queryClient.invalidateQueries(tasksQueryKeys.list(environmentId)),
-          isAgent &&
-            queryClient.invalidateQueries(
-              containersQueryKeys.list(environmentId)
-            ),
-        ])
-      ),
+      Promise.all([
+        queryClient.invalidateQueries(servicesQueryKeys.list(environmentId)),
+        queryClient.invalidateQueries(tasksQueryKeys.list(environmentId)),
+        queryClient.invalidateQueries(containersQueryKeys.list(environmentId)),
+      ]),
   };
 }
 

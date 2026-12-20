@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useFormikContext } from 'formik';
 import { isEqual } from 'lodash';
 
@@ -14,15 +14,20 @@ export function ConnectionTest() {
   const { values, setFieldValue } = useFormikContext<FormValues>();
   const { git } = values;
 
-  const livePayload = validateGitConnection().isValidSync(git)
-    ? gitFormValuesToTestPayload(git)
-    : undefined;
+  const livePayload = useMemo(
+    () =>
+      validateGitConnection().isValidSync(git)
+        ? gitFormValuesToTestPayload(git)
+        : undefined,
+    [git]
+  );
 
   const debouncedPayload = useDebouncedValue(livePayload);
   const query = useTestSourceConnection(debouncedPayload);
 
   const settled = isEqual(debouncedPayload, livePayload) && !query.isFetching;
-  const connectionOk = settled && query.data?.success === true;
+  const connectionOk =
+    settled && query.isSuccess && query.data?.success === true;
 
   useEffect(() => {
     setFieldValue('git.connectionOk', connectionOk);

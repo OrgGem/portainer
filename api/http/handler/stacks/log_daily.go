@@ -66,11 +66,12 @@ func dailyDirectory(ep *portainer.Endpoint, rule logexport.Rule, service string)
 	return target.directory(), nil
 }
 
-func validDailyOutput(p, archive string) bool {
+func validCollectorDirectory(p string, protected ...string) bool {
 	if len(p) > 1024 || !path.IsAbs(p) || path.Clean(p) != p || !utf8.ValidString(p) || strings.ContainsAny(p, "\x00\n\r") || strings.Count(p, "/") < 2 {
 		return false
 	}
-	for _, root := range []string{"/dev", "/etc", "/sys", "/proc", "/run", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/root", "/usr", "/boot", "/bin", "/sbin", archive} {
+	roots := []string{"/dev", "/etc", "/sys", "/proc", "/run", "/var/run", "/var/lib/docker", "/var/lib/containerd", "/root", "/usr", "/boot", "/bin", "/sbin"}
+	for _, root := range append(roots, protected...) {
 		if root != "" && (root == p || strings.HasPrefix(p, root+"/") || strings.HasPrefix(root, p+"/")) {
 			return false
 		}
@@ -88,12 +89,16 @@ func dailyUID(reg collectorRegistration) string {
 // The daily worker is independent of the Vector process. Its read-only source
 // must exactly match the registered export mount, even after image maintenance.
 func dailyContainer(reg collectorRegistration, ruleID, image, output string, job logsync.Job, mode string) (*container.Config, *container.HostConfig, error) {
-	if !validDailyOutput(output, reg.LocalExportRoot) || reg.Volume == "" {
-		return nil, nil, errors.New("choose a separate existing absolute directory on the Docker host")
+	archive, err := archiveReaderMount(reg)
+	if err != nil {
+		return nil, nil, err
 	}
-	archive := mount.Mount{Type: mount.TypeVolume, Source: reg.Volume, Target: "/archive", ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}}
-	if reg.LocalExportRoot != "" {
-		archive = mount.Mount{Type: mount.TypeBind, Source: reg.LocalExportRoot, Target: "/archive", ReadOnly: true}
+	protected := []string{archive.Source}
+	if ext := reg.External; ext != nil {
+		protected = append(protected, ext.Config.Source, ext.Data.Source)
+	}
+	if !validCollectorDirectory(output, protected...) {
+		return nil, nil, errors.New("choose a separate existing absolute directory on the Docker host")
 	}
 	uid := dailyUID(reg)
 	raw, err := json.Marshal(job)
@@ -222,7 +227,7 @@ func (h *Handler) logDaily(w http.ResponseWriter, r *http.Request) *httperror.Ha
 	}()
 	reg, err := h.registration(ep.ID)
 	if err != nil || reg.HostID == "" || reg.ContainerID == "" {
-		return httperror.Conflict("Install Managed Vector first", nil)
+		return httperror.Conflict("Install or connect Vector first", nil)
 	}
 	scheduled, exists := reg.DailyWorkers[id]
 	status := dailyStatus{HostID: reg.HostID, CollectorID: reg.ContainerID, WorkerUID: dailyUID(reg), State: "Disabled"}
@@ -339,11 +344,6 @@ func (h *Handler) logDaily(w http.ResponseWriter, r *http.Request) *httperror.Ha
 	if err != nil || !ownsCollector(v, reg, ep.ID) {
 		return httperror.Conflict("Cannot verify the Vector archive mount", nil)
 	}
-	if reg.LocalExportRoot == "" {
-		if _, err = d.VolumeInspect(ctx, reg.Volume); err != nil {
-			return httperror.Conflict("Archive volume unavailable", nil)
-		}
-	}
 	image := os.Getenv("PORTAINER_LOG_SYNC_IMAGE")
 	if image == "" {
 		image = "orggem/portainer-logsync:local"
@@ -368,6 +368,23 @@ func (h *Handler) logDaily(w http.ResponseWriter, r *http.Request) *httperror.Ha
 		current.Volume != reg.Volume || current.LocalExportRoot != reg.LocalExportRoot || current.ReturnAt != reg.ReturnAt ||
 		current.Migration != reg.Migration || current.DailyWorkers[id] != scheduled {
 		return httperror.Conflict("Collector changed during daily sync setup. Refresh and retry", nil)
+	}
+	// An external supervisor can replace its container during the image pull.
+	if current.External != nil {
+		v, err = d.ContainerInspect(ctx, current.ContainerID)
+		if err != nil || !ownsCollector(v, current, ep.ID) {
+			return httperror.Conflict("External Vector changed during daily sync setup. Refresh and retry", nil)
+		}
+		// Docker can keep named volumes outside /var/lib/docker. Their host
+		// mount points are only available from the live inspection.
+		for _, m := range v.Mounts {
+			if m.Type == mount.TypeVolume && !validCollectorDirectory(change.Output, m.Source) {
+				return httperror.BadRequest("Choose a daily directory outside the collector volumes", nil)
+			}
+		}
+	}
+	if !archiveVolumeAvailable(ctx, d, host.Mounts[0]) {
+		return httperror.Conflict("Archive volume unavailable", nil)
 	}
 	reg = current
 	rules, err := logexport.Read(h.DataStore, ep.ID)

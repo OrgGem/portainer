@@ -64,6 +64,21 @@ func TestStorageWorkerQuotaRetention(t *testing.T) {
 	require.EqualValues(t, 1, status.Written)
 }
 
+func TestStorageWorkerPlainLog(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0700))
+	w, err := OpenStorageWorker(root, []byte(workerPolicy), true)
+	require.NoError(t, err)
+	defer w.Close()
+	name := strings.TrimSuffix(workerFile, ".jsonl") + ".log"
+	line := `Hà Nội "plain" log`
+	require.Equal(t, 204, workerWrite(w, name, line))
+	data, err := os.ReadFile(filesystem.JoinPaths(root, name))
+	require.NoError(t, err)
+	require.Equal(t, line+"\n", string(data))
+	require.Equal(t, 400, workerWrite(w, name+".partial", line))
+}
+
 func TestStorageWorkerScope(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0700))

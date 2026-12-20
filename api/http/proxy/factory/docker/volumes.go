@@ -126,7 +126,20 @@ func selectorVolumeLabels(responseObject map[string]any) map[string]any {
 	return utils.GetJSONObject(responseObject, "Labels")
 }
 
+func usesCollectorDevice(options map[string]string, ext security.ExternalCollectorResources) bool {
+	for key, value := range options {
+		if strings.EqualFold(key, "device") && ext.ProtectsMount(value) {
+			return true
+		}
+	}
+	return false
+}
+
 func CheckVolumeBodyRestrictions(request *http.Request) error {
+	return checkVolumeBody(request, true, security.ExternalCollectorResources{})
+}
+
+func checkVolumeBody(request *http.Request, restrictBinds bool, ext security.ExternalCollectorResources) error {
 	defer logs.CloseAndLogErr(request.Body)
 
 	body, err := io.ReadAll(request.Body)
@@ -135,6 +148,7 @@ func CheckVolumeBodyRestrictions(request *http.Request) error {
 	}
 
 	var volumeCreateBody struct {
+		Name       string            `json:"Name"`
 		Driver     string            `json:"Driver"`
 		DriverOpts map[string]string `json:"DriverOpts"`
 	}
@@ -143,7 +157,9 @@ func CheckVolumeBodyRestrictions(request *http.Request) error {
 		return err
 	}
 
-	if docker.IsBindMount(docker.MountDescriptor{Driver: volumeCreateBody.Driver, DriverOpts: volumeCreateBody.DriverOpts}) {
+	descriptor := docker.MountDescriptor{Driver: volumeCreateBody.Driver, DriverOpts: volumeCreateBody.DriverOpts}
+	if ext.ProtectsMount(volumeCreateBody.Name) || usesCollectorDevice(volumeCreateBody.DriverOpts, ext) ||
+		restrictBinds && docker.IsBindMount(descriptor) {
 		return ErrBindMountsForbidden
 	}
 
@@ -163,14 +179,22 @@ func (transport *Transport) decorateVolumeResourceCreationOperation(request *htt
 		return nil, err
 	}
 
-	if !isAdminOrEndpointAdmin {
-		securitySettings, err := transport.fetchEndpointSecuritySettings()
+	if tokenData.Role != portainer.AdministratorRole {
+		ext, err := security.ReadExternalCollectorResources(transport.dataStore.Connection(), transport.endpoint.ID)
 		if err != nil {
 			return nil, err
 		}
+		restrictBinds := false
+		if !isAdminOrEndpointAdmin {
+			securitySettings, err := transport.fetchEndpointSecuritySettings()
+			if err != nil {
+				return nil, err
+			}
+			restrictBinds = !securitySettings.AllowBindMountsForRegularUsers
+		}
 
-		if !securitySettings.AllowBindMountsForRegularUsers {
-			if err := CheckVolumeBodyRestrictions(request); err != nil {
+		if restrictBinds || ext.External != nil {
+			if err := checkVolumeBody(request, restrictBinds, ext); err != nil {
 				return &http.Response{
 					StatusCode: http.StatusForbidden,
 					Body:       io.NopCloser(bytes.NewBufferString("Access denied: insufficient permissions to create volume with specified configuration")),

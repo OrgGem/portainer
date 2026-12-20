@@ -16,8 +16,6 @@ import (
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
-
-	"github.com/rs/zerolog/log"
 )
 
 // @id GitOpsSourcesTestById
@@ -56,33 +54,12 @@ func (h *Handler) sourceTestConnection(w http.ResponseWriter, r *http.Request) *
 
 	userContext := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
 
-	var src *portainer.Source
-	if err := h.dataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
-		src, err = tx.Source().Read(userContext, portainer.SourceID(sourceID))
-		return err
-	}); h.dataStore.IsErrObjectNotFound(err) {
-		return httperror.NotFound("Unable to find a source with the specified identifier", err)
-	} else if errors.Is(err, source.ErrNotEnoughPermission) {
-		return httperror.Forbidden("Not enough permissions to retrieve source", err)
-	} else if err != nil {
-		return httperror.InternalServerError("Unable to find source", err)
+	change, handlerErr := h.prepareSourceChanges(r, userContext, portainer.SourceID(sourceID), payload)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
-	if hasConnectionOverrides(payload) && !source.UserCanWriteSource(src, userContext) {
-		return httperror.Forbidden("Overriding the source configuration requires write access to the source", source.ErrNotEnoughPermission)
-	}
-
-	if err := ApplyGitSourceChanges(src, payload); errors.Is(err, ErrNotGitSource) {
-		return httperror.BadRequest("Source is not a Git source", err)
-	} else if err != nil {
-		return httperror.InternalServerError("Unable to apply source changes", err)
-	}
-
-	if src.Git == nil {
-		return httperror.InternalServerError("Source has no git configuration", nil)
-	}
-
-	result := testSourceConnection(r.Context(), h.gitService, src.Git)
+	result := testSourceConnection(r.Context(), h.gitService, change.candidate)
 
 	return response.JSON(w, result)
 }
@@ -113,12 +90,14 @@ func (h *Handler) gitSourceTest(w http.ResponseWriter, r *http.Request) *httperr
 		return httperror.BadRequest("Invalid request payload", err)
 	}
 
-	src, err := BuildGitSource(payload)
+	securityContext, err := security.RetrieveRestrictedRequestContext(r)
 	if err != nil {
-		return httperror.BadRequest("Invalid request payload", err)
+		return httperror.InternalServerError("Unable to retrieve info from request context", err)
 	}
-	if src.Git == nil {
-		return httperror.InternalServerError("Source has no git configuration", nil)
+	user := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
+	src, handlerErr := h.prepareGitSource(user, payload)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	result := testSourceConnection(r.Context(), h.gitService, src.Git)
@@ -130,22 +109,77 @@ func hasConnectionOverrides(payload GitSourceUpdatePayload) bool {
 	return payload != GitSourceUpdatePayload{Name: payload.Name, Interval: payload.Interval}
 }
 
-// testSourceConnection verifies that a git repository is reachable with the given config.
-func testSourceConnection(ctx context.Context, gitService portainer.GitService, config *gittypes.GitSource) ConnectionTestResult {
-	var username, password string
-	if config.Authentication != nil {
-		username = config.Authentication.Username
-		password = config.Authentication.Password
+type connectionChange struct {
+	original         *gittypes.GitSource
+	candidate        *gittypes.GitSource
+	verifyBeforeSave bool
+}
+
+// prepareSourceChanges applies the same access rules to dry runs and real updates.
+func (h *Handler) prepareSourceChanges(r *http.Request, user source.UserContext, id portainer.SourceID, payload GitSourceUpdatePayload) (*connectionChange, *httperror.HandlerError) {
+	var src *portainer.Source
+	err := h.dataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		var handlerErr *httperror.HandlerError
+		src, handlerErr = ReadSource(tx, user, id)
+		if handlerErr != nil {
+			return handlerErr
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, response.TxErrorResponse(err)
+	}
+	if hasConnectionOverrides(payload) && !source.UserCanWriteSource(src, user) {
+		return nil, httperror.Forbidden("Overriding the source configuration requires write access to the source", source.ErrNotEnoughPermission)
 	}
 
-	if _, err := gitService.ListRefs(ctx, config.URL, username, password, false, config.TLSSkipVerify); err != nil {
-		log.Debug().Err(err).Str("context", "testSourceConnection").Msg("Git source connection test failed")
+	change := &connectionChange{}
+	if src.Git != nil {
+		change.original = new(*src.Git)
+	}
+	if err := ApplyGitSourceChangesWithRequest(r, src, payload); err != nil {
+		return nil, httperror.BadRequest("Unable to apply source changes", err)
+	}
 
+	cfg := src.Git
+	change.candidate = cfg
+	destinationChanged := change.original == nil || cfg.URL != change.original.URL || cfg.TLSSkipVerify != change.original.TLSSkipVerify
+	if auth := cfg.Authentication; auth != nil && auth.GitCredentialID != 0 && (payload.CredentialID != nil || destinationChanged) {
+		if err := source.BindCredential(h.dataStore.Connection(), user, cfg, auth.GitCredentialID); err != nil {
+			return nil, credentialError(err)
+		}
+		change.verifyBeforeSave = true
+	} else {
+		change.verifyBeforeSave = payload.Authentication != nil && isNonEmptyCredential(payload.Authentication.Password)
+	}
+	return change, nil
+}
+
+func credentialError(err error) *httperror.HandlerError {
+	switch {
+	case errors.Is(err, source.ErrCredentialAccess):
+		return httperror.Forbidden("You cannot use this Git credential", source.ErrCredentialAccess)
+	case errors.Is(err, source.ErrCredentialInvalid):
+		return httperror.BadRequest("Cannot use this Git credential for the repository", err)
+	default:
+		return httperror.InternalServerError("Unable to load Git credential", err)
+	}
+}
+
+// testSourceConnection verifies that a git repository is reachable with the given config.
+func testSourceConnection(ctx context.Context, gitService portainer.GitService, config *gittypes.GitSource) ConnectionTestResult {
+	username, password, err := gittypes.ResolveCredentials(config.Authentication, config.URL, config.TLSSkipVerify)
+	if err != nil {
+		return ConnectionTestResult{Error: gittypes.ErrAuthenticationFailure.Error()}
+	}
+
+	if _, err := gitService.ListRefs(ctx, config.URL, username, password, true, config.TLSSkipVerify); err != nil {
 		return ConnectionTestResult{Success: false, Error: git.ClientError(err).Error()}
 	}
 
 	return ConnectionTestResult{Success: true}
 }
+
 func (h *Handler) testAndSaveSourceConnection(ctx context.Context, userContext source.UserContext, src *portainer.Source) (*portainer.Source, error) {
 	if h.gitService == nil || src.Git == nil {
 		return src, nil
@@ -160,6 +194,15 @@ func (h *Handler) testAndSaveSourceConnection(ctx context.Context, userContext s
 
 	var updated *portainer.Source
 	if err := h.dataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		// A connection or credential rotation may have superseded this test.
+		current, err := tx.Source().Read(userContext, src.ID)
+		if err != nil {
+			return err
+		}
+		if !current.Git.SameConnection(src.Git) {
+			updated = current
+			return nil
+		}
 		if err := workflows.SaveSourceStatus(tx, userContext, src.ID, checkErr); err != nil {
 			return err
 		}

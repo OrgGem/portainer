@@ -341,3 +341,26 @@ func TestFilterFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestRepositoryCacheSeparatesCredentialPairs(t *testing.T) {
+	t.Parallel()
+	const repo = "https://git.example.com/team/private.git"
+	gitMgr := &mockRepoManager{refs: []string{"refs/heads/main"}, files: []string{"stack.yml"}}
+	s := newTestService(t.Context(), 4, gitMgr, &mockRepoManager{})
+
+	for _, pair := range [][2]string{{"alice-deploy", "test-token"}, {"alice", "deploy-test-token"}} {
+		_, err := s.ListRefs(t.Context(), repo, pair[0], pair[1], false, false)
+		require.NoError(t, err)
+		_, err = s.ListFiles(t.Context(), repo, "main", pair[0], pair[1], false, false, nil, false)
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, gitMgr.listRefsCalled)
+	require.Equal(t, 2, gitMgr.listFilesCalled)
+	for _, key := range append(s.repoRefCache.Keys(), s.repoFileCache.Keys()...) {
+		require.NotContains(t, key, "test-token")
+	}
+
+	_, err := s.ListRefs(t.Context(), repo, "alice", "rotated", true, false)
+	require.NoError(t, err)
+	require.Empty(t, s.repoFileCache.Keys())
+}

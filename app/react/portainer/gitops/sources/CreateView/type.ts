@@ -1,22 +1,17 @@
-import {
-  type SourcesGitAuthenticationPayload,
-  type SourcesGitSourceCreatePayload,
-} from '@api/types.gen';
+import { type SourcesGitSourceCreatePayload } from '@api/types.gen';
 
 import {
   AccessControlFormData,
   ResourceControlOwnership,
 } from '@/react/portainer/access-control/types';
 
+import { AuthenticationValues } from '../components/authentication';
+
 import { CreateSourcePayload } from './useSourceCreateMutation';
 
 type GitFormValues = {
   url: string;
-  authentication: {
-    authEnabled: boolean;
-    username?: string;
-    password?: string;
-  };
+  authentication: AuthenticationValues;
   tlsSkipVerify?: boolean;
   polling: {
     enabled: boolean;
@@ -48,7 +43,7 @@ export function formValuesToCreatePayload({
       name,
       tlsSkipVerify,
       url,
-      authentication: buildAuthPayload(authentication),
+      ...buildAuthPayload(authentication),
       administratorsOnly: ownership === ResourceControlOwnership.ADMINISTRATORS,
       public: ownership === ResourceControlOwnership.PUBLIC,
       teamAccesses: authorizedTeams,
@@ -66,16 +61,24 @@ export function gitFormValuesToTestPayload({
   return {
     url,
     tlsSkipVerify,
-    authentication: buildAuthPayload(authentication),
+    ...buildAuthPayload(authentication),
   };
 }
 
-function buildAuthPayload(
-  auth: GitFormValues['authentication']
-): SourcesGitAuthenticationPayload | undefined {
-  const { authEnabled, username, password } = auth;
-  if (!authEnabled || !username || !password) {
-    return undefined;
+function buildAuthPayload({
+  mode,
+  credentialId,
+  username,
+  password,
+}: AuthenticationValues): Pick<
+  SourcesGitSourceCreatePayload,
+  'authentication' | 'credentialId'
+> {
+  if (mode === 'saved') {
+    return { credentialId };
   }
-  return { username, password };
+  if (mode === 'manual' && username && password) {
+    return { authentication: { username, password } };
+  }
+  return {};
 }

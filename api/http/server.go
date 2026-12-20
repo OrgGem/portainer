@@ -36,6 +36,7 @@ import (
 	kubehandler "github.com/portainer/portainer/api/http/handler/kubernetes"
 	"github.com/portainer/portainer/api/http/handler/ldap"
 	"github.com/portainer/portainer/api/http/handler/motd"
+	"github.com/portainer/portainer/api/http/handler/networkmaps"
 	"github.com/portainer/portainer/api/http/handler/registries"
 	"github.com/portainer/portainer/api/http/handler/resourcecontrols"
 	"github.com/portainer/portainer/api/http/handler/roles"
@@ -263,6 +264,7 @@ func (server *Server) Start(ctx context.Context) error {
 	stackHandler.ComposeStackManager = server.ComposeStackManager
 	stackHandler.StackDeployer = server.StackDeployer
 	stackHandler.StartLogExports(ctx)
+	endpointHandler.LogTargets = stackHandler.LogTopologyTargets()
 
 	var storybookHandler = storybook.NewHandler(server.AssetsPath)
 
@@ -331,6 +333,7 @@ func (server *Server) Start(ctx context.Context) error {
 		HelmTemplatesHandler:   helmTemplatesHandler,
 		KubernetesHandler:      kubernetesHandler,
 		MOTDHandler:            motdHandler,
+		NetworkMapHandler:      networkmaps.NewHandler(requestBouncer, server.DataStore.Connection()),
 		RegistryHandler:        registryHandler,
 		ResourceControlHandler: resourceControlHandler,
 		SettingsHandler:        settingsHandler,

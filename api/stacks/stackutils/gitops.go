@@ -18,16 +18,14 @@ var (
 // DownloadGitRepository downloads the target git repository on the disk
 // The first return value represents the commit hash of the downloaded git repository
 func DownloadGitRepository(ctx context.Context, config gittypes.RepoConfig, gitService portainer.GitService, getProjectPath func() string) (string, error) {
-	username := ""
-	password := ""
-	if config.Authentication != nil {
-		username = config.Authentication.Username
-		password = config.Authentication.Password
+	username, password, err := gittypes.ResolveCredentials(config.Authentication, config.URL, config.TLSSkipVerify)
+	if err != nil {
+		return "", err
 	}
 
 	projectPath := getProjectPath()
 	ctx, hash := git.WithCheckoutHash(ctx)
-	err := gitService.CloneRepository(
+	err = gitService.CloneRepository(
 		ctx,
 		projectPath,
 		config.URL,

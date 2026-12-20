@@ -48,6 +48,7 @@ func TestElasticCatalogAndScope(t *testing.T) {
 	require.False(t, c.ElasticRule(c.Rules[1]))
 	r := testCollectorRoute()
 	r.Elastic = &target
+	r.Rule.Definition.Format = Format{Codec: "JSONL"}
 	r.Storage = &CollectorStorage{Elasticsearch: &QueuePolicy{DiskMiB: 300, WhenFull: "block"}}
 	raw, err := CollectorConfig([]CollectorRoute{r})
 	require.NoError(t, err)
@@ -60,6 +61,17 @@ func TestElasticCatalogAndScope(t *testing.T) {
 }
 
 func TestVectorElasticsearchBulk(t *testing.T) {
+	route := testCollectorRoute()
+	route.Rule.Definition.Format = Format{Codec: "JSONL"}
+	doc := vectorElasticDocument(t, route, postgresBulkInput)
+	require.Equal(t, "app_a", doc["user"])
+	require.Equal(t, "SELECT 1", doc["query_string"])
+}
+
+const postgresBulkInput = `{"timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","user":"app_a","message":"duration: 1 ms  statement: SELECT 1","private":"discard-me"}`
+
+func vectorElasticDocument(t *testing.T, route CollectorRoute, line string) map[string]any {
+	t.Helper()
 	bin := os.Getenv("TEST_VECTOR_BINARY")
 	if bin == "" {
 		t.Skip("set TEST_VECTOR_BINARY")
@@ -67,15 +79,27 @@ func TestVectorElasticsearchBulk(t *testing.T) {
 	catalog, err := ParseElasticsearch(elasticCatalog)
 	require.NoError(t, err)
 	target := catalog[2]
-	route := testCollectorRoute()
+	auth := ""
+	if len(route.Rule.Definition.Format.Fields) > 0 {
+		target.KeyID = "cfcb2c67-73d9-44c1-a363-51e3510b04ce"
+		auth = "ApiKey dummy-test-key"
+	}
 	route.Elastic = &target
 	cfg, err := CollectorConfig([]CollectorRoute{route})
 	require.NoError(t, err)
+	if target.KeyID != "" {
+		keyFile := t.TempDir() + "/elastic.json"
+		require.NoError(t, os.WriteFile(keyFile, []byte(`{"key":"dummy-test-key"}`), 0600))
+		path := "/config/elastic-" + target.KeyID + ".json"
+		require.Contains(t, string(cfg), path)
+		cfg = bytes.ReplaceAll(cfg, []byte(path), []byte(keyFile))
+	}
 	file := t.TempDir() + "/config.json"
 	require.NoError(t, os.WriteFile(file, cfg, 0600))
 	out, err := exec.CommandContext(t.Context(), bin, "validate", "--no-environment", file).CombinedOutput()
 	require.NoError(t, err, string(out))
-	type request struct{ method, path, body string }
+	require.NotContains(t, string(out), "E620")
+	type request struct{ method, path, body, authorization string }
 	received := make(chan request, 5)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var reader io.Reader = r.Body
@@ -90,7 +114,7 @@ func TestVectorElasticsearchBulk(t *testing.T) {
 			reader = z
 		}
 		b, _ := io.ReadAll(reader)
-		received <- request{r.Method, r.URL.Path, string(b)}
+		received <- request{r.Method, r.URL.Path, string(b), r.Header.Get("Authorization")}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"took":1,"errors":false,"items":[{"index":{"status":201}}]}`)
 	}))
@@ -111,9 +135,8 @@ func TestVectorElasticsearchBulk(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(file, cfg, 0600))
 	var input bytes.Buffer
-	for _, user := range []string{"app_a", "app_b"} {
-		line := `{"timestamp":"2026-12-03 12:20:20.233 UTC","error_severity":"LOG","user":"` + user + `","message":"duration: 1 ms  statement: SELECT 1","private":"discard-me"}`
-		require.NoError(t, json.NewEncoder(&input).Encode(map[string]string{"instant": "2026-12-03T12:20:20Z", "container_id": route.Meta.ContainerID, "stream": "stdout", "message": line}))
+	for _, msg := range []string{line, strings.Replace(line, "app_a", "app_b", 1)} {
+		require.NoError(t, json.NewEncoder(&input).Encode(map[string]string{"instant": "2026-12-03T12:20:20Z", "container_id": route.Meta.ContainerID, "stream": "stdout", "message": msg}))
 	}
 	cmd := exec.CommandContext(t.Context(), bin, "--config", file, "--threads", "1")
 	cmd.Env = []string{"VECTOR_LOG=error"}
@@ -124,6 +147,7 @@ func TestVectorElasticsearchBulk(t *testing.T) {
 	case got := <-received:
 		require.Equal(t, "POST", got.method)
 		require.Equal(t, "/_bulk", got.path)
+		require.Equal(t, auth, got.authorization)
 		rows := strings.Split(strings.TrimSpace(got.body), "\n")
 		require.Len(t, rows, 2)
 		var meta map[string]map[string]string
@@ -132,12 +156,12 @@ func TestVectorElasticsearchBulk(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(rows[1]), &doc))
 		require.Equal(t, "orders-env-2-2026.12.03", meta["index"]["_index"])
 		require.NotEmpty(t, meta["index"]["_id"])
-		require.Equal(t, "app_a", doc["user"])
-		require.Equal(t, "SELECT 1", doc["query_string"])
 		require.Equal(t, "2026-12-03T12:20:20Z", doc["@timestamp"])
 		require.NotContains(t, got.body, "discard-me")
 		require.Empty(t, received)
+		return doc
 	case <-time.After(time.Second):
 		t.Fatalf("no bulk request: %s", out)
+		return nil
 	}
 }

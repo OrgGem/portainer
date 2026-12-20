@@ -16,6 +16,9 @@ import (
 //go:embed collector_input.vrl
 var collectorInput string
 
+//go:embed collector_text.vrl
+var collectorText string
+
 //go:embed collector_project.vrl
 var collectorProject string
 
@@ -58,11 +61,30 @@ func (r CollectorRoute) program() (string, error) {
 		"meta": meta, "stream": d.Stream, "parser": d.Parser, "id": m.ContainerID, "filter": d.Filter,
 		"since": max(r.Rule.EnabledAt, r.Since), "env_id": r.EnvironmentID, "stack_id": r.StackID, "stack_name": m.Stack, "service": svc,
 	}
-	suffix := collectorLoki
 	if r.Loki != nil && r.Elastic != nil || r.S3 != nil && (r.Elastic != nil || r.Loki != nil) {
 		return "", ErrInvalid
 	}
-	if r.Loki == nil && r.Elastic == nil {
+	suffix := collectorLoki
+	project := false
+	switch {
+	case r.Elastic != nil:
+		if !r.Elastic.Valid() || r.Elastic.EnvironmentID != r.EnvironmentID || !d.IncludesContainer(m.ContainerID) {
+			return "", ErrInvalid
+		}
+		if err := d.ValidateElasticMapping(); err != nil {
+			return "", err
+		}
+		if len(d.Format.Fields) > 0 {
+			params["elastic"] = true
+			project = true
+		} else {
+			suffix += "\nrecord.\"@timestamp\" = event_time\nrecord.timestamp = event_time\nrecord.portainer_event_id = uuid_v4()\n. = record\n"
+		}
+	case r.Loki != nil:
+		if !slices.Contains([]string{"auto", "json", "postgres"}, d.Parser) || !r.Loki.AgentCompatible() || r.Loki.EnvironmentID != r.EnvironmentID {
+			return "", ErrInvalid
+		}
+	default:
 		if d.Format.Validate() != nil || !slices.Contains([]string{"text", "json", "postgres", "access"}, d.Parser) || len(r.Directory) > 900 {
 			return "", ErrInvalid
 		}
@@ -71,26 +93,21 @@ func (r CollectorRoute) program() (string, error) {
 				return "", ErrInvalid
 			}
 		}
+		params["relative"] = r.Directory
+		project = true
+	}
+	if project {
+		suffix = collectorProject
 		fields := make([]Field, 0, len(d.Format.Fields))
 		for _, f := range d.Format.Fields {
 			if f.Enabled {
 				fields = append(fields, f)
 			}
 		}
-		params["fields"], params["codec"], params["separator"], params["relative"] = fields, d.Format.Codec, d.Format.Separator, r.Directory
+		params["fields"], params["codec"], params["separator"] = fields, d.Format.Codec, d.Format.Separator
 		if d.Format.Codec == "TSV" {
 			params["separator"] = "\t"
 		}
-		suffix = collectorProject
-	} else if !slices.Contains([]string{"auto", "json", "postgres"}, d.Parser) {
-		return "", ErrInvalid
-	} else if r.Elastic != nil {
-		if !r.Elastic.valid() || r.Elastic.EnvironmentID != r.EnvironmentID {
-			return "", ErrInvalid
-		}
-		suffix += "\nrecord.\"@timestamp\" = event_time\nrecord.timestamp = event_time\nrecord.portainer_event_id = uuid_v4()\n. = record\n"
-	} else if !r.Loki.AgentCompatible() || r.Loki.EnvironmentID != r.EnvironmentID {
-		return "", ErrInvalid
 	}
 	end := ""
 	if r.Until != 0 {
@@ -103,8 +120,21 @@ func (r CollectorRoute) program() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// Only compile text extraction when the rule uses application fields.
+	// Metadata-only exports can forward the original line directly.
+	text := ""
+	if d.Parser == "text" && d.needsTextFields() {
+		text = strings.NewReplacer(
+			"__TEXT_STAMP__", textStamp.String(),
+			"__TEXT_SEVERITY__", textSeverity.String(),
+			"__TEXT_ADDRESS__", textAddress.String(),
+			"__TEXT_PAIR__", textPair.String(),
+			"__TEXT_SENSITIVE__", sensitive.String(),
+		).Replace(collectorText)
+	}
+	input := strings.NewReplacer("__ACCESS_PATTERN__", accessPattern, "__TEXT_FIELDS__\n", text).Replace(collectorInput)
 	// Keep even quotes, template markers and regex literals out of VRL source.
-	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + strings.Replace(collectorInput, "__ACCESS_PATTERN__", accessPattern, 1) + filterProgram +
+	return "if .container_id != \"" + m.ContainerID + "\" { abort }\ncfg = parse_json!(decode_base64!(\"" + base64.StdEncoding.EncodeToString(data) + "\"))\n" + end + input + filterProgram +
 		"if .keep != true || .valid != true { abort }\n}\n" + suffix, nil
 }
 
@@ -121,6 +151,7 @@ func CollectorConfig(routes []CollectorRoute) ([]byte, error) {
 	}
 	sources, transforms, sinks := map[string]any{}, map[string]any{}, map[string]any{}
 	ids := []string{}
+	var elasticKey *ElasticTarget
 	for _, r := range routes {
 		program, err := r.program()
 		if err != nil {
@@ -134,7 +165,21 @@ func CollectorConfig(routes []CollectorRoute) ([]byte, error) {
 		var sink map[string]any
 		switch {
 		case r.Elastic != nil:
+			if r.Elastic.KeyID != "" {
+				if elasticKey != nil && elasticKey.KeyID != r.Elastic.KeyID {
+					return nil, ErrInvalid
+				}
+				elasticKey = r.Elastic
+			}
 			sink = r.Elastic.vectorConfig()
+			if len(r.Rule.Definition.Format.Fields) > 0 {
+				// Use Vector metadata for index partitioning, even if the user
+				// omits timestamp or maps their own application timestamp.
+				sink["bulk"] = map[string]string{
+					"index":  fmt.Sprintf("%s-env-%d-{{ %%portainer_index_day }}", r.Elastic.IndexPrefix, r.EnvironmentID),
+					"action": "index",
+				}
+			}
 		case r.Loki != nil:
 			sink = r.Loki.vectorConfig()
 		case r.S3 != nil:
@@ -171,7 +216,11 @@ func CollectorConfig(routes []CollectorRoute) ([]byte, error) {
 		slices.Sort(ids)
 		sources["docker"] = map[string]any{"type": "docker_logs", "include_containers": slices.Compact(ids)}
 	}
-	data, err := json.Marshal(map[string]any{"data_dir": "/var/lib/vector", "timezone": "UTC", "sources": sources, "transforms": transforms, "sinks": sinks})
+	graph := map[string]any{"data_dir": "/var/lib/vector", "timezone": "UTC", "sources": sources, "transforms": transforms, "sinks": sinks}
+	if elasticKey != nil {
+		graph["secret"] = elasticKey.VectorSecrets()
+	}
+	data, err := json.Marshal(graph)
 	if len(data) > 2<<20 {
 		return nil, ErrLimit
 	}

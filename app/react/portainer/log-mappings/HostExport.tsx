@@ -93,6 +93,7 @@ export function HostExport({
   const [header, setHeader] = useState(true);
   const [array, setArray] = useState(false);
   const isJson = Format.Codec === 'JSONL';
+  const delimited = Format.Codec === 'CSV' || Format.Codec === 'TSV';
   const job = useMutation({
     mutationFn: async () => {
       try {
@@ -104,7 +105,7 @@ export function HostExport({
               ContainerID: activeReplica,
               From: new Date(from).toISOString(),
               Until: (until ? new Date(until) : new Date()).toISOString(),
-              Header: !isJson && header,
+              Header: delimited && header,
               Array: isJson && array,
             },
           })
@@ -183,7 +184,7 @@ export function HostExport({
               ? state.SyncState
               : state.VectorRunning
                 ? 'Vector running on Docker host'
-                : 'Install or start Vector in Log mappings → Collectors.'}
+                : 'Install, connect or resume Vector in Log mappings → Collectors.'}
           {running && <> · {state.Readers} active replica routes</>}
           {' · Delivery unknown'}
           {state.Live.Problem && <div role="alert">{state.Live.Problem}</div>}
@@ -308,7 +309,7 @@ export function HostExport({
                 onChange={(e) => setUntil(e.target.value)}
               />
             </label>
-            {isJson ? (
+            {isJson && (
               <label>
                 <input
                   type="checkbox"
@@ -317,7 +318,8 @@ export function HostExport({
                 />{' '}
                 JSON array
               </label>
-            ) : (
+            )}
+            {delimited && (
               <label>
                 <input
                   type="checkbox"

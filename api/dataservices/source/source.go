@@ -3,6 +3,7 @@ package source
 import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/gitops/credentials"
 )
 
 // BucketName represents the name of the bucket where this service stores data.
@@ -15,6 +16,9 @@ type Service struct {
 
 // NewService creates a new instance of a service.
 func NewService(connection portainer.Connection) (*Service, error) {
+	if err := credentials.New(connection).Init(); err != nil {
+		return nil, err
+	}
 	err := connection.SetServiceName(BucketName)
 	if err != nil {
 		return nil, err
@@ -29,10 +33,15 @@ func NewService(connection portainer.Connection) (*Service, error) {
 }
 
 func (service *Service) Tx(tx portainer.Transaction) ServiceTx {
+	return NewServiceTx(service.base.Connection, tx)
+}
+
+// NewServiceTx joins an existing transaction, for atomic credential and Source changes.
+func NewServiceTx(conn portainer.Connection, tx portainer.Transaction) ServiceTx {
 	return ServiceTx{
 		base: dataservices.BaseDataServiceTx[portainer.Source, portainer.SourceID]{
 			Bucket:     BucketName,
-			Connection: service.base.Connection,
+			Connection: conn,
 			Tx:         tx,
 		},
 	}

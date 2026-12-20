@@ -29,7 +29,7 @@ export function CreateForm({ steps }: Props) {
     git: {
       url: '',
       authentication: {
-        authEnabled: true,
+        mode: 'manual',
       },
       polling: {
         enabled: false,

@@ -6,7 +6,6 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
-	dockertypes "github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
 	"github.com/portainer/portainer/api/uac"
@@ -39,8 +38,10 @@ func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *po
 		return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to inspect the container", err)
 	}
 
-	if !securityContext.IsAdmin && r.Method != http.MethodGet && dockertypes.IsManagedInfrastructureContainer(inspect) {
-		return dockercontainer.InspectResponse{}, httperror.Forbidden("Managed infrastructure containers can only be modified by global administrators", nil)
+	if !securityContext.IsAdmin && r.Method != http.MethodGet {
+		if denied := handler.checkInfrastructureAccess(endpoint.ID, inspect); denied != nil {
+			return dockercontainer.InspectResponse{}, denied
+		}
 	}
 
 	var labels map[string]string

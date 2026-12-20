@@ -21,6 +21,7 @@ async function testSourceConnection(
 
 export function useTestSourceConnectionMutation() {
   return useMutation({
+    cacheTime: 0,
     mutationFn: ({
       id,
       payload = {},

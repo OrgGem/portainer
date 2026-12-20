@@ -19,7 +19,7 @@ function renderEditPollingWidget(pollingEnabled: boolean) {
     name: 'test-source',
     url: 'https://github.com/org/repo.git',
     tlsSkipVerify: false,
-    authEnabled: false,
+    mode: 'none',
     username: '',
     password: '',
     pollingEnabled,

@@ -1,0 +1,145 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+import { EnvironmentType } from '@/react/portainer/environments/types';
+import { withTestRouter } from '@/react/test-utils/withRouter';
+import { withUserProvider } from '@/react/test-utils/withUserProvider';
+import {
+  createMockEnvironment,
+  createMockUser,
+} from '@/react-tools/test-mocks';
+
+import { StackContainer } from './getStackVolumes';
+import { StackVolumes } from './StackVolumes';
+
+const environment = createMockEnvironment({ Id: 8 });
+const container: StackContainer = {
+  Id: '1'.repeat(64),
+  Names: ['web'],
+  NodeName: '',
+  Mounts: [
+    {
+      Type: 'volume',
+      Name: 'site',
+      Driver: 'local',
+      Destination: '/site',
+      RW: false,
+    },
+    {
+      Type: 'volume',
+      Name: 'site',
+      Driver: 'local',
+      Destination: '/preview',
+      Mode: 'ro,z',
+    },
+    { Type: 'bind', Source: '/local/logs', Destination: '/logs' },
+    { Type: 'tmpfs', Destination: '/tmp' },
+    { Type: 'volume', Destination: '/missing-name' },
+  ],
+};
+
+function wrapped() {
+  return withTestRouter(
+    withUserProvider(StackVolumes, createMockUser({ Role: 2 })),
+    {
+      stateConfig: [
+        { name: 'docker', url: '/:endpointId/docker' },
+        { name: 'docker.volumes', url: '/volumes' },
+        { name: 'docker.volumes.volume', url: '/:id?nodeName' },
+        { name: 'docker.containers', url: '/containers' },
+        { name: 'docker.containers.container', url: '/:id?nodeName' },
+      ],
+    }
+  );
+}
+
+test('keeps one volume link per node with all mounts, access modes and full Docker IDs', async () => {
+  const user = userEvent.setup();
+  const anonymous = 'a'.repeat(64);
+  const Wrapped = wrapped();
+  render(
+    <Wrapped
+      environment={environment}
+      isError={false}
+      containers={[
+        container,
+        {
+          Id: '2'.repeat(64),
+          Names: ['writer'],
+          NodeName: '',
+          Mounts: [
+            {
+              Type: 'volume',
+              Name: 'site',
+              Driver: 'local',
+              Destination: '/files',
+              RW: true,
+            },
+            { Type: 'volume', Name: anonymous, Destination: '/cache' },
+          ],
+        },
+      ]}
+    />
+  );
+  const table = within(
+    screen.getByRole('table', { name: 'Related volumes table' })
+  );
+  const site = table.getByRole('link', { name: 'site' });
+  expect(site).toHaveAttribute(
+    'href',
+    expect.stringContaining('/8/docker/volumes/site')
+  );
+  expect(site.closest('td')).toHaveAttribute('rowspan', '3');
+  expect(table.getByTitle(anonymous)).toHaveAttribute(
+    'href',
+    expect.stringContaining(`/8/docker/volumes/${anonymous}`)
+  );
+  expect(table.getAllByRole('link', { name: 'web' })[0]).toHaveAttribute(
+    'href',
+    expect.stringContaining(`/8/docker/containers/${container.Id}`)
+  );
+  expect(table.getAllByText('Read-only')).toHaveLength(2);
+  expect(table.getByText('Read/write')).toBeVisible();
+  expect(
+    table.queryByText(/\/logs|\/tmp|missing-name/)
+  ).not.toBeInTheDocument();
+  expect(table.queryByText('Browse')).not.toBeInTheDocument();
+  await user.type(
+    screen.getByRole('textbox', { name: 'Search input' }),
+    '/preview'
+  );
+  await waitFor(() =>
+    expect(table.queryByTitle(anonymous)).not.toBeInTheDocument()
+  );
+  await screen.findByText('site');
+  expect(await screen.findByText('/files')).toBeVisible();
+  await user.type(
+    screen.getByRole('textbox', { name: 'Search input' }),
+    '-missing'
+  );
+  expect(await screen.findByText('No matching volumes.')).toBeVisible();
+});
+
+test('hides Browse for a restricted Agent user and handles empty mounts and query errors', () => {
+  const Wrapped = wrapped();
+  const agent = createMockEnvironment({ Type: EnvironmentType.AgentOnDocker });
+  const view = render(
+    <Wrapped environment={agent} isError={false} containers={[container]} />
+  );
+  expect(screen.getByText('site')).toBeVisible();
+  expect(screen.queryByText('Browse')).not.toBeInTheDocument();
+  view.rerender(
+    <Wrapped
+      environment={agent}
+      isError={false}
+      containers={[{ ...container, Mounts: [] }]}
+    />
+  );
+  expect(
+    screen.getByText('No Docker volumes mounted by this stack.')
+  ).toBeVisible();
+  view.rerender(<Wrapped environment={agent} isError />);
+  expect(
+    screen.getByText('Unable to load the stack containers.')
+  ).toBeVisible();
+});

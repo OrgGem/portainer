@@ -53,3 +53,28 @@ func TestInstallSSRFProtocols(t *testing.T) {
 	_, err = client.NewClient(ep)
 	require.Error(t, err)
 }
+
+func TestAuthenticatedGitRedirects(t *testing.T) {
+	const origin = "https://git.example.test"
+	const path = "/team/app/info/refs?service=git-upload-pack"
+	const canonical = "/team/app.git/info/refs?service=git-upload-pack"
+	request := func(url string) *http.Request {
+		r, err := http.NewRequest(http.MethodGet, url, nil)
+		require.NoError(t, err)
+		return r
+	}
+	first := request(origin + path)
+	first.SetBasicAuth("user", "example")
+	via := []*http.Request{first}
+	require.NoError(t, CheckGitRedirect(request(origin+canonical), via))
+	for _, url := range []string{
+		"http://git.example.test" + canonical,
+		"https://another.example.test" + canonical,
+		origin + ":1234" + canonical,
+		origin + "/other/app.git/info/refs?service=git-upload-pack",
+		origin + canonical + "&next=other",
+	} {
+		require.Error(t, CheckGitRedirect(request(url), via))
+	}
+	require.NoError(t, CheckGitRedirect(request(origin+"/new"), []*http.Request{request(origin + path)}))
+}

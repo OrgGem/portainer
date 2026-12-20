@@ -8,10 +8,12 @@ angular.module('portainer.docker').controller('ContainerLogsController', [
   '$interval',
   'ContainerService',
   'Notifications',
+  'Authentication',
   'HttpRequestHelper',
   'endpoint',
-  function ($scope, $transition$, $interval, ContainerService, Notifications, HttpRequestHelper, endpoint) {
+  function ($scope, $transition$, $interval, ContainerService, Notifications, Authentication, HttpRequestHelper, endpoint) {
     $scope.logEnvironmentId = endpoint.Id;
+    $scope.canReadArchives = Authentication.isAdmin();
     $scope.state = {
       refreshRate: 3,
       lineCount: 100,

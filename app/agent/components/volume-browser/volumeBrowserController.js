@@ -20,12 +20,9 @@ export class VolumeBrowserController {
     this.deleteFileAsync = this.deleteFileAsync.bind(this);
     this.getFilesForPath = this.getFilesForPath.bind(this);
     this.getFilesForPathAsync = this.getFilesForPathAsync.bind(this);
-    this.onFileSelectedForUpload = this.onFileSelectedForUpload.bind(this);
-    this.onFileSelectedForUploadAsync = this.onFileSelectedForUploadAsync.bind(this);
     this.parentPath = this.parentPath.bind(this);
     this.buildPath = this.buildPath.bind(this);
     this.$onInit = this.$onInit.bind(this);
-    this.onFileUploaded = this.onFileUploaded.bind(this);
     this.refreshList = this.refreshList.bind(this);
   }
 
@@ -107,18 +104,6 @@ export class VolumeBrowserController {
     }
   }
 
-  onFileSelectedForUpload(file) {
-    return this.$async(this.onFileSelectedForUploadAsync, file);
-  }
-  async onFileSelectedForUploadAsync(file) {
-    try {
-      await this.VolumeBrowserService.upload(this.endpointId, this.state.path, file, this.volumeId);
-      this.onFileUploaded();
-    } catch (err) {
-      this.Notifications.error('Failure', err, 'Unable to upload file');
-    }
-  }
-
   parentPath(path) {
     if (path.lastIndexOf('/') === 0) {
       return '/';
@@ -133,10 +118,6 @@ export class VolumeBrowserController {
       return parent + file;
     }
     return `${parent}/${file}`;
-  }
-
-  onFileUploaded() {
-    this.refreshList();
   }
 
   refreshList() {

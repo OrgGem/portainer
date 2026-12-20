@@ -1,0 +1,192 @@
+.inspector {
+  flex: 0 0 284px;
+  min-width: 0;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  overflow: auto;
+  max-height: var(--topology-height, clamp(400px, 60vh, 780px));
+  padding: 0 16px 16px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.heading,
+.pager {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.heading {
+  background: var(--paper);
+  position: sticky;
+  top: 0;
+  padding-block: 10px;
+  font-weight: 600;
+}
+.inspector .heading button {
+  margin-left: auto;
+  padding: 5px;
+  min-height: 0;
+}
+.inspector h4 {
+  font-size: 19px;
+  margin: 4px 0;
+  font-weight: 600;
+}
+.muted,
+.fields dt,
+.inventory small,
+.card small {
+  font-size: 12px;
+  color: var(--text-summary-color, inherit);
+  font-weight: 500;
+}
+.fields {
+  margin: 16px 0;
+}
+.fields dd {
+  margin: 2px 0 10px;
+}
+.inspector h5 {
+  margin: 16px 0 9px;
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.inspector button.card {
+  display: block;
+  width: 100%;
+  padding: 9px 11px;
+  margin: 7px 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.card span,
+.card small {
+  display: block;
+  margin-top: 3px;
+}
+.evidence {
+  font-size: 12px;
+  padding: 1px 10px 5px;
+}
+.evidence summary {
+  cursor: pointer;
+}
+.evidence > div {
+  border-left: 2px solid var(--line);
+  padding-left: 9px;
+  margin-top: 8px;
+}
+.inspector button.more {
+  margin-top: 8px;
+  min-height: 28px;
+  font-size: 12px;
+}
+.inventory {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  max-height: var(--topology-height, clamp(400px, 60vh, 780px));
+}
+.pager {
+  padding: 8px 12px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+}
+.pager span {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.scroll {
+  overflow: auto;
+}
+.inventory table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.inventory th,
+.inventory td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-line;
+  min-width: 110px;
+  max-width: 230px;
+  overflow-wrap: anywhere;
+}
+.inventory td:nth-child(n + 6) {
+  min-width: 165px;
+}
+.inventory th button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--text-link-color, var(--accent));
+}
+.inventory thead th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+}
+.inventory thead th button {
+  color: inherit;
+  white-space: nowrap;
+}
+.inventory th button:hover {
+  text-decoration: underline;
+}
+.inventory tr[data-selected='true'],
+.inventory tbody tr:hover {
+  background: #3383dc0d;
+}
+@media (max-width: 980px) {
+  .inspector {
+    flex: auto;
+    max-height: 340px;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+}
+
+.activity {
+  margin-block: 12px 8px;
+  padding: 10px;
+  border: 1px solid #129a853d;
+  border-radius: 8px;
+  background: #129a850c;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.activity strong {
+  font-size: 13px;
+  display: block;
+  margin-bottom: 6px;
+}
+.activity p {
+  margin: 6px 0 0;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.metrics dt {
+  font-weight: 400;
+}
+.metrics dd {
+  margin: 0;
+  font-weight: 600;
+  font-size: 14px;
+}

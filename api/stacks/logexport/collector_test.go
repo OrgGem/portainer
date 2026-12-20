@@ -58,10 +58,26 @@ func TestVectorCollector(t *testing.T) {
 	if bin == "" {
 		t.Skip("set TEST_VECTOR_BINARY to Vector 0.63")
 	}
-	for _, kind := range []string{"idle", "host", "loki", "s3", "csv", "regex", "access", "haproxy"} {
+	for _, kind := range []string{"idle", "host", "loki", "s3", "csv", "regex", "access", "haproxy", "text", "log"} {
 		t.Run(kind, func(t *testing.T) {
 			r := testCollectorRoute()
 			switch kind {
+			case "log":
+				r.Rule.Definition.Parser = "text"
+				r.Rule.Definition.Format.Codec = "LOG"
+				r.Rule.Definition.Format.Fields = []Field{{Source: "message", Name: "line", Type: "string", Enabled: true}}
+			case "text":
+				r.Rule.Definition.Parser = "text"
+				r.Rule.Definition.Format.Fields = []Field{
+					{Source: "app.status", Name: "status", Type: "integer", Enabled: true},
+					{Source: "app.timestamp", Name: "time", Type: "string", Enabled: true},
+					{Source: "level", Name: "level", Type: "string", Enabled: true},
+					{Source: "app.client_ip", Name: "ip", Type: "string", Enabled: true},
+					{Source: "app.trace_id", Name: "trace", Type: "string", Enabled: true},
+					{Source: "app.note", Name: "note", Type: "string", Enabled: true},
+					{Source: "app.message", Name: "detail", Type: "string", Enabled: true},
+					{Source: "message", Name: "line", Type: "string", Enabled: true},
+				}
 			case "regex":
 				r.Rule.Definition.Filter.Conditions = []Condition{{"app.user", "regex", "^app_a$"}, {"app.query_string", "contains", "SELECT"}}
 			case "access", "haproxy":
@@ -130,6 +146,12 @@ func TestVectorCollector(t *testing.T) {
 						msg = strings.Replace(msg, "203.0.113.8", "203.0.113.10", 1)
 					}
 				}
+				if kind == "log" {
+					msg = `"@billing, user=` + user + ` says "hello, 世界" token=omit"`
+				}
+				if kind == "text" {
+					msg = strings.Replace(textExample, "app_a", user, 1)
+				}
 				if user == "malformed" {
 					msg = "{"
 				}
@@ -140,6 +162,18 @@ func TestVectorCollector(t *testing.T) {
 			require.NoError(t, err, diagnostics.String())
 			require.NotContains(t, diagnostics.String(), "E620")
 			require.Equal(t, 1, strings.Count(string(out), "\n"), string(out))
+			if kind == "log" {
+				require.Equal(t, `@billing, user=app_a says "hello, 世界" token=[REDACTED]`+"\n", string(out))
+				return
+			}
+			if kind == "text" {
+				d := r.Rule.Definition
+				d.Filter = nil
+				want, err := d.Encode(Event{Message: textExample})
+				require.NoError(t, err)
+				require.JSONEq(t, string(want), string(out))
+				return
+			}
 			if kind == "access" || kind == "haproxy" {
 				require.JSONEq(t, `{"client_ip":"203.0.113.8","status":200,"path":"/orders"}`, string(out))
 				return

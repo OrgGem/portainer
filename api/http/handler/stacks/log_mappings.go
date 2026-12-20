@@ -31,6 +31,26 @@ type logSource struct {
 	Services   []string
 	Containers []logReplica
 }
+
+// Explicit replica selection must belong to this exact stack and service.
+// A stale selection is never resolved by name or treated as "all".
+func (s logSource) containsSelection(d logexport.Definition) bool {
+	if len(d.ContainerIDs) == 0 {
+		return true
+	}
+	if s.StackID == 0 || len(d.ContainerIDs) > logexport.MaxElasticContainers {
+		return false
+	}
+	for _, id := range d.ContainerIDs {
+		if !slices.ContainsFunc(s.Containers, func(replica logReplica) bool {
+			return replica.ID == id && (d.Service == "" || d.Service == replica.Service)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
 type logEnvironment struct {
 	Edge              bool `json:",omitempty"`
 	SharedHost        bool `json:",omitempty"`
@@ -55,7 +75,8 @@ type logDetails struct {
 	Config          logexport.Config
 }
 type logRow struct {
-	SyncState                                                                       string `json:",omitempty"`
+	ArchiveVersions                                                                 []archiveVersion `json:",omitempty"`
+	SyncState                                                                       string           `json:",omitempty"`
 	Enabled                                                                         bool
 	ConfigVersion                                                                   int
 	FilterMode                                                                      string `json:",omitempty"`
@@ -166,6 +187,9 @@ func (e logDetails) rows() []logRow {
 			Destination: dest.Name, Kind: dest.Kind, Path: d.Path,
 			Codec: d.Format.Codec, TemplateID: d.TemplateID, Status: "Draft", Containers: []logReplica{},
 		}
+		if e.Global && !e.Edge {
+			row.ArchiveVersions = archiveVersions(e.Config, r)
+		}
 		if d.Filter != nil {
 			row.FilterMode = d.Filter.Mode
 			row.ConditionCount = len(d.Filter.Conditions)
@@ -178,6 +202,9 @@ func (e logDetails) rows() []logRow {
 			effective = active
 		}
 		for _, replica := range src.Containers {
+			if !d.IncludesContainer(replica.ID) {
+				continue
+			}
 			if d.Service == replica.Service || d.Service == "" && !effective[scope{r.SourceID, d.DestinationID, replica.Service}] {
 				row.Containers = append(row.Containers, replica)
 			}
@@ -331,12 +358,15 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			continue
 		}
 		containers, offline := h.logContainers(r.Context(), ep)
+		if reg.External != nil {
+			containers = slices.DeleteFunc(containers, func(c container.Summary) bool { return c.ID == reg.ContainerID })
+		}
 		e := logDetails{logEnvironment: env, Global: ctx.IsAdmin, Offline: offline, Config: config, Sources: logSources(ep.ID, stacks, containers, detail)}
+		if t, ok := reg.ElasticsearchTarget(ep.ID, h.elasticCatalog()); ok && e.Managed && reg.LocalExportRoot == "" {
+			e.Elasticsearch = &logSearchSettings{t.Name, t.Fingerprint()}
+		}
 		if h.exports != nil {
 			e.catalog = h.exports.catalog
-			if t, ok := h.exports.elastic[ep.ID]; ok && e.Managed && reg.LocalExportRoot == "" {
-				e.Elasticsearch = &logSearchSettings{t.Name, t.Fingerprint()}
-			}
 			if t, ok := h.exports.search[ep.ID]; ok && reg.LocalExportRoot == "" && (!e.Managed || t.AgentCompatible()) {
 				e.Search = &logSearchSettings{t.Name, t.Fingerprint()}
 				if detail {
@@ -387,7 +417,7 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 				e.syncState = "Offline"
 			}
 		}
-		templateNames := map[string]string{"haproxy": "HAProxy access", "access": "Nginx / Apache access", "postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
+		templateNames := map[string]string{"raw-text": "Raw text", "container-archive": "Container archive JSON", "haproxy": "HAProxy access", "access": "Nginx / Apache access", "postgres": "PostgreSQL queries", "http": "HTTP Access", "deployment": "Deployment JSON", "compact": "Compact CSV", "tabular": "Tabular TSV", "application": "Application JSON"}
 		for _, t := range config.Templates {
 			templateNames[t.ID] = t.Name
 		}
@@ -467,14 +497,16 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			if change.Kind == logexport.ElasticKind {
 				settings = e.Elasticsearch
 			}
-			if settings == nil || settings.Binding != change.Binding || h.exports == nil || !e.Managed && h.exports.binary == "" || e.Offline {
+			if settings == nil || settings.Binding != change.Binding || !e.Managed && (h.exports == nil || h.exports.binary == "") || e.Offline {
 				return httperror.Conflict("Check the approved search target, Docker and Vector", nil)
 			}
-			h.exports.archiveMu.Lock()
-			full := h.exports.writerCount(true) >= maxArchives
-			h.exports.archiveMu.Unlock()
-			if !e.Managed && full {
-				return httperror.Conflict("Four active Loki writers already in use", nil)
+			if !e.Managed {
+				h.exports.archiveMu.Lock()
+				full := h.exports.writerCount(true) >= maxArchives
+				h.exports.archiveMu.Unlock()
+				if full {
+					return httperror.Conflict("Four active Loki writers already in use", nil)
+				}
 			}
 			change.Name = settings.Name
 			change.ApprovedBinding = settings.Binding
@@ -505,6 +537,9 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 			return httperror.Conflict("Source no longer available", nil)
 		}
 		src = e.Sources[i]
+		if change.Action == "start-search" && !src.containsSelection(change.Definition) {
+			return httperror.BadRequest(fmt.Sprintf("Select up to %d existing containers in the chosen stack and service", logexport.MaxElasticContainers), nil)
+		}
 	}
 	if (change.Action == "save" || change.Action == "start-search") && change.Definition.Filter != nil {
 		if err := change.Definition.ValidateFilter(); err != nil {
@@ -562,7 +597,7 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 	if h.exports != nil {
 		if change.Action == "start-search" {
 			for _, r := range c.Rules {
-				if c.SearchRule(r) && r.SourceID == change.SourceID && r.Definition.Service == change.Definition.Service && r.EnabledBy != 0 {
+				if c.SearchRule(r) && c.ElasticRule(r) == (change.Kind == logexport.ElasticKind) && r.SourceID == change.SourceID && r.Definition.Service == change.Definition.Service && r.EnabledBy != 0 {
 					change.ID = r.ID
 					h.exports.update(change.ID, func(s *runtimeStatus) { s.Live = exportStats{} })
 					break
@@ -622,6 +657,12 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 		if !e.Global || reg.ContainerID == "" || reg.Paused || reg.PendingStop {
 			return logexport.ChangeResult{}, logexport.ErrConflict
 		}
+		if change.Action == "start-search" && change.Kind == logexport.ElasticKind {
+			t, ok := reg.ElasticsearchTarget(ep.ID, h.elasticCatalog())
+			if !ok || t.Fingerprint() != change.Binding {
+				return logexport.ChangeResult{}, logexport.ErrConflict
+			}
+		}
 		c, err := logexport.PreviewActivation(h.DataStore, e.ID, change, src.Name, src.Services)
 		if err != nil {
 			return logexport.ChangeResult{}, err
@@ -663,7 +704,7 @@ func (h *Handler) commitLogChange(ctx context.Context, ep *portainer.Endpoint, e
 			regexRules = append(regexRules, r)
 		}
 		if len(regexRules) > 0 {
-			if err := writeImageConfig(ctx, d, reg.Volume, reg.InstalledImage, nil, regexRules); err != nil {
+			if err := stageCollector(ctx, d, reg, nil, regexRules); err != nil {
 				if errors.Is(err, logexport.ErrInvalid) {
 					return logexport.ChangeResult{}, err
 				}
@@ -678,7 +719,7 @@ func routingConfirmed(s collectorStatus, req logexport.RoutingRequest, action st
 	if s.Request == nil || *s.Request != req || s.Problem != "" || s.PendingStop {
 		return false
 	}
-	if action == "stop" && s.Paused && !s.Running && s.SyncState == "Paused" {
+	if action == "stop" && s.Paused && (!s.Running || s.External != nil && externalIdle(s)) && s.SyncState == "Paused" {
 		return true
 	}
 	return s.Running && s.SyncState == "Synced" && s.AppliedRevision == s.DesiredRevision && s.AppliedRevision >= req.Revision

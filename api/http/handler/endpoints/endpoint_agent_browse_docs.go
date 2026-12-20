@@ -25,3 +25,24 @@ func _fileBrowseFileUploadV2() {
 	// dummy function to make swag pick up the above docs for the following REST call
 	// POST request on /browse/put?volumeID=:id
 }
+
+// @summary Create directories inside a Docker volume
+// @description Requires the same volume access as uploading files and an Agent supporting directory creation.
+// @tags endpoints
+// @security ApiKeyAuth
+// @security jwt
+// @param id path int true "Environment identifier"
+// @param volumeID query string true "Docker volume name"
+// @param parent query string true "Existing directory in the volume, starting with /"
+// @param path query string true "Relative directory path, for example reports/2026/weekly"
+// @param X-PortainerAgent-Target header string false "Docker node hosting this volume"
+// @success 204 "Directory exists"
+// @failure 400 "Invalid volume or path"
+// @failure 403 "Access denied or read-only mount"
+// @failure 404 "Volume or parent not found"
+// @failure 409 "A path component is not a directory or is a symbolic link"
+// @failure 501 "Agent does not support directory creation"
+// @router /endpoints/{id}/docker/v2/browse/mkdir [post]
+//
+//lint:ignore U1000 Ignore unused code, for documentation purposes
+func _fileBrowseDirectoryCreateV2() {}

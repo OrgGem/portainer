@@ -267,7 +267,7 @@ func (d *stackDeployer) remoteStack(ctx context.Context, userID portainer.UserID
 
 	log.Debug().
 		Str("image", unpackerImg).
-		Str("cmd", strings.Join(cmd, " ")).
+		Str("operation", string(operation)).
 		Msg("running unpacker")
 
 	unpackerContainer, err := cli.ContainerCreate(ctx, &container.Config{

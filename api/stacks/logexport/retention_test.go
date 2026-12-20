@@ -122,3 +122,24 @@ func TestRetentionSkipsSymlinksAndInvalidPolicies(t *testing.T) {
 	_, err = h.Retain(t.Context(), 1, "../unrelated", policy, time.Now(), true)
 	require.ErrorIs(t, err, ErrInvalid)
 }
+
+func TestPlainLogRetentionAndPartitions(t *testing.T) {
+	now := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
+	old := now.AddDate(0, 0, -20)
+	policy := RetentionPolicy{ContinuousDays: 14, ManualDays: 7}
+	for _, file := range []string{"12.log", "12.replay-" + strings.Repeat("d", 64) + ".log"} {
+		hour, codec, ok := ArchivePartition(file)
+		require.True(t, ok)
+		require.Equal(t, 12, hour)
+		require.Equal(t, "log", codec)
+		name := testStack + "2026/11/29/" + file
+		manual, expired := expiredExport(name, old, now, policy)
+		require.True(t, expired)
+		require.False(t, manual)
+		_, expired = expiredExport(name+".partial", old, now, policy)
+		require.False(t, expired)
+	}
+	manual, expired := expiredExport(testStack+strings.TrimSuffix(testJob, ".json")+".log", old, now, policy)
+	require.True(t, manual)
+	require.True(t, expired)
+}

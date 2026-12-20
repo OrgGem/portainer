@@ -7,7 +7,7 @@ import { server } from '@/setup-tests/server';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
 
 import { HostExport } from './HostExport';
-import { presets, Rule } from './format';
+import { changeCodec, presets, Rule } from './format';
 
 const url = '/api/stacks/log-mappings/runtime';
 const rule: Rule = {
@@ -26,7 +26,14 @@ const rule: Rule = {
     Format: presets[1].Format,
   },
 };
-test('exports a single matching replica with the saved version and header option', async () => {
+test.each(['CSV', 'LOG'])('exports one replica as %s', async (codec) => {
+  const saved = {
+    ...rule,
+    Definition: {
+      ...rule.Definition,
+      Format: changeCodec(rule.Definition.Format, codec),
+    },
+  };
   const sent: unknown[] = [];
   server.use(
     http.get(url, () =>
@@ -46,8 +53,13 @@ test('exports a single matching replica with the saved version and header option
   const Component = withTestQueryProvider(() => (
     <HostExport
       environmentId={7}
-      config={{ Rules: [rule], Templates: [], Destinations: [], Version: 11 }}
-      rule={rule}
+      config={{
+        Rules: [saved],
+        Templates: [],
+        Destinations: [],
+        Version: 11,
+      }}
+      rule={saved}
       dirty={false}
       toggle={toggle}
       source={{
@@ -64,17 +76,23 @@ test('exports a single matching replica with the saved version and header option
   ));
   render(<Component />);
   const user = userEvent.setup();
-  const start = screen.getByRole('button', { name: 'Start continuous export' });
+  const start = screen.getByRole('button', {
+    name: 'Start continuous export',
+  });
   await waitFor(() => expect(start).toBeEnabled());
   await user.click(start);
   expect(toggle).toHaveBeenCalledWith('start');
   await user.click(screen.getByText(/Export now ·/));
   expect(screen.getByLabelText('Container')).toHaveValue('selected');
   expect(screen.queryByText('web-1')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('JSON array')).toBeNull();
+  expect(screen.queryAllByLabelText('Include header')).toHaveLength(
+    codec === 'CSV' ? 1 : 0
+  );
   await user.click(screen.getByRole('button', { name: 'Export now' }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0]).toMatchObject({
-    Header: true,
+    Header: codec === 'CSV',
     Array: false,
     ContainerID: 'selected',
     Version: 11,

@@ -1,0 +1,18 @@
+# Optional override for a new, combined Agent and Vector deployment.
+# Select the resulting collector container in Portainer. Expose the Agent
+# only on an interface reachable from your trusted Portainer Server.
+services:
+  collector:
+    image: ${COMBINED_IMAGE:-portainer-agent-vector:local}
+    build:
+      context: .
+      args:
+        AGENT_IMAGE: ${AGENT_IMAGE:-portainer/agent:2.45.5}
+        VECTOR_IMAGE: ${VECTOR_IMAGE:-timberio/vector:0.63.0-alpine}
+    ports:
+      - "${AGENT_BIND_IP:-127.0.0.1}:${AGENT_PORT:-9001}:9001"
+    volumes:
+      - /var/lib/docker/volumes:/var/lib/docker/volumes
+      - agent_data:/data
+volumes:
+  agent_data:

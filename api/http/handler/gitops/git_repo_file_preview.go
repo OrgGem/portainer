@@ -1,7 +1,6 @@
 package gitops
 
 import (
-	"context"
 	"errors"
 	"net/http"
 
@@ -102,11 +101,11 @@ func (handler *Handler) gitOperationRepoFilePreview(w http.ResponseWriter, r *ht
 		}
 
 		repoURL = src.Git.URL
-		if src.Git.Authentication != nil {
-			username = src.Git.Authentication.Username
-			password = src.Git.Authentication.Password
-		}
 		tlsSkipVerify = src.Git.TLSSkipVerify
+		username, password, err = gittypes.ResolveCredentials(src.Git.Authentication, repoURL, tlsSkipVerify)
+		if err != nil {
+			return httperror.BadRequest("Unable to use Git source credentials", err)
+		}
 	}
 
 	if err := ssrf.CheckURL(r.Context(), repoURL); err != nil {
@@ -119,7 +118,7 @@ func (handler *Handler) gitOperationRepoFilePreview(w http.ResponseWriter, r *ht
 	}
 
 	err = handler.gitService.CloneRepository(
-		context.TODO(),
+		r.Context(),
 		projectPath,
 		repoURL,
 		payload.Reference,

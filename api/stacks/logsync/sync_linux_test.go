@@ -233,3 +233,58 @@ func TestRuleVersionConflictAndIntervalEmptyAt(t *testing.T) {
 	j.At = ""
 	require.ErrorContains(t, j.Validate(), "HH:MM")
 }
+
+func TestDailyPlainLog(t *testing.T) {
+	src, dst, write := dirs(t)
+	j := testJob()
+	j.Codec = "LOG"
+	lines := "  unmatched \"\n\"literal quotes\"\n\n"
+	replay := "Hà Nội\t\n"
+	write("15/00.log", lines)
+	write("15/01.replay-"+strings.Repeat("b", 64)+".log", replay)
+	write("15/03.csv", "wrong format\n")
+	write("15/04.log.partial", "incomplete")
+	res, err := j.Run(src, dst, "2026-12-15", now)
+	require.NoError(t, err)
+	require.EqualValues(t, 4, res.Rows)
+	require.Equal(t, lines+replay, contents(t, filepath.Join(dst, "app_a_20261215.log")))
+	j.Pattern = "app_{YYYYMMDD}.csv"
+	require.Error(t, j.Validate())
+}
+
+func TestDailySingleCellLog(t *testing.T) {
+	for _, codec := range []string{"CSV", "TSV"} {
+		t.Run(codec, func(t *testing.T) {
+			j := testJob()
+			j.Codec = codec
+			j.Separator = ";"
+			sep := ";"
+			if codec == "TSV" {
+				sep = "\t"
+			}
+			quoted := `"  IP ""server""` + sep + `OK "`
+			decoded := `  IP "server"` + sep + `OK `
+			multiple := `"first"` + sep + `"second"`
+			for _, suffix := range []string{"{ext}", "txt", strings.ToLower(codec)} {
+				j.Pattern = "a_{YYYYMMDD}." + suffix
+				out, err := j.Transform(quoted)
+				require.NoError(t, err)
+				require.Equal(t, quoted, out)
+			}
+			j.Pattern = "a_{YYYYMMDD}.LoG"
+			sample, err := j.Transform(quoted)
+			require.NoError(t, err)
+			require.Equal(t, decoded, sample)
+			var out strings.Builder
+			rows, err := j.copyRecords(&out, strings.NewReader(quoted+"\n"+multiple+"\n"+`"""literal"""`+"\n"))
+			require.NoError(t, err)
+			require.EqualValues(t, 3, rows)
+			require.Equal(t, decoded+"\n"+multiple+"\n\"literal\"\n", out.String())
+			j.Left = Trim{Mode: "space"}
+			j.Right = Trim{Mode: "custom", Characters: " K"}
+			sample, err = j.Transform(quoted)
+			require.NoError(t, err)
+			require.Equal(t, `IP "server"`+sep+"O", sample)
+		})
+	}
+}

@@ -1,4 +1,4 @@
-import { Database, GitBranch } from 'lucide-react';
+import { Database, GitBranch, KeyRound } from 'lucide-react';
 
 import { SidebarItem } from './SidebarItem';
 import { SidebarSection } from './SidebarSection';
@@ -18,6 +18,13 @@ export function AppDeliverySidebar() {
         to="portainer.gitops.sources"
         icon={Database}
         data-cy="portainerSidebar-sources"
+      />
+
+      <SidebarItem
+        label="Git Credentials"
+        to="portainer.gitops.credentials"
+        icon={KeyRound}
+        data-cy="portainerSidebar-gitCredentials"
       />
     </SidebarSection>
   );

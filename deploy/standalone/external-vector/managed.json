@@ -1,0 +1,10 @@
+{
+  "data_dir": "/var/lib/vector",
+  "timezone": "UTC",
+  "sources": {
+    "init": { "type": "internal_metrics" }
+  },
+  "sinks": {
+    "idle": { "type": "blackhole", "inputs": ["init"] }
+  }
+}

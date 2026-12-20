@@ -1,52 +1,34 @@
 # Custom container releases
 
-The custom release version is in [VERSION](VERSION). The upstream server/API
-version remains 2.45.3 for compatibility. Git tags use `v2.45.3-custom.N`, where
-`N` increases for each release. Do not move an already published tag.
+The server and Agent currently use Portainer CE 2.45.5. The custom image version comes from [VERSION](VERSION). A push to `codex/standalone-stack-controls` runs the [validation jobs](../../.github/workflows/container-release.yml). To test branch changes before a new release, [build the images from your checkout](README.md#build-và-chạy-bằng-docker-compose).
 
-Pushing a matching tag starts [Release custom containers](../../.github/workflows/container-release.yml).
-Branch pushes also run the validation jobs; publishing is restricted to tags.
-It checks that the tag matches VERSION, runs the focused backend regression and
-frontend component suites plus TypeScript checking, then builds and publishes:
+A tag such as `v2.45.5-custom.5` identifies one commit. Later branch commits are available in a published image only after a new release. The workflow checks that the tag equals `v` followed by the version in the tagged commit. It runs backend tests, frontend tests and TypeScript checks before publishing the following Linux amd64 images.
 
-| Component | Image for this release | Platform |
-| --- | --- | --- |
-| Portainer server | `ghcr.io/orggem/portainer:2.45.3-custom.8` | `linux/amd64` |
-| Companion Agent | `ghcr.io/orggem/portainer-agent:2.45.3-custom.8` | `linux/amd64` |
+| Component | Image pattern |
+| --- | --- |
+| Portainer Server | `ghcr.io/orggem/portainer:<version>` |
+| Companion Agent | `ghcr.io/orggem/portainer-agent:<version>` |
+| Daily log worker | `ghcr.io/orggem/portainer-logsync:<version>` |
 
-The Agent build also runs its bidirectional proxy upgrade tests. The workflow
-does not run the optional Docker/Vault integration smoke scripts or deploy any
-host. Build results and immutable image digests are recorded in the Actions job
-summaries. The two images publish independently after the shared test gates;
-confirm both publish jobs succeeded before deploying an Agent environment.
+The Agent build also tests proxy upgrades and volume operations. Each image publishes independently. Check the status and immutable digest for every component you need in the Actions job summaries. The release workflow leaves host deployment and optional integration smoke tests to the operator.
 
-GHCR authentication uses the workflow's `GITHUB_TOKEN` with `packages: write`;
-no personal token or Docker Hub credentials are needed in repository secrets.
-The repository/organization must permit Actions and package creation. New GHCR
-packages may require authentication to pull until their visibility/access is
-configured by the repository administrator. This workflow does not change it.
-Actions are pinned by commit SHA and build caches are separate per component.
+The workflow uses the repository's `GITHUB_TOKEN` with `packages: write`. The repository or organization must allow Actions and package creation. Private GHCR packages require authentication to pull. Publishing preserves existing visibility settings.
 
 ## Create the next release
 
-1. Update VERSION, this image table and the release notes below.
-2. Commit all intended release changes on `codex/standalone-stack-controls`.
-3. Create an annotated tag matching VERSION, then push the branch and tag:
+1. Choose an unused version with an increasing custom suffix. Update `deploy/standalone/VERSION` and the release notes.
+2. Commit the release changes on `codex/standalone-stack-controls`. Keep all previously published tags immutable.
+3. Create an annotated tag for the committed version and push both refs from the repository root.
 
    ```sh
-   git tag -a v2.45.3-custom.8 -m "Portainer CE 2.45.3 custom release 8"
-   git push --atomic origin codex/standalone-stack-controls v2.45.3-custom.8
+   version="$(git show HEAD:deploy/standalone/VERSION)"
+   git tag -a "v$version" -m "Portainer CE $version" &&
+     git push --atomic origin codex/standalone-stack-controls "v$version"
    ```
 
-4. Wait for all jobs in Actions to succeed. For transient failures, rerun the
-   failed jobs on the same commit. Source changes require a new release tag.
+4. Check the publish jobs in Actions. Retry transient failures on the same commit. Source changes require a new release tag.
 
-For deployment with the existing Compose files, set `PORTAINER_IMAGE` to the
-published server image and use `docker compose ... pull` followed by
-`docker compose ... up -d --no-build`. Preserve the existing project name, data
-volume, environment settings and configuration storage mounts. See [README](README.md)
-for Linux and Docker Desktop prerequisites. Agent environments must use the
-companion Agent image for the managed Compose builder's upgraded connection.
+For an existing Compose deployment, set `PORTAINER_IMAGE` to the published server image and run `docker compose -f deploy/standalone/compose.yaml pull` followed by `docker compose -f deploy/standalone/compose.yaml up -d --no-build`. Preserve the project name, data volume, settings, storage mounts and [Git credential encryption key](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục). Update the companion Agent on each remote host. The published server references the matching logsync image for [scheduled daily files](LOG-DAILY.md).
 
 ## 2.45.3-custom.8
 

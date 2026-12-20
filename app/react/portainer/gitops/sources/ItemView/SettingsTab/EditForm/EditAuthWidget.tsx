@@ -8,7 +8,8 @@ import { GitAuthentication } from '../../../components/GitAuthentication';
 import { SettingsFormValues } from './types';
 
 export function EditAuthWidget() {
-  const { values, errors, setValues } = useFormikContext<SettingsFormValues>();
+  const { values, initialValues, errors, setValues } =
+    useFormikContext<SettingsFormValues>();
 
   return (
     <Card.Container>
@@ -19,17 +20,18 @@ export function EditAuthWidget() {
       />
       <Card.Body>
         <GitAuthentication
-          values={{
-            authEnabled: values.authEnabled,
-            username: values.username,
-            password: values.password,
-          }}
-          isEditing
-          errors={{ username: errors.username, password: errors.password }}
+          values={values}
+          url={values.url}
+          keepExistingPassword={initialValues.mode === 'manual'}
+          errors={errors}
           onChange={(changed) =>
-            setValues((oldValues) => ({ ...oldValues, ...changed }))
+            setValues((old) => ({
+              ...old,
+              ...changed,
+              tlsSkipVerify:
+                changed.mode === 'saved' ? false : old.tlsSkipVerify,
+            }))
           }
-          toggleDataCy="source-auth-enabled"
         />
       </Card.Body>
     </Card.Container>

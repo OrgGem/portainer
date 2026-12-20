@@ -10,7 +10,7 @@ export function buildUpdatePayload(
     name: changed(values.name, initialValues.name),
     url: changed(values.url, initialValues.url),
     tlsSkipVerify: changed(values.tlsSkipVerify, initialValues.tlsSkipVerify),
-    authentication: buildAuthenticationPayload(values, initialValues),
+    ...buildAuthenticationPayload(values, initialValues),
     interval: changed(
       values.pollingEnabled ? values.interval : '',
       initialValues.interval
@@ -21,23 +21,24 @@ export function buildUpdatePayload(
 function buildAuthenticationPayload(
   values: SettingsFormValues,
   initialValues: SettingsFormValues
-) {
-  if (!values.authEnabled && initialValues.authEnabled) {
-    return {};
+): UpdateSourcePayload {
+  if (values.mode === 'none') {
+    return initialValues.mode === 'none' ? {} : { clearAuthentication: true };
   }
 
-  if (!values.authEnabled) {
-    return undefined;
+  if (values.mode === 'saved') {
+    return initialValues.mode === 'saved' &&
+      initialValues.credentialId === values.credentialId
+      ? {}
+      : { credentialId: values.credentialId };
   }
 
-  const payload = {
-    username: changed(values.username, initialValues.username),
-    password: changed(values.password, initialValues.password),
-  };
-
-  return Object.values(payload).some((v) => v !== undefined)
-    ? payload
-    : undefined;
+  const username =
+    initialValues.mode === 'manual'
+      ? changed(values.username, initialValues.username)
+      : values.username;
+  const password = values.password || undefined;
+  return username || password ? { authentication: { username, password } } : {};
 }
 
 function changed<T>(value: T, initialValue: T) {

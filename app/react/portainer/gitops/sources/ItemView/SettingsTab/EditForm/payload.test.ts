@@ -5,7 +5,7 @@ const baseValues: SettingsFormValues = {
   name: 'my-source',
   url: 'https://github.com/org/repo.git',
   tlsSkipVerify: false,
-  authEnabled: false,
+  mode: 'none',
   username: '',
   password: '',
   pollingEnabled: false,
@@ -52,4 +52,55 @@ describe('buildUpdatePayload interval handling', () => {
     const payload = buildUpdatePayload(values, initialValues);
     expect(payload.interval).toBe('10m');
   });
+});
+
+describe('buildUpdatePayload authentication', () => {
+  const saved: SettingsFormValues = {
+    ...baseValues,
+    mode: 'saved',
+    credentialId: 4,
+  };
+  const manual: SettingsFormValues = {
+    ...baseValues,
+    mode: 'manual',
+    username: 'alice',
+    password: 'new-value',
+  };
+
+  it('links a credential without submitting inline values', () => {
+    const payload = buildUpdatePayload(
+      { ...manual, mode: 'saved', credentialId: 4 },
+      manual
+    );
+    expect(payload).toEqual({ credentialId: 4 });
+  });
+
+  it('retains a linked credential when only metadata changed', () => {
+    expect(buildUpdatePayload({ ...saved, name: 'new name' }, saved)).toEqual({
+      name: 'new name',
+    });
+  });
+
+  it('switches saved credentials without clearing authentication', () => {
+    expect(buildUpdatePayload({ ...saved, credentialId: 5 }, saved)).toEqual({
+      credentialId: 5,
+    });
+  });
+
+  it('sets both manual fields when replacing a saved credential', () => {
+    expect(buildUpdatePayload(manual, { ...saved, username: 'alice' })).toEqual(
+      {
+        authentication: { username: 'alice', password: 'new-value' },
+      }
+    );
+  });
+
+  it.each([saved, manual])(
+    'explicitly clears $mode authentication',
+    (initial) => {
+      expect(buildUpdatePayload(baseValues, initial)).toEqual({
+        clearAuthentication: true,
+      });
+    }
+  );
 });

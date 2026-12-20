@@ -10,7 +10,11 @@ for_each(array!(cfg.fields)) -> |_idx, field| {
       s = to_string(candidate) ?? null
       if is_string(s) {
         if field.Type == "string" {
-          value = replace!(s, redact, "$1=[REDACTED]")
+          raw_cell = string!(s)
+          if cfg.codec == "LOG" && length(raw_cell) >= 2 && starts_with(raw_cell, "\"") && ends_with(raw_cell, "\"") {
+            raw_cell = slice!(raw_cell, 1, -1)
+          }
+          value = replace(raw_cell, redact, "$1=[REDACTED]")
         } else if field.Type == "timestamp" {
           date = parse_timestamp(s, format: "%+") ?? null
           if is_timestamp(date) { value = format_timestamp!(date, format: "%Y-%m-%dT%H:%M:%S%.3fZ", timezone: "UTC") }
@@ -34,10 +38,32 @@ for_each(array!(cfg.fields)) -> |_idx, field| {
   }
   out = set!(out, [string!(field.Name)], value)
   cell = to_string(value)
-  size = size + length(cell)
-  if is_string(value) && match(cell, r'^([\t\r\n]|\s*[=+\-@])') { cell = "'" + cell }
-  cells = push(cells, "\"" + replace(cell, "\"", "\"\"") + "\"")
+  if cfg.codec == "JSONL" {
+    size = size + length(cell)
+  } else if cfg.codec == "LOG" {
+    cell = replace(replace(cell, "\r", "\\r"), "\n", "\\n")
+    size = size + length(cell)
+    cells = push(cells, cell)
+  } else {
+    size = size + length(cell)
+    if is_string(value) && match(cell, r'^([\t\r\n]|\s*[=+\-@])') { cell = "'" + cell }
+    cells = push(cells, "\"" + replace(cell, "\"", "\"\"") + "\"")
+  }
 }
 if size > 262144 { abort }
-line = if cfg.codec == "JSONL" { encode_json(out) } else { join(cells, string!(cfg.separator)) }
-. = {"message": line, "timestamp": event_time, "relative": cfg.relative}
+if cfg.elastic == true {
+  %portainer_index_day = format_timestamp!(event_time, format: "%Y.%m.%d", timezone: "UTC")
+  . = out
+  ."@timestamp" = event_time
+  .portainer_event_id = uuid_v4()
+  .environment_id = cfg.env_id
+  .stack_id = cfg.stack_id
+  .service = cfg.service
+  .container_id = cfg.id
+  .container_name = meta.container_name
+  .stream = stream
+  if length(encode_json(.)) > 245760 { abort }
+} else {
+  line = if cfg.codec == "JSONL" { encode_json(out) } else { join(cells, string!(cfg.separator)) }
+  . = {"message": line, "timestamp": event_time, "relative": cfg.relative}
+}

@@ -229,10 +229,9 @@ func (handler *Handler) customTemplateUpdate(w http.ResponseWriter, r *http.Requ
 			return httpErr
 		}
 
-		var username, password string
-		if gitConfig.Authentication != nil {
-			username = gitConfig.Authentication.Username
-			password = gitConfig.Authentication.Password
+		username, password, err := gittypes.ResolveCredentials(gitConfig.Authentication, gitConfig.URL, gitConfig.TLSSkipVerify)
+		if err != nil {
+			return httperror.BadRequest("Unable to use Git source credentials", err)
 		}
 
 		cleanBackup, err := git.CloneWithBackup(context.TODO(), handler.GitService, handler.FileService, git.CloneOptions{

@@ -22,8 +22,8 @@ Environment Admin không được quản trị user, role, ownership, settings t
 Portainer hoặc các API quản trị host/plugin/Swarm. **Global Administrator** vẫn
 là loại tài khoản riêng, chỉ admin toàn hệ thống mới cấp được.
 
-Environment Admin được browse/upload/download/rename/delete và Edit text trong
-volume qua Docker Agent. Các role tùy chỉnh khác không được đọc/ghi file qua
+Environment Admin được xem, tải lên, tải xuống, đổi tên, xóa, tạo thư mục và sửa
+file văn bản trong volume qua Docker Agent khi đã bật quyền `volumes.files`. Các role tùy chỉnh khác không được đọc/ghi file qua
 volume browser. Quyền này không cấp host browser hoặc proxy Agent v1 tùy ý;
 xem [editor volume](VOLUME-TEXT-EDITOR.md).
 

@@ -12,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/internal/authorization"
 	"github.com/portainer/portainer/api/kubernetes/cli"
 	"github.com/portainer/portainer/api/pendingactions"
+	"github.com/portainer/portainer/api/stacks/logexport"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 
 	"github.com/gorilla/mux"
@@ -52,8 +53,10 @@ type Handler struct {
 	BindAddressHTTPS       string
 	PendingActionsService  *pendingactions.PendingActionsService
 	PullLimitCheckDisabled bool
+	LogTargets             logexport.TopologyTargets
 	resourceMetrics        *resourcemetrics.Cache
 	workloadSamples        workloadCache
+	observations           observationReads
 }
 
 // NewHandler creates a handler to manage environment(endpoint) operations.
@@ -62,6 +65,7 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 		Router:          mux.NewRouter(),
 		requestBouncer:  bouncer,
 		resourceMetrics: resourcemetrics.NewCache(),
+		observations:    observationReads{slots: make(chan struct{}, 6)},
 	}
 
 	h.Handle("/endpoints/{id}/traffic/operations/{operationID}", bouncer.AdminAccess(httperror.LoggerHandler(h.trafficAPI))).Methods(http.MethodGet)
@@ -92,6 +96,10 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 
 	h.Handle("/endpoints/{id}",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.endpointInspect))).Methods(http.MethodGet)
+	h.Handle("/endpoints/{id}/topology/observed",
+		bouncer.AdminAccess(httperror.LoggerHandler(h.endpointTopologyObserved))).Methods(http.MethodGet)
+	h.Handle("/endpoints/{id}/topology",
+		bouncer.AdminAccess(httperror.LoggerHandler(h.endpointTopology))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/monitoring/metrics",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.workloadMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/metrics",

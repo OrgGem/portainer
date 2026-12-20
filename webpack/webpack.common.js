@@ -167,6 +167,16 @@ module.exports = {
     }),
     new CopyPlugin({
       patterns: [
+        // Serve ELK as a same-origin worker, outside the main application bundle.
+        {
+          from: require.resolve('elkjs/lib/elk-worker.min.js'),
+          to: 'elk-worker-0.12.2.min.js',
+          info: { minimized: true },
+        },
+        {
+          from: require.resolve('elkjs/LICENSE.md'),
+          to: 'elkjs-LICENSE.txt',
+        },
         {
           from: 'translations',
           to: 'locales',

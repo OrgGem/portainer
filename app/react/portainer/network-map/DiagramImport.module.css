@@ -1,0 +1,73 @@
+.dialog {
+  width: min(520px, 94vw);
+  max-width: 94vw;
+  max-height: 90vh;
+  box-shadow: 0 16px 64px #0f172a30;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--paper);
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.dialog::backdrop {
+  background: #0f172a77;
+}
+
+.dialog header,
+.dialog footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dialog header {
+  justify-content: space-between;
+  margin-bottom: 14px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.dialog input {
+  display: block;
+  width: 100%;
+}
+
+.dialog section,
+.dialog [role='alert'] {
+  margin-top: 14px;
+  border-left: 3px solid var(--accent);
+  padding: 10px 14px;
+  background: #3383dc0d;
+  max-height: 38vh;
+  overflow: auto;
+}
+
+.dialog [role='alert'] {
+  border-color: #d57b14;
+  background: #eab30818;
+}
+
+.dialog summary {
+  cursor: pointer;
+  margin-top: 6px;
+}
+
+.dialog ul {
+  padding-left: 20px;
+  margin: 4px 0;
+}
+
+.dialog footer {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-top: 18px;
+}
+
+.dialog button.primary,
+.dialog button.primary:hover:not(:disabled) {
+  background: #1961bb;
+  border-color: #1961bb;
+  color: white;
+}

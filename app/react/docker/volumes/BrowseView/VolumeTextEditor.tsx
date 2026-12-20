@@ -8,6 +8,7 @@ import { Modal } from '@@/modals/Modal';
 import { confirmGenericDiscard } from '@@/modals/confirm';
 import { usePreventFormExit } from '@@/form-components/usePreventFormExit';
 import { theme } from '@@/CodeEditor';
+import editorStyles from '@@/CodeEditor/CodeEditor.module.css';
 import { useCodeEditorExtensions } from '@@/CodeEditor/useCodeEditorExtensions';
 
 import {
@@ -113,7 +114,9 @@ export function VolumeTextEditor({ target, onClose, onSaved }: Props) {
               setSaved(false);
             }}
             readOnly={busy}
+            className={editorStyles.root}
             theme={theme}
+            basicSetup={{ highlightSelectionMatches: false }}
             extensions={language}
             height="400px"
             aria-label="File content"

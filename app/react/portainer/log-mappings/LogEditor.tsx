@@ -12,6 +12,8 @@ import { Link } from '@@/Link';
 import styles from './Logs.module.css';
 import { changeMapping, RoutingProgress } from './routing';
 import {
+  changeCodec,
+  containerArchive,
   Definition,
   Details,
   mappingDetails,
@@ -19,6 +21,7 @@ import {
   presets,
   validate,
   validateFilter,
+  withSearchFields,
 } from './format';
 import { DailyFiles } from './DailyFiles';
 import { HostExport } from './HostExport';
@@ -138,14 +141,16 @@ function Editor({
   const [rawError, setRawError] = useState('');
   const [resetToken, setResetToken] = useState(0);
   function fresh(): Definition {
+    const template =
+      destinations[0]?.Kind === 'Host' ? containerArchive : presets[0];
     return {
       DestinationID: destinations[0]?.ID || '',
       Service: '',
       Path: 'logs',
       Parser: 'text',
       Stream: 'both',
-      TemplateID: presets[0].ID,
-      Format: presets[0].Format,
+      TemplateID: template.ID,
+      Format: template.Format,
     };
   }
   const [draft, setDraft] = useState<Definition>(
@@ -161,14 +166,14 @@ function Editor({
         (d.Kind === 'Host' || config.S3Bindings?.[d.ID])
     );
   const target = config.Destinations.find((t) => t.ID === draft.DestinationID);
+  const searchFields =
+    target?.Kind === 'Host' && format.Codec !== 'LOG'
+      ? withSearchFields(format.Fields, !!source.StackID)
+      : format.Fields;
   const retention = target && config.Retention?.[target.ID];
   const replica = source.Containers.find(
     (c) => !draft.Service || draft.Service === c.Service
   );
-  const requiresStructuredInput =
-    draft.Parser === 'text' &&
-    (!!draft.Filter ||
-      format.Fields.some((f) => f.Enabled && f.Source.startsWith('app.')));
   const invalidPath = !draft.Path.split('/').every((s) =>
     /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/.test(s)
   );
@@ -287,6 +292,7 @@ function Editor({
         </p>
       )}
       <SearchExport
+        initialId={initialId}
         editLocked={editLocked}
         pendingStop={!!collector.data?.PendingStop}
         env={env}
@@ -406,8 +412,8 @@ function Editor({
       )}
       {!destinations.length && (
         <p>
-          Ask a global administrator to define a destination before saving a
-          rule.
+          Ask a global administrator to define a Host or S3 destination before
+          saving an archive rule.
         </p>
       )}
       {selected && !current && (
@@ -523,11 +529,8 @@ function Editor({
                       ? t.ID
                       : t.ID === 'http' || t.ID === 'haproxy'
                         ? 'json'
-                        : draft.Parser === 'text' &&
-                            t.Format.Fields.some((f) =>
-                              f.Source.startsWith('app.')
-                            )
-                          ? 'json'
+                        : t.ID === 'raw-text'
+                          ? 'text'
                           : draft.Parser,
                 });
             }}
@@ -548,13 +551,14 @@ function Editor({
             onChange={(e) =>
               setDraft({
                 ...draft,
-                Format: { ...format, Codec: e.target.value },
+                Format: changeCodec(format, e.target.value),
               })
             }
           >
             <option value="JSONL">JSON Lines</option>
             <option>CSV</option>
             <option>TSV</option>
+            <option value="LOG">Raw text (.log)</option>
           </select>
         </label>
         {format.Codec === 'CSV' && (
@@ -597,10 +601,12 @@ function Editor({
           </p>
         )
       )}
-      {requiresStructuredInput && (
-        <div role="alert">
-          Select JSON, PostgreSQL or access log input to use app.* fields.
-        </div>
+      {format.Codec === 'LOG' && (
+        <p className="text-muted text-sm">
+          Choose one output field for the .log file.
+          {target?.Kind === 'Host' &&
+            ' Archive search uses hourly files because raw lines have no separate timestamp or container metadata.'}
+        </p>
       )}
       {draft.Parser === 'access' && (
         <p className="text-muted text-sm">
@@ -615,13 +621,45 @@ function Editor({
           eligible.
         </p>
       )}
-      {(draft.Parser !== 'text' || draft.Filter) && (
-        <FilterEditor
-          filter={draft.Filter}
-          access={draft.Parser === 'access'}
-          postgres={draft.Parser === 'postgres'}
-          change={(Filter) => setDraft({ ...draft, Filter })}
-        />
+      <FilterEditor
+        filter={draft.Filter}
+        text={draft.Parser === 'text'}
+        access={draft.Parser === 'access'}
+        postgres={draft.Parser === 'postgres'}
+        change={(Filter) => setDraft({ ...draft, Filter })}
+      />
+      {target?.Kind === 'Host' && format.Codec !== 'LOG' && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {searchFields === format.Fields ? (
+            <span className="text-muted">
+              Search new logs by time and container in Log mappings.
+            </span>
+          ) : (
+            <>
+              <span>
+                {source.StackID
+                  ? 'Save timestamp and container_id for archive search. Older logs may only identify a service or container name.'
+                  : 'Save timestamp to filter new logs by time in Log mappings.'}
+              </span>
+              <button
+                type="button"
+                className="btn btn-default btn-sm"
+                disabled={!!rawError || searchFields.length > 64}
+                onClick={() =>
+                  setDraft({
+                    ...draft,
+                    Format: { ...format, Fields: searchFields },
+                  })
+                }
+              >
+                Add search fields
+              </button>
+              {searchFields.length > 64 && (
+                <small>Remove fields to stay within 64 rows.</small>
+              )}
+            </>
+          )}
+        </div>
       )}
       <FieldEditor
         key={[env.ID, source.ID, selected, draft.Service, draft.Stream].join(
@@ -735,7 +773,6 @@ function Editor({
               !!rawError ||
               !!validate(format) ||
               !!validateFilter(draft.Filter) ||
-              requiresStructuredInput ||
               !target ||
               invalidPath ||
               duplicate ||

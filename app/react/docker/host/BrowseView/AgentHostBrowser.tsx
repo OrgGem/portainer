@@ -1,7 +1,9 @@
+import { Upload } from 'lucide-react';
 import { ComponentProps } from 'react';
 
 import { FilesTable } from '@/react/docker/components/FilesTable';
 
+import { Button } from '@@/buttons';
 import { createPersistedStore } from '@@/datatables/types';
 import { useTableState } from '@@/datatables/useTableState';
 
@@ -14,9 +16,10 @@ const settingsStore = createPersistedStore(tableKey, {
 
 interface Props extends Omit<
   ComponentProps<typeof FilesTable>,
-  'isUploadAllowed' | 'tableState' | 'title' | 'onEditText'
+  'writeActions' | 'tableState' | 'title' | 'onEditText'
 > {
   relativePath: string;
+  onFileSelectedForUpload(file: File): void;
 }
 
 export function AgentHostBrowser({
@@ -42,8 +45,25 @@ export function AgentHostBrowser({
       onBrowse={onBrowse}
       onDownload={onDownload}
       onDelete={onDelete}
-      isUploadAllowed
-      onFileSelectedForUpload={onFileSelectedForUpload}
+      writeActions={
+        <Button
+          color="light"
+          icon={Upload}
+          as="label"
+          data-cy="docker-agent-file-upload-button"
+        >
+          <input
+            type="file"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) {
+                onFileSelectedForUpload(file);
+              }
+            }}
+          />
+        </Button>
+      }
       onGoToParent={onGoToParent}
     />
   );

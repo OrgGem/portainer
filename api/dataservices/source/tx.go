@@ -23,6 +23,9 @@ func (service ServiceTx) Create(context UserContext, source *portainer.Source) e
 		return ErrInvalidSource
 	}
 
+	if err := service.prepareCredential(context, source, nil); err != nil {
+		return err
+	}
 	if err := sanitizeGitSource(source); err != nil {
 		return err
 	}
@@ -39,7 +42,7 @@ func (service ServiceTx) Create(context UserContext, source *portainer.Source) e
 		BucketName,
 		func(id uint64) (int, any) {
 			source.ID = portainer.SourceID(id)
-			return int(source.ID), source
+			return int(source.ID), storedSource(source)
 		},
 	)
 }
@@ -58,7 +61,8 @@ func (service ServiceTx) Read(context UserContext, ID portainer.SourceID) (*port
 		return nil, err
 	}
 
-	return source, err
+	service.attachCredential(source)
+	return source, nil
 }
 
 // Access is not enforced on this to avoid the cost of deserialize
@@ -82,7 +86,11 @@ func (service ServiceTx) ReadAll(context UserContext, predicates ...func(portain
 		return nil, err
 	}
 
-	return filterSources(list, context), nil
+	allowed := filterSources(list, context)
+	for i := range allowed {
+		service.attachCredential(&allowed[i])
+	}
+	return allowed, nil
 }
 
 // Update updates the source of id `ID` with the `source` content
@@ -105,6 +113,9 @@ func (service ServiceTx) Update(context UserContext, ID portainer.SourceID, sour
 		return err
 	}
 
+	if err := service.prepareCredential(context, source, originalSource); err != nil {
+		return err
+	}
 	if err := sanitizeGitSource(source); err != nil {
 		return err
 	}
@@ -117,7 +128,7 @@ func (service ServiceTx) Update(context UserContext, ID portainer.SourceID, sour
 		return err
 	}
 
-	return service.base.Update(ID, source)
+	return service.base.Update(ID, storedSource(source))
 }
 
 // UpdateSyncStatus updates only the status fields (Status, StatusError, LastSync) of a source.
@@ -197,7 +208,13 @@ func (service ServiceTx) FindOrCreateGitSource(context UserContext, src *portain
 	if len(existing) > 0 {
 		allowed := filterSources(existing, context)
 		if len(allowed) > 0 {
+			service.attachCredential(&allowed[0])
 			return &allowed[0], nil
+		}
+
+		// A credential ID is not proof of possession of an inline secret.
+		if normalized.credentialID != 0 {
+			return nil, ErrNotEnoughPermission
 		}
 
 		// give user access to the first source if he doesn't have access

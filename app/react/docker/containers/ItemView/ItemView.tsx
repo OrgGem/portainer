@@ -7,6 +7,7 @@ import { trimContainerName } from '@/docker/filters/utils';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { useEnvironmentRegistries } from '@/react/portainer/environments/queries/useEnvironmentRegistries';
 import { Registry } from '@/react/portainer/registries/types/registry';
+import { NetworkMapLink } from '@/react/portainer/network-map/NetworkMapLink';
 
 import { PageHeader } from '@@/PageHeader';
 import { findBestMatchRegistry } from '@@/ImageConfigFieldset/findRegistryMatch';
@@ -60,7 +61,9 @@ export function ItemView() {
           { label: 'Containers', link: 'docker.containers' },
           containerName,
         ]}
-      />
+      >
+        <NetworkMapLink kind="container" id={container.Id} />
+      </PageHeader>
 
       <div className="mx-4 mb-4 space-y-4 [&>*]:block">
         <ContainerActionsSection

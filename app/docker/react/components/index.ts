@@ -62,7 +62,6 @@ const ngModule = angular
       'onBrowse',
       'onDelete',
       'onDownload',
-      'onFileSelectedForUpload',
       'onGoToParent',
       'onRename',
       'relativePath',

@@ -438,3 +438,111 @@
     margin-left: 0;
   }
 }
+.namespace {
+  stroke: #1899a8;
+  stroke-dasharray: 2 3;
+}
+.panel {
+  --topology-height: clamp(460px, 61vh, 800px);
+}
+.panel .legend {
+  border-top: 1px solid var(--line);
+  padding-block: 8px;
+  background: #94a3b807;
+}
+.legend select {
+  font-size: 12px;
+}
+.page .switch {
+  flex-wrap: wrap;
+}
+.page .help {
+  padding-top: 12px;
+}
+.panel[aria-modal='true'] {
+  position: fixed;
+  inset: 0;
+  /* Above navigation, below Portainer confirmation dialogs (60). */
+  z-index: 55;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 0;
+  --topology-height: max(480px, calc(100dvh - 305px));
+}
+.page .switch button:not(:first-child, :last-child) {
+  border-radius: 0;
+  border-inline-start: 0;
+}
+.page .switch button:last-child {
+  border-inline-start: 0;
+}
+.page label.refresh {
+  margin-left: auto;
+}
+.traffic {
+  stroke: #e15a47;
+}
+.storage {
+  stroke: #977940;
+  stroke-dasharray: 3 2;
+}
+.logs {
+  stroke: #139d9a;
+  stroke-dasharray: 7 3;
+}
+.sources {
+  border-bottom: 1px solid var(--line);
+  padding: 9px 16px;
+  font-size: 12px;
+}
+.sourceBar,
+.sourceBar strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.sourceBar {
+  flex-wrap: wrap;
+}
+.sourceBar strong {
+  margin-right: 5px;
+}
+.sourceBar button {
+  min-height: 29px;
+  padding: 4px 9px;
+}
+.sourceBar button[aria-pressed='true'] {
+  background: #3383dc1a;
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+.sourceBar span {
+  margin-left: auto;
+  opacity: 0.76;
+}
+.coverage {
+  margin-top: 8px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.coverage strong {
+  margin-right: 5px;
+}
+.coverage span {
+  opacity: 0.8;
+}
+.coverage [role='alert'] {
+  border-left: 3px solid #d57b14;
+  padding-left: 7px;
+}
+.sourceBar .observationWindow {
+  padding-left: 12px;
+  margin-left: 4px;
+  border-left: 1px solid var(--line);
+}
+.sourceBar .observationWindow select {
+  height: 29px;
+  min-height: 29px;
+  padding: 3px 6px;
+}

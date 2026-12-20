@@ -187,14 +187,21 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		stack.Name = payload.StackName
 	}
 
+	if auth := gitConfig.Authentication; auth != nil && auth.GitCredentialID != 0 && overridesGitCredential(auth, payload.RepositoryUsername, payload.RepositoryPassword) {
+		return linkedSourceEditError()
+	}
 	auth := resolveGitAuthFromRedeployPayload(gitConfig, payload)
+	username, password, err := gittypes.ResolveCredentials(&auth, gitConfig.URL, gitConfig.TLSSkipVerify)
+	if err != nil {
+		return httperror.BadRequest("Unable to use Git source credentials", err)
+	}
 
 	cloneOptions := git.CloneOptions{
 		ProjectPath:   stack.ProjectPath,
 		URL:           gitConfig.URL,
 		ReferenceName: gitConfig.ReferenceName,
-		Username:      auth.Username,
-		Password:      auth.Password,
+		Username:      username,
+		Password:      password,
 		TLSSkipVerify: gitConfig.TLSSkipVerify,
 	}
 
@@ -226,7 +233,7 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 
 	newHash := *hash
 	if newHash == "" {
-		newHash, err = handler.GitService.LatestCommitID(r.Context(), gitConfig.URL, gitConfig.ReferenceName, auth.Username, auth.Password, gitConfig.TLSSkipVerify)
+		newHash, err = handler.GitService.LatestCommitID(r.Context(), gitConfig.URL, gitConfig.ReferenceName, username, password, gitConfig.TLSSkipVerify)
 		if err != nil {
 			if persistErr := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 				return persistSourceSyncError(tx, securityContext, sourceID, err)
@@ -442,7 +449,7 @@ func resolveGitAuthFromRedeployPayload(gitConfig *gittypes.RepoConfig, payload s
 
 	// Only overload source auth when a non-empty, non-redacted PAT is provided;
 	// if Username is empty, retain the existing stored Username.
-	if payload.RepositoryAuthentication && isNonEmptyGitCredential(payload.RepositoryPassword) {
+	if auth.GitCredentialID == 0 && payload.RepositoryAuthentication && isNonEmptyGitCredential(payload.RepositoryPassword) {
 		if isNonEmptyGitCredential(payload.RepositoryUsername) {
 			auth.Username = payload.RepositoryUsername
 		}

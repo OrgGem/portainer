@@ -31,7 +31,11 @@ export function ProviderCredentialFields({
         value={password || ''}
         onChange={(value) => onChange({ password: value })}
         label="Personal Access Token"
-        tooltip="Provide a personal access token or password"
+        tooltip={
+          isEditing
+            ? 'Leave this field blank to keep the existing token.'
+            : 'Provide a personal access token or password'
+        }
         error={errors?.password}
         required={!isEditing}
       />

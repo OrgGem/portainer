@@ -5,3 +5,5 @@ dist
 .tmp-*
 **/.env
 **/__pycache__
+rep_references
+**/git-credentials.key

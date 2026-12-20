@@ -84,6 +84,30 @@ func referencedVolumeNames(binds []string, mounts []PartialMount) []string {
 	return names
 }
 
+func usesCollectorMounts(binds []string, mounts []PartialMount, ext security.ExternalCollectorResources) bool {
+	if slices.ContainsFunc(referencedVolumeNames(binds, mounts), docker.IsManagedLogCollectorVolume) {
+		return true
+	}
+	if ext.External == nil {
+		return false
+	}
+	for _, bind := range binds {
+		source, _, ok := strings.Cut(bind, ":")
+		if ok && ext.ProtectsMount(source) {
+			return true
+		}
+	}
+	for _, m := range mounts {
+		if ext.ProtectsMount(m.Source) {
+			return true
+		}
+		if opts := m.VolumeOptions; opts != nil && opts.DriverConfig != nil && usesCollectorDevice(opts.DriverConfig.Options, ext) {
+			return true
+		}
+	}
+	return false
+}
+
 func CheckContainerBindMountRestrictions(ctx context.Context, binds, volumesFrom []string, mounts []PartialMount, getClient func() (*client.Client, error)) error {
 	if len(volumesFrom) > 0 {
 		return ErrBindMountsForbidden
@@ -320,7 +344,11 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 
 		request.Body = io.NopCloser(bytes.NewReader(body))
 		host := partialContainer.HostConfig
-		if slices.ContainsFunc(referencedVolumeNames(host.Binds, host.Mounts), docker.IsManagedLogCollectorVolume) {
+		ext, err := security.ReadExternalCollectorResources(transport.dataStore.Connection(), transport.endpoint.ID)
+		if err != nil {
+			return nil, err
+		}
+		if usesCollectorMounts(host.Binds, host.Mounts, ext) {
 			return forbiddenResponse, ErrBindMountsForbidden
 		}
 		if len(host.VolumesFrom) > 0 {
@@ -335,7 +363,7 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 					return forbiddenResponse, ErrBindMountsForbidden
 				}
 				item, err := cli.ContainerInspect(request.Context(), ref)
-				if err != nil || docker.IsManagedInfrastructureContainer(item) {
+				if err != nil || item.ContainerJSONBase == nil || docker.IsManagedInfrastructureContainer(item) || ext.ProtectsContainer(item.ID, item.Mounts) {
 					return forbiddenResponse, ErrBindMountsForbidden
 				}
 				for _, m := range item.Mounts {

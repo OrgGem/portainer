@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box,
   Columns2,
   Maximize,
   Minus,
-  Network,
   Plus,
   RotateCcw,
   Rows2,
@@ -14,6 +12,7 @@ import {
 import { get, set } from '@/react/hooks/useLocalStorage';
 
 import { Edge, Host, kinds, Resource } from './graph';
+import { resourceTypes } from './resourceTypes';
 import styles from './NetworkMap.module.css';
 
 const cardW = 174;
@@ -110,7 +109,7 @@ function layoutVertical(nodes: Resource[], nodeGap: number, groupGap: number) {
   let rows = 0;
   hosts.forEach((host, index) => {
     const members = nodes.filter((n) => n.host.Id === host.Id);
-    const networks = members.filter((n) => n.kind === 'network');
+    const networks = members.filter((n) => n.kind !== 'container');
     const containers = members.filter((n) => n.kind === 'container');
     const count = Math.max(networks.length, containers.length, 1);
     rows = Math.max(rows, count);
@@ -170,7 +169,7 @@ function layoutHorizontal(
   const perHost = hosts.map((host) => {
     const members = nodes.filter((n) => n.host.Id === host.Id);
     const networks = members
-      .filter((n) => n.kind === 'network')
+      .filter((n) => n.kind !== 'container')
       .sort((a, b) => a.name.localeCompare(b.name));
     const containers = members
       .filter((n) => n.kind === 'container')
@@ -194,10 +193,7 @@ function layoutHorizontal(
     bands.forEach((band, bandIdx) => {
       const topRow = bandIdx === 0;
       const y =
-        laneTop +
-        horizontalHeader +
-        margin +
-        (topRow ? 0 : cardH + groupGap);
+        laneTop + horizontalHeader + margin + (topRow ? 0 : cardH + groupGap);
       band.forEach((node, i) => {
         ordered.push(node);
         const cx =
@@ -286,7 +282,10 @@ function pathHorizontal(
   // lane boxes, using top/bottom lane margins so paths never cross lane titles or cards.
   const startY = a.y + (a.firstBand ? 0 : cardH);
   const endY = b.y + (b.firstBand ? 0 : cardH);
-  const turn = Math.min(12 + offset, Math.max(8, Math.min(margin, groupGap) - 8));
+  const turn = Math.min(
+    12 + offset,
+    Math.max(8, Math.min(margin, groupGap) - 8)
+  );
   const startTurn = startY + (a.firstBand ? -turn : turn);
   const endTurn = endY + (b.firstBand ? -turn : turn);
   const x = 12 + offset;
@@ -523,7 +522,7 @@ export function MapCanvas({
             {ordered.map((node) => {
               const pos = positions.get(node);
               if (!pos) return null;
-              const isNetwork = node.kind === 'network';
+              const { Icon } = resourceTypes[node.kind];
               return (
                 <button
                   type="button"
@@ -538,14 +537,16 @@ export function MapCanvas({
                   }
                   onClick={() => onSelect(node)}
                 >
-                  {isNetwork ? (
-                    <Network size={18} className={styles.netIcon} />
-                  ) : (
-                    <Box
-                      size={18}
-                      className={node.running ? styles.running : styles.stopped}
-                    />
-                  )}
+                  <Icon
+                    size={18}
+                    className={
+                      node.kind !== 'container'
+                        ? styles.netIcon
+                        : node.running
+                          ? styles.running
+                          : styles.stopped
+                    }
+                  />
                   <span>
                     <strong>{node.name}</strong>
                     <small>{node.summary}</small>

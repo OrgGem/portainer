@@ -5,6 +5,7 @@ import { gitOpsSourcesUpdateGit } from '@api/sdk.gen';
 import { withError } from '@/react-tools/react-query';
 import { SourcesGitSourceUpdatePayload } from '@/react/portainer/generated-api/portainer/types.gen';
 
+import { credentialQueryKeys } from '../../credentials/api';
 import { Source } from '../types';
 
 import { sourceQueryKeys } from './query-keys';
@@ -22,11 +23,13 @@ export function useUpdateSourceMutation(id: Source['id']) {
   const queryClient = useQueryClient();
 
   return useMutation({
+    cacheTime: 0,
     mutationFn: (payload: UpdateSourcePayload) => updateSource(id, payload),
     onSuccess: () => {
-      return queryClient.invalidateQueries({
-        queryKey: sourceQueryKeys.detail(id),
-      });
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: sourceQueryKeys.all }),
+        queryClient.invalidateQueries({ queryKey: credentialQueryKeys }),
+      ]);
     },
     ...withError('Unable to update source'),
   });

@@ -1,5 +1,7 @@
 # Triển khai Git Compose có phê duyệt
 
+Để dùng chung tài khoản và PAT cho nhiều repository, xem [Git Credentials](GIT-CREDENTIALS.md).
+
 ## Deployments trên Docker Local và Agent
 
 Chọn **Stacks → tên stack → Deployments**. Với stack do Portainer quản lý, tab này cũng có thể mở từ liên kết deployment của dịch vụ trong **Traffic**.

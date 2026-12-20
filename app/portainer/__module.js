@@ -366,6 +366,32 @@ angular
         },
       };
 
+      const gitCredentials = {
+        name: 'portainer.gitops.credentials',
+        url: '/credentials',
+        views: {
+          'content@': { component: 'gitCredentialsView' },
+        },
+      };
+
+      const gitCredentialCreate = {
+        name: 'portainer.gitops.credentials.new',
+        url: '/new?sourceId',
+        data: { access: AccessHeaders.Admin },
+        views: {
+          'content@': { component: 'gitCredentialCreateView' },
+        },
+      };
+
+      const gitCredentialDetail = {
+        name: 'portainer.gitops.credentials.item',
+        url: '/{credentialId:int}?tab',
+        params: { tab: filterParam('settings') },
+        views: {
+          'content@': { component: 'gitCredentialItemView' },
+        },
+      };
+
       var init = {
         name: 'portainer.init',
         abstract: true,
@@ -502,7 +528,7 @@ angular
       });
       $stateRegistryProvider.register({
         name: 'portainer.networkMap',
-        url: '/network-map?environmentId',
+        url: '/network-map?environmentId&focus&diagramId',
         views: { 'content@': { component: 'networkMapView' } },
         data: { access: AccessHeaders.Admin },
       });
@@ -516,7 +542,7 @@ angular
       });
       $stateRegistryProvider.register({
         name: 'portainer.logMappings',
-        url: '/log-mappings?environmentId&containerId&ruleId&search',
+        url: '/log-mappings?environmentId&containerId&ruleId&search&archive',
         views: { 'content@': { component: 'logMappingsView' } },
       });
       $stateRegistryProvider.register({
@@ -530,6 +556,9 @@ angular
       $stateRegistryProvider.register(gitopsSources);
       $stateRegistryProvider.register(gitopsSourceDetail);
       $stateRegistryProvider.register(gitopsSourceCreate);
+      $stateRegistryProvider.register(gitCredentials);
+      $stateRegistryProvider.register(gitCredentialCreate);
+      $stateRegistryProvider.register(gitCredentialDetail);
       $stateRegistryProvider.register(init);
       $stateRegistryProvider.register(initAdmin);
       $stateRegistryProvider.register(initEdge);

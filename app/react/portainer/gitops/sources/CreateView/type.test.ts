@@ -19,7 +19,7 @@ const baseUAC: AccessControlFormData = {
 };
 
 describe('formValuesToCreatePayload', () => {
-  it('populates authentication when authEnabled with username and password', () => {
+  it('populates authentication in manual mode with username and password', () => {
     const payload = formValuesToCreatePayload({
       ...baseUAC,
       name: 'my-source',
@@ -27,7 +27,7 @@ describe('formValuesToCreatePayload', () => {
       git: {
         ...baseGit,
         authentication: {
-          authEnabled: true,
+          mode: 'manual',
           username: 'alice',
           password: 'secret',
         },
@@ -40,21 +40,21 @@ describe('formValuesToCreatePayload', () => {
     });
   });
 
-  it('omits authentication when authEnabled is false', () => {
+  it('omits authentication in public mode', () => {
     const payload = formValuesToCreatePayload({
       ...baseUAC,
       name: 'my-source',
       type: 'git',
       git: {
         ...baseGit,
-        authentication: { authEnabled: false },
+        authentication: { mode: 'none' },
       },
     });
 
     expect(payload.git.authentication).toBeUndefined();
   });
 
-  it('omits authentication when authEnabled but username is missing', () => {
+  it('omits authentication in manual mode but username is missing', () => {
     const payload = formValuesToCreatePayload({
       ...baseUAC,
       name: 'my-source',
@@ -62,7 +62,7 @@ describe('formValuesToCreatePayload', () => {
       git: {
         ...baseGit,
         authentication: {
-          authEnabled: true,
+          mode: 'manual',
           password: 'secret',
         },
       },
@@ -71,7 +71,7 @@ describe('formValuesToCreatePayload', () => {
     expect(payload.git.authentication).toBeUndefined();
   });
 
-  it('omits authentication when authEnabled but password is missing', () => {
+  it('omits authentication in manual mode but password is missing', () => {
     const payload = formValuesToCreatePayload({
       ...baseUAC,
       name: 'my-source',
@@ -79,7 +79,7 @@ describe('formValuesToCreatePayload', () => {
       git: {
         ...baseGit,
         authentication: {
-          authEnabled: true,
+          mode: 'manual',
           username: 'alice',
         },
       },
@@ -95,7 +95,7 @@ describe('formValuesToCreatePayload', () => {
       type: 'git',
       git: {
         ...baseGit,
-        authentication: { authEnabled: false },
+        authentication: { mode: 'none' },
         polling: { enabled: true, interval: '5m' },
       },
     });
@@ -110,7 +110,7 @@ describe('formValuesToCreatePayload', () => {
       type: 'git',
       git: {
         ...baseGit,
-        authentication: { authEnabled: false },
+        authentication: { mode: 'none' },
         polling: { enabled: false, interval: '5m' },
       },
     });
@@ -126,7 +126,7 @@ describe('formValuesToCreatePayload', () => {
       git: {
         ...baseGit,
         connectionOk: true,
-        authentication: { authEnabled: false },
+        authentication: { mode: 'none' },
       },
     });
 
@@ -135,11 +135,11 @@ describe('formValuesToCreatePayload', () => {
 });
 
 describe('gitFormValuesToTestPayload', () => {
-  it('populates authentication when authEnabled with username and password', () => {
+  it('populates authentication in manual mode with username and password', () => {
     const payload = gitFormValuesToTestPayload({
       ...baseGit,
       authentication: {
-        authEnabled: true,
+        mode: 'manual',
         username: 'alice',
         password: 'secret',
       },
@@ -151,12 +151,36 @@ describe('gitFormValuesToTestPayload', () => {
     });
   });
 
-  it('omits authentication when authEnabled is false', () => {
+  it('omits authentication in public mode', () => {
     const payload = gitFormValuesToTestPayload({
       ...baseGit,
-      authentication: { authEnabled: false },
+      authentication: { mode: 'none' },
     });
 
     expect(payload.authentication).toBeUndefined();
   });
+});
+
+it('uses the same ID and omits manual fields for create and test', () => {
+  const git = {
+    ...baseGit,
+    authentication: {
+      mode: 'saved' as const,
+      credentialId: 7,
+      username: 'old-name',
+      password: 'old-value',
+    },
+  };
+
+  const create = formValuesToCreatePayload({
+    ...baseUAC,
+    name: 'my-source',
+    type: 'git',
+    git,
+  });
+
+  for (const payload of [create.git, gitFormValuesToTestPayload(git)]) {
+    expect(payload.credentialId).toBe(7);
+    expect(payload.authentication).toBeUndefined();
+  }
 });

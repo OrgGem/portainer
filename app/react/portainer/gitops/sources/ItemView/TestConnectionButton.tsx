@@ -1,3 +1,4 @@
+import { isEqual } from 'lodash';
 import { ArrowLeftRight, CheckCircle, XCircle } from 'lucide-react';
 
 import { LoadingButton } from '@@/buttons';
@@ -16,6 +17,7 @@ interface Props {
   payload?: UpdateSourcePayload;
   'data-cy': string;
   showError?: boolean;
+  disabled?: boolean;
 }
 
 export function TestConnectionButton({
@@ -23,6 +25,7 @@ export function TestConnectionButton({
   payload,
   'data-cy': dataCy,
   showError,
+  disabled,
 }: Props) {
   const mutation = useTestSourceConnectionMutation();
 
@@ -33,6 +36,7 @@ export function TestConnectionButton({
         color="default"
         className="!ml-0"
         isLoading={mutation.isLoading}
+        disabled={disabled}
         icon={ArrowLeftRight}
         loadingText="Testing connection..."
         onClick={() => mutation.mutate({ id: sourceId, payload })}
@@ -41,12 +45,14 @@ export function TestConnectionButton({
       >
         Test connection
       </LoadingButton>
-      {mutation.isSuccess && (
-        <ConnectionTestStatusIcon
-          result={mutation.data}
-          showError={showError}
-        />
-      )}
+      {!disabled &&
+        mutation.isSuccess &&
+        isEqual(mutation.variables?.payload, payload) && (
+          <ConnectionTestStatusIcon
+            result={mutation.data}
+            showError={showError}
+          />
+        )}
     </div>
   );
 }

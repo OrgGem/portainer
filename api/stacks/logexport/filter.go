@@ -36,7 +36,7 @@ func (d Definition) ValidateFilter() error {
 	if f == nil {
 		return nil
 	}
-	if d.Parser != "json" && d.Parser != "postgres" && d.Parser != "access" {
+	if d.Parser != "json" && d.Parser != "postgres" && d.Parser != "access" && d.Parser != "text" {
 		return fmt.Errorf("%w: filters require structured input", ErrInvalid)
 	}
 	if (f.Mode != "AND" && f.Mode != "OR") || len(f.Conditions) < 1 || len(f.Conditions) > 8 {
@@ -44,7 +44,7 @@ func (d Definition) ValidateFilter() error {
 	}
 	for i, c := range f.Conditions {
 		if !strings.HasPrefix(c.Source, "app.") || !validSource(c.Source) || sensitive.MatchString(c.Source) || c.Value == "" || len(c.Value) > 256 || strings.ContainsAny(c.Value, "\x00\r\n") || assignment.MatchString(c.Value) {
-			return fmt.Errorf("%w: check JSON field and value in condition %d", ErrInvalid, i+1)
+			return fmt.Errorf("%w: check application field and value in condition %d", ErrInvalid, i+1)
 		}
 		switch c.Operator {
 		case "equals", "contains":

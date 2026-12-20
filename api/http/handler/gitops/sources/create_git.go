@@ -38,6 +38,7 @@ type GitSourceCreatePayload struct {
 	URL            string                    `json:"url" validate:"required"`
 	TLSSkipVerify  bool                      `json:"tlsSkipVerify"`
 	Authentication *GitAuthenticationPayload `json:"authentication"`
+	CredentialID   *int                      `json:"credentialId,omitempty"`
 	Interval       string                    `json:"interval"`
 }
 
@@ -47,7 +48,22 @@ func (payload *GitSourceCreatePayload) Validate(_ *http.Request) error {
 		return errors.New("invalid repository URL. Must correspond to a valid URL format")
 	}
 
+	if err := validateAuthentication(payload.CredentialID, payload.Authentication != nil, false); err != nil {
+		return err
+	}
+
 	return validateInterval(payload.Interval)
+}
+
+func validateAuthentication(credentialID *int, inline, clear bool) error {
+	if credentialID != nil && *credentialID <= 0 {
+		return errors.New("credentialId must be a positive integer")
+	}
+	if (credentialID != nil && (inline || clear)) || (inline && clear) {
+		return errors.New("credentialId, authentication and clearAuthentication are mutually exclusive")
+	}
+
+	return nil
 }
 
 // @id GitOpsSourcesCreateGit
@@ -78,17 +94,18 @@ func (h *Handler) gitSourceCreate(w http.ResponseWriter, r *http.Request) *httpe
 		return httperror.InternalServerError("Unable to retrieve info from request context", err)
 	}
 
-	src, err := BuildGitSource(payload)
-	if err != nil {
-		return httperror.BadRequest("Invalid request payload", err)
-	}
-
 	userContext := source.NewUserContext(securityContext.User, securityContext.UserMemberships)
+	src, handlerErr := h.prepareGitSource(userContext, payload)
+	if handlerErr != nil {
+		return handlerErr
+	}
 
 	if err := h.dataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 		return tx.Source().Create(userContext, src)
 	}); errors.Is(err, source.ErrDuplicateSource) {
 		return httperror.Conflict("A source with this URL and credentials already exists", err)
+	} else if errors.Is(err, source.ErrCredentialAccess) || errors.Is(err, source.ErrCredentialInvalid) {
+		return credentialError(err)
 	} else if err != nil {
 		return httperror.InternalServerError("Unable to create source", err)
 	}
@@ -106,10 +123,28 @@ func (h *Handler) gitSourceCreate(w http.ResponseWriter, r *http.Request) *httpe
 	return response.JSONWithStatus(w, src, http.StatusCreated)
 }
 
+// prepareGitSource authorizes saved credentials before either creating or testing a source.
+func (h *Handler) prepareGitSource(user source.UserContext, payload GitSourceCreatePayload) (*portainer.Source, *httperror.HandlerError) {
+	src, err := BuildGitSource(payload)
+	if err != nil {
+		return nil, httperror.BadRequest("Invalid request payload", err)
+	}
+	if payload.CredentialID != nil {
+		if err := source.BindCredential(h.dataStore.Connection(), user, src.Git, *payload.CredentialID); err != nil {
+			return nil, credentialError(err)
+		}
+	}
+	return src, nil
+}
+
 // BuildGitSource constructs a portainer.Source from a GitSourceCreatePayload
 func BuildGitSource(payload GitSourceCreatePayload) (*portainer.Source, error) {
 	src := BuildBaseGitSource(payload)
-	src.Git.Authentication = BuildAuth(payload.Authentication)
+	if payload.CredentialID != nil {
+		src.Git.Authentication = &gittypes.GitAuthentication{GitCredentialID: *payload.CredentialID}
+	} else {
+		src.Git.Authentication = BuildAuth(payload.Authentication)
+	}
 
 	return src, nil
 }

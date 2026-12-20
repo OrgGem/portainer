@@ -9,7 +9,7 @@ import { SwitchField } from '@@/form-components/SwitchField';
 import { SettingsFormValues } from './types';
 
 export function EditConnectionDetailsWidget() {
-  const { values, errors, setFieldValue } =
+  const { values, errors, setFieldValue, setValues } =
     useFormikContext<SettingsFormValues>();
 
   return (
@@ -39,13 +39,20 @@ export function EditConnectionDetailsWidget() {
             id="url"
             name="url"
             value={values.url}
-            onChange={(e) => setFieldValue('url', e.target.value)}
+            onChange={(e) =>
+              setValues({
+                ...values,
+                url: e.target.value,
+                credentialId: undefined,
+              })
+            }
             data-cy="source-url-input"
           />
         </FormControl>
         <SwitchField
           label="Skip TLS verification"
           name="tlsSkipVerify"
+          disabled={values.mode === 'saved'}
           checked={values.tlsSkipVerify}
           onChange={(checked) => setFieldValue('tlsSkipVerify', checked)}
           data-cy="source-tls-skip-verify"

@@ -1,0 +1,70 @@
+.panel {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 8px;
+}
+.header label {
+  min-width: 0;
+  max-width: 100%;
+}
+.header select,
+.panel button {
+  min-height: 28px;
+  font-size: 12px;
+  padding: 4px 8px;
+}
+.scroll {
+  overflow: auto;
+  max-height: 242px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  margin-bottom: 6px;
+}
+.scroll table {
+  width: 100%;
+  min-width: 680px;
+}
+.scroll td,
+.scroll th {
+  padding: 6px 10px;
+  text-align: left;
+  vertical-align: top;
+  max-width: 320px;
+}
+.scroll th {
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  box-shadow: 0 1px var(--line);
+}
+.scroll tr + tr td {
+  border-top: 1px solid var(--line);
+}
+.scroll td button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 6px;
+  font-weight: 600;
+  border-radius: 4px;
+  background: #eab30821;
+}
+.badge[data-change='Added'] {
+  background: #10b98129;
+}
+.badge[data-change='Removed'] {
+  background: #f43f5e21;
+}
+.caption {
+  opacity: 0.8;
+}

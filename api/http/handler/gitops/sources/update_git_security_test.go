@@ -23,12 +23,18 @@ type stubGitService struct {
 	lastUser    string
 	lastPass    string
 	callCount   int
+	hardRefresh bool
+	onListRefs  func()
 }
 
-func (s *stubGitService) ListRefs(_ context.Context, _, username, password string, _, _ bool) ([]string, error) {
+func (s *stubGitService) ListRefs(_ context.Context, _, username, password string, hardRefresh, _ bool) ([]string, error) {
 	s.callCount++
+	s.hardRefresh = hardRefresh
 	s.lastUser = username
 	s.lastPass = password
+	if s.onListRefs != nil {
+		s.onListRefs()
+	}
 	if s.listRefsErr != nil {
 		return nil, s.listRefsErr
 	}

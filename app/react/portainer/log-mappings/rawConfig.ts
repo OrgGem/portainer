@@ -16,7 +16,7 @@ export type RawParseResult =
   | { ok: true; format: Format; filter?: LogFilter }
   | { ok: false; error: string };
 
-const CODECS = ['JSONL', 'CSV', 'TSV'] as const;
+const CODECS = ['JSONL', 'CSV', 'TSV', 'LOG'] as const;
 const SEPARATORS = [',', ';', '|'] as const;
 const FIELD_TYPES = [
   'string',

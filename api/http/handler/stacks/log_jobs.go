@@ -182,7 +182,7 @@ func (h *Handler) logRuntimeAPI(w http.ResponseWriter, r *http.Request) *httperr
 	}
 	target := targets[idx]
 	format := target.rule.Definition.Format
-	if opts.Header && format.Codec == "JSONL" || opts.Array && format.Codec != "JSONL" {
+	if opts.Header && format.Codec != "CSV" && format.Codec != "TSV" || opts.Array && format.Codec != "JSONL" {
 		return httperror.BadRequest("Invalid format option", nil)
 	}
 	select {

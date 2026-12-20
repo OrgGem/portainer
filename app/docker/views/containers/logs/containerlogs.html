@@ -14,6 +14,9 @@
   <a ui-sref="portainer.logMappings({ environmentId: logEnvironmentId, search: container.Id, containerId: container.Config.Labels['com.docker.compose.project'] ? null : container.Id })">
     Log export mappings
   </a>
+  <a ng-if="canReadArchives" class="ml-3" ui-sref="portainer.logMappings({ environmentId: logEnvironmentId, search: container.Id, archive: '1' })">
+    Search archived logs
+  </a>
   <a ng-if="grafanaURL" class="ml-3" ng-href="{{ grafanaURL }}" target="_blank" rel="noopener noreferrer">Open in Grafana</a>
 </div>
 

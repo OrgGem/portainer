@@ -6,6 +6,8 @@ interface Props {
   filter?: LogFilter;
   postgres: boolean;
   access?: boolean;
+  sourceListId?: string;
+  text?: boolean;
   searchTarget?: 'Loki' | 'Elasticsearch';
   change: (filter?: LogFilter) => void;
 }
@@ -14,9 +16,13 @@ export function FilterEditor({
   filter,
   postgres,
   access,
+  text,
   change,
   searchTarget,
+  sourceListId,
 }: Props) {
+  const prefix = searchTarget === 'Elasticsearch' ? 'Elasticsearch ' : '';
+  const kind = access ? 'Access log' : text ? 'Text' : 'JSON';
   const rows = filter?.Conditions || [];
   const mode = filter?.Mode || 'AND';
   const error = validateFilter(filter);
@@ -56,17 +62,13 @@ export function FilterEditor({
   return (
     <section
       aria-label={
-        searchTarget
-          ? `${searchTarget} JSON filter`
-          : access
-            ? 'Access log filter'
-            : 'JSON filter'
+        searchTarget ? `${searchTarget} ${kind} filter` : `${kind} filter`
       }
       className="space-y-3 rounded-lg border border-solid border-gray-4 p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <strong>{access ? 'Access log filter' : 'JSON filter'}</strong>
+          <strong>{kind} filter</strong>
           <div className="text-muted text-sm">
             {searchTarget
               ? `Only matching events are sent to ${searchTarget}. Stop the export to edit its filter.`
@@ -78,7 +80,7 @@ export function FilterEditor({
         <div className="flex flex-wrap items-center gap-3">
           {rows.length > 1 && (
             <select
-              aria-label="Match conditions"
+              aria-label={prefix + 'Match conditions'}
               className="form-control w-auto"
               value={mode}
               onChange={(e) =>
@@ -95,6 +97,7 @@ export function FilterEditor({
           <button
             className="btn btn-default btn-sm"
             type="button"
+            aria-label={prefix + 'Add condition'}
             onClick={add}
             disabled={rows.length >= 8}
           >
@@ -105,12 +108,18 @@ export function FilterEditor({
       {rows.map((c, i) => (
         <div key={i} className="flex flex-wrap items-end gap-3">
           <label className="min-w-[180px] flex-1">
-            {access ? 'Access field' : 'JSON field'}
+            {access ? 'Access' : kind} field
             <input
               className="form-control"
-              aria-label={`Filter field ${i + 1}`}
-              list={searchTarget ? undefined : 'filter-source-keys'}
-              placeholder={access ? 'app.client_ip' : 'app.application_name'}
+              aria-label={`${prefix}Filter field ${i + 1}`}
+              list={searchTarget ? sourceListId : 'filter-source-keys'}
+              placeholder={
+                access
+                  ? 'app.client_ip'
+                  : text
+                    ? 'app.level'
+                    : 'app.application_name'
+              }
               value={c.Source}
               onChange={(e) => update(i, { Source: e.target.value })}
             />
@@ -119,7 +128,7 @@ export function FilterEditor({
             Operator
             <select
               className="form-control"
-              aria-label={`Filter operator ${i + 1}`}
+              aria-label={`${prefix}Filter operator ${i + 1}`}
               value={c.Operator}
               onChange={(e) =>
                 update(i, {
@@ -136,7 +145,7 @@ export function FilterEditor({
             {c.Operator === 'regex' ? 'Pattern' : 'Value'}
             <input
               className="form-control"
-              aria-label={`Filter value ${i + 1}`}
+              aria-label={`${prefix}Filter value ${i + 1}`}
               value={c.Value}
               maxLength={256}
               placeholder={c.Operator === 'regex' ? '^app-[ab]$' : 'Match text'}
@@ -146,7 +155,7 @@ export function FilterEditor({
           <button
             type="button"
             className="btn btn-default"
-            aria-label={`Remove condition ${i + 1}`}
+            aria-label={`${prefix}Remove condition ${i + 1}`}
             onClick={() => {
               const next = rows.filter((_, index) => index !== i);
               change(

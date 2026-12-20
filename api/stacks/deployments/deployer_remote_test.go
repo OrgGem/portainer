@@ -6,6 +6,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
+	gittypes "github.com/portainer/portainer/api/git/types"
 
 	"github.com/stretchr/testify/require"
 )
@@ -84,4 +85,15 @@ func Test_resolveUnpackerRegistryAuth(t *testing.T) {
 	decoded, err := base64.StdEncoding.DecodeString(auth)
 	require.NoError(t, err)
 	require.Contains(t, string(decoded), "someuser")
+}
+
+func TestRemoteUnpackerDoesNotReceiveSavedCredentials(t *testing.T) {
+	t.Parallel()
+	cfg := &gittypes.RepoConfig{URL: "https://git.example.org/org/repo", Authentication: &gittypes.GitAuthentication{GitCredentialID: 5}}
+	d := &stackDeployer{}
+	for _, op := range []StackRemoteOperation{OperationDeploy, OperationComposeStart, OperationComposeStop, OperationUndeploy, OperationSwarmDeploy, OperationSwarmStart} {
+		cmd, err := d.buildUnpackerCmdForStack(&portainer.Stack{}, op, unpackerCmdBuilderOptions{gitConfig: cfg})
+		require.ErrorContains(t, err, "saved Git credentials")
+		require.Empty(t, cmd)
+	}
 }

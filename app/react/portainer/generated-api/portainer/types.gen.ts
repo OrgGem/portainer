@@ -2089,6 +2089,7 @@ export type LogexportConfig = {
 };
 
 export type LogexportDefinition = {
+  ContainerIDs?: Array<string>;
   DestinationID?: string;
   Filter?: LogexportFilter;
   Format?: LogexportFormat;
@@ -2151,6 +2152,21 @@ export type LogexportField = {
 export type LogexportFileCount = {
   Bytes?: number;
   Files?: number;
+};
+
+export type LogexportExternalCollector = {
+  Config?: LogexportExternalMount;
+  ContainerName?: string;
+  Data?: LogexportExternalMount;
+  Exports?: LogexportExternalMount;
+  ImageID?: string;
+  Name?: string;
+};
+
+export type LogexportExternalMount = {
+  ReadOnly?: boolean;
+  Source?: string;
+  Type?: string;
 };
 
 export type LogexportFilter = {
@@ -2226,6 +2242,7 @@ export type LogexportSample = {
   };
   Limited?: boolean;
   Parser?: string;
+  Raw?: string;
 };
 
 export type LogexportTemplate = {
@@ -5293,6 +5310,7 @@ export type SourcesGitAuthenticationUpdatePayload = {
 export type SourcesGitSourceCreatePayload = {
   administratorsOnly?: boolean;
   authentication?: SourcesGitAuthenticationPayload;
+  credentialId?: number;
   interval?: string;
   name?: string;
   public?: boolean;
@@ -5305,6 +5323,7 @@ export type SourcesGitSourceCreatePayload = {
 export type SourcesGitSourceUpdatePayload = {
   authentication?: SourcesGitAuthenticationUpdatePayload;
   clearAuthentication?: boolean;
+  credentialId?: number;
   interval?: string;
   name?: string;
   tlsSkipVerify?: boolean;
@@ -5403,6 +5422,7 @@ export type SourcesConnectionInfo = {
 };
 
 export type SourcesGitAuthInfo = {
+  credentialId?: number;
   username?: string;
 };
 
@@ -5427,6 +5447,15 @@ export type StacksCatalogItem = {
   Region?: string;
 };
 
+export type StacksCollectorPayload = {
+  Env?: Array<RuntimeoptionsVariable>;
+  FileSHA?: string;
+  Mounts?: Array<RuntimeoptionsMount>;
+  Name?: string;
+  Network?: string;
+  NetworkID?: string;
+};
+
 export type StacksCollectorStatus = {
   ActiveRoutes?: Array<string> | null;
   Applied?: number;
@@ -5443,6 +5472,7 @@ export type StacksCollectorStatus = {
   DesiredDigest?: string;
   DesiredRevision?: number;
   Digest?: string;
+  External?: LogexportExternalCollector;
   Failures?: number;
   FileSHA?: string;
   HostID?: string;
@@ -24780,9 +24810,9 @@ export type LogCollectorResponse =
 
 export type LogCollectorActionData = {
   /**
-   * Additional mounts, environment and bridge network for install, preflight, migrate or configure. Omit to retain saved settings.
+   * Container settings for installation or maintenance. For check-external provide Name, for connect include the verified FileSHA.
    */
-  body?: RuntimeoptionsOptions;
+  body?: StacksCollectorPayload;
   path?: never;
   query: {
     /**
@@ -24794,7 +24824,7 @@ export type LogCollectorActionData = {
      */
     hostId: string;
     /**
-     * Required for configure, upgrade and downgrade. Full ID of the paused collector.
+     * Full ID for external actions and managed container maintenance.
      */
     containerId?: string;
     /**
@@ -24817,7 +24847,10 @@ export type LogCollectorActionData = {
       | 'revert'
       | 'upgrade'
       | 'downgrade'
-      | 'configure';
+      | 'configure'
+      | 'check-external'
+      | 'connect'
+      | 'disconnect';
   };
   url: '/stacks/log-mappings/collector';
 };

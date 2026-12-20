@@ -5,6 +5,7 @@ import { type SourcesGitSourceCreatePayload } from '@api/types.gen';
 
 import { withError, withInvalidate } from '@/react-tools/react-query';
 
+import { credentialQueryKeys } from '../../credentials/api';
 import { sourceQueryKeys } from '../queries/query-keys';
 
 export type CreateSourcePayload = {
@@ -16,9 +17,10 @@ export function useCreateSourceMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
+    cacheTime: 0,
     mutationFn: createSource,
     ...withError('Unable to create source'),
-    ...withInvalidate(queryClient, [sourceQueryKeys.all]),
+    ...withInvalidate(queryClient, [sourceQueryKeys.all, credentialQueryKeys]),
   });
 }
 

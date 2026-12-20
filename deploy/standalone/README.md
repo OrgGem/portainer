@@ -1,26 +1,21 @@
-# Portainer CE 2.45.3 — Docker Standalone controls
+# Portainer CE 2.45.5 — Docker Standalone controls
 
-Nhánh `codex/standalone-stack-controls` bắt đầu từ tag `2.45.3`, commit
-`0fa764dc81c76bb7914d65d8e62b026d7c746899`.
+Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.5. Để thử code mới nhất, [build từ mã nguồn của nhánh](#build-và-chạy-bằng-docker-compose). Mỗi lần push branch, GitHub Actions chạy kiểm thử. Chỉ tag khớp [VERSION](VERSION) mới kích hoạt xuất bản các image lên GHCR. Xem [quy trình phát hành](RELEASE.md).
 
-Custom release: `2.45.3-custom.3`. See [container releases](RELEASE.md) for
-GitHub Actions, version tags, GHCR images and the release process.
+## Kiểm thử trên host khác
 
-**Thử nghiệm 11G** — [Dùng chung Vector và hot reload cho Docker Local và Agent](LOG-VECTOR-11G-PLAN.md). Xem [cách bật cho từng môi trường thử nghiệm](LOG-AGENT.md). Docker Local hiện có giữ nguyên luồng xuất mặc định.
-
-**Thử nghiệm 11H** — [Quota, retention tại host và hàng đợi cho Host, S3, Loki](LOG-VECTOR-11H.md).
-
-**Thử nghiệm 11I** — [Theo dõi giao nhận, cảnh báo và chỉnh retention trong Collectors](LOG-VECTOR-11I.md).
-
-**Thử nghiệm 11J** — [Nâng và hạ phiên bản Vector, xoay log Docker, thử tải và mất kết nối](LOG-VECTOR-11J.md).
+- **Docker Local** dùng Server và Docker socket. **Docker Agent** cần [Agent cùng phiên bản](agent/Dockerfile) để có đủ số liệu host, tính năng ghi volume và build Compose được quản lý.
+- **Git Credentials** chỉ lưu khóa giải mã trên Server. Nếu chuyển dữ liệu, [sao lưu khóa riêng](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục) trước khi khôi phục.
+- **Daily files** cần [image logsync](LOG-DAILY.md) trên từng Docker host chạy lịch. **Traffic** cần [bộ image HAProxy và Data Plane API](traffic/README.md) trên host chạy gateway.
 
 ## Phạm vi
 
-- [Network map](NETWORK-MAP.md) hiển thị liên kết container, service và network trong một hoặc nhiều môi trường Docker.
-- [Vector trên từng host chạy Portainer Agent](LOG-AGENT.md) thu log ngay trên Docker host và dùng chung một collector cho các stack.
-- [Log mappings](LOG-MAPPINGS.md) hỗ trợ xuất liên tục bằng Vector hoặc xuất một lần vào Host, quản lý mẫu và tra cứu ngược stack/container. [Retention](LOG-MAPPINGS.md#retention-cho-file-host) cho phép xem trước và bật dọn file theo từng đích Host, mặc định tắt. [Xuất log lên Amazon S3](LOG-S3.md) dùng Vector, IAM role và kiểm tra S3 Lifecycle theo prefix. [Loki và Grafana](observability/README.md) hỗ trợ tìm log theo container, stack và lần triển khai GitOps.
-
-- **Git deployments** lưu lịch sử theo stack, xem trước thay đổi và duyệt SHA trên Docker local. Xem [hướng dẫn và mẫu CI staging](gitops/README.md).
+- [Git Credentials](gitops/GIT-CREDENTIALS.md) cho phép dùng chung tài khoản Git và PAT giữa nhiều repo, giới hạn máy chủ, phạm vi repo, user và team. Dùng **Save as credential** để chuyển Source cũ, **Assign sources** để thử và áp dụng theo nhóm, **Usage** để kiểm tra các Source và Workflow liên quan.
+- [Git deployments](gitops/README.md) lưu lịch sử triển khai, xem trước thay đổi và bật phê duyệt riêng từng stack trên Docker Local và Agent.
+- [Network map](NETWORK-MAP.md) liên kết stack, service, container, volume và network giữa các môi trường. Có thể lưu và chia sẻ sơ đồ **Infrastructure**, xem trạng thái tài nguyên và theo dõi lưu lượng thực tế qua HAProxy.
+- [Global Monitoring và Monitoring](METRICS.md) hiển thị CPU, RAM, dung lượng, trạng thái host và các service có tải cao. Tự làm mới sau ít nhất 30 giây kể từ khi nhận kết quả trước.
+- [Log mappings](LOG-MAPPINGS.md) hỗ trợ xem trước raw text và trường có cấu trúc, cấu hình [retention](LOG-MAPPINGS.md#retention-cho-file-host), tra cứu **View logs** theo thời gian và container trong archive Host, đồng bộ [file theo ngày](LOG-DAILY.md). Có thể dùng [Managed Vector](LOG-AGENT.md) hoặc [External Vector](LOG-EXTERNAL-VECTOR.md) và xuất log tới [S3](LOG-S3.md), [Loki](observability/README.md) hoặc [Elasticsearch](LOG-ELASTICSEARCH.md).
+- [Volumes](VOLUME-TEXT-EDITOR.md) liệt kê volume liên quan trong stack và lọc theo container. **Browse** hỗ trợ sửa file văn bản, tạo nhiều cấp thư mục và tải nhiều file cùng lúc.
 
 - Tùy chỉnh tên, logo, favicon, màu, font và bố cục tại **Settings → Appearance**.
   Xem [hướng dẫn Appearance](../../docs/customization/appearance.md).
@@ -30,10 +25,6 @@ GitHub Actions, version tags, GHCR images and the release process.
   cho phép host networking khi build hoặc chuyển sang legacy Compose build.
   Managed build qua Agent cần image Agent tùy chỉnh đi kèm để hỗ trợ luồng BuildKit.
   Xem [hướng dẫn build policy](BUILD-POLICY.md).
-- **Edit text / Save** ngay trong Volume browser, hỗ trợ UTF-8/config/JSON,
-  kiểm tra xung đột và giữ bản nháp khi lưu lỗi. Xem [hướng dẫn editor](VOLUME-TEXT-EDITOR.md).
-- CPU/RAM/dung lượng và mini metrics ở danh sách container, Home và Environments;
-  hiển thị từng mount host khi có nguồn local. Xem [hướng dẫn metrics](METRICS.md).
 - Group (Team) với 5 role theo environment: Environment Admin, Operator,
   Helpdesk, Standard và Read-only. Xem [hướng dẫn gán role](ROLES.md).
 - UI ánh xạ Vault theo service/stack và inventory có thống kê, bộ lọc theo
@@ -65,6 +56,10 @@ API từ chối môi trường không phù hợp thay vì áp dụng nhầm đư
 Editor ghi trực tiếp trong Volume browser dùng Docker Agent; xem phạm vi riêng
 ở [VOLUME-TEXT-EDITOR.md](VOLUME-TEXT-EDITOR.md).
 
+### Tài liệu vận hành Vector
+
+Xem [hot reload trên Local và Agent](LOG-VECTOR-11G-PLAN.md), [quota và retention](LOG-VECTOR-11H.md), [cảnh báo giao nhận](LOG-VECTOR-11I.md) và [nâng cấp, thử tải, xử lý mất kết nối](LOG-VECTOR-11J.md).
+
 ## Quyền và ranh giới tin cậy
 
 Quyền thực tế là giao của: quyền environment + quyền sở hữu stack CE hiện có +
@@ -94,12 +89,13 @@ này cần thiết kế riêng để bảo toàn lịch sử file và kiểm tra
 
 ## Build và chạy bằng Docker Compose
 
-Trên Linux Docker host:
+Trên host Linux đã cài Docker Engine, BuildKit và Docker Compose v2, chạy từ thư mục gốc repo. Với bản clone có sẵn, chuyển sang `codex/standalone-stack-controls` và dùng `git pull --ff-only` trước khi build. Server điều khiển Docker qua socket và đọc số liệu từ thư mục gốc của host được mount chỉ đọc.
 
 ```sh
 sudo install -d -m 0700 /var/lib/portainer-stack-configs
 docker compose -f deploy/standalone/compose.yaml build
-docker compose -f deploy/standalone/compose.yaml up -d
+docker compose -f deploy/standalone/compose.yaml up -d --no-build
+docker compose -f deploy/standalone/compose.yaml logs portainer
 ```
 
 Mở `https://localhost:9445`. Cổng chỉ bind localhost. Compose dùng volume data
@@ -110,18 +106,27 @@ chưa có. Thư mục cấu hình phải được mount vào Portainer **cùng �
 đối trên host**; đừng đổi riêng `target` hoặc biến môi trường.
 
 Biến tùy chọn: `PORTAINER_HTTPS_PORT` (9445), `STACK_CONFIG_ROOT`
-(`/var/lib/portainer-stack-configs`), `PORTAINER_IMAGE` (`portainer-custom:2.45.3`). Nếu đổi root phải di chuyển cả lịch sử file
+(`/var/lib/portainer-stack-configs`), `PORTAINER_IMAGE` (`portainer-custom:2.45.5`). Nếu đổi root phải di chuyển cả lịch sử file
 và mount tương ứng trước khi khởi động lại. Không chạy đồng thời nhiều instance
 Portainer ghi vào cùng DB/root.
 
-Dockerfile build source dùng Go 1.26.10, Node 22.22.1 và lockfile PNPM của tag.
+Dockerfile build từ source dùng Go 1.26.11, Node 22.22.1 và lockfile pnpm trong repo.
 `--ignore-pnpmfile` giữ frozen lockfile khi checkout CE không chứa pnpmfile của
-quy trình build upstream. Không cập nhật dependency trong thay đổi này.
+quy trình build upstream.
 
-Nếu đã build `dist/portainer` (Linux) và `dist/public`:
+Nếu dùng Agent hoặc đồng bộ file log theo ngày, build các image cần thiết từ cùng commit với Server.
 
 ```sh
-docker build -f deploy/standalone/Dockerfile.prebuilt -t portainer-custom:2.45.3 .
+docker build -f deploy/standalone/agent/Dockerfile -t orggem/portainer-agent:local .
+docker build -f deploy/standalone/logsync/Dockerfile -t orggem/portainer-logsync:local .
+```
+
+Đưa image tới đúng Docker host qua registry hoặc `docker save` và `docker load`. Cập nhật image của dịch vụ Agent và tạo lại container với các mount, biến môi trường và cổng đang dùng. Xem [yêu cầu khi ghi vào volume](VOLUME-TEXT-EDITOR.md#cấu-hình-agent-và-quyền-ghi).
+
+Nếu đã build `dist/portainer` (Linux) và `dist/public` từ cùng commit, có thể dùng Dockerfile prebuilt.
+
+```sh
+docker build -f deploy/standalone/Dockerfile.prebuilt -t portainer-custom:2.45.5 .
 docker compose -f deploy/standalone/compose.yaml up -d --no-build
 ```
 
@@ -135,7 +140,7 @@ docker compose -f deploy/standalone/compose.yaml -f deploy/standalone/compose.de
 docker compose -f deploy/standalone/compose.yaml -f deploy/standalone/compose.desktop.yaml up -d --no-build
 ```
 
-Nếu image `portainer-custom:2.45.3` đã có, bỏ qua dòng `build`. Giữ nguyên giá trị
+Nếu image `portainer-custom:2.45.5` đã có, bỏ qua dòng `build`. Giữ nguyên giá trị
 `STACK_CONFIG_ROOT` khi chạy lại Compose; đây là đường dẫn **trong Docker daemon**,
 không phải đường dẫn ổ C:/D:. Volume external không bị `compose down -v` xóa.
 
@@ -175,6 +180,8 @@ deploy. Portainer lấy giá trị theo path/key và truyền vào env của ser
 thời điểm triển khai. Xem [hướng dẫn vận hành](VAULT-MAPPINGS.md).
 
 ## Backup và vận hành
+
+Nếu dùng Git Credentials, sao lưu riêng `/data/git-credentials.key` hoặc tệp được cấu hình qua `PORTAINER_GIT_CREDENTIAL_KEY_FILE`. Bản backup cơ sở dữ liệu chứa PAT đã mã hóa. Khi chuyển máy, cấp lại đúng khóa trên Portainer Server trước khi sử dụng các Source đã liên kết. Xem [Git Credentials](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục).
 
 Trong **Settings → Back up Portainer → Store in S3**, admin nhập bucket, region,
 prefix tùy chọn và giờ chạy hằng ngày theo UTC. Lưu cấu hình trước khi chọn

@@ -209,7 +209,8 @@ func checkGitError(err error) error {
 
 	safeErr := ClientError(err)
 	if errors.Is(safeErr, gittypes.ErrRepositoryUnreachable) {
-		log.Warn().Err(err).Str("context", "gitClient").Msg("Git operation failed")
+		// Provider errors can contain echoed authorization data.
+		log.Warn().Err(safeErr).Str("context", "gitClient").Msg("Git operation failed")
 	}
 
 	return safeErr

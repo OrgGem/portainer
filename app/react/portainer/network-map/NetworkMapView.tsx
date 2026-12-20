@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useCurrentStateAndParams } from '@uirouter/react';
-import { useQuery } from '@tanstack/react-query';
+import { useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, RefreshCw, Server } from 'lucide-react';
 
 import axios from '@/portainer/services/axios/axios';
@@ -10,10 +10,14 @@ import { buildDockerProxyUrl } from '@/react/docker/proxy/queries/buildDockerPro
 import { useCurrentUser } from '@/react/hooks/useUser';
 import type { Environment } from '@/react/portainer/environments/types';
 
+import { confirmGenericDiscard } from '@@/modals/confirm';
 import { PageHeader } from '@@/PageHeader';
 
+import type { Diagram } from './diagram';
+import { getDiagram } from './diagramApi';
 import { supportsNetworkMap } from './supportsNetworkMap';
 import { Host, Inventory, inventory } from './graph';
+import { useMapLayers } from './useMapLayers';
 import { MapPanel } from './MapPanel';
 import styles from './NetworkMap.module.css';
 
@@ -35,6 +39,7 @@ async function getHosts(signal?: AbortSignal): Promise<Host[]> {
 }
 
 async function getInventories(hosts: Host[], signal?: AbortSignal) {
+  const denied: number[] = [];
   const entries = new Map<number, Inventory>();
   const queue = hosts.slice();
   async function worker() {
@@ -55,6 +60,14 @@ async function getInventories(hosts: Host[], signal?: AbortSignal) {
           ),
         ]);
         if (
+          [networks, containers].some(
+            (r) =>
+              r.status === 'rejected' &&
+              [401, 403].includes(r.reason?.response?.status)
+          )
+        )
+          denied.push(host.Id);
+        if (
           networks.status === 'fulfilled' &&
           containers.status === 'fulfilled'
         ) {
@@ -70,6 +83,7 @@ async function getInventories(hosts: Host[], signal?: AbortSignal) {
   }
   await Promise.all([worker(), worker(), worker()]);
   return {
+    denied,
     inventories: hosts.flatMap((h) => entries.get(h.Id) || []),
     failed: hosts.filter((h) => !entries.has(h.Id)),
   };
@@ -84,6 +98,19 @@ export function NetworkMapView() {
     queryFn: ({ signal }) => getHosts(signal),
     enabled: isPureAdmin,
   });
+  const diagramId =
+    typeof params.diagramId === 'string' ? params.diagramId : '';
+  const diagram = useQuery({
+    ...options,
+    queryKey: ['network-map', user.Id, 'diagram', diagramId],
+    queryFn: ({ signal }) => getDiagram(diagramId, signal),
+    enabled: isPureAdmin && !!diagramId,
+  });
+  const invalidScope =
+    hosts.data &&
+    diagram.data?.body.environmentIds.some(
+      (id) => !hosts.data.some((h) => h.Id === id)
+    );
   if (!isPureAdmin) return <p>Administrator access required.</p>;
 
   return (
@@ -99,10 +126,28 @@ export function NetworkMapView() {
             </button>
           </p>
         )}
+        {diagramId && diagram.isLoading && <p>Opening diagram…</p>}
+        {(diagram.isError || invalidScope) && (
+          <p role="alert">
+            Diagram unavailable. Check your access to the diagram and its
+            environments. <a href="#!/network-map">Open Network map</a>
+          </p>
+        )}
         {hosts.data &&
+          !invalidScope &&
+          (!diagramId || diagram.data) &&
           (hosts.data.length ? (
             <EnvironmentPicker
-              key={params.environmentId}
+              key={JSON.stringify([
+                user.Id,
+                params.environmentId,
+                params.focus,
+                diagramId,
+              ])}
+              initialFocus={
+                typeof params.focus === 'string' ? params.focus : undefined
+              }
+              initialDiagram={diagram.data}
               hosts={hosts.data}
               initial={Number(params.environmentId)}
               userId={user.Id}
@@ -118,29 +163,97 @@ export function NetworkMapView() {
 function EnvironmentPicker({
   hosts,
   initial,
+  initialFocus,
+  initialDiagram,
   userId,
 }: {
   hosts: Host[];
   initial: number;
+  initialFocus?: string;
+  initialDiagram?: Diagram;
   userId: number;
 }) {
-  const [ids, setIds] = useState(() =>
-    hosts.filter((h) => h.Id === (initial || hosts[0].Id)).map((h) => h.Id)
+  const [opened, setOpened] = useState(initialDiagram);
+  const [infrastructure, setInfrastructure] = useState(!!initialDiagram);
+  const [dirty, setDirty] = useState(false);
+  const [ids, setIds] = useState(
+    () =>
+      initialDiagram?.body.environmentIds ||
+      hosts.filter((h) => h.Id === (initial || hosts[0].Id)).map((h) => h.Id)
   );
+  const [interval, setIntervalMs] = useState(0);
   const [applied, setApplied] = useState(ids);
+  async function applySelection(scope: number[], diagram?: Diagram) {
+    if (!diagram && dirty && !(await confirmGenericDiscard())) return;
+    setDirty(false);
+    setOpened(diagram);
+    setInfrastructure(!!diagram);
+    setIds(scope);
+    setApplied(scope);
+  }
   const pending =
     ids.length !== applied.length || ids.some((id) => !applied.includes(id));
   const selected = hosts.filter((h) => applied.includes(h.Id));
+  const loadingLayers = useIsFetching({
+    queryKey: ['network-map', userId, 'layers'],
+  });
+  const cache = useQueryClient();
+  const queryKey = ['network-map', userId, 'inventory', selected];
   const result = useQuery({
     ...options,
-    queryKey: ['network-map', userId, 'inventory', selected],
+    queryKey,
     queryFn: ({ signal }) => getInventories(selected, signal),
     // Resource references on edges must point to nodes from the same snapshot.
     structuralSharing: false,
-    keepPreviousData: true,
+    onSuccess: (data) => {
+      if (data.denied.length) {
+        setOpened(undefined);
+        setDirty(false);
+      }
+    },
+    // Arm a new interval only after both inventory requests have settled.
+    // React Query pauses background intervals while the tab is hidden.
+    refetchInterval: (_, query) =>
+      interval &&
+      !pending &&
+      !loadingLayers &&
+      query.state.fetchStatus === 'idle'
+        ? Math.max(30000, interval)
+        : false,
+    refetchIntervalInBackground: false,
     enabled: !!selected.length,
   });
 
+  const { projected, controls } = useMapLayers(
+    userId,
+    result.data?.inventories,
+    result.dataUpdatedAt,
+    (denied) => {
+      // Remove the entire denied environment. Turning layers off must not
+      // reveal a previous inventory after the server has withdrawn access.
+      setOpened(undefined);
+      setDirty(false);
+      cache.setQueryData<typeof result.data>(
+        queryKey,
+        (data) =>
+          data && {
+            denied: Array.from(new Set([...data.denied, ...denied])),
+            inventories: data.inventories.filter(
+              (i) => !denied.includes(i.host.Id)
+            ),
+            failed: selected.filter(
+              (h) =>
+                denied.includes(h.Id) || data.failed.some((f) => f.Id === h.Id)
+            ),
+          }
+      );
+    },
+    infrastructure
+  );
+
+  const allowed = selected.filter(
+    (host) => !result.data?.denied.includes(host.Id)
+  );
   return (
     <>
       <section className={styles.bar} aria-label="Environments">
@@ -173,19 +286,28 @@ function EnvironmentPicker({
             {ids.length === hosts.length ? 'Clear all' : 'Select all'}
           </button>
         )}
-        {pending ? (
-          <button
-            type="button"
-            className={styles.refresh}
-            onClick={() => setApplied(ids)}
+        <label className={styles.refresh}>
+          Auto-refresh
+          <select
+            value={interval}
+            onChange={(e) => setIntervalMs(Number(e.target.value))}
           >
+            <option value={0}>Off</option>
+            {[30, 60, 120].map((seconds) => (
+              <option key={seconds} value={seconds * 1000}>
+                {seconds}s
+              </option>
+            ))}
+          </select>
+        </label>
+        {pending ? (
+          <button type="button" onClick={() => applySelection(ids)}>
             <Check size={14} /> Apply selection
           </button>
         ) : (
           <button
-            className={styles.refresh}
             type="button"
-            disabled={!selected.length || result.isFetching}
+            disabled={!selected.length || result.isFetching || !!loadingLayers}
             onClick={() => result.refetch()}
           >
             <RefreshCw size={14} /> {result.isFetching ? 'Loading…' : 'Refresh'}
@@ -207,11 +329,22 @@ function EnvironmentPicker({
           {result.data.failed.map((h) => h.Name).join(', ')}. Refresh to retry.
         </p>
       )}
-      {!!selected.length && !!result.data?.inventories.length && (
+      {!!allowed.length && result.data && (
         <MapPanel
-          key={userId}
+          key={JSON.stringify([applied, opened?.id, result.data.denied])}
+          hosts={allowed}
+          onInfrastructure={setInfrastructure}
+          initialDiagram={result.data.denied.length ? undefined : opened}
+          onDirty={setDirty}
+          onOpen={(doc) => applySelection(doc.body.environmentIds, doc)}
+          initialFocus={
+            selected.length === 1 && selected[0].Id === initial
+              ? initialFocus
+              : undefined
+          }
           userId={userId}
-          inventories={result.data.inventories}
+          inventories={projected || []}
+          controls={controls}
           updated={result.dataUpdatedAt}
         />
       )}

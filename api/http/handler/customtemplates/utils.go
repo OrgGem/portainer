@@ -31,13 +31,7 @@ func populateGitConfig(tx dataservices.DataStoreTx, userContext source.UserConte
 		ConfigHash:     file.Hash,
 	}
 
-	if cfg.Authentication != nil {
-		sanitized := *cfg.Authentication
-		sanitized.Password = ""
-		cfg.Authentication = &sanitized
-	}
-
-	template.GitConfig = cfg
+	template.GitConfig = gittypes.SanitizeRepoConfig(cfg)
 }
 
 // IsValidNote reports whether note is safe to display. Notes containing <img> tags are rejected.

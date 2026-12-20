@@ -262,6 +262,8 @@ func (transport *Transport) proxyAgentRequest(r *http.Request, unversionedPath s
 	requestPath := strings.TrimPrefix(unversionedPath, "/v2")
 
 	switch {
+	case requestPath == "/browse/mkdir":
+		return transport.proxyVolumeDirectory(r)
 	case requestPath == "/browse/text":
 		return transport.proxyVolumeText(r)
 	case strings.HasPrefix(requestPath, "/browse"):
@@ -337,7 +339,12 @@ func (transport *Transport) proxyAgentV1Request(r *http.Request, unversionedPath
 	return transport.agentBrowseOperation(r, volumeID)
 }
 
-func (transport *Transport) proxyAgentBrowseRequest(r *http.Request, _ string) (*http.Response, error) {
+func (transport *Transport) proxyAgentBrowseRequest(r *http.Request, requestPath string) (*http.Response, error) {
+	// The Agent also routes unversioned /browse requests to its v2 handler.
+	// Only expose directory creation through the validated, versioned route.
+	if requestPath == "/browse/mkdir" {
+		return utils.WriteAccessDeniedResponse()
+	}
 	return transport.agentBrowseOperation(r, r.URL.Query().Get("volumeID"))
 }
 

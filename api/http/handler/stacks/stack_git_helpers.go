@@ -36,6 +36,15 @@ func isNonEmptyGitCredential(val string) bool {
 	return strings.TrimSpace(val) != "" && val != redactedEnvPlaceholder
 }
 
+// Clients may echo the saved username and a redacted password.
+func overridesGitCredential(auth *gittypes.GitAuthentication, username, password string) bool {
+	return isNonEmptyGitCredential(password) || (isNonEmptyGitCredential(username) && username != auth.Username)
+}
+
+func linkedSourceEditError() *httperror.HandlerError {
+	return httperror.BadRequest("Edit the linked Git source or select another source to change its connection", nil)
+}
+
 func sameNormalizedGitURL(a, b string) bool {
 	if a == b {
 		return true
@@ -126,6 +135,15 @@ func applyStackGitConfigUpdate(
 	urlChanged := input.RepositoryURL != "" && !sameNormalizedGitURL(input.RepositoryURL, gitConfig.URL)
 	tlsChanged := input.TLSSkipVerify != nil && *input.TLSSkipVerify != gitConfig.TLSSkipVerify
 
+	// Only a source edit can change the destination or authentication for a
+	// linked credential. Stack updates may still change the ref and path.
+	if auth := gitConfig.Authentication; auth != nil && auth.GitCredentialID != 0 {
+		if urlChanged || tlsChanged || input.ClearRepositoryAuthentication || overridesGitCredential(auth, input.RepositoryUsername, input.RepositoryPassword) {
+			return 0, 0, linkedSourceEditError()
+		}
+		return existingSourceID, existingSourceID, nil
+	}
+
 	if input.ClearRepositoryAuthentication {
 		if input.RepositoryURL != "" {
 			gitConfig.URL = input.RepositoryURL
@@ -194,10 +212,9 @@ func verifyGitRepoConnection(ctx context.Context, gitService portainer.GitServic
 		return nil
 	}
 
-	var username, password string
-	if gitConfig.Authentication != nil {
-		username = gitConfig.Authentication.Username
-		password = gitConfig.Authentication.Password
+	username, password, err := gittypes.ResolveCredentials(gitConfig.Authentication, gitConfig.URL, gitConfig.TLSSkipVerify)
+	if err != nil {
+		return httperror.BadRequest("Unable to use Git source credentials", err)
 	}
 
 	if _, err := gitService.LatestCommitID(

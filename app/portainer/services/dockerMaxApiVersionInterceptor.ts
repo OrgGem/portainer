@@ -18,11 +18,20 @@ setupCache(envVersionAxios, {
   methods: ['get'],
 });
 
+// Agent browse requests already carry their own version and node target.
+// A Docker API prefix would route them to the engine instead of the Agent.
+export function isAgentBrowseRequest(url?: string) {
+  return !!url && /endpoints\/\d+\/docker\/v2\/browse\//.test(url);
+}
+
 export async function dockerMaxAPIVersionInterceptor(
   rawConfig: InternalAxiosRequestConfig
 ) {
   try {
     const config = rawConfig;
+    if (isAgentBrowseRequest(config.url)) {
+      return config;
+    }
     const found = config.url?.match(
       /endpoints\/(?<environmentId>\d+)\/docker\//
     );

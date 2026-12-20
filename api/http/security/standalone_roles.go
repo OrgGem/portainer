@@ -175,7 +175,7 @@ func standaloneVolumeBrowse(role portainer.StandaloneRole, r *http.Request, p st
 	case http.MethodGet:
 		return p == "/v2/browse/ls" || p == "/v2/browse/get" || p == "/v2/browse/text"
 	case http.MethodPost:
-		return p == "/v2/browse/put"
+		return p == "/v2/browse/put" || p == "/v2/browse/mkdir"
 	case http.MethodPut:
 		return p == "/v2/browse/rename" || p == "/v2/browse/text"
 	case http.MethodDelete:

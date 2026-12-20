@@ -11,6 +11,7 @@ import (
 const accessPattern = `^(?P<client_ip>[0-9A-Fa-f:.]+) \S+ \S+ \[[^\]]+\] "(?P<method>[A-Z]+) (?P<path>[^?\s"]+)(?:\?[^\s"]*)? (?P<protocol>HTTP/[0-9.]+)" (?P<status>[0-9]{3}) (?P<bytes>[0-9]+|-)(?: |$)`
 
 var accessLine = regexp.MustCompile(accessPattern)
+var sampleQuery = regexp.MustCompile(`\?[^\s"]+`)
 
 func accessFields(line string) (map[string]any, error) {
 	parts := accessLine.FindStringSubmatch(line)
@@ -28,6 +29,7 @@ func accessFields(line string) (map[string]any, error) {
 
 // Sample contains only supported scalar paths. Samples never enter a Rule.
 type Sample struct {
+	Raw     string `json:",omitempty"`
 	Parser  string
 	Fields  map[string]any
 	Limited bool
@@ -48,7 +50,8 @@ func SampleEvent(e Event, parser string) (Sample, error) {
 	if err != nil {
 		if requested == "text" && parser == "json" {
 			parser = "text"
-			app = nil
+			d.Parser = parser
+			app = textFields(e.Message)
 		} else {
 			return Sample{}, err
 		}
@@ -60,11 +63,24 @@ func SampleEvent(e Event, parser string) (Sample, error) {
 		}
 		switch value := v.(type) {
 		case string:
-			if len(value) > 8192 {
+			if len(value) > textSampleLimit {
 				result.Limited = true
 				return
 			}
-			v = scalar(value, "string")
+			// Keep the closing quote when a secret is masked up to the end
+			// of a quoted line. The raw output preview removes the pair.
+			masked := scalar(value, "string").(string)
+			if parser == "text" && path == "message" && len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' && !strings.HasSuffix(masked, `"`) {
+				masked += `"`
+			}
+			if parser == "json" && requested == "text" && masked != value {
+				result.Limited = true
+			}
+			if len(masked) > textSampleLimit {
+				result.Limited = true
+				return
+			}
+			v = masked
 		case int64:
 			if value > 9007199254740991 || value < -9007199254740991 {
 				v = scalarText(value)
@@ -75,7 +91,7 @@ func SampleEvent(e Event, parser string) (Sample, error) {
 		}
 		result.Fields[path] = v
 	}
-	for key, v := range eventMetadata(e, app) {
+	for key, v := range d.eventMetadata(e, app) {
 		add(key, v)
 	}
 	var walk func(string, map[string]any, int)
@@ -110,5 +126,17 @@ func SampleEvent(e Event, parser string) (Sample, error) {
 		}
 	}
 	walk("app", app, 1)
+	// Preserve the line when auto-detection suggests a different parser. Do
+	// not restore query parameters or fields omitted from the sample above.
+	if requested == "text" && parser != requested && !result.Limited {
+		if len(e.Message) <= textSampleLimit && (parser == "access" || !sensitive.MatchString(e.Message)) {
+			line := sampleQuery.ReplaceAllString(e.Message, "?[REDACTED]")
+			line = assignment.ReplaceAllString(line, "$1=[REDACTED]")
+			if len(line) <= textSampleLimit {
+				result.Raw = line
+			}
+		}
+		result.Limited = result.Raw == ""
+	}
 	return result, nil
 }

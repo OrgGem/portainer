@@ -1,13 +1,14 @@
 package docker
 
 import (
+	"net/http"
+	"strings"
+
 	"github.com/docker/docker/api/types/container"
 	portainer "github.com/portainer/portainer/api"
 	dockertypes "github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/http/proxy/factory/utils"
 	"github.com/portainer/portainer/api/http/security"
-	"net/http"
-	"strings"
 )
 
 // Called after normal resource authorization, for non-global-admin callers.
@@ -15,8 +16,14 @@ import (
 func (t *Transport) executeRestrictedContainerRequest(r *http.Request, id string, kind portainer.ResourceControlType) (*http.Response, error) {
 	unsafe := (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Upgrade") != "" ||
 		strings.Contains(r.URL.Path, "/attach") || strings.Contains(r.URL.Path, "/archive") || strings.Contains(r.URL.Path, "/export")
-	if kind == portainer.VolumeResourceControl && (unsafe || strings.Contains(r.URL.Path, "/v2/browse/")) && dockertypes.IsManagedLogCollectorVolume(id) {
-		return utils.WriteAccessDeniedResponse()
+	if kind == portainer.VolumeResourceControl && (unsafe || strings.Contains(r.URL.Path, "/browse/")) {
+		ext, err := security.ReadExternalCollectorResources(t.dataStore.Connection(), t.endpoint.ID)
+		if err != nil {
+			return nil, err
+		}
+		if dockertypes.IsManagedLogCollectorVolume(id) || ext.ProtectsMount(id) {
+			return utils.WriteAccessDeniedResponse()
+		}
 	}
 	if kind == portainer.ContainerResourceControl && unsafe {
 		cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
@@ -28,7 +35,11 @@ func (t *Transport) executeRestrictedContainerRequest(r *http.Request, id string
 		if err != nil {
 			return nil, err
 		}
-		if dockertypes.IsManagedInfrastructureContainer(item) {
+		ext, err := security.ReadExternalCollectorResources(t.dataStore.Connection(), t.endpoint.ID)
+		if err != nil {
+			return nil, err
+		}
+		if item.ContainerJSONBase == nil || dockertypes.IsManagedInfrastructureContainer(item) || ext.ProtectsContainer(item.ID, item.Mounts) {
 			return utils.WriteAccessDeniedResponse()
 		}
 	}
@@ -62,11 +73,15 @@ func (t *Transport) pruneContainersOperation(r *http.Request) (*http.Response, e
 	if err != nil {
 		return nil, err
 	}
+	ext, err := security.ReadExternalCollectorResources(t.dataStore.Connection(), t.endpoint.ID)
+	if err != nil {
+		return nil, err
+	}
 	for _, item := range list {
 		if item.State == "running" || item.State == "restarting" {
 			continue
 		}
-		if dockertypes.IsManagedInfrastructureSummary(item) {
+		if dockertypes.IsManagedInfrastructureSummary(item) || ext.ProtectsContainer(item.ID, item.Mounts) {
 			return utils.WriteAccessDeniedResponse()
 		}
 	}

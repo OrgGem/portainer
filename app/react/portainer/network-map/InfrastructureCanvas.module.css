@@ -1,0 +1,206 @@
+.viewport {
+  --copper: #087c70;
+  --fiber: #8152b7;
+  --wireless: #b4600e;
+  --vpn: #316ec7;
+  --logical: #526a85;
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-height: 400px;
+  min-width: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-color: #7596c309;
+  background-image: radial-gradient(#7894bc45 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+:global(:root[theme='dark']) .viewport,
+:global(:root[theme='highcontrast']) .viewport {
+  --copper: #59d5bf;
+  --fiber: #ceabff;
+  --wireless: #ffb76f;
+  --vpn: #8ebeff;
+  --logical: #bdd0ef;
+}
+.viewport:active {
+  cursor: grabbing;
+}
+.drawing,
+.wiring {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  overflow: visible;
+}
+.wiring .link {
+  color: var(--copper);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+.link[data-kind='fiber'] {
+  color: var(--fiber);
+}
+.link[data-kind='wireless'] {
+  color: var(--wireless);
+}
+.link[data-kind='vpn'] {
+  color: var(--vpn);
+}
+.link[data-kind='logical'] {
+  color: var(--logical);
+}
+.link[data-kind='logical'] .line,
+.link[data-kind='vpn'] .line {
+  stroke-dasharray: 7 4;
+}
+.link[data-kind='wireless'] .line {
+  stroke-dasharray: 3 4;
+}
+.line {
+  stroke-width: 2.3;
+}
+.link[data-muted='true']:not(:hover, :focus-visible) {
+  opacity: 0.42;
+}
+.link:is([data-selected='true'], :hover, :focus-visible) .line {
+  stroke-width: 4;
+}
+.link:focus:not(:focus-visible) {
+  outline: none;
+}
+.link:focus-visible {
+  outline: 2px dashed var(--accent);
+  outline-offset: 3px;
+}
+.drawing button.card {
+  --tone: var(--copper);
+  position: absolute;
+  display: block;
+  padding: 9px;
+  border-radius: 11px;
+  border: 1px solid #8197b8ad;
+  text-align: left;
+  box-shadow: 0 3px 7px #203e6911;
+  background: var(--paper);
+}
+.drawing .card[data-source='Docker'] {
+  --tone: var(--vpn);
+}
+.drawing .card[data-source='Stale'] {
+  --tone: var(--wireless);
+  border-style: dashed;
+  border-color: var(--wireless);
+}
+.card[data-movable='true'] {
+  cursor: move;
+}
+.drawing button.card:hover:not(:disabled),
+.drawing button.card[data-related='true'],
+.drawing button.card[aria-pressed='true'] {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+  box-shadow:
+    0 4px 15px #2f74c92b,
+    inset 0 0 0 1000px #3483d90d;
+  background: var(--paper);
+}
+.drawing button.card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.card[data-dragging='true'] {
+  z-index: 1;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 17px;
+  padding: 0 3px;
+  font-weight: 600;
+  color: var(--tone);
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.heading > span {
+  margin-left: auto;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.card strong,
+.card small,
+.ports b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card strong {
+  padding: 0 3px;
+  margin-top: 3px;
+  line-height: 23px;
+  font-size: 17px;
+}
+.card small {
+  padding: 0 3px;
+  font-size: 13px;
+  font-weight: 400;
+  opacity: 0.79;
+  line-height: 18px;
+}
+.ports {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.ports > span {
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-weight: 500;
+  padding: 2px 3px;
+  height: 36px;
+  text-align: center;
+  font-size: 11px;
+  line-height: 15px;
+}
+.ports b {
+  font-size: 12px;
+}
+.ports [data-connected='true'] {
+  border-color: var(--tone);
+  background: #1da98c10;
+  color: var(--tone);
+}
+.ports [data-highlight='true'] {
+  outline: 2px solid var(--accent);
+}
+.tools {
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px #12305412;
+  border-radius: 9px;
+  font-size: 12px;
+  cursor: default;
+}
+.tools span {
+  width: 40px;
+  text-align: center;
+}
+.viewport .tools button {
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0;
+}

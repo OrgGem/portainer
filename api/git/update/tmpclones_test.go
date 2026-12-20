@@ -256,3 +256,13 @@ func TestTmpClonesAfterClose(t *testing.T) {
 		require.NotContains(t, e.Name(), tmpCloneDirPrefix)
 	}
 }
+
+func TestTmpClonesSeparateSavedCredentialsAndVersions(t *testing.T) {
+	t.Parallel()
+	key := func(id int, version uint64) tmpClonesKey {
+		req := RepoRequest{URL: "https://example.org/repo", Authentication: &gittypes.GitAuthentication{GitCredentialID: id, GitCredentialVersion: version}}
+		return newTmpClonesKey(req, "abc")
+	}
+	require.NotEqual(t, key(2, 1), key(3, 1))
+	require.NotEqual(t, key(2, 1), key(2, 2))
+}

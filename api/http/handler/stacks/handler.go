@@ -35,6 +35,7 @@ import (
 type Handler struct {
 	collectors         sync.Map // environment ID → *collectorLock, daemon ID string → *sync.Mutex
 	exports            *logRuntime
+	archiveReads       chan struct{}
 	retention          retentionManager
 	stackCreationMutex *sync.Mutex
 	stackDeletionMutex *sync.Mutex
@@ -64,6 +65,7 @@ func stackExistsError(name string) *httperror.HandlerError {
 func NewHandler(bouncer security.BouncerService, teardownService teardown.Service) *Handler {
 	h := &Handler{
 		Router:             mux.NewRouter(),
+		archiveReads:       make(chan struct{}, 3),
 		stackCreationMutex: &sync.Mutex{},
 		stackDeletionMutex: &sync.Mutex{},
 		requestBouncer:     bouncer,
@@ -81,12 +83,16 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	h.Handle("/stacks/log-mappings/collector/delivery", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorDelivery))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/collector/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorRetention))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/daily", bouncer.AdminAccess(httperror.LoggerHandler(h.logDaily))).Methods(http.MethodGet, http.MethodPost)
+	h.Handle("/stacks/log-mappings/archive", bouncer.AdminAccess(httperror.LoggerHandler(h.logArchive))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/sample", bouncer.AdminAccess(httperror.LoggerHandler(h.logSample))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logRuntimeAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logExportNow))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionPreview))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logRetentionUpdate))).Methods(http.MethodPut)
+	h.Handle("/stacks/log-mappings/elasticsearch", bouncer.AdminAccess(httperror.LoggerHandler(h.logElasticsearch))).Methods(http.MethodGet)
+	h.Handle("/stacks/log-mappings/elasticsearch", bouncer.AdminAccess(httperror.LoggerHandler(h.logElasticsearchUpdate))).Methods(http.MethodPut)
+	h.Handle("/stacks/log-mappings/elasticsearch", bouncer.AdminAccess(httperror.LoggerHandler(h.logElasticsearchCheck))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/s3", bouncer.AdminAccess(httperror.LoggerHandler(h.logS3API))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/s3", bouncer.AdminAccess(httperror.LoggerHandler(h.logS3Inspect))).Methods(http.MethodPost)
 	h.Handle("/stacks/vault/mappings", bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.vaultInventory))).Methods(http.MethodGet)

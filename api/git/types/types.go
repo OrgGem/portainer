@@ -65,9 +65,10 @@ func SanitizeGitSource(gc *GitSource) *GitSource {
 	result := *gc
 	result.URL = SanitizeURL(result.URL)
 
-	if result.Authentication != nil && result.Authentication.Password != "" {
+	if result.Authentication != nil && (result.Authentication.Password != "" || result.Authentication.resolver != nil) {
 		auth := *result.Authentication
 		auth.Password = ""
+		auth.resolver = nil
 		result.Authentication = &auth
 	}
 
@@ -121,9 +122,10 @@ func SanitizeRepoConfig(gc *RepoConfig) *RepoConfig {
 	result := *gc
 	result.URL = SanitizeURL(result.URL)
 
-	if result.Authentication != nil && result.Authentication.Password != "" {
+	if result.Authentication != nil && (result.Authentication.Password != "" || result.Authentication.resolver != nil) {
 		auth := *result.Authentication
 		auth.Password = ""
+		auth.resolver = nil
 		result.Authentication = &auth
 	}
 
@@ -131,9 +133,11 @@ func SanitizeRepoConfig(gc *RepoConfig) *RepoConfig {
 }
 
 type GitAuthentication struct {
-	Username          string
-	Password          string
-	Provider          GitProvider           `json:",omitempty"`
-	AuthorizationType GitCredentialAuthType `json:",omitempty"`
-	GitCredentialID   int                   `json:",omitempty" example:"0"`
+	Username             string
+	Password             string
+	Provider             GitProvider           `json:",omitempty"`
+	AuthorizationType    GitCredentialAuthType `json:",omitempty"`
+	GitCredentialID      int                   `json:",omitempty" example:"0"`
+	GitCredentialVersion uint64                `json:",omitempty"`
+	resolver             *CredentialResolver
 }
