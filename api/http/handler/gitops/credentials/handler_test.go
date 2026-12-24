@@ -318,6 +318,37 @@ func TestCredentialTestUsesStoredTokenOnlyForPermittedRepositories(t *testing.T)
 	require.Equal(t, cred.Version, f.onlyCredential(t, 1).Version)
 }
 
+func TestCredentialTestNormalizesRepoURLWithoutDotGit(t *testing.T) {
+	f := newFixture(t)
+	f.request(t, 1, http.MethodPost, "", testCredentialPayload(), http.StatusCreated)
+	cred := f.onlyCredential(t, 1)
+
+	for _, rawURL := range []string{
+		repoA,
+		repoA + ".git",
+		repoA + ".git/",
+		"https://GITHUB.COM/operations/app-a/",
+	} {
+		f.git.calls = nil
+		payload := testCredentialPayload()
+		delete(payload, "token")
+		payload["id"], payload["version"], payload["repoUrl"] = cred.ID, cred.Version, rawURL
+		data := f.request(t, 1, http.MethodPost, "/test", payload, http.StatusOK)
+		var resp struct {
+			Success bool
+			Results []struct {
+				URL     string
+				Success bool
+			}
+		}
+		require.NoError(t, json.Unmarshal(data, &resp))
+		require.True(t, resp.Success)
+		require.Len(t, resp.Results, 1)
+		require.Equal(t, repoA, resp.Results[0].URL)
+		require.Equal(t, []gitCheck{{repoA, "deployer", initialToken, false}}, f.git.calls)
+	}
+}
+
 func TestAssignRejectsSourceChangedDuringValidation(t *testing.T) {
 	f := newFixture(t)
 	id := f.addSource(t, repoA)

@@ -62,12 +62,23 @@ func TestSavedCredentialSourceLifecycle(t *testing.T) {
 	body := fmt.Sprintf(`{"url":"https://github.com/org/app.git","credentialId":%d,"public":true}`, c.ID)
 	req := httptest.NewRequest(http.MethodPost, "/gitops/sources/test", strings.NewReader(body))
 	serveSourceRequest(t, h, withSecurityContext(req, 1), http.StatusOK)
+	require.Equal(t, "https://github.com/org/app", git.lastURL)
 	require.Equal(t, savedToken, git.lastPass)
 	require.True(t, git.hardRefresh)
+
+	// Testing without .git or with a trailing slash uses the exact same canonical non-.git URL.
+	for _, url := range []string{"https://github.com/org/app", "https://github.com/org/app/"} {
+		testBody := fmt.Sprintf(`{"url":%q,"credentialId":%d}`, url, c.ID)
+		testReq := httptest.NewRequest(http.MethodPost, "/gitops/sources/test", strings.NewReader(testBody))
+		serveSourceRequest(t, h, withSecurityContext(testReq, 1), http.StatusOK)
+		require.Equal(t, "https://github.com/org/app", git.lastURL)
+	}
+	git.callCount = 1
 
 	rr := serveSourceRequest(t, h, buildCreateReq(t, 1, []byte(body)), http.StatusCreated)
 	var src portainer.Source
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &src))
+	require.Equal(t, "https://github.com/org/app", git.lastURL)
 	require.Equal(t, "saved-user", git.lastUser)
 	require.Equal(t, savedToken, git.lastPass)
 	require.Equal(t, 2, git.callCount)

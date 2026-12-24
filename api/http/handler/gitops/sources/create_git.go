@@ -136,6 +136,11 @@ func (h *Handler) prepareGitSource(user source.UserContext, payload GitSourceCre
 		if err := source.BindCredential(h.dataStore.Connection(), user, src.Git, *payload.CredentialID); err != nil {
 			return nil, credentialError(err)
 		}
+		normalized, err := gittypes.NormalizeURL(gittypes.SanitizeURL(src.Git.URL))
+		if err != nil {
+			return nil, httperror.BadRequest("Invalid request payload", err)
+		}
+		src.Git.URL = normalized
 	}
 	return src, nil
 }

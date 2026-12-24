@@ -286,6 +286,43 @@ describe('Git credentials', () => {
     }
   });
 
+  it('does not require .git when testing a repository URL', async () => {
+    const user = userEvent.setup();
+    const requestBody = vi.fn();
+    server.use(
+      http.post('/api/gitops/credentials/test', async ({ request }) => {
+        requestBody(await request.json());
+        return HttpResponse.json({
+          success: true,
+          results: [
+            {
+              sourceId: 0,
+              url: 'https://git.example.com/platform/payments',
+              success: true,
+            },
+          ],
+        });
+      })
+    );
+    const Form = withTestQueryProvider(() => (
+      <CredentialForm credential={credential} />
+    ));
+    render(<Form />);
+    const input = screen.getByLabelText('Repository URL');
+    expect(input).toHaveAttribute(
+      'placeholder',
+      'https://git.example.com/group/repo'
+    );
+    await user.type(input, 'https://git.example.com/platform/payments');
+    await user.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText('Connection test passed')).toBeVisible();
+    expect(requestBody.mock.calls[0][0]).toMatchObject({
+      id: 1,
+      version: 2,
+      repoUrl: 'https://git.example.com/platform/payments',
+    });
+  });
+
   it('does not disable saving when only the optional test repository URL is invalid', async () => {
     const user = userEvent.setup();
     const Form = withTestQueryProvider(() => (

@@ -67,14 +67,26 @@ func TestAuthenticatedGitRedirects(t *testing.T) {
 	first.SetBasicAuth("user", "example")
 	via := []*http.Request{first}
 	require.NoError(t, CheckGitRedirect(request(origin+canonical), via))
+	explicitDefaultPort := request("https://GIT.example.test:443" + path)
+	explicitDefaultPort.SetBasicAuth("user", "example")
+	require.NoError(t, CheckGitRedirect(request(origin+canonical), []*http.Request{explicitDefaultPort}))
 	for _, url := range []string{
 		"http://git.example.test" + canonical,
 		"https://another.example.test" + canonical,
 		origin + ":1234" + canonical,
 		origin + "/other/app.git/info/refs?service=git-upload-pack",
 		origin + canonical + "&next=other",
+		origin + "/team/%61pp.git/info/refs?service=git-upload-pack",
 	} {
-		require.Error(t, CheckGitRedirect(request(url), via))
+		require.ErrorIs(t, CheckGitRedirect(request(url), via), errAuthenticatedGitRedirect, url)
+	}
+	for _, pair := range [][2]string{
+		{origin + "/info/refs?service=git-upload-pack", origin + "/.git/info/refs?service=git-upload-pack"},
+		{origin + "/team//info/refs?service=git-upload-pack", origin + "/team/.git/info/refs?service=git-upload-pack"},
+	} {
+		from := request(pair[0])
+		from.SetBasicAuth("user", "example")
+		require.ErrorIs(t, CheckGitRedirect(request(pair[1]), []*http.Request{from}), errAuthenticatedGitRedirect, pair[0])
 	}
 	require.NoError(t, CheckGitRedirect(request(origin+"/new"), []*http.Request{request(origin + path)}))
 }

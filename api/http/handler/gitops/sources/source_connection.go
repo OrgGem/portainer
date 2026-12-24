@@ -148,6 +148,11 @@ func (h *Handler) prepareSourceChanges(r *http.Request, user source.UserContext,
 		if err := source.BindCredential(h.dataStore.Connection(), user, cfg, auth.GitCredentialID); err != nil {
 			return nil, credentialError(err)
 		}
+		normalized, err := gittypes.NormalizeURL(gittypes.SanitizeURL(cfg.URL))
+		if err != nil {
+			return nil, httperror.BadRequest("Unable to apply source changes", err)
+		}
+		cfg.URL = normalized
 		change.verifyBeforeSave = true
 	} else {
 		change.verifyBeforeSave = payload.Authentication != nil && isNonEmptyCredential(payload.Authentication.Password)

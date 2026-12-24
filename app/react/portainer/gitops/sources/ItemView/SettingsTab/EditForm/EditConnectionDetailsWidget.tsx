@@ -39,6 +39,7 @@ export function EditConnectionDetailsWidget() {
             id="url"
             name="url"
             value={values.url}
+            placeholder="https://github.com/org/repo"
             onChange={(e) =>
               setValues({
                 ...values,

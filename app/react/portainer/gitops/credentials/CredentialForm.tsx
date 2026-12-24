@@ -343,7 +343,7 @@ export function CredentialForm({ credential, source }: Props) {
                 className="min-w-0 flex-1"
                 type="url"
                 placeholder={
-                  source?.url ?? 'https://git.example.com/group/repo.git'
+                  source?.url ?? 'https://git.example.com/group/repo'
                 }
                 disabled={busy}
                 readOnly={!!source}

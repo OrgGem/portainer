@@ -20,6 +20,7 @@ import (
 type stubGitService struct {
 	portainer.GitService
 	listRefsErr error
+	lastURL     string
 	lastUser    string
 	lastPass    string
 	callCount   int
@@ -27,9 +28,10 @@ type stubGitService struct {
 	onListRefs  func()
 }
 
-func (s *stubGitService) ListRefs(_ context.Context, _, username, password string, hardRefresh, _ bool) ([]string, error) {
+func (s *stubGitService) ListRefs(_ context.Context, repositoryURL, username, password string, hardRefresh, _ bool) ([]string, error) {
 	s.callCount++
 	s.hardRefresh = hardRefresh
+	s.lastURL = repositoryURL
 	s.lastUser = username
 	s.lastPass = password
 	if s.onListRefs != nil {

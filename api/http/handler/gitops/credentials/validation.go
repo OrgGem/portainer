@@ -82,7 +82,8 @@ func (h *Handler) prepare(user source.UserContext, p payload, testing bool) (*ch
 		}
 		if p.RepoURL != "" {
 			normalized, err := gittypes.NormalizeURL(p.RepoURL)
-			if err != nil || normalized != s.Git.URL || c.CheckURL(p.RepoURL, false) != nil {
+			sourceURL, sourceErr := gittypes.NormalizeURL(s.Git.URL)
+			if err != nil || sourceErr != nil || normalized != sourceURL || c.CheckURL(p.RepoURL, false) != nil {
 				return nil, httperror.BadRequest("Test the original repository when converting a source", nil)
 			}
 		}
@@ -122,7 +123,11 @@ func (h *Handler) prepare(user source.UserContext, p payload, testing bool) (*ch
 		if err := c.CheckURL(p.RepoURL, false); err != nil {
 			return nil, httperror.BadRequest("Invalid test repository", err)
 		}
-		out.targets = []portainer.Source{{Git: &gittypes.GitSource{URL: p.RepoURL}}}
+		normalized, err := gittypes.NormalizeURL(p.RepoURL)
+		if err != nil {
+			return nil, httperror.BadRequest("Invalid test repository", err)
+		}
+		out.targets = []portainer.Source{{Git: &gittypes.GitSource{URL: normalized}}}
 	}
 	return out, nil
 }
