@@ -197,3 +197,39 @@ test('gates Browse button on actual volumes.files authorization for standalone r
   );
   expect(screen.queryByRole('link', { name: 'Browse' })).not.toBeInTheDocument();
 });
+
+test('shows Browse on local unix Docker environments when authorized and hides it on remote TCP Docker', async () => {
+  const localDocker = createMockEnvironment({
+    Id: 8,
+    Type: EnvironmentType.Docker,
+    URL: 'unix:///var/run/docker.sock',
+  });
+  server.use(
+    http.get('/api/endpoints/8', () => HttpResponse.json(localDocker))
+  );
+
+  const AdminView = wrapped(createMockUser({ Role: 1 }));
+  const { unmount } = render(
+    <AdminView environment={localDocker} isError={false} containers={[container]} />
+  );
+  expect(await screen.findByRole('link', { name: 'Browse' })).toBeVisible();
+  unmount();
+
+  const remoteDocker = createMockEnvironment({
+    Id: 8,
+    Type: EnvironmentType.Docker,
+    URL: 'tcp://10.0.0.5:2375',
+  });
+  server.use(
+    http.get('/api/endpoints/8', () => HttpResponse.json(remoteDocker))
+  );
+  const RemoteAdminView = wrapped(createMockUser({ Role: 1 }));
+  render(
+    <RemoteAdminView
+      environment={remoteDocker}
+      isError={false}
+      containers={[container]}
+    />
+  );
+  expect(screen.queryByRole('link', { name: 'Browse' })).not.toBeInTheDocument();
+});

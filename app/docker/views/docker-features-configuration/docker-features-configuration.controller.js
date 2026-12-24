@@ -28,6 +28,7 @@ export default class DockerFeaturesConfigurationController {
     };
 
     this.isAgent = false;
+    this.supportsVolumeBrowser = false;
 
     this.state = {
       actionInProgress: false,
@@ -151,12 +152,14 @@ export default class DockerFeaturesConfigurationController {
 
     const applicationState = this.StateManager.getState();
     this.isAgent = applicationState.endpoint.mode.agentProxy;
+    this.supportsVolumeBrowser =
+      this.isAgent || (this.endpoint.Type === 1 && Boolean(this.endpoint.URL && this.endpoint.URL.startsWith('unix://')));
 
     this.isDockerStandaloneEnv = applicationState.endpoint.mode.provider === 'DOCKER_STANDALONE';
 
     this.formValues = {
       enableHostManagementFeatures: this.isAgent && securitySettings.enableHostManagementFeatures,
-      allowVolumeBrowserForRegularUsers: this.isAgent && securitySettings.allowVolumeBrowserForRegularUsers,
+      allowVolumeBrowserForRegularUsers: this.supportsVolumeBrowser && securitySettings.allowVolumeBrowserForRegularUsers,
       disableBindMountsForRegularUsers: !securitySettings.allowBindMountsForRegularUsers,
       disablePrivilegedModeForRegularUsers: !securitySettings.allowPrivilegedModeForRegularUsers,
       disableHostNamespaceForRegularUsers: !securitySettings.allowHostNamespaceForRegularUsers,

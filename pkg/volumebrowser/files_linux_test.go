@@ -160,3 +160,97 @@ func TestVerifyFreshTempDirRejectsNonEmptyOrWideMode(t *testing.T) {
 	require.NoError(t, os.Chmod(wide, 0755))
 	require.ErrorIs(t, verifyFreshTempDir(openDir(wide)), unix.EPERM)
 }
+
+func TestListOpenRenameAndDeleteVolumeEntries(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("keep"), 0600))
+
+	require.NoError(t, CreateDirectory(root, "/", "sub/deep"))
+	require.NoError(t, WriteFile(root, "/", "alpha.txt", strings.NewReader("hello world")))
+	require.NoError(t, WriteFile(root, "/sub", "notes.conf", strings.NewReader("k=v")))
+	require.NoError(t, os.Symlink(outside, filepath.Join(root, "escape-dir")))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "escape-file")))
+	require.NoError(t, unix.Mkfifo(filepath.Join(root, "pipe"), 0600))
+
+	// List root: directories first, symlinks reported as non-dir.
+	entries, err := ListDirectory(root, "/")
+	require.NoError(t, err)
+	require.NotEmpty(t, entries)
+	require.Equal(t, "sub", entries[0].Name)
+	require.True(t, entries[0].Dir)
+	for _, e := range entries {
+		if e.Name == "escape-dir" {
+			require.False(t, e.Dir)
+		}
+	}
+
+	// OpenFile reads regular files (with or without leading '/') and rejects symlinks, dirs, FIFOs.
+	for _, p := range []string{"alpha.txt", "/alpha.txt"} {
+		opened, err := OpenFile(root, p)
+		require.NoError(t, err, p)
+		data, err := io.ReadAll(opened.File)
+		_ = opened.File.Close()
+		require.NoError(t, err)
+		require.Equal(t, "hello world", string(data))
+		require.Equal(t, int64(len("hello world")), opened.Size)
+	}
+	for _, bad := range []string{"/", "/sub", "/escape-file", "/escape-dir/secret.txt", "/pipe", "/missing"} {
+		opened, err := OpenFile(root, bad)
+		if opened != nil {
+			_ = opened.File.Close()
+		}
+		require.Error(t, err, bad)
+	}
+
+	// Rename succeeds with RENAME_NOREPLACE and rejects existing target or symlink source.
+	require.NoError(t, Rename(root, "alpha.txt", "beta.txt"))
+	require.FileExists(t, filepath.Join(root, "beta.txt"))
+	require.NoFileExists(t, filepath.Join(root, "alpha.txt"))
+	require.NoError(t, WriteFile(root, "/", "existing.txt", strings.NewReader("stay")))
+	require.ErrorIs(t, Rename(root, "beta.txt", "existing.txt"), unix.EEXIST)
+	require.Error(t, Rename(root, "escape-file", "moved-link"))
+	require.Error(t, Rename(root, "escape-dir/secret.txt", "stolen.txt"))
+
+	// Delete removes symlink itself without touching outside target, removes file and nested dir, and refuses root.
+	require.Error(t, Delete(root, "/"))
+	require.NoError(t, Delete(root, "escape-dir"))
+	require.NoError(t, Delete(root, "escape-file"))
+	require.FileExists(t, filepath.Join(outside, "secret.txt"))
+	require.NoError(t, Delete(root, "/sub"))
+	require.NoDirExists(t, filepath.Join(root, "sub"))
+	require.NoError(t, Delete(root, "beta.txt"))
+	require.NoFileExists(t, filepath.Join(root, "beta.txt"))
+
+	// Empty directory lists as empty non-nil slice.
+	require.NoError(t, CreateDirectory(root, "/", "empty"))
+	empty, err := ListDirectory(root, "/empty")
+	require.NoError(t, err)
+	require.NotNil(t, empty)
+	require.Empty(t, empty)
+}
+
+func TestReplaceExistingFileSupportsColonsAndRefusesMissingFiles(t *testing.T) {
+	root := t.TempDir()
+	colonDir := filepath.Join(root, "v1:prod")
+	require.NoError(t, os.Mkdir(colonDir, 0750))
+	target := filepath.Join(colonDir, "backup-12:00.conf")
+	require.NoError(t, os.WriteFile(target, []byte("old"), 0640))
+
+	require.NoError(t, ReplaceExistingFile(root, "/v1:prod/backup-12:00.conf", strings.NewReader("updated")))
+	got, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Equal(t, "updated", string(got))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0640), info.Mode().Perm())
+
+	// Must not create a deleted/missing file.
+	require.ErrorIs(t, ReplaceExistingFile(root, "/v1:prod/missing.conf", strings.NewReader("x")), unix.ENOENT)
+	require.NoFileExists(t, filepath.Join(colonDir, "missing.conf"))
+
+	// Rejects symlinks and invalid paths cleanly with ErrInvalidPath.
+	require.NoError(t, os.Symlink(target, filepath.Join(colonDir, "link.conf")))
+	require.Error(t, ReplaceExistingFile(root, "/v1:prod/link.conf", strings.NewReader("x")))
+	require.ErrorIs(t, ReplaceExistingFile(root, "/v1:prod/../escape.conf", strings.NewReader("x")), ErrInvalidPath)
+}

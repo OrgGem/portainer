@@ -127,8 +127,8 @@ func (t *Transport) proxyVolumeText(r *http.Request) (*http.Response, error) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPut {
 		return textError(405, "Use GET or PUT for text files")
 	}
-	if t.endpoint.Type != portainer.AgentOnDockerEnvironment {
-		return textError(400, "Quick edit requires a Docker Agent environment")
+	if t.endpoint.Type != portainer.AgentOnDockerEnvironment && !isLocalDockerVolumeBrowserEndpoint(t.endpoint) {
+		return textError(400, "Quick edit requires a Docker Agent or local Docker socket environment")
 	}
 	q := r.URL.Query()
 	volume, filePath := q.Get("volumeID"), q.Get("path")
@@ -144,6 +144,9 @@ func (t *Transport) proxyVolumeText(r *http.Request) (*http.Response, error) {
 	}
 	var update volumeTextFile
 	if r.Method == http.MethodPut {
+		if r.Body == nil {
+			return textError(400, "Content and file Version are required")
+		}
 		// JSON escaping can expand UTF-8/control bytes by up to six times.
 		data, err := io.ReadAll(io.LimitReader(r.Body, 6*maxVolumeTextBytes+1025))
 		if err != nil {
@@ -192,38 +195,48 @@ func (t *Transport) proxyVolumeText(r *http.Request) (*http.Response, error) {
 	if textVersion(current) != update.Version {
 		return textError(409, "File changed since it was opened. Reload the current file before saving; your draft has been kept.")
 	}
-	var body bytes.Buffer
-	form := multipart.NewWriter(&body)
-	if err = form.WriteField("Path", path.Dir(filePath)); err != nil {
-		return nil, err
-	}
-	part, err := form.CreateFormFile("file", path.Base(filePath))
-	if err != nil {
-		return nil, err
-	}
-	if _, err = io.WriteString(part, update.Content); err != nil {
-		return nil, err
-	}
-	if err = form.Close(); err != nil {
-		return nil, err
-	}
-	// Agent 2.45.3 v2 upload uses O_WRONLY without O_TRUNC. Its supported v1
-	// writer uses os.WriteFile and correctly truncates shorter/empty content,
-	// retaining the existing inode's permissions. Authorization was performed
-	// above via the v2 volume path; this internal compatibility request is never
-	// exposed as a new general-purpose v1 proxy grant.
-	write := agentTextRequest(r, http.MethodPost, "/v1/browse/"+volume+"/put", nil, &body)
-	write.Header.Set("Content-Type", form.FormDataContentType())
-	write.ContentLength = int64(body.Len())
-	result, err := t.executeDockerRequest(write)
-	if err != nil {
-		return textError(502, "Save result is uncertain. Reload the file before retrying.")
-	}
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
+	if isLocalDockerVolumeBrowserEndpoint(t.endpoint) {
+		failure, err := t.writeLocalVolumeText(r, volume, filePath, update.Content)
+		if err != nil {
+			return textError(502, "Save result is uncertain. Reload the file before retrying.")
+		}
+		if failure != nil {
+			return failure, nil
+		}
+	} else {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		if err = form.WriteField("Path", path.Dir(filePath)); err != nil {
+			return nil, err
+		}
+		part, err := form.CreateFormFile("file", path.Base(filePath))
+		if err != nil {
+			return nil, err
+		}
+		if _, err = io.WriteString(part, update.Content); err != nil {
+			return nil, err
+		}
+		if err = form.Close(); err != nil {
+			return nil, err
+		}
+		// Agent 2.45.3 v2 upload uses O_WRONLY without O_TRUNC. Its supported v1
+		// writer uses os.WriteFile and correctly truncates shorter/empty content,
+		// retaining the existing inode's permissions. Authorization was performed
+		// above via the v2 volume path; this internal compatibility request is never
+		// exposed as a new general-purpose v1 proxy grant.
+		write := agentTextRequest(r, http.MethodPost, "/v1/browse/"+volume+"/put", nil, &body)
+		write.Header.Set("Content-Type", form.FormDataContentType())
+		write.ContentLength = int64(body.Len())
+		result, err := t.executeDockerRequest(write)
+		if err != nil {
+			return textError(502, "Save result is uncertain. Reload the file before retrying.")
+		}
+		if result.StatusCode < 200 || result.StatusCode >= 300 {
+			result.Body.Close()
+			return textError(502, "Unable to save file. Your draft has been kept; reload before retrying.")
+		}
 		result.Body.Close()
-		return textError(502, "Unable to save file. Your draft has been kept; reload before retrying.")
 	}
-	result.Body.Close()
 	verified, denied, err := t.readVolumeText(r, volume, filePath, resourceID)
 	if err != nil || denied != nil || !bytes.Equal(verified, []byte(update.Content)) {
 		if denied != nil {

@@ -47,10 +47,22 @@ sau khi có ít nhất một file thành công.
   `volumeID`, `parent` (thư mục hiện tại, ví dụ `/`) và `path` (đường dẫn
   tương đối). Agent trả `204` khi thư mục đã sẵn sàng.
 
-## Phạm vi của Edit text
+## Phạm vi của Volume Browser và Edit text
 
-- Portainer CE tùy chỉnh 2.45.3, environment **Docker Agent**, Agent **2.45.3**
-  đã kiểm thử. Dùng Agent chính thức, không cần image Agent tùy chỉnh.
+- Hỗ trợ trên cả environment **Docker Agent** và **Docker Local** (Linux Docker
+  socket `unix:///var/run/docker.sock`, kể cả Docker Desktop Linux containers).
+- Với **Docker Local**, mount thư mục Docker volumes vào container Portainer
+  (mặc định `${DOCKER_VOLUMES_ROOT:-/var/lib/docker/volumes}:/var/lib/docker/volumes`
+  trong [compose.yaml](compose.yaml); giữ `/host` chỉ đọc). Nếu host dùng Docker
+  `data-root` khác hoặc mount ở đường dẫn khác trong container, đặt
+  `PORTAINER_LOCAL_VOLUMES_ROOT`. Khi chỉ có `/host` mount chỉ đọc, Portainer
+  vẫn cho phép duyệt/tải xuống và trả lỗi `403` rõ ràng khi ghi.
+- Trên **Docker Local**, các thao tác `ls`, `get`, `put`, `mkdir`, `rename`,
+  `delete` và `text` đều dùng `openat2` (`RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_XDEV`)
+  và `renameat2(RENAME_NOREPLACE)`. Host browser (`volumeID` rỗng), remote TCP
+  Docker, Kubernetes và Edge Agent Edit text vẫn bị chặn; với non-global-admin,
+  volume chứa dữ liệu nội bộ của Portainer (`/data`, `PORTAINER_STACK_CONFIG_ROOT`)
+  và volume collector được quản lý tiếp tục bị chặn.
 - File UTF-8 tối đa **1 MiB**: `.conf`, `.json`, `.yaml`, `.txt`, `.env` và các
   file văn bản khác; không chỉ dựa vào đuôi file để kết luận là text.
 - File nhị phân/UTF-8 không hợp lệ bị từ chối. JSON có đuôi `.json` phải hợp lệ
@@ -58,11 +70,11 @@ sau khi có ít nhất một file thành công.
 - Giữ BOM UTF-8 và LF/CRLF của file. File trộn LF/CRLF hoặc chỉ CR không được
   sửa nhanh để tránh thay đổi định dạng âm thầm; dùng download/upload.
 - Có thể lưu file text rỗng; file `.json` rỗng bị từ chối vì không phải JSON hợp lệ.
-- Lưu trực tiếp vào file đang có, giữ inode, owner/group/mode theo hành vi ghi
-  file của Agent. Không tự restart container, apply stack config hay ghi vào
-  kho phiên bản cấu hình stack. Ứng dụng có thể cần reload/restart để dùng file.
-- Không bổ sung editor cho host filesystem, Docker socket không có Agent,
-  Kubernetes hay Edge Agent. Upload/download/delete hiện có vẫn dùng API cũ.
+- Lưu trực tiếp vào file đang có, giữ owner/group/mode an toàn. Không tự restart
+  container, apply stack config hay ghi vào kho phiên bản cấu hình stack. Ứng
+  dụng có thể cần reload/restart để dùng file.
+- Không bổ sung host browser cho Docker Local, cũng không hỗ trợ Docker API từ
+  xa qua TCP, Kubernetes hay Edge Agent cho Edit text.
 
 ## Bản nháp và xung đột
 

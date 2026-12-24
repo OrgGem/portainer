@@ -3,7 +3,10 @@ import { Database } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 import { hasAuthorizations, useCurrentUser } from '@/react/hooks/useUser';
-import { Environment } from '@/react/portainer/environments/types';
+import {
+  Environment,
+  EnvironmentType,
+} from '@/react/portainer/environments/types';
 import { isAgentEnvironment } from '@/react/portainer/environments/utils';
 
 import { Badge } from '@@/Badge';
@@ -65,11 +68,14 @@ export function StackVolumes({
   const settings = useTableStateWithoutStorage('name');
   const { user, isPureAdmin } = useCurrentUser();
   const isAgent = isAgentEnvironment(environment.Type);
+  const isLocalUnixDocker =
+    environment.Type === EnvironmentType.Docker &&
+    Boolean(environment.URL?.startsWith('unix://'));
   const hasStandaloneRole = Boolean(
     user.StandaloneEndpointRoles?.[environment.Id]
   );
   const canBrowse =
-    isAgent &&
+    (isAgent || isLocalUnixDocker) &&
     (isPureAdmin ||
       (hasStandaloneRole
         ? hasAuthorizations(user, 'DockerAgentBrowseList', environment.Id)

@@ -4,7 +4,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.5. Để thử 
 
 ## Kiểm thử trên host khác
 
-- **Docker Local** dùng Server và Docker socket. **Docker Agent** cần [Agent cùng phiên bản](agent/Dockerfile) để có đủ số liệu host, tính năng ghi volume và build Compose được quản lý.
+- **Docker Local** dùng Server, Docker socket và mount thư mục Docker volumes (`DOCKER_VOLUMES_ROOT:-/var/lib/docker/volumes`) để duyệt/tải/sửa file trong volume trực tiếp. **Docker Agent** cần [Agent cùng phiên bản](agent/Dockerfile) để có đủ số liệu host, tính năng ghi volume và build Compose được quản lý.
 - **Git Credentials** chỉ lưu khóa giải mã trên Server. Nếu chuyển dữ liệu, [sao lưu khóa riêng](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục) trước khi khôi phục.
 - **Daily files** cần [image logsync](LOG-DAILY.md) trên từng Docker host chạy lịch. **Traffic** cần [bộ image HAProxy và Data Plane API](traffic/README.md) trên host chạy gateway.
 
@@ -53,8 +53,7 @@ Chưa hỗ trợ remote Docker TCP, Agent/Edge, Git/auto-update, Swarm, Kubernet
 Compose nhiều file hoặc Portainer chạy trực tiếp trên Windows. Docker Desktop
 Linux containers chạy được khi Portainer và daemon dùng chung đường dẫn Linux.
 API từ chối môi trường không phù hợp thay vì áp dụng nhầm đường dẫn mount.
-Editor ghi trực tiếp trong Volume browser dùng Docker Agent; xem phạm vi riêng
-ở [VOLUME-TEXT-EDITOR.md](VOLUME-TEXT-EDITOR.md).
+Volume browser (duyệt, tải lên nhiều file, tạo thư mục, đổi tên, xóa và sửa text) hỗ trợ cả **Docker Local** (Linux Docker socket có mount thư mục volumes) và **Docker Agent**; xem phạm vi chi tiết ở [VOLUME-TEXT-EDITOR.md](VOLUME-TEXT-EDITOR.md).
 
 ### Tài liệu vận hành Vector
 

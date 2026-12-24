@@ -14,8 +14,8 @@ func (t *Transport) proxyVolumeDirectory(r *http.Request) (*http.Response, error
 	if r.Method != http.MethodPost {
 		return textError(http.StatusMethodNotAllowed, "Use POST to create a volume directory")
 	}
-	if t.endpoint.Type != portainer.AgentOnDockerEnvironment && t.endpoint.Type != portainer.EdgeAgentOnDockerEnvironment {
-		return textError(http.StatusBadRequest, "Creating a directory requires a Docker Agent")
+	if t.endpoint.Type != portainer.AgentOnDockerEnvironment && t.endpoint.Type != portainer.EdgeAgentOnDockerEnvironment && !isLocalDockerVolumeBrowserEndpoint(t.endpoint) {
+		return textError(http.StatusBadRequest, "Creating a directory requires a Docker Agent or local Docker socket environment")
 	}
 	d, err := volumebrowser.ParseDirectoryRequest(r.URL.RawQuery)
 	hasBody := r.ContentLength > 0
@@ -39,7 +39,7 @@ func (t *Transport) proxyVolumeDirectory(r *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
-	if (resp.StatusCode == http.StatusNotFound && !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")) || resp.StatusCode == http.StatusMethodNotAllowed {
+	if !isLocalDockerVolumeBrowserEndpoint(t.endpoint) && ((resp.StatusCode == http.StatusNotFound && !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json")) || resp.StatusCode == http.StatusMethodNotAllowed) {
 		resp.Body.Close()
 		return textError(http.StatusNotImplemented, "Update the Portainer Agent on this node to create directories")
 	}

@@ -46,13 +46,18 @@ export function AgentVolumeBrowser({
 }: Props) {
   const tableState = useTableState(settingsStore, tableKey);
   const environmentQuery = useEnvironment(endpointId);
-  const type = environmentQuery.data?.Type;
+  const env = environmentQuery.data;
+  const type = env?.Type;
+  const isLocalUnixDocker =
+    type === EnvironmentType.Docker && Boolean(env?.URL?.startsWith('unix://'));
   const canWrite =
     isUploadAllowed &&
     validVolumeName(volumeId) &&
     (type === EnvironmentType.AgentOnDocker ||
-      type === EnvironmentType.EdgeAgentOnDocker);
-  const canEditText = canWrite && type === EnvironmentType.AgentOnDocker;
+      type === EnvironmentType.EdgeAgentOnDocker ||
+      isLocalUnixDocker);
+  const canEditText =
+    canWrite && (type === EnvironmentType.AgentOnDocker || isLocalUnixDocker);
   const [editing, setEditing] = useState<FileData | null>(null);
   const filePath = editing
     ? `${relativePath === '/' ? '' : relativePath}/${editing.Name}`

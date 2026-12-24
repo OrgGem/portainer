@@ -24,6 +24,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - portainer_data:/data
+      # Docker volumes directory for direct Local Volume Browser/Upload (keeps /host read-only).
+      - ${DOCKER_VOLUMES_ROOT:-/var/lib/docker/volumes}:/var/lib/docker/volumes
       # Linux Docker host (the Linux VM on Docker Desktop), read-only metrics.
       - type: bind
         source: /

@@ -1,31 +1,78 @@
 package volumebrowser
 
 import (
+	"cmp"
 	"crypto/rand"
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
 
+type FileEntry struct {
+	Name    string `json:"Name"`
+	Size    int64  `json:"Size"`
+	ModTime int64  `json:"ModTime"`
+	Dir     bool   `json:"Dir"`
+}
+
+type OpenedFile struct {
+	File    *os.File
+	Name    string
+	Size    int64
+	ModTime time.Time
+}
+
+// OpenRoot verifies that root is an existing, symlink-free directory that can
+// serve as a volume root.
+func OpenRoot(root string) error {
+	fd, err := openDir(root, "", unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	return unix.Close(fd)
+}
+
 // The volume itself may be a mount. Below that root stay on the same
 // filesystem and reject all symlinks, including links back into the volume.
-func openParent(root, parent string) (int, error) {
+func openDir(root, relPath string, flags uint64) (int, error) {
 	if !path.IsAbs(root) || path.Clean(root) == "/" {
 		return -1, unix.EINVAL
+	}
+	if relPath == "" {
+		return unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
+			Flags:   unix.O_DIRECTORY | flags | unix.O_CLOEXEC,
+			Resolve: unix.RESOLVE_NO_SYMLINKS,
+		})
 	}
 	fd, err := unix.Openat2(unix.AT_FDCWD, root, &unix.OpenHow{
 		Flags:   unix.O_DIRECTORY | unix.O_PATH | unix.O_CLOEXEC,
 		Resolve: unix.RESOLVE_NO_SYMLINKS,
 	})
-	if err != nil || parent == "/" {
-		return fd, err
+	if err != nil {
+		return -1, err
 	}
 	defer unix.Close(fd)
-	return openAt(fd, strings.TrimPrefix(parent, "/"), unix.O_DIRECTORY|unix.O_PATH)
+	return openAt(fd, relPath, unix.O_DIRECTORY|flags)
+}
+
+func openParent(root, parent string) (int, error) {
+	if parent == "/" {
+		return openDir(root, "", unix.O_PATH)
+	}
+	return openDir(root, strings.TrimPrefix(parent, "/"), unix.O_PATH)
+}
+
+func splitRelPath(rel string) (string, string) {
+	if idx := strings.LastIndex(rel, "/"); idx >= 0 {
+		return rel[:idx], rel[idx+1:]
+	}
+	return "", rel
 }
 
 func openAt(dir int, name string, flags uint64) (int, error) {
@@ -166,7 +213,28 @@ func WriteFile(root, parent, name string, src io.Reader) error {
 		return err
 	}
 	defer unix.Close(dir)
+	return writeFileInDir(dir, name, src, false)
+}
 
+// ReplaceExistingFile atomically replaces an existing regular file inside root
+// without creating a new file if it was deleted concurrently. It validates the
+// path with ParseExistingPath so valid existing files (e.g. names containing
+// ":" or spaces) can be edited and saved consistently after being opened.
+func ReplaceExistingFile(root, rawPath string, src io.Reader) error {
+	rel, err := ParseExistingPath(rawPath, false)
+	if err != nil {
+		return err
+	}
+	parent, name := splitRelPath(rel)
+	dir, err := openDir(root, parent, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dir)
+	return writeFileInDir(dir, name, src, true)
+}
+
+func writeFileInDir(dir int, name string, src io.Reader, mustExist bool) error {
 	var source unix.Stat_t
 	if err := unix.Fstat(dir, &source); err != nil {
 		return err
@@ -183,7 +251,7 @@ func WriteFile(root, parent, name string, src io.Reader) error {
 		}
 		source = before
 		mask = 0775
-	} else if err != unix.ENOENT {
+	} else if mustExist || err != unix.ENOENT {
 		return err
 	}
 
@@ -226,4 +294,264 @@ func WriteFile(root, parent, name string, src io.Reader) error {
 	}
 	del = err != nil
 	return err
+}
+
+// ListDirectory lists entries in a directory strictly inside root without
+// following symlinks or crossing mount points.
+func ListDirectory(root, rawPath string) ([]FileEntry, error) {
+	rel, err := ParseExistingPath(rawPath, true)
+	if err != nil {
+		return nil, err
+	}
+	dirFD, err := openDir(root, rel, unix.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	dirFile := os.NewFile(uintptr(dirFD), "dir")
+	defer dirFile.Close()
+
+	dirEntries, err := dirFile.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]FileEntry, 0, len(dirEntries))
+	for _, de := range dirEntries {
+		name := de.Name()
+		var st unix.Stat_t
+		if err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if err == unix.ENOENT {
+				continue
+			}
+			return nil, err
+		}
+		entries = append(entries, FileEntry{
+			Name:    name,
+			Size:    st.Size,
+			ModTime: st.Mtim.Sec,
+			Dir:     st.Mode&unix.S_IFMT == unix.S_IFDIR,
+		})
+	}
+	slices.SortFunc(entries, func(a, b FileEntry) int {
+		if a.Dir != b.Dir {
+			if a.Dir {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Name, b.Name)
+	})
+	return entries, nil
+}
+
+// OpenFile opens an existing regular file strictly inside root for reading,
+// rejecting directories, symlinks, FIFOs, devices, and nested mounts.
+func OpenFile(root, rawPath string) (*OpenedFile, error) {
+	rel, err := ParseExistingPath(rawPath, false)
+	if err != nil {
+		return nil, err
+	}
+	parent, name := splitRelPath(rel)
+	dirFD, err := openDir(root, parent, unix.O_PATH)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(dirFD)
+
+	// Inspect with O_PATH first so FIFOs never block and devices are never opened.
+	pathFD, err := openAt(dirFD, name, unix.O_PATH)
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	err = unix.Fstat(pathFD, &st)
+	_ = unix.Close(pathFD)
+	if err != nil {
+		return nil, err
+	}
+	switch st.Mode & unix.S_IFMT {
+	case unix.S_IFREG:
+	case unix.S_IFDIR:
+		return nil, unix.EISDIR
+	case unix.S_IFLNK:
+		return nil, unix.ELOOP
+	default:
+		return nil, unix.EEXIST
+	}
+
+	fd, err := openAt(dirFD, name, unix.O_RDONLY|unix.O_NONBLOCK)
+	if err != nil {
+		return nil, err
+	}
+	var opened unix.Stat_t
+	if err := unix.Fstat(fd, &opened); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	if opened.Mode&unix.S_IFMT != unix.S_IFREG {
+		_ = unix.Close(fd)
+		return nil, unix.EEXIST
+	}
+	return &OpenedFile{
+		File:    os.NewFile(uintptr(fd), name),
+		Name:    name,
+		Size:    opened.Size,
+		ModTime: time.Unix(opened.Mtim.Sec, opened.Mtim.Nsec),
+	}, nil
+}
+
+// Rename atomically renames an entry strictly inside root without overwriting
+// an existing target, following symlinks, or crossing mount points.
+func Rename(root, rawOldPath, rawNewPath string) error {
+	oldRel, err := ParseExistingPath(rawOldPath, false)
+	if err != nil {
+		return err
+	}
+	newRel, err := ParseNewPath(rawNewPath)
+	if err != nil {
+		return err
+	}
+	oldParent, oldName := splitRelPath(oldRel)
+	newParent, newName := splitRelPath(newRel)
+
+	oldDirFD, err := openDir(root, oldParent, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(oldDirFD)
+
+	var oldDirStat unix.Stat_t
+	if err := unix.Fstat(oldDirFD, &oldDirStat); err != nil {
+		return err
+	}
+	if oldDirStat.Mode&0222 == 0 {
+		return unix.EACCES
+	}
+
+	// Verify source exists, is not a symlink, and is on the same filesystem.
+	srcFD, err := openAt(oldDirFD, oldName, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	_ = unix.Close(srcFD)
+
+	if oldRel == newRel {
+		return nil
+	}
+
+	newDirFD, err := openDir(root, newParent, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(newDirFD)
+
+	var newDirStat unix.Stat_t
+	if err := unix.Fstat(newDirFD, &newDirStat); err != nil {
+		return err
+	}
+	if newDirStat.Mode&0222 == 0 {
+		return unix.EACCES
+	}
+	if oldDirStat.Dev != newDirStat.Dev {
+		return unix.EXDEV
+	}
+
+	return unix.Renameat2(oldDirFD, oldName, newDirFD, newName, unix.RENAME_NOREPLACE)
+}
+
+// Delete removes a file, symlink entry, or directory tree strictly inside root
+// without following symlinks or crossing mount points.
+func Delete(root, rawPath string) error {
+	rel, err := ParseExistingPath(rawPath, false)
+	if err != nil {
+		return err
+	}
+	parent, name := splitRelPath(rel)
+	parentFD, err := openDir(root, parent, unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(parentFD)
+
+	var parentStat unix.Stat_t
+	if err := unix.Fstat(parentFD, &parentStat); err != nil {
+		return err
+	}
+	if parentStat.Mode&0222 == 0 {
+		return unix.EACCES
+	}
+
+	var st unix.Stat_t
+	if err := unix.Fstatat(parentFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return err
+	}
+	if st.Dev != parentStat.Dev {
+		return unix.EXDEV
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return unix.Unlinkat(parentFD, name, 0)
+	}
+	return removeDirRecursive(parentFD, name, parentStat.Dev, 0)
+}
+
+func removeDirRecursive(parentFD int, name string, expectedDev uint64, depth int) error {
+	if depth > 64 {
+		return unix.ELOOP
+	}
+	dirFD, err := openAt(parentFD, name, unix.O_DIRECTORY|unix.O_RDONLY)
+	if err != nil {
+		return err
+	}
+	dirFile := os.NewFile(uintptr(dirFD), name)
+	var dirStat unix.Stat_t
+	if err := unix.Fstat(dirFD, &dirStat); err != nil {
+		_ = dirFile.Close()
+		return err
+	}
+	if dirStat.Dev != expectedDev {
+		_ = dirFile.Close()
+		return unix.EXDEV
+	}
+	if dirStat.Mode&0222 == 0 {
+		_ = dirFile.Close()
+		return unix.EACCES
+	}
+
+	entries, err := dirFile.ReadDir(-1)
+	if err != nil {
+		_ = dirFile.Close()
+		return err
+	}
+	for _, de := range entries {
+		childName := de.Name()
+		var childStat unix.Stat_t
+		if err := unix.Fstatat(dirFD, childName, &childStat, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+			if err == unix.ENOENT {
+				continue
+			}
+			_ = dirFile.Close()
+			return err
+		}
+		if childStat.Dev != expectedDev {
+			_ = dirFile.Close()
+			return unix.EXDEV
+		}
+		if childStat.Mode&unix.S_IFMT == unix.S_IFDIR {
+			if err := removeDirRecursive(dirFD, childName, expectedDev, depth+1); err != nil {
+				_ = dirFile.Close()
+				return err
+			}
+		} else {
+			if err := unix.Unlinkat(dirFD, childName, 0); err != nil && err != unix.ENOENT {
+				_ = dirFile.Close()
+				return err
+			}
+		}
+	}
+	if err := dirFile.Close(); err != nil {
+		return err
+	}
+	return unix.Unlinkat(parentFD, name, unix.AT_REMOVEDIR)
 }

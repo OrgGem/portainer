@@ -30,3 +30,43 @@ func TestDirectoryQuery(t *testing.T) {
 		require.Error(t, err, raw)
 	}
 }
+
+func TestParseExistingAndNewPaths(t *testing.T) {
+	got, err := ParseExistingPath("/", true)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	got, err = ParseExistingPath("", true)
+	require.NoError(t, err)
+	require.Empty(t, got)
+
+	_, err = ParseExistingPath("/", false)
+	require.Error(t, err)
+	_, err = ParseExistingPath("", false)
+	require.Error(t, err)
+
+	for input, want := range map[string]string{
+		"file.txt":          "file.txt",
+		"/file.txt":         "file.txt",
+		"/sub/backup:1.log": "sub/backup:1.log",
+		"sub/nested/a.conf": "sub/nested/a.conf",
+	} {
+		got, err := ParseExistingPath(input, false)
+		require.NoError(t, err, input)
+		require.Equal(t, want, got, input)
+	}
+
+	for _, bad := range []string{"//a", "/a/", "a/", "/a//b", ".", "..", "/..", "/a/../b", "a/./b", "/a\x00b", "\xff"} {
+		_, err := ParseExistingPath(bad, true)
+		require.Error(t, err, bad)
+	}
+
+	got, err = ParseNewPath("/sub/renamed.txt")
+	require.NoError(t, err)
+	require.Equal(t, "sub/renamed.txt", got)
+
+	for _, bad := range []string{"/", "", "/a\\b", "/a\nb", "/ spaced ", "/a/ ."} {
+		_, err := ParseNewPath(bad)
+		require.Error(t, err, bad)
+	}
+}

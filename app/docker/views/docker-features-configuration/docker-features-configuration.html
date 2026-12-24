@@ -10,8 +10,8 @@
             <span class="col-sm-12 text-muted small vertical-center">
               <pr-icon icon="'info'" mode="'primary'" class-name="'space-right'"></pr-icon>
               <span class="text-muted"
-                >The environment must be <a href="https://docs.portainer.io/start/agent">running the Portainer Agent</a> to use this functionality, and the root of the host must be
-                bind-mounted to <b>/host</b> in the agent deployment. Check
+                >Host management features require the <a href="https://docs.portainer.io/start/agent">Portainer Agent</a> with the host root bind-mounted to <b>/host</b>. Volume
+                browsing works with the Portainer Agent or directly on a local Linux Docker socket when the Docker volumes directory is mounted into Portainer. Check
                 <a href="https://docs.portainer.io/user/docker/host/setup#enable-host-management-features">our documentation</a> for more information.</span
               >
             </span>
@@ -38,7 +38,7 @@
                 tooltip="'When enabled, regular users will be able to use Portainer volume management features.'"
                 label-class="'col-sm-7 col-lg-4'"
                 on-change="($ctrl.onChangeAllowVolumeBrowserForRegularUsers)"
-                disabled="!$ctrl.isAgent"
+                disabled="!$ctrl.supportsVolumeBrowser"
               ></por-switch-field>
             </div>
           </div>

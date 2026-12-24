@@ -20,16 +20,61 @@ vi.mock('@uirouter/react', async (importOriginal: () => Promise<object>) => ({
 }));
 
 test.each([
-  { permission: true, upload: true, volume: 'data', visible: true },
-  { permission: false, upload: true, volume: 'data', visible: false },
-  { permission: true, upload: false, volume: 'data', visible: false },
-  { permission: true, upload: true, volume: '', visible: false },
+  {
+    type: EnvironmentType.AgentOnDocker,
+    url: 'tcp://agent:9001',
+    permission: true,
+    upload: true,
+    volume: 'data',
+    visible: true,
+  },
+  {
+    type: EnvironmentType.Docker,
+    url: 'unix:///var/run/docker.sock',
+    permission: true,
+    upload: true,
+    volume: 'data',
+    visible: true,
+  },
+  {
+    type: EnvironmentType.Docker,
+    url: 'tcp://10.0.0.5:2375',
+    permission: true,
+    upload: true,
+    volume: 'data',
+    visible: false,
+  },
+  {
+    type: EnvironmentType.AgentOnDocker,
+    url: 'tcp://agent:9001',
+    permission: false,
+    upload: true,
+    volume: 'data',
+    visible: false,
+  },
+  {
+    type: EnvironmentType.AgentOnDocker,
+    url: 'tcp://agent:9001',
+    permission: true,
+    upload: false,
+    volume: 'data',
+    visible: false,
+  },
+  {
+    type: EnvironmentType.AgentOnDocker,
+    url: 'tcp://agent:9001',
+    permission: true,
+    upload: true,
+    volume: '',
+    visible: false,
+  },
 ])(
-  'gates write actions by volume, authorization and Agent support %j',
-  async ({ permission, upload, volume, visible }) => {
+  'gates write actions by volume, authorization and environment support %j',
+  async ({ type, url, permission, upload, volume, visible }) => {
     const env = createMockEnvironment({
       Id: 7,
-      Type: EnvironmentType.AgentOnDocker,
+      Type: type,
+      URL: url,
     });
     server.use(http.get('/api/endpoints/7', () => HttpResponse.json(env)));
     const user = createMockUser({

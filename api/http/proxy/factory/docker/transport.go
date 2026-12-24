@@ -28,6 +28,7 @@ import (
 	"github.com/portainer/portainer/pkg/fips"
 	httprequest "github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
+	"github.com/portainer/portainer/pkg/volumebrowser"
 
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/swarm"
@@ -50,6 +51,7 @@ type (
 		snapshotService      portainer.SnapshotService
 		dockerID             string
 		mu                   sync.Mutex
+		localVolumeInspect   func(ctx context.Context, volume string) (localVolumeInspectInfo, error)
 	}
 
 	// TransportParameters is used to create a new Transport
@@ -227,6 +229,10 @@ func (transport *Transport) proxyDockerRequest(request *http.Request, fipsMode b
 }
 
 func (transport *Transport) executeDockerRequest(request *http.Request) (*http.Response, error) {
+	if isLocalDockerVolumeBrowserEndpoint(transport.endpoint) && strings.HasPrefix(httprequest.TrimDockerVersion(request.URL.Path), "/v2/browse/") {
+		return transport.handleLocalVolumeBrowse(request)
+	}
+
 	response, err := transport.HTTPTransport.RoundTrip(request)
 
 	if transport.endpoint.Type != portainer.EdgeAgentOnDockerEnvironment {
@@ -330,6 +336,12 @@ func (transport *Transport) proxyAgentV1Request(r *http.Request, unversionedPath
 	if !isBrowse {
 		return transport.executeDockerRequest(r)
 	}
+	if isLocalDockerVolumeBrowserEndpoint(transport.endpoint) {
+		return textError(http.StatusBadRequest, "Use the v2 volume browser API for local Docker environments")
+	}
+	if transport.endpoint != nil && transport.endpoint.Type == portainer.DockerEnvironment {
+		return textError(http.StatusBadRequest, "Volume browsing requires a Docker Agent or local Docker socket environment")
+	}
 
 	volumeID, _, hasAction := strings.Cut(strings.TrimPrefix(browsePath, "/"), "/")
 	if !hasAction {
@@ -344,6 +356,27 @@ func (transport *Transport) proxyAgentBrowseRequest(r *http.Request, requestPath
 	// Only expose directory creation through the validated, versioned route.
 	if requestPath == "/browse/mkdir" {
 		return utils.WriteAccessDeniedResponse()
+	}
+	if isLocalDockerVolumeBrowserEndpoint(transport.endpoint) {
+		if !strings.HasPrefix(httprequest.TrimDockerVersion(r.URL.Path), "/v2/browse/") {
+			return textError(http.StatusBadRequest, "Use the v2 volume browser API for local Docker environments")
+		}
+		volumes := r.URL.Query()["volumeID"]
+		if len(volumes) != 1 || volumes[0] == "" {
+			return textError(http.StatusBadRequest, "Host browsing requires a Portainer Agent")
+		}
+		if !volumebrowser.ValidVolume(volumes[0]) {
+			return textError(http.StatusBadRequest, "Invalid volume name")
+		}
+		switch requestPath {
+		case "/browse/ls", "/browse/get", "/browse/put", "/browse/rename", "/browse/delete":
+		default:
+			return textError(http.StatusNotFound, "Unsupported volume browse action")
+		}
+		return transport.agentBrowseOperation(r, volumes[0])
+	}
+	if transport.endpoint != nil && transport.endpoint.Type == portainer.DockerEnvironment {
+		return textError(http.StatusBadRequest, "Volume browsing requires a Docker Agent or local Docker socket environment")
 	}
 	return transport.agentBrowseOperation(r, r.URL.Query().Get("volumeID"))
 }
