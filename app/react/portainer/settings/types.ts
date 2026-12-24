@@ -1,9 +1,12 @@
 import { TeamId } from '@/react/portainer/users/teams/types';
 import { Appearance } from '@/react/portainer/appearance/appearance';
 
+export type ComposeBuildMemoryBasis = 'total' | 'available';
+
 export interface ComposeBuildPolicy {
   CPUPercent: number;
   MemoryPercent: number;
+  MemoryBasis?: ComposeBuildMemoryBasis;
   MaxConcurrentBuilds: number;
   AutoConfigureBuilderCgroup: boolean;
   AllowHostNetwork: boolean;

@@ -20,9 +20,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// BuildKit 0.25.1's OCI bridge uses a fixed name and subnet. Check the host
-// before starting it so it cannot adopt or remove another builder's bridge.
-func checkHostBuildNetwork(ctx context.Context, cli *command.DockerCli) error {
+func ensureManagedBuildkitImage(ctx context.Context, cli *command.DockerCli) error {
 	if _, err := cli.Client().ImageInspect(ctx, managedBuildkitImage); err != nil {
 		if !errdefs.IsNotFound(err) {
 			return err
@@ -43,6 +41,15 @@ func checkHostBuildNetwork(ctx context.Context, cli *command.DockerCli) error {
 		if _, err := cli.Client().ImageInspect(ctx, managedBuildkitImage); err != nil {
 			return fmt.Errorf("unable to pull managed BuildKit image: %w", err)
 		}
+	}
+	return nil
+}
+
+// BuildKit 0.25.1's OCI bridge uses a fixed name and subnet. Check the host
+// before starting it so it cannot adopt or remove another builder's bridge.
+func checkHostBuildNetwork(ctx context.Context, cli *command.DockerCli) error {
+	if err := ensureManagedBuildkitImage(ctx, cli); err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

@@ -11,7 +11,8 @@ Open **Settings → Compose build policy** as a global administrator.
 | Setting | Default | Allowed |
 | --- | --- | --- |
 | CPU percentage of total host logical CPUs | 50 | Integer 1–50 |
-| Memory percentage of total host RAM | 50 | Integer 1–50 |
+| Memory limit basis | `total` | `total` (total host RAM) or `available` (current `MemAvailable`) |
+| Memory percentage | 50 | Integer 1–50 (`total`) or 1–90 (`available`) |
 | Concurrent build jobs per host | 1 | Integer 1–8 |
 | Automatically configure private cgroup for builder | Off | Boolean |
 | Allow host networking for managed builds | Off | Boolean |
@@ -19,9 +20,16 @@ Open **Settings → Compose build policy** as a global administrator.
 
 All concurrent managed jobs share the same CPU/RAM budget. They do not each receive a
 separate budget. Memory swap is disabled. There is no per-stack override or
-unlimited fallback. For a 16-CPU, 32-GiB Docker host, defaults give a shared budget
-of eight CPU equivalents and at most 16 GiB RAM. CPU is a CFS time quota over a
-100-ms period, not an instantaneous ceiling on a monitoring graph.
+unlimited fallback. For a 16-CPU, 32-GiB Docker host, defaults (`total`, 50%) give a
+shared budget of eight CPU equivalents and at most 16 GiB RAM. When `MemoryBasis` is
+set to `available`, Portainer inspects the target Docker host's live `/proc/meminfo`
+(`MemAvailable`) via a short-lived unprivileged probe container when an idle host
+starts a build batch (both Local and Agent endpoints), applies 1–90% of that remaining
+memory (clamped to `MemTotal`), and reuses that sampled budget for concurrent slots
+joining the same batch. If `MemAvailable` cannot be read or the computed budget is
+below Docker's 6 MiB minimum, the build fails closed rather than falling back to
+total host RAM. CPU is a CFS time quota over a 100-ms period, not an instantaneous
+ceiling on a monitoring graph.
 
 The administrator API is `GET /api/settings` and `PUT /api/settings`:
 
@@ -30,6 +38,7 @@ The administrator API is `GET /api/settings` and `PUT /api/settings`:
   "ComposeBuildPolicy": {
     "CPUPercent": 50,
     "MemoryPercent": 50,
+    "MemoryBasis": "total",
     "MaxConcurrentBuilds": 1,
     "AutoConfigureBuilderCgroup": false,
     "AllowHostNetwork": false,
@@ -39,11 +48,12 @@ The administrator API is `GET /api/settings` and `PUT /api/settings`:
 ```
 
 Partial updates to unrelated settings preserve this policy. Within the policy,
-all three numeric fields are required. The booleans default to false when omitted,
-including in older databases. Values above 50%, fractional values, zero values
-and concurrency outside 1–8 are rejected. Managed settings apply to waiting/new
-managed work after existing host builds drain. Running builds retain their budget,
-which is itself capped at 50%. Configuring more slots increases contention
+all three numeric fields are required. Omitted `MemoryBasis` defaults to `total`
+(including in older databases) and booleans default to false. Values above 50%
+for CPU or `total` memory, above 90% for `available` memory, unknown `MemoryBasis`
+values, fractional values, zero values and concurrency outside 1–8 are rejected.
+Managed settings apply to waiting/new managed work after existing host builds drain.
+Running builds retain their budget. Configuring more slots increases contention
 within the same budget and can cause individual builds to run out of memory.
 
 ### Host networking during managed builds

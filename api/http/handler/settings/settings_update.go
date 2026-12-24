@@ -167,7 +167,8 @@ func (handler *Handler) updateSettings(tx dataservices.DataStoreTx, payload sett
 		return nil, httperror.InternalServerError("Unable to retrieve the settings from the database", err)
 	}
 	if payload.ComposeBuildPolicy != nil {
-		settings.ComposeBuildPolicy = payload.ComposeBuildPolicy
+		normalized := payload.ComposeBuildPolicy.Normalized()
+		settings.ComposeBuildPolicy = &normalized
 	}
 	if payload.Appearance != nil {
 		settings.Appearance = payload.Appearance

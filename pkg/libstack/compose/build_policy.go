@@ -37,19 +37,54 @@ var errLegacyBuildSelected = errors.New("legacy Compose build selected")
 
 type buildBudget struct{ Memory, Quota int64 }
 
-func calculateBuildBudget(info system.Info, policy portainer.ComposeBuildPolicy) (buildBudget, error) {
+type buildBudgetResolver func(ctx context.Context, info system.Info, policy portainer.ComposeBuildPolicy, first bool) (buildBudget, error)
+
+func validateBuildHost(info system.Info, policy portainer.ComposeBuildPolicy) error {
 	if err := policy.Validate(); err != nil {
-		return buildBudget{}, err
+		return err
 	}
 	if info.CgroupVersion != "2" {
-		return buildBudget{}, fmt.Errorf("managed Compose builds require cgroup v2; host configuration is not changed automatically")
+		return fmt.Errorf("managed Compose builds require cgroup v2; host configuration is not changed automatically")
 	}
 	if info.ID == "" || info.OSType != "linux" || info.NCPU < 1 || info.MemTotal < 1 ||
 		!info.MemoryLimit || !info.SwapLimit || !info.CPUCfsQuota || !info.CPUCfsPeriod {
-		return buildBudget{}, fmt.Errorf("managed Compose builds require a Linux Docker host with a daemon ID, CPU quota, memory and swap limit support")
+		return fmt.Errorf("managed Compose builds require a Linux Docker host with a daemon ID, CPU quota, memory and swap limit support")
 	}
-	b := buildBudget{Memory: info.MemTotal / 100 * int64(policy.MemoryPercent), Quota: int64(info.NCPU) * 1000 * int64(policy.CPUPercent)}
+	return nil
+}
+
+func calculateBuildBudget(info system.Info, policy portainer.ComposeBuildPolicy) (buildBudget, error) {
+	policy = policy.Normalized()
+	if policy.EffectiveMemoryBasis() != portainer.ComposeBuildMemoryBasisTotal {
+		return buildBudget{}, fmt.Errorf("available-memory build policy requires measuring host MemAvailable")
+	}
+	return calculateBuildBudgetWithMemoryBase(info, policy, info.MemTotal)
+}
+
+func calculateBuildBudgetFromAvailable(info system.Info, policy portainer.ComposeBuildPolicy, availableBytes int64) (buildBudget, error) {
+	policy = policy.Normalized()
+	if err := validateBuildHost(info, policy); err != nil {
+		return buildBudget{}, err
+	}
+	if availableBytes < 1 {
+		return buildBudget{}, fmt.Errorf("host available memory could not be determined")
+	}
+	if availableBytes > info.MemTotal {
+		availableBytes = info.MemTotal
+	}
+	return calculateBuildBudgetWithMemoryBase(info, policy, availableBytes)
+}
+
+func calculateBuildBudgetWithMemoryBase(info system.Info, policy portainer.ComposeBuildPolicy, memoryBaseBytes int64) (buildBudget, error) {
+	policy = policy.Normalized()
+	if err := validateBuildHost(info, policy); err != nil {
+		return buildBudget{}, err
+	}
+	b := buildBudget{Memory: memoryBaseBytes / 100 * int64(policy.MemoryPercent), Quota: int64(info.NCPU) * 1000 * int64(policy.CPUPercent)}
 	if b.Memory < 6*1024*1024 {
+		if policy.EffectiveMemoryBasis() == portainer.ComposeBuildMemoryBasisAvailable {
+			return buildBudget{}, fmt.Errorf("host available build memory budget (%d bytes from %d bytes available) is below Docker's minimum", b.Memory, memoryBaseBytes)
+		}
 		return buildBudget{}, fmt.Errorf("host build memory budget is below Docker's minimum")
 	}
 	return b, nil
@@ -74,6 +109,12 @@ func (q *hostBuildQueue) signal() { close(q.changed); q.changed = make(chan stru
 
 func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portainer.ComposeBuildPolicy, error), info system.Info,
 	prepare func(portainer.ComposeBuildPolicy, buildBudget, bool) error) (func(), portainer.ComposeBuildPolicy, error) {
+	release, policy, _, err := q.acquireWithBudget(ctx, readPolicy, info, nil, prepare)
+	return release, policy, err
+}
+
+func (q *hostBuildQueue) acquireWithBudget(ctx context.Context, readPolicy func() (portainer.ComposeBuildPolicy, error), info system.Info,
+	resolveBudget buildBudgetResolver, prepare func(portainer.ComposeBuildPolicy, buildBudget, bool) error) (func(), portainer.ComposeBuildPolicy, buildBudget, error) {
 	ticket := new(int)
 	q.mu.Lock()
 	q.waiters = append(q.waiters, ticket)
@@ -89,9 +130,15 @@ func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portain
 	}
 	for {
 		p, err := readPolicy()
-		b, budgetErr := calculateBuildBudget(info, p)
 		if err == nil {
-			err = budgetErr
+			p = p.Normalized()
+			err = validateBuildHost(info, p)
+		}
+		var staticBudget buildBudget
+		hasStaticBudget := false
+		if err == nil && p.EffectiveMemoryBasis() == portainer.ComposeBuildMemoryBasisTotal {
+			staticBudget, err = calculateBuildBudget(info, p)
+			hasStaticBudget = err == nil
 		}
 		if err == nil {
 			err = ctx.Err()
@@ -100,13 +147,32 @@ func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portain
 		if err != nil {
 			remove()
 			q.mu.Unlock()
-			return nil, p, err
+			return nil, p, buildBudget{}, err
 		}
-		if !q.preparing && q.waiters[0] == ticket && (q.active == 0 || (q.policy == p && q.budget == b && q.active < p.MaxConcurrentBuilds)) {
+		canJoinActive := q.active > 0 && q.policy == p && q.active < p.MaxConcurrentBuilds &&
+			(!hasStaticBudget || q.budget == staticBudget)
+		if !q.preparing && q.waiters[0] == ticket && (q.active == 0 || canJoinActive) {
 			q.preparing = true
 			first := !q.initialized
+			idle := q.active == 0
+			activeBudget := q.budget
 			q.mu.Unlock()
-			err := prepare(p, b, first)
+
+			var b buildBudget
+			if idle {
+				if hasStaticBudget {
+					b = staticBudget
+				} else if resolveBudget == nil {
+					err = fmt.Errorf("available-memory build policy requires a host memory resolver")
+				} else {
+					b, err = resolveBudget(ctx, info, p, first)
+				}
+			} else {
+				b = activeBudget
+			}
+			if err == nil {
+				err = prepare(p, b, first)
+			}
 			q.mu.Lock()
 			q.preparing = false
 			if err == nil {
@@ -115,7 +181,7 @@ func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portain
 			if err != nil {
 				remove()
 				q.mu.Unlock()
-				return nil, p, err
+				return nil, p, buildBudget{}, err
 			}
 			q.initialized = true
 			q.policy, q.budget = p, b
@@ -123,7 +189,7 @@ func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portain
 			remove()
 			q.mu.Unlock()
 			var once sync.Once
-			return func() { once.Do(func() { q.mu.Lock(); q.active--; q.signal(); q.mu.Unlock() }) }, p, nil
+			return func() { once.Do(func() { q.mu.Lock(); q.active--; q.signal(); q.mu.Unlock() }) }, p, b, nil
 		}
 		changed := q.changed
 		q.mu.Unlock()
@@ -132,7 +198,7 @@ func (q *hostBuildQueue) acquire(ctx context.Context, readPolicy func() (portain
 			q.mu.Lock()
 			remove()
 			q.mu.Unlock()
-			return nil, p, ctx.Err()
+			return nil, p, buildBudget{}, ctx.Err()
 		case <-changed:
 		}
 	}
@@ -243,9 +309,19 @@ func prepareManagedBuilder(ctx context.Context, cli *command.DockerCli, ng *stor
 			return prepareManagedBuilder(ctx, cli, ng, b, false, idle, false, defaultPrivate, hostNetwork)
 		}
 		if !builderResourcesMatch(current.HostConfig, b) {
-			result, err := cli.Client().ContainerUpdate(ctx, name, container.UpdateConfig{Resources: container.Resources{
+			update := container.UpdateConfig{Resources: container.Resources{
 				CPUPeriod: 100000, CPUQuota: b.Quota, Memory: b.Memory, MemorySwap: b.Memory,
-			}})
+			}}
+			result, err := cli.Client().ContainerUpdate(ctx, name, update)
+			if err != nil && idle && current.State != nil && current.State.Running && b.Memory < current.HostConfig.Memory {
+				// If an idle builder's current usage exceeds a newly tightened limit,
+				// stop it (retaining its cache volume) before applying the lower limit.
+				if stopErr := cli.Client().ContainerStop(ctx, name, container.StopOptions{}); stopErr != nil {
+					return err
+				}
+				current.State.Running = false
+				result, err = cli.Client().ContainerUpdate(ctx, name, update)
+			}
 			if err != nil {
 				return err
 			}
@@ -449,6 +525,7 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 		if err != nil {
 			return policy, err
 		}
+		policy = policy.Normalized()
 		if policy.UseLegacyBuild {
 			return policy, errLegacyBuildSelected
 		}
@@ -458,7 +535,19 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 		policy.AllowHostNetwork = policy.AllowHostNetwork && requestsHostBuildNetwork(project)
 		return policy, err
 	}
-	release, p, err := q.acquire(ctx, readPolicy, info, func(policy portainer.ComposeBuildPolicy, b buildBudget, first bool) error {
+	resolveBudget := func(ctx context.Context, info system.Info, policy portainer.ComposeBuildPolicy, first bool) (buildBudget, error) {
+		if first {
+			if err := stopOrphanedManagedBuilder(ctx, cli, driver.BuilderName(ng.Nodes[0].Name)); err != nil {
+				return buildBudget{}, err
+			}
+		}
+		availableBytes, err := readHostAvailableMemory(ctx, cli)
+		if err != nil {
+			return buildBudget{}, fmt.Errorf("unable to read host available memory: %w", err)
+		}
+		return calculateBuildBudgetFromAvailable(info, policy, availableBytes)
+	}
+	release, p, b, err := q.acquireWithBudget(ctx, readPolicy, info, resolveBudget, func(policy portainer.ComposeBuildPolicy, b buildBudget, first bool) error {
 		ng.Nodes[0].DriverOpts = map[string]string{
 			"image": managedBuildkitImage, "cpu-period": "100000", "cpu-quota": strconv.FormatInt(b.Quota, 10),
 			"memory": strconv.FormatInt(b.Memory, 10), "memory-swap": strconv.FormatInt(b.Memory, 10),
@@ -477,7 +566,13 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 		return nil, fmt.Errorf("unable to enforce Compose build policy: %w", err)
 	}
 	defer release()
-	log.Info().Str("host", info.ID).Int("cpuPercent", p.CPUPercent).Int("memoryPercent", p.MemoryPercent).Msg("Building within shared host budget")
+	log.Info().
+		Str("host", info.ID).
+		Int("cpuPercent", p.CPUPercent).
+		Int("memoryPercent", p.MemoryPercent).
+		Str("memoryBasis", string(p.EffectiveMemoryBasis())).
+		Int64("memoryBudgetBytes", b.Memory).
+		Msg("Building within shared host budget")
 	return buildAndPinImages(ctx, cli, service, project, api.BuildOptions{Builder: ng.Name})
 }
 

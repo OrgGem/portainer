@@ -1559,6 +1559,7 @@ export const zPortainerComposeBuildPolicy = z.object({
   AutoConfigureBuilderCgroup: z.boolean().optional(),
   CPUPercent: z.int().optional(),
   MaxConcurrentBuilds: z.int().optional(),
+  MemoryBasis: z.enum(['total', 'available']).optional(),
   MemoryPercent: z.int().optional(),
   UseLegacyBuild: z.boolean().optional(),
 });

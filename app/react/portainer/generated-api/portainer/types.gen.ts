@@ -2734,6 +2734,7 @@ export type PortainerComposeBuildPolicy = {
   AutoConfigureBuilderCgroup?: boolean;
   CPUPercent?: number;
   MaxConcurrentBuilds?: number;
+  MemoryBasis?: 'total' | 'available';
   MemoryPercent?: number;
   UseLegacyBuild?: boolean;
 };

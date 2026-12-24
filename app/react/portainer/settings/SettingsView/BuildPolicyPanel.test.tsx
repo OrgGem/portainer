@@ -38,8 +38,22 @@ test('shows the enforced defaults and saves a shared policy through settings', a
   await waitFor(() => expect(legacyBuildSwitch).toBeChecked());
   await waitFor(() => expect(hostNetworkSwitch).toBeChecked());
   await waitFor(() => expect(cgroupSwitch).toBeChecked());
+  expect(screen.getByLabelText('Memory limit basis')).toHaveValue('total');
   expect(screen.getByLabelText('Memory limit (%)')).toHaveValue(50);
+  expect(screen.getByLabelText('Memory limit (%)')).toHaveAttribute('max', '50');
   expect(screen.getByLabelText('Concurrent builds per host')).toHaveValue(1);
+  fireEvent.change(screen.getByLabelText('Memory limit basis'), {
+    target: { value: 'available' },
+  });
+  await waitFor(() =>
+    expect(screen.getByLabelText('Memory limit (%)')).toHaveAttribute(
+      'max',
+      '90'
+    )
+  );
+  fireEvent.change(screen.getByLabelText('Memory limit (%)'), {
+    target: { value: '80' },
+  });
   fireEvent.change(screen.getByLabelText('CPU limit (%)'), {
     target: { value: '25' },
   });
@@ -54,7 +68,8 @@ test('shows the enforced defaults and saves a shared policy through settings', a
       {
         ComposeBuildPolicy: {
           CPUPercent: 25,
-          MemoryPercent: 50,
+          MemoryPercent: 80,
+          MemoryBasis: 'available',
           MaxConcurrentBuilds: 1,
           AutoConfigureBuilderCgroup: true,
           AllowHostNetwork: true,
@@ -68,6 +83,10 @@ test('shows the enforced defaults and saves a shared policy through settings', a
 test.each([
   { CPUPercent: 51 },
   { MemoryPercent: 51 },
+  { MemoryBasis: 'total' as const, MemoryPercent: 51 },
+  { MemoryBasis: 'available' as const, MemoryPercent: 91 },
+  { MemoryBasis: 'available' as const, MemoryPercent: 0 },
+  { MemoryBasis: 'free' as never, MemoryPercent: 50 },
   { CPUPercent: 0 },
   { MemoryPercent: -1 },
   { CPUPercent: 1.5 },
@@ -79,13 +98,24 @@ test.each([
   ).toBe(false);
 });
 
+test('allows up to 90% memory when using available host memory basis', async () => {
+  expect(
+    await buildPolicyValidation.isValid({
+      ...defaultBuildPolicy,
+      MemoryBasis: 'available',
+      MemoryPercent: 90,
+    })
+  ).toBe(true);
+});
+
 test('loads persisted policy values', () => {
   const Panel = withTestQueryProvider(BuildPolicyPanel);
   render(
     <Panel
       policy={{
         CPUPercent: 20,
-        MemoryPercent: 30,
+        MemoryPercent: 75,
+        MemoryBasis: 'available',
         MaxConcurrentBuilds: 2,
         AutoConfigureBuilderCgroup: true,
         AllowHostNetwork: true,
@@ -94,7 +124,9 @@ test('loads persisted policy values', () => {
     />
   );
   expect(screen.getByLabelText('CPU limit (%)')).toHaveValue(20);
-  expect(screen.getByLabelText('Memory limit (%)')).toHaveValue(30);
+  expect(screen.getByLabelText('Memory limit basis')).toHaveValue('available');
+  expect(screen.getByLabelText('Memory limit (%)')).toHaveValue(75);
+  expect(screen.getByLabelText('Memory limit (%)')).toHaveAttribute('max', '90');
   expect(screen.getByLabelText('Concurrent builds per host')).toHaveValue(2);
   expect(screen.getByLabelText('Use legacy Compose build')).toBeChecked();
   expect(
@@ -103,4 +135,50 @@ test('loads persisted policy values', () => {
   expect(
     screen.getByLabelText('Automatically configure private cgroup for builder')
   ).toBeChecked();
+});
+
+test('defaults missing persisted MemoryBasis to total', () => {
+  const Panel = withTestQueryProvider(BuildPolicyPanel);
+  render(
+    <Panel
+      policy={{
+        CPUPercent: 20,
+        MemoryPercent: 30,
+        MaxConcurrentBuilds: 2,
+        AutoConfigureBuilderCgroup: false,
+        AllowHostNetwork: false,
+        UseLegacyBuild: false,
+      }}
+    />
+  );
+  expect(screen.getByLabelText('Memory limit basis')).toHaveValue('total');
+  expect(screen.getByLabelText('Memory limit (%)')).toHaveAttribute('max', '50');
+});
+
+test('shows validation error and disables save when switching back to total with memory above 50%', async () => {
+  const Panel = withTestQueryProvider(BuildPolicyPanel);
+  render(
+    <Panel
+      policy={{
+        CPUPercent: 20,
+        MemoryPercent: 80,
+        MemoryBasis: 'available',
+        MaxConcurrentBuilds: 1,
+        AutoConfigureBuilderCgroup: false,
+        AllowHostNetwork: false,
+        UseLegacyBuild: false,
+      }}
+    />
+  );
+  fireEvent.change(screen.getByLabelText('Memory limit basis'), {
+    target: { value: 'total' },
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByRole('button', { name: 'Save build policy' })
+    ).toBeDisabled()
+  );
+  expect(
+    await screen.findByText(/Memory percentage must be less than or equal to 50/i)
+  ).toBeVisible();
 });

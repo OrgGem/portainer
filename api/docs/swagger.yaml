@@ -4200,6 +4200,11 @@ definitions:
         type: integer
       MaxConcurrentBuilds:
         type: integer
+      MemoryBasis:
+        enum:
+        - total
+        - available
+        type: string
       MemoryPercent:
         type: integer
       UseLegacyBuild:
