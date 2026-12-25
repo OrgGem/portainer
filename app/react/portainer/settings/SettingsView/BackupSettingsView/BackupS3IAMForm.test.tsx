@@ -13,6 +13,7 @@ const settings = {
   prefix: 'current/config',
   enabled: true,
   dailyTime: '02:00',
+  encryptionConfigured: true,
   lastRun: {
     at: '2026-11-19T02:00:00Z',
     status: 'success' as const,
@@ -164,4 +165,20 @@ test('shows a retry action when settings cannot be loaded', async () => {
   ).toBeVisible();
   expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled();
   restoreConsole();
+});
+
+test('warns when backups cannot be encrypted', async () => {
+  server.use(
+    http.get('/api/backup/s3/settings', () =>
+      HttpResponse.json({ ...settings, encryptionConfigured: false })
+    )
+  );
+
+  const Form = withTestQueryProvider(BackupS3IAMForm);
+  render(<Form />);
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'PORTAINER_BACKUP_PASSWORD_FILE'
+  );
+  expect(screen.getByText('Not encrypted.')).toBeVisible();
 });

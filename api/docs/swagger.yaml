@@ -7265,6 +7265,8 @@ definitions:
         type: string
       destination:
         $ref: '#/definitions/s3backup.Destination'
+      encrypted:
+        type: boolean
       key:
         type: string
       message:
@@ -7279,6 +7281,9 @@ definitions:
       dailyTime:
         type: string
       enabled:
+        type: boolean
+      encryptionConfigured:
+        description: EncryptionConfigured reports whether the next upload can be encrypted.
         type: boolean
       lastRun:
         $ref: '#/definitions/s3backup.Run'

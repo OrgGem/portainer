@@ -56,6 +56,9 @@ func (h *Handler) s3SettingsSave(w http.ResponseWriter, r *http.Request) *httper
 		return httperror.BadRequest("Invalid S3 backup settings", err)
 	}
 	settings, err := h.s3Backup.Save(payload)
+	if errors.Is(err, s3backup.ErrPassphraseRequired) {
+		return httperror.BadRequest(err.Error(), err)
+	}
 	if err != nil {
 		return httperror.InternalServerError("Unable to save S3 backup settings", nil)
 	}

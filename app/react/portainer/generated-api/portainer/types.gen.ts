@@ -5368,6 +5368,7 @@ export type S3BackupDestination = {
 export type S3BackupRun = {
   at?: string;
   destination?: S3BackupDestination;
+  encrypted?: boolean;
   key?: string;
   message?: string;
   status?: string;
@@ -5377,6 +5378,10 @@ export type S3BackupSettings = {
   bucketName?: string;
   dailyTime?: string;
   enabled?: boolean;
+  /**
+   * EncryptionConfigured reports whether the next upload can be encrypted.
+   */
+  encryptionConfigured?: boolean;
   lastRun?: S3BackupRun;
   prefix?: string;
   region?: string;

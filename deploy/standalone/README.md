@@ -198,6 +198,22 @@ role quyền `s3:PutObject` trên prefix đã chọn. Nếu bucket dùng SSE-KMS
 quyền KMS theo cấu hình của bucket. Xem [AWS SDK for Go](https://docs.aws.amazon.com/sdk-for-go/v2/developer-guide/configure-gosdk.html)
 và [IAM Roles Anywhere](https://docs.aws.amazon.com/sdkref/latest/guide/access-rolesanywhere.html).
 
+**Backup S3 phải được mã hóa**, vì archive chứa private key và các bí mật đã lưu.
+Đặt biến `PORTAINER_BACKUP_PASSWORD_FILE` của Portainer Server trỏ tới một file
+chứa passphrase (ví dụ Docker secret `/run/secrets/backup_password`) rồi khởi
+động lại. Ký tự xuống dòng ở cuối file không tính vào passphrase. Object được
+upload có đuôi `.tar.gz.encrypted`; khi restore, nhập đúng passphrase đó. Hãy
+lưu passphrase ở nơi khác ngoài server: mất passphrase thì không khôi phục được.
+
+- Lưu cấu hình mới hoặc bật lịch mà chưa có passphrase sẽ bị từ chối.
+- Lịch đã lưu từ phiên bản cũ vẫn chạy **không mã hóa** và hiện cảnh báo, cho tới
+  khi cấu hình passphrase.
+- Khi cấu hình đã được lưu kèm passphrase, file bị mất, rỗng hoặc biến bị gỡ sẽ
+  làm backup **lỗi**, không chuyển sang upload không mã hóa.
+
+Các bản backup cũ đã upload vẫn không mã hóa. Hãy xóa hoặc mã hóa lại chúng, và
+cân nhắc thay TLS key cùng mật khẩu registry nếu người khác từng đọc được bucket.
+
 Backup bao gồm database, file dữ liệu Portainer và các revision cấu hình stack
 còn được metadata tham chiếu trong `STACK_CONFIG_ROOT`. Portainer kiểm tra hash
 trước khi tạo bản backup. File cấu hình còn lưu trên đĩa sau khi stack bị xóa

@@ -21150,6 +21150,8 @@ components:
           type: string
         destination:
           $ref: "#/components/schemas/s3backup.Destination"
+        encrypted:
+          type: boolean
         key:
           type: string
         message:
@@ -21164,6 +21166,9 @@ components:
         dailyTime:
           type: string
         enabled:
+          type: boolean
+        encryptionConfigured:
+          description: EncryptionConfigured reports whether the next upload can be encrypted.
           type: boolean
         lastRun:
           $ref: "#/components/schemas/s3backup.Run"

@@ -29,6 +29,7 @@ interface S3BackupRun {
   status: 'success' | 'failed';
   message?: string;
   key?: string;
+  encrypted?: boolean;
   destination?: {
     bucketName: string;
     region: string;
@@ -38,6 +39,7 @@ interface S3BackupRun {
 
 interface S3BackupResponse extends S3BackupSettings {
   lastRun?: S3BackupRun;
+  encryptionConfigured: boolean;
 }
 
 const settingsKey = ['settings', 'iamS3Backup'] as const;
@@ -156,6 +158,14 @@ export function BackupS3IAMForm() {
         Portainer uses the IAM role available to this server to upload backups.
         The backup includes Portainer and managed stack configuration files.
       </p>
+      {!settings.data.encryptionConfigured && (
+        <p role="alert" className="text-warning">
+          Backups contain private keys and stored secrets and must be encrypted.
+          Set PORTAINER_BACKUP_PASSWORD_FILE on the Portainer server to a file
+          holding the passphrase, then restart it. A schedule saved earlier
+          keeps uploading unencrypted backups until then.
+        </p>
+      )}
       {settings.isError && (
         <div role="alert">
           <p>Unable to refresh S3 backup settings.</p>
@@ -341,6 +351,13 @@ export function BackupS3IAMForm() {
                   )}
                   {lastRun.status === 'success' && lastRun.key && (
                     <div>Object key: {lastRun.key}</div>
+                  )}
+                  {lastRun.status === 'success' && (
+                    <div>
+                      {lastRun.encrypted
+                        ? 'Encrypted with the backup passphrase.'
+                        : 'Not encrypted.'}
+                    </div>
                   )}
                   {lastRun.message && <div>{lastRun.message}</div>}
                 </div>

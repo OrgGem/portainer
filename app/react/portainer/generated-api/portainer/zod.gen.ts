@@ -2991,6 +2991,7 @@ export const zS3BackupDestination = z.object({
 export const zS3BackupRun = z.object({
   at: z.string().optional(),
   destination: zS3BackupDestination.optional(),
+  encrypted: z.boolean().optional(),
   key: z.string().optional(),
   message: z.string().optional(),
   status: z.string().optional(),
@@ -3000,6 +3001,7 @@ export const zS3BackupSettings = z.object({
   bucketName: z.string().optional(),
   dailyTime: z.string().optional(),
   enabled: z.boolean().optional(),
+  encryptionConfigured: z.boolean().optional(),
   lastRun: zS3BackupRun.optional(),
   prefix: z.string().optional(),
   region: z.string().optional(),
