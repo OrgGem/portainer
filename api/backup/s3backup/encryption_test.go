@@ -134,3 +134,23 @@ func TestExecuteNeverFallsBackToAnUnencryptedUpload(t *testing.T) {
 		})
 	}
 }
+
+func TestAnEncryptedRunLocksAnExistingScheduleToEncryption(t *testing.T) {
+	passphraseFile(t, "secret")
+	service := newServiceReadingPassphraseFile(t)
+	require.NoError(t, service.updateState(func(current *state) error {
+		current.Configuration = testConfiguration()
+		return nil
+	}))
+	uploads := recordUploads(service)
+
+	run, err := service.Execute(context.Background())
+	require.NoError(t, err)
+	require.True(t, run.Encrypted)
+
+	t.Setenv(passphraseFileEnv, "")
+	run, err = service.Execute(context.Background())
+	require.ErrorIs(t, err, ErrPassphraseRequired)
+	require.Equal(t, "failed", run.Status)
+	require.Len(t, *uploads, 1)
+}

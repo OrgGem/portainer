@@ -83,8 +83,8 @@ type state struct {
 	LastRun       *Run          `json:"lastRun,omitempty"`
 	LastScheduled time.Time     `json:"lastScheduled"`
 	Revision      uint64        `json:"revision"`
-	// RequireEncryption is set once settings are saved with a passphrase. It is
-	// false only for schedules saved by earlier versions.
+	// RequireEncryption is set once settings are saved, or a backup runs, with a
+	// passphrase. It is false only for schedules saved by earlier versions.
 	RequireEncryption bool `json:"requireEncryption"`
 }
 
@@ -309,6 +309,8 @@ func (s *Service) execute(ctx context.Context, scheduled *scheduleRun) (Run, err
 	shutdownAborted := err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
 	if stateErr := s.updateState(func(latest *state) error {
 		latest.LastRun = &result
+		// Once an upload has had a passphrase, never go back to plaintext.
+		latest.RequireEncryption = latest.RequireEncryption || result.Encrypted
 		if scheduled != nil && latest.Revision == scheduled.revision && !shutdownAborted {
 			latest.LastScheduled = scheduled.due
 		}

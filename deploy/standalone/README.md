@@ -208,8 +208,9 @@ lưu passphrase ở nơi khác ngoài server: mất passphrase thì không khôi
 - Lưu cấu hình mới hoặc bật lịch mà chưa có passphrase sẽ bị từ chối.
 - Lịch đã lưu từ phiên bản cũ vẫn chạy **không mã hóa** và hiện cảnh báo, cho tới
   khi cấu hình passphrase.
-- Khi cấu hình đã được lưu kèm passphrase, file bị mất, rỗng hoặc biến bị gỡ sẽ
-  làm backup **lỗi**, không chuyển sang upload không mã hóa.
+- Khi cấu hình đã được lưu, hoặc đã có một lần backup chạy, kèm passphrase thì
+  file bị mất, rỗng hoặc biến bị gỡ sẽ làm backup **lỗi**, không chuyển sang
+  upload không mã hóa.
 
 Các bản backup cũ đã upload vẫn không mã hóa. Hãy xóa hoặc mã hóa lại chúng, và
 cân nhắc thay TLS key cùng mật khẩu registry nếu người khác từng đọc được bucket.
