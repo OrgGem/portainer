@@ -137,6 +137,13 @@ func applyStackGitConfigUpdate(
 	urlChanged := input.RepositoryURL != "" && !sameNormalizedGitURL(input.RepositoryURL, gitConfig.URL)
 	tlsChanged := input.TLSSkipVerify != nil && *input.TLSSkipVerify != gitConfig.TLSSkipVerify
 
+	// Sources keep one form of a repository URL, without ".git" or a trailing
+	// slash, which deployment shares. An equivalent spelling is not a change:
+	// leave the stored form in place so no second source is created for it.
+	if !urlChanged {
+		input.RepositoryURL = ""
+	}
+
 	// Only a source edit can change the destination or authentication for a
 	// linked credential. Stack updates may still change the ref and path.
 	if auth := gitConfig.Authentication; auth != nil && auth.GitCredentialID != 0 {

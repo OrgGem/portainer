@@ -90,3 +90,36 @@ func TestStackUpdateGit_DisablingTLSVerificationRequiresThePATAgain(t *testing.T
 	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
 	require.Zero(t, git.callCount)
 }
+
+// Sources keep one form of a repository URL, without ".git", which deployment
+// shares. Another spelling of the same repository must not fork it.
+func TestStackUpdateGit_GitSuffixKeepsTheStoredURLForm(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		body    string
+		wantPAT string
+	}{
+		"stored PAT": {`{"RepositoryURL":"https://gitlab.internal/org/app-repo.git","RepositoryAuthentication":true}`, storedPAT},
+		"new PAT":    {`{"RepositoryURL":"https://gitlab.internal/org/app-repo.git","RepositoryAuthentication":true,"RepositoryPassword":"new-pat"}`, "new-pat"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			git := &mockStackGitService{}
+			handler, store, stack, sourceID, endpoint := setupGitStackUpdateTest(t, git)
+			admin := source.InsecureNewAdminContext()
+			before, err := store.Source().Read(admin, sourceID)
+			require.NoError(t, err)
+
+			rr := sendStackGitUpdateReq(t, handler, stack.ID, endpoint.ID, []byte(tc.body), "ptr_key")
+			require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+			sources, err := store.Source().ReadAll(admin)
+			require.NoError(t, err)
+			require.Len(t, sources, 1, "no second source for the same repository")
+			require.Equal(t, sourceID, sources[0].ID)
+			require.Equal(t, before.Git.URL, sources[0].Git.URL)
+			require.Equal(t, tc.wantPAT, sources[0].Git.Authentication.Password)
+		})
+	}
+}
