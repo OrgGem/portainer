@@ -169,10 +169,12 @@ func applyStackGitConfigUpdate(
 
 	// A stored secret is only valid for the destination it was entered for.
 	// Moving the repository, or no longer verifying its certificate, needs it
-	// again. A request that asks for no authentication connects anonymously.
+	// again. A move that asks for no authentication connects anonymously. At the
+	// same URL the Source, which other stacks may share, stays in use, so only
+	// ClearRepositoryAuthentication removes its secret.
 	weakensTLS := tlsChanged && *input.TLSSkipVerify
 	if auth := gitConfig.Authentication; !hasPass && (urlChanged || weakensTLS) && auth != nil && auth.Password != "" {
-		if input.RepositoryAuthentication {
+		if input.RepositoryAuthentication || !urlChanged {
 			return 0, 0, httperror.BadRequest("Enter the access token again when changing the repository URL or disabling TLS verification", nil)
 		}
 		gitConfig.Authentication = nil

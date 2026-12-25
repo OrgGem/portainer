@@ -123,3 +123,28 @@ func TestStackUpdateGit_GitSuffixKeepsTheStoredURLForm(t *testing.T) {
 		})
 	}
 }
+
+// The Source may be shared, so only an explicit request removes its token.
+func TestStackUpdateGit_DisablingTLSVerificationNeverErasesTheSharedToken(t *testing.T) {
+	t.Parallel()
+	git := &mockStackGitService{}
+	handler, store, stack, sourceID, endpoint := setupGitStackUpdateTest(t, git)
+	admin := source.InsecureNewAdminContext()
+	src, err := store.Source().Read(admin, sourceID)
+	require.NoError(t, err)
+	src.Git.TLSSkipVerify = false
+	require.NoError(t, store.Source().Update(admin, sourceID, src))
+
+	rr := sendStackGitUpdateReq(t, handler, stack.ID, endpoint.ID, []byte(`{"TLSSkipVerify":true}`), "ptr_key")
+	require.Equal(t, http.StatusBadRequest, rr.Code, rr.Body.String())
+	require.Zero(t, git.callCount)
+
+	stored, err := store.Source().Read(admin, sourceID)
+	require.NoError(t, err)
+	require.Equal(t, storedPAT, stored.Git.Authentication.Password)
+	require.False(t, stored.Git.TLSSkipVerify)
+
+	rr = sendStackGitUpdateReq(t, handler, stack.ID, endpoint.ID, []byte(`{"TLSSkipVerify":true,"ClearRepositoryAuthentication":true}`), "ptr_key")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Empty(t, git.lastPass)
+}
