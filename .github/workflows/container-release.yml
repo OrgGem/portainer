@@ -79,7 +79,7 @@ jobs:
             ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
             ./pkg/volumebrowser \
-            ./api/stacks/stackconfig \
+            ./api/stacks/stackconfig ./api/stacks/stackutils \
             ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/backup ./api/backup/s3backup ./api/http/handler/backup \
             ./api/http/handler/auth ./api/http/handler/useractivity \

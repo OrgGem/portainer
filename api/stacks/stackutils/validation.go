@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
@@ -171,7 +172,7 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 			}
 		}
 
-		if !config.SecuritySettings.AllowPrivilegedModeForRegularUsers && service.Privileged {
+		if !config.SecuritySettings.AllowPrivilegedModeForRegularUsers && (service.Privileged || hasPrivilegedHook(service)) {
 			return errors.New("privileged mode disabled for non administrator users")
 		}
 
@@ -197,6 +198,14 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 	}
 
 	return authorizeStackNetworks(ctx, composeConfig, config)
+}
+
+// hasPrivilegedHook reports whether a lifecycle hook, which Compose runs as an
+// exec in the service container, asks for privileges.
+func hasPrivilegedHook(service composetypes.ServiceConfig) bool {
+	return slices.ContainsFunc(slices.Concat(service.PostStart, service.PreStop), func(hook composetypes.ServiceHook) bool {
+		return hook.Privileged
+	})
 }
 
 func authorizeStackNetworks(ctx context.Context, project *composetypes.Project, config StackFileValidationConfig) error {
