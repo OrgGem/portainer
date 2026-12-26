@@ -304,6 +304,17 @@ func containerHasBlackListedLabel(containerLabels map[string]any, labelBlackList
 	return false
 }
 
+// CheckPrivilegedModeRestriction returns ErrPrivilegedModeForbidden when a regular user
+// requests privileged mode on an environment that does not allow it for regular users.
+// It applies to both container creation and exec creation.
+func CheckPrivilegedModeRestriction(securitySettings *portainer.EndpointSecuritySettings, privileged bool) error {
+	if privileged && !securitySettings.AllowPrivilegedModeForRegularUsers {
+		return ErrPrivilegedModeForbidden
+	}
+
+	return nil
+}
+
 func (transport *Transport) decorateContainerCreationOperation(request *http.Request, resourceIdentifierAttribute string, resourceType portainer.ResourceControlType) (*http.Response, error) {
 	body, err := containerDocument(request)
 	if err != nil {
@@ -317,6 +328,7 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 			UTSMode           string         `json:"UTSMode"`
 			Devices           []any          `json:"Devices"`
 			DeviceCgroupRules []string       `json:"DeviceCgroupRules"`
+			DeviceRequests    []any          `json:"DeviceRequests"`
 			Sysctls           map[string]any `json:"Sysctls"`
 			SecurityOpt       []string       `json:"SecurityOpt"`
 			MaskedPaths       []string       `json:"MaskedPaths"`
@@ -434,15 +446,15 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 			return nil, err
 		}
 
-		if !securitySettings.AllowPrivilegedModeForRegularUsers && partialContainer.HostConfig.Privileged {
-			return forbiddenResponse, ErrPrivilegedModeForbidden
+		if err := CheckPrivilegedModeRestriction(securitySettings, partialContainer.HostConfig.Privileged); err != nil {
+			return forbiddenResponse, err
 		}
 
 		if !securitySettings.AllowHostNamespaceForRegularUsers && partialContainer.HostConfig.PidMode == "host" {
 			return forbiddenResponse, ErrPIDHostNamespaceForbidden
 		}
 
-		if !securitySettings.AllowDeviceMappingForRegularUsers && (len(partialContainer.HostConfig.Devices) > 0 || len(partialContainer.HostConfig.DeviceCgroupRules) > 0) {
+		if !securitySettings.AllowDeviceMappingForRegularUsers && (len(partialContainer.HostConfig.Devices) > 0 || len(partialContainer.HostConfig.DeviceCgroupRules) > 0 || len(partialContainer.HostConfig.DeviceRequests) > 0) {
 			return forbiddenResponse, ErrDeviceMappingForbidden
 		}
 

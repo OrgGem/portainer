@@ -2198,6 +2198,7 @@ export const zPortainerStackDeploymentInfo = z.object({
   ConfigFilePath: z.string().optional(),
   ConfigHash: z.string().optional(),
   FileVersion: z.int().optional(),
+  HelmConfig: zPortainerHelmConfig.optional(),
   ReferenceName: z.string().optional(),
   RepositoryURL: z.string().optional(),
   SourceID: z.int().optional(),

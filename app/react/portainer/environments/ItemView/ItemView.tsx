@@ -44,7 +44,7 @@ export function ItemView() {
 
       <div className="mx-4 space-y-4 [&>*]:block">
         {isEdge &&
-          (environment.EdgeID ? (
+          (environment.LastCheckInDate && environment.EdgeID ? (
             <EdgeInformationPanel
               environmentId={id}
               edgeKey={environment.EdgeKey}
@@ -62,7 +62,7 @@ export function ItemView() {
         <KubeConfigInfo
           environmentId={id}
           environmentType={environment.Type}
-          edgeId={environment.EdgeID}
+          isEdgeAssociated={!!environment.LastCheckInDate}
           status={environment.Status}
         />
 

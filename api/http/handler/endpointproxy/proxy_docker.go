@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/internal/endpointutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 )
@@ -29,8 +30,12 @@ func (handler *Handler) proxyRequestsToDockerAPI(w http.ResponseWriter, r *http.
 		return httperror.Forbidden("Permission denied to access environment", err)
 	}
 
+	if !endpointutils.IsDockerEndpoint(endpoint) {
+		return httperror.BadRequest("The Docker API is only available for Docker environments", nil)
+	}
+
 	if endpoint.Type == portainer.EdgeAgentOnDockerEnvironment {
-		if endpoint.EdgeID == "" {
+		if endpoint.LastCheckInDate == 0 {
 			return httperror.InternalServerError("No Edge agent registered with the environment", errors.New("No agent available"))
 		}
 

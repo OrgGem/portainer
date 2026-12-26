@@ -6209,6 +6209,10 @@ definitions:
         description: FileVersion is the version of the stack file, used to detect
           changes
         type: integer
+      HelmConfig:
+        allOf:
+        - $ref: '#/definitions/portainer.HelmConfig'
+        description: HelmConfig is the Helm configuration used for deploying the stack
       ReferenceName:
         description: ReferenceName is the git reference (branch/tag) used for deploying
           the stack
@@ -17334,7 +17338,7 @@ info:
     name: zlib
     url: https://github.com/portainer/portainer/blob/HEAD/LICENSE
   title: PortainerCE API
-  version: 2.45.5
+  version: 2.45.6
 paths:
   /auth:
     post:
@@ -26731,7 +26735,7 @@ paths:
       - application/json
       description: |-
         Test connection to a registry with provided credentials
-        **Access policy**: authenticated
+        **Access policy**: administrator
       operationId: RegistryPing
       parameters:
       - description: Registry credentials to test
@@ -26749,6 +26753,8 @@ paths:
             $ref: '#/definitions/registries.registryPingResponse'
         "400":
           description: Invalid request
+        "403":
+          description: Permission denied
         "500":
           description: Server error
       security:
@@ -29108,6 +29114,8 @@ paths:
           description: Permission denied
         "404":
           description: Team not found
+        "409":
+          description: A team with the same name already exists
         "500":
           description: Server error
       security:

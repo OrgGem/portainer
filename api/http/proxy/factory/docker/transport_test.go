@@ -2,6 +2,7 @@ package docker
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -332,6 +333,8 @@ func TestTransport_proxyNetworkRequest(t *testing.T) {
 
 		require.NoError(t, tx.ResourceControl().Create(authorization.NewPrivateResourceControl("16e37c629e88694663791dc738fd37affb908d7b85ce00a20680675d10554fd4", portainer.NetworkResourceControl, std1.ID)))
 		require.NoError(t, tx.ResourceControl().Create(authorization.NewPrivateResourceControl("mycontainerid", portainer.ContainerResourceControl, std1.ID)))
+		// std1 owns a network named "prune", which must not grant access to the prune endpoint
+		require.NoError(t, tx.ResourceControl().Create(authorization.NewPrivateResourceControl("prune", portainer.NetworkResourceControl, std1.ID)))
 
 		return nil
 	}))
@@ -541,20 +544,18 @@ func TestTransport_proxyNetworkRequest(t *testing.T) {
 
 	{
 		r, err := test(http.MethodPost, "/networks/prune", std1Token)
-		require.Error(t, err)
-		require.Nil(t, r)
-		if r != nil {
-			require.NoError(t, r.Body.Close())
-		}
+		require.NoError(t, err)
+		require.NotNil(t, r)
+		require.Equal(t, http.StatusForbidden, r.StatusCode)
+		require.NoError(t, r.Body.Close())
 	}
 
 	{
 		r, err := test(http.MethodPost, "/networks/prune", std2Token)
-		require.Error(t, err)
-		require.Nil(t, r)
-		if r != nil {
-			require.NoError(t, r.Body.Close())
-		}
+		require.NoError(t, err)
+		require.NotNil(t, r)
+		require.Equal(t, http.StatusForbidden, r.StatusCode)
+		require.NoError(t, r.Body.Close())
 	}
 }
 
@@ -929,6 +930,76 @@ func TestTransport_proxyContainerRequest(t *testing.T) {
 	require.NoError(t, r.Body.Close())
 }
 
+func TestTransport_proxyCommitRequest(t *testing.T) {
+	t.Parallel()
+
+	const containerID = "1111"
+
+	admin := portainer.User{ID: 1, Username: "admin", Role: portainer.AdministratorRole}
+	std1 := portainer.User{ID: 2, Username: "std1", Role: portainer.StandardUserRole}
+	std2 := portainer.User{ID: 3, Username: "std2", Role: portainer.StandardUserRole}
+
+	_, ds := datastore.MustNewTestStore(t, true, false)
+
+	err := ds.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		require.NoError(t, tx.User().Create(&admin))
+		require.NoError(t, tx.User().Create(&std1))
+		require.NoError(t, tx.User().Create(&std2))
+		require.NoError(t, tx.Endpoint().Create(&portainer.Endpoint{
+			ID: 1, Name: "env",
+			UserAccessPolicies: portainer.UserAccessPolicies{
+				std1.ID: portainer.AccessPolicy{RoleID: 1},
+				std2.ID: portainer.AccessPolicy{RoleID: 1},
+			},
+		}))
+		require.NoError(t, tx.ResourceControl().Create(authorization.NewPrivateResourceControl(containerID, portainer.ContainerResourceControl, std1.ID)))
+
+		return nil
+	})
+	require.NoError(t, err)
+
+	srv, version := mockDockerAPIServer(t, RoutesDefinition{
+		{http.MethodPost, "/commit"}: struct{}{},
+	})
+	defer srv.Close()
+
+	transport := &Transport{
+		endpoint:      &portainer.Endpoint{ID: 1, URL: srv.URL},
+		dataStore:     ds,
+		HTTPTransport: &http.Transport{},
+	}
+
+	f := func(query string, user portainer.User, expectedStatus int) {
+		t.Helper()
+
+		req := httptest.NewRequest(http.MethodPost, srv.URL+"/v"+version+"/commit"+query, nil)
+		req = req.WithContext(security.StoreTokenData(req, &portainer.TokenData{ID: user.ID, Username: user.Username, Role: user.Role}))
+
+		r, err := transport.ProxyDockerRequest(req)
+		require.NoError(t, err)
+		require.Equal(t, expectedStatus, r.StatusCode)
+		require.NoError(t, r.Body.Close())
+	}
+
+	// admin can commit any container
+	f("?container="+containerID, admin, http.StatusOK)
+
+	// the owner can commit the container
+	f("?container="+containerID+"&repo=img", std1, http.StatusOK)
+
+	// a user without access cannot commit the container
+	f("?container="+containerID, std2, http.StatusForbidden)
+
+	// a missing container parameter is denied
+	f("", std1, http.StatusForbidden)
+
+	// an empty container parameter is denied
+	f("?container=", std1, http.StatusForbidden)
+
+	// a repeated container parameter is denied
+	f("?container="+containerID+"&container=other", std1, http.StatusForbidden)
+}
+
 // noopReverseTunnelService absorbs the keep-alive an Edge environment sends after
 // a successful request.
 type noopReverseTunnelService struct {
@@ -1175,7 +1246,9 @@ func TestTransport_proxyBuildRequest_NetworkMode(t *testing.T) {
 		{http.MethodPost, "/build"}:              map[string]any{},
 		{http.MethodGet, "/networks/ownernet"}:   network.Inspect{ID: "ownernetid", Name: "ownernet"},
 		{http.MethodGet, "/networks/ownernetid"}: network.Inspect{ID: "ownernetid", Name: "ownernet"},
-		{http.MethodGet, "/networks/hostid"}:     network.Inspect{ID: "hostid", Name: "host"},
+		{http.MethodGet, "/networks/host"}:       network.Inspect{ID: "hostid", Name: "host", Driver: "host"},
+		{http.MethodGet, "/networks/hostid"}:     network.Inspect{ID: "hostid", Name: "host", Driver: "host"},
+		{http.MethodGet, "/networks/nat"}:        network.Inspect{ID: "natid", Name: "nat", Driver: "bridge"},
 	})
 	t.Cleanup(srv.Close)
 
@@ -1208,6 +1281,9 @@ func TestTransport_proxyBuildRequest_NetworkMode(t *testing.T) {
 
 	// referencing Docker's built-in host network by ID needs no authorization either
 	f(std, "?networkmode=hostid", "", "FROM scratch", http.StatusOK)
+
+	// building on a user-created network named like a built-in one is forbidden
+	f(std, "?networkmode=nat", "", "FROM scratch", http.StatusForbidden)
 
 	// building on a network privately owned by another user is forbidden
 	f(std, "?networkmode=ownernet", "", "FROM scratch", http.StatusForbidden)
@@ -1262,8 +1338,8 @@ func TestTransport_proxyNetworkRequest_ConnectionContainer(t *testing.T) {
 
 	routes := RoutesDefinition{}
 	for _, name := range []string{"attackernet", "victimnet", "bridge"} {
-		routes[[2]string{http.MethodGet, "/networks/" + name}] = network.Inspect{ID: name + "id", Name: name}
-		routes[[2]string{http.MethodGet, "/networks/" + name + "id"}] = network.Inspect{ID: name + "id", Name: name}
+		routes[[2]string{http.MethodGet, "/networks/" + name}] = network.Inspect{ID: name + "id", Name: name, Driver: "bridge"}
+		routes[[2]string{http.MethodGet, "/networks/" + name + "id"}] = network.Inspect{ID: name + "id", Name: name, Driver: "bridge"}
 		routes[[2]string{http.MethodPost, "/networks/" + name + "/connect"}] = struct{}{}
 		routes[[2]string{http.MethodPost, "/networks/" + name + "/disconnect"}] = struct{}{}
 	}
@@ -1694,4 +1770,206 @@ func TestTransport_proxyDockerRequest_PodmanNativeAPIIsAdminOnly(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransport_proxyDockerRequest_DockerHubStatusChecksRegistryAccess(t *testing.T) {
+	t.Parallel()
+
+	granted := portainer.User{ID: 1, Username: "granted", Role: portainer.StandardUserRole}
+	outsider := portainer.User{ID: 2, Username: "outsider", Role: portainer.StandardUserRole}
+	endpoint := &portainer.Endpoint{
+		ID:   1,
+		Type: portainer.AgentOnDockerEnvironment,
+		UserAccessPolicies: portainer.UserAccessPolicies{
+			granted.ID:  portainer.AccessPolicy{},
+			outsider.ID: portainer.AccessPolicy{},
+		},
+	}
+	registry := &portainer.Registry{
+		ID:             1,
+		Type:           portainer.DockerHubRegistry,
+		Authentication: true,
+		Username:       "hub-user",
+		Password:       "hub-password",
+		RegistryAccesses: portainer.RegistryAccesses{
+			endpoint.ID: portainer.RegistryAccessPolicies{
+				UserAccessPolicies: portainer.UserAccessPolicies{granted.ID: portainer.AccessPolicy{}},
+			},
+		},
+	}
+
+	_, ds := datastore.MustNewTestStore(t, false, false)
+	require.NoError(t, ds.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		require.NoError(t, tx.User().Create(&granted))
+		require.NoError(t, tx.User().Create(&outsider))
+		require.NoError(t, tx.Endpoint().Create(endpoint))
+
+		return tx.Registry().Create(registry)
+	}))
+
+	tests := []struct {
+		name          string
+		user          portainer.User
+		wantForwarded bool
+	}{
+		{name: "a user granted the registry reaches the agent", user: granted, wantForwarded: true},
+		{name: "a user without access to the registry is denied", user: outsider},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var forwarded atomic.Bool
+			agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				forwarded.Store(true)
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer agent.Close()
+
+			transport := &Transport{
+				endpoint:         endpoint,
+				dataStore:        ds,
+				signatureService: sigtest.NewSignatureService(t),
+				HTTPTransport:    &http.Transport{},
+			}
+
+			request := httptest.NewRequest(http.MethodGet, fmt.Sprintf("%s/v2/dockerhub/%d", agent.URL, registry.ID), nil)
+			request = request.WithContext(security.StoreTokenData(request, &portainer.TokenData{
+				ID:       test.user.ID,
+				Username: test.user.Username,
+				Role:     test.user.Role,
+			}))
+
+			resp, err := transport.proxyDockerRequest(request, false)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			require.Equal(t, test.wantForwarded, forwarded.Load())
+			if !test.wantForwarded {
+				require.Equal(t, http.StatusForbidden, resp.StatusCode)
+			}
+		})
+	}
+}
+
+// The Docker stub echoes the exec body it receives, so a passing request also proves
+// the decorator restored the body it read before proxying.
+func TestTransport_proxyContainerRequest_exec(t *testing.T) {
+	t.Parallel()
+
+	const (
+		containerID      = "1111"
+		dockerAPIVersion = "1.51"
+	)
+
+	admin := portainer.User{ID: 1, Username: "admin", Role: portainer.AdministratorRole}
+	std1 := portainer.User{ID: 2, Username: "std1", Role: portainer.StandardUserRole}
+	std2 := portainer.User{ID: 3, Username: "std2", Role: portainer.StandardUserRole}
+
+	_, ds := datastore.MustNewTestStore(t, true, false)
+
+	require.NoError(t, ds.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		require.NoError(t, tx.User().Create(&admin))
+		require.NoError(t, tx.User().Create(&std1))
+		require.NoError(t, tx.User().Create(&std2))
+		require.NoError(t, tx.Endpoint().Create(&portainer.Endpoint{
+			ID: 1, Name: "env",
+			UserAccessPolicies: portainer.UserAccessPolicies{std1.ID: portainer.AccessPolicy{RoleID: 1}},
+		}))
+		require.NoError(t, tx.ResourceControl().Create(authorization.NewPrivateResourceControl(containerID, portainer.ContainerResourceControl, std1.ID)))
+
+		return nil
+	}))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v"+dockerAPIVersion+"/containers/"+containerID+"/exec" {
+			http.NotFound(w, r)
+			return
+		}
+
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.Copy(w, r.Body)
+	}))
+	defer srv.Close()
+
+	transport := &Transport{
+		endpoint:      &portainer.Endpoint{ID: 1, URL: srv.URL},
+		dataStore:     ds,
+		HTTPTransport: &http.Transport{},
+	}
+
+	test := func(method, body string, token portainer.TokenData) (*http.Response, error) {
+		url := "/containers/" + containerID + "/exec"
+		req := httptest.NewRequest(method, srv.URL+"/v"+dockerAPIVersion+url, strings.NewReader(body))
+		req = req.WithContext(security.StoreTokenData(req, &token))
+		return transport.proxyContainerRequest(req, url)
+	}
+
+	adminToken := portainer.TokenData{ID: admin.ID, Username: admin.Username, Role: admin.Role}
+	std1Token := portainer.TokenData{ID: std1.ID, Username: std1.Username, Role: std1.Role}
+	std2Token := portainer.TokenData{ID: std2.ID, Username: std2.Username, Role: std2.Role}
+
+	const (
+		plainExec      = `{"Cmd":["sh"]}`
+		privilegedExec = `{"Cmd":["sh"],"Privileged":true}`
+	)
+
+	// Owner creates a non-privileged exec: proxied with the original body
+	r, err := test(http.MethodPost, plainExec, std1Token)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, r.StatusCode)
+	received, err := io.ReadAll(r.Body)
+	require.NoError(t, err)
+	require.JSONEq(t, plainExec, string(received))
+	require.NoError(t, r.Body.Close())
+
+	// Owner creates a privileged exec while the environment disallows it: denied before reaching Docker
+	r, err = test(http.MethodPost, privilegedExec, std1Token)
+	require.ErrorIs(t, err, ErrPrivilegedModeForbidden)
+	require.Equal(t, http.StatusForbidden, r.StatusCode)
+	require.NoError(t, r.Body.Close())
+
+	// Admin creates a privileged exec: allowed
+	r, err = test(http.MethodPost, privilegedExec, adminToken)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, r.StatusCode)
+	require.NoError(t, r.Body.Close())
+
+	// Non-owner creates a non-privileged exec: denied by resource control
+	r, err = test(http.MethodPost, plainExec, std2Token)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusForbidden, r.StatusCode)
+	require.NoError(t, r.Body.Close())
+
+	// Non-POST requests skip body inspection and keep resource-control checks
+	r, err = test(http.MethodGet, "", std1Token)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, r.StatusCode)
+	require.NoError(t, r.Body.Close())
+
+	// Owner creates a privileged exec once the environment allows it: proxied with the original body
+	require.NoError(t, ds.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		endpoint, err := tx.Endpoint().Endpoint(1)
+		if err != nil {
+			return err
+		}
+
+		endpoint.SecuritySettings.AllowPrivilegedModeForRegularUsers = true
+
+		return tx.Endpoint().UpdateEndpoint(1, endpoint)
+	}))
+
+	r, err = test(http.MethodPost, privilegedExec, std1Token)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusCreated, r.StatusCode)
+	received, err = io.ReadAll(r.Body)
+	require.NoError(t, err)
+	require.JSONEq(t, privilegedExec, string(received))
+	require.NoError(t, r.Body.Close())
 }

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/internal/endpointutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 )
@@ -29,7 +30,11 @@ func (handler *Handler) proxyRequestsToKubernetesAPI(w http.ResponseWriter, r *h
 		return httperror.Forbidden("Permission denied to access environment", err)
 	}
 
-	if endpoint.Type == portainer.EdgeAgentOnKubernetesEnvironment && endpoint.EdgeID == "" {
+	if !endpointutils.IsKubernetesEndpoint(endpoint) {
+		return httperror.BadRequest("The Kubernetes API is only available for Kubernetes environments", nil)
+	}
+
+	if endpoint.Type == portainer.EdgeAgentOnKubernetesEnvironment && endpoint.LastCheckInDate == 0 {
 		return httperror.InternalServerError("No Edge agent registered with the environment", errors.New("No agent available"))
 	}
 

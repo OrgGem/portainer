@@ -72,5 +72,5 @@ func (transport *Transport) canExecPrivileged(request *http.Request) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	return settings.AllowPrivilegedModeForRegularUsers, nil
+	return CheckPrivilegedModeRestriction(settings, true) == nil, nil
 }

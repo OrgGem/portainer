@@ -11,6 +11,7 @@ import (
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
 
+	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/segmentio/encoding/json"
@@ -1965,10 +1966,23 @@ services:
   sidecar:
     image: alpine
     network_mode: container:abc123
+`, nil, nil, "")
+
+	// Docker's built-in networks are allowed once inspected
+	f(`
+services:
   local:
     image: alpine
     network_mode: bridge
-`, nil, nil, "")
+`, dockerClient, access, "")
+
+	// a user-created network named like a built-in one is forbidden
+	f(`
+services:
+  web:
+    image: alpine
+    network_mode: nat
+`, dockerClient, access, forbidden)
 
 	// building on another user's network is forbidden
 	f(`
@@ -2087,6 +2101,19 @@ services:
     network_mode: ownnet
 `, dockerClient, nil, noClient)
 
+	// Podman has no host network object, so host networking is allowed when host is missing
+	podmanClient := newNetworkInspectClient(t, network.Inspect{ID: "podmanid", Name: "bridge", Driver: "bridge"})
+	f(`
+services:
+  web:
+    image: alpine
+    network_mode: host
+  builder:
+    build:
+      context: .
+      network: host
+`, podmanClient, access, "")
+
 	// unrestricted access skips the check, so no Docker client is needed
 	f(`
 services:
@@ -2199,10 +2226,30 @@ services:
       - "b *:* rwm"
 `)
 
-	f(devices, false, forbidden)
-	f(deviceCgroupRules, false, forbidden)
-	f(devices, true, "")
-	f(deviceCgroupRules, true, "")
+	gpus := []byte(`
+services:
+  x:
+    image: alpine
+    gpus: all
+`)
+
+	reservedDevices := []byte(`
+services:
+  x:
+    image: alpine
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+`)
+
+	for _, content := range [][]byte{devices, deviceCgroupRules, gpus, reservedDevices} {
+		f(content, false, forbidden)
+		f(content, true, "")
+	}
 }
 
 // Lifecycle hooks run as execs and can ask for privileges of their own.
