@@ -21176,6 +21176,11 @@ components:
           type: string
         region:
           type: string
+        uploadsBlocked:
+          description: |-
+            UploadsBlocked reports that the next upload would fail for want of the
+            passphrase, as opposed to going out unencrypted.
+          type: boolean
       type: object
     settings.publicSettingsResponse:
       properties:

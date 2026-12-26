@@ -1,11 +1,13 @@
 package s3backup
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/portainer/portainer/api/backup"
 	"github.com/portainer/portainer/api/crypto"
 	"github.com/portainer/portainer/api/http/offlinegate"
 	"github.com/portainer/portainer/pkg/fips"
@@ -153,4 +155,83 @@ func TestAnEncryptedRunLocksAnExistingScheduleToEncryption(t *testing.T) {
 	require.ErrorIs(t, err, ErrPassphraseRequired)
 	require.Equal(t, "failed", run.Status)
 	require.Len(t, *uploads, 1)
+}
+
+// The first encrypted archive of an earlier schedule must already carry the
+// requirement: it is what a replacement server is restored from.
+func TestRestoringTheFirstEncryptedBackupKeepsEncryptionRequired(t *testing.T) {
+	passphraseFile(t, "secret")
+	store := newServiceTestStore(t)
+	service := NewService(store, offlinegate.NewOfflineGate(), store.GetConnection().GetStorePath())
+	require.NoError(t, service.updateState(func(current *state) error {
+		current.Configuration = testConfiguration()
+		return nil
+	}))
+	uploads := recordUploads(service)
+
+	_, err := service.Execute(context.Background())
+	require.NoError(t, err)
+	require.Len(t, *uploads, 1)
+
+	// Restore it on a new server that has no passphrase configured yet.
+	restored := newServiceTestStore(t)
+	restoredPath := restored.GetConnection().GetStorePath()
+	require.NoError(t, backup.RestoreArchive(bytes.NewReader((*uploads)[0]), "secret", restoredPath, offlinegate.NewOfflineGate(), restored, func() {}))
+	_, err = restored.Open()
+	require.NoError(t, err)
+	t.Setenv(passphraseFileEnv, "")
+
+	replacement := NewService(restored, offlinegate.NewOfflineGate(), restoredPath)
+	replacementUploads := recordUploads(replacement)
+	run, err := replacement.Execute(context.Background())
+	require.ErrorIs(t, err, ErrPassphraseRequired)
+	require.Equal(t, "failed", run.Status)
+	require.Empty(t, *replacementUploads, "nothing may be uploaded unencrypted")
+}
+
+// The settings screen must be able to tell a schedule that uploads plaintext
+// from one that is failing.
+func TestSettingsReportWhetherUploadsAreBlocked(t *testing.T) {
+	legacy := func(t *testing.T) *Service {
+		service := newServiceReadingPassphraseFile(t)
+		require.NoError(t, service.updateState(func(current *state) error {
+			current.Configuration = testConfiguration()
+			return nil
+		}))
+		return service
+	}
+	check := func(t *testing.T, service *Service, configured, blocked bool) {
+		t.Helper()
+		settings, err := service.Get()
+		require.NoError(t, err)
+		require.Equal(t, configured, settings.EncryptionConfigured, "encryptionConfigured")
+		require.Equal(t, blocked, settings.UploadsBlocked, "uploadsBlocked")
+	}
+
+	t.Run("earlier schedule without a passphrase uploads unencrypted", func(t *testing.T) {
+		t.Setenv(passphraseFileEnv, "")
+		check(t, legacy(t), false, false)
+	})
+
+	t.Run("earlier schedule with an unreadable passphrase file fails", func(t *testing.T) {
+		t.Setenv(passphraseFileEnv, filepath.Join(t.TempDir(), "missing"))
+		check(t, legacy(t), false, true)
+	})
+
+	t.Run("required passphrase removed", func(t *testing.T) {
+		passphraseFile(t, "secret")
+		service := newServiceReadingPassphraseFile(t)
+		_, err := service.Save(testConfiguration())
+		require.NoError(t, err)
+		check(t, service, true, false)
+
+		t.Setenv(passphraseFileEnv, "")
+		check(t, service, false, true)
+
+		disabled := testConfiguration()
+		disabled.Enabled = false
+		saved, err := service.Save(disabled)
+		require.NoError(t, err)
+		require.True(t, saved.UploadsBlocked, "Backup now would still fail")
+	})
 }

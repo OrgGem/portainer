@@ -74,6 +74,9 @@ type Settings struct {
 	LastRun *Run `json:"lastRun,omitempty"`
 	// EncryptionConfigured reports whether the next upload can be encrypted.
 	EncryptionConfigured bool `json:"encryptionConfigured"`
+	// UploadsBlocked reports that the next upload would fail for want of the
+	// passphrase, as opposed to going out unencrypted.
+	UploadsBlocked bool `json:"uploadsBlocked"`
 }
 
 // state is stored separately from the general settings object so backup results
@@ -128,11 +131,6 @@ func readPassphrase() (string, error) {
 		return "", errPassphraseFile
 	}
 	return passphrase, nil
-}
-
-func (s *Service) encryptionConfigured() bool {
-	passphrase, err := s.passphrase()
-	return err == nil && passphrase != ""
 }
 
 func (c Configuration) destination() Destination {
@@ -196,7 +194,18 @@ func (s *Service) Get() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return Settings{Configuration: current.Configuration, LastRun: current.LastRun, EncryptionConfigured: s.encryptionConfigured()}, nil
+	passphrase, passphraseErr := s.passphrase()
+	return newSettings(current, passphrase, passphraseErr), nil
+}
+
+func newSettings(current state, passphrase string, passphraseErr error) Settings {
+	configured := passphraseErr == nil && passphrase != ""
+	return Settings{
+		Configuration:        current.Configuration,
+		LastRun:              current.LastRun,
+		EncryptionConfigured: configured,
+		UploadsBlocked:       passphraseErr != nil || (!configured && current.RequireEncryption),
+	}
 }
 
 // Save atomically changes the schedule and wakes the scheduler.
@@ -204,7 +213,8 @@ func (s *Service) Save(config Configuration) (Settings, error) {
 	if err := config.Validate(); err != nil {
 		return Settings{}, err
 	}
-	encrypted := s.encryptionConfigured()
+	passphrase, passphraseErr := s.passphrase()
+	encrypted := passphraseErr == nil && passphrase != ""
 	var saved Settings
 	err := s.updateState(func(current *state) error {
 		// Without a passphrase the only accepted change is one that cannot
@@ -218,7 +228,7 @@ func (s *Service) Save(config Configuration) (Settings, error) {
 		// Start from the time the schedule was saved, then catch up any later
 		// scheduled slot missed while the server is unavailable.
 		current.LastScheduled = s.now().UTC()
-		saved = Settings{Configuration: config, LastRun: current.LastRun, EncryptionConfigured: encrypted}
+		saved = newSettings(*current, passphrase, passphraseErr)
 		return nil
 	})
 	if err != nil {
@@ -279,6 +289,19 @@ func (s *Service) execute(ctx context.Context, scheduled *scheduleRun) (Run, err
 			log.Warn().Msg("uploading an unencrypted S3 backup; set " + passphraseFileEnv + " to encrypt it")
 		}
 		result.Encrypted = passphrase != ""
+		// Never go back to plaintext. Saved before the archive is built, so
+		// that a server restored from it has the requirement too.
+		if result.Encrypted && !current.RequireEncryption {
+			if stateErr := s.updateState(func(latest *state) error {
+				latest.RequireEncryption = true
+				return nil
+			}); stateErr != nil {
+				log.Error().Err(stateErr).Msg("unable to save the backup encryption requirement")
+				err = errors.New("unable to save the backup settings; check the server logs")
+			}
+		}
+	}
+	if err == nil {
 		archivePath, err = s.createArchive(passphrase)
 		if err != nil {
 			log.Error().Err(err).Msg("unable to create S3 backup archive")
@@ -309,8 +332,6 @@ func (s *Service) execute(ctx context.Context, scheduled *scheduleRun) (Run, err
 	shutdownAborted := err != nil && ctx.Err() != nil && errors.Is(err, ctx.Err())
 	if stateErr := s.updateState(func(latest *state) error {
 		latest.LastRun = &result
-		// Once an upload has had a passphrase, never go back to plaintext.
-		latest.RequireEncryption = latest.RequireEncryption || result.Encrypted
 		if scheduled != nil && latest.Revision == scheduled.revision && !shutdownAborted {
 			latest.LastScheduled = scheduled.due
 		}

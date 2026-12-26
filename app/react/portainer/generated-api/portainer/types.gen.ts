@@ -5385,6 +5385,11 @@ export type S3BackupSettings = {
   lastRun?: S3BackupRun;
   prefix?: string;
   region?: string;
+  /**
+   * UploadsBlocked reports that the next upload would fail for want of the
+   * passphrase, as opposed to going out unencrypted.
+   */
+  uploadsBlocked?: boolean;
 };
 
 export type SettingsPublicSettingsResponse = {

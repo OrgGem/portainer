@@ -40,6 +40,7 @@ interface S3BackupRun {
 interface S3BackupResponse extends S3BackupSettings {
   lastRun?: S3BackupRun;
   encryptionConfigured: boolean;
+  uploadsBlocked: boolean;
 }
 
 const settingsKey = ['settings', 'iamS3Backup'] as const;
@@ -109,6 +110,34 @@ async function runBackup() {
   }
 }
 
+function EncryptionNotice({ settings }: { settings: S3BackupResponse }) {
+  if (settings.uploadsBlocked) {
+    return (
+      <p role="alert" className="text-danger">
+        S3 backups are failing: the backup passphrase is not available, so
+        nothing is uploaded. Make sure PORTAINER_BACKUP_PASSWORD_FILE on the
+        Portainer server names a readable, non-empty file holding the
+        passphrase. Restart Portainer if you change the variable.
+      </p>
+    );
+  }
+
+  if (settings.encryptionConfigured) {
+    return null;
+  }
+
+  return (
+    <p role="alert" className="text-warning">
+      Backups contain private keys and stored secrets and must be encrypted. Set
+      PORTAINER_BACKUP_PASSWORD_FILE on the Portainer server to a file holding
+      the passphrase, then restart it.{' '}
+      {settings.bucketName
+        ? 'Until then, backups to the saved destination are uploaded unencrypted.'
+        : 'Settings cannot be saved until then.'}
+    </p>
+  );
+}
+
 export function BackupS3IAMForm() {
   const queryClient = useQueryClient();
   const settings = useQuery<S3BackupResponse, Error>(settingsKey, getSettings, {
@@ -158,14 +187,7 @@ export function BackupS3IAMForm() {
         Portainer uses the IAM role available to this server to upload backups.
         The backup includes Portainer and managed stack configuration files.
       </p>
-      {!settings.data.encryptionConfigured && (
-        <p role="alert" className="text-warning">
-          Backups contain private keys and stored secrets and must be encrypted.
-          Set PORTAINER_BACKUP_PASSWORD_FILE on the Portainer server to a file
-          holding the passphrase, then restart it. A schedule saved earlier
-          keeps uploading unencrypted backups until then.
-        </p>
-      )}
+      <EncryptionNotice settings={settings.data} />
       {settings.isError && (
         <div role="alert">
           <p>Unable to refresh S3 backup settings.</p>

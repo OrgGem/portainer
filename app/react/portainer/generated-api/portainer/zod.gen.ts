@@ -3005,6 +3005,7 @@ export const zS3BackupSettings = z.object({
   lastRun: zS3BackupRun.optional(),
   prefix: z.string().optional(),
   region: z.string().optional(),
+  uploadsBlocked: z.boolean().optional(),
 });
 
 export const zSettingsPublicSettingsResponse = z.object({

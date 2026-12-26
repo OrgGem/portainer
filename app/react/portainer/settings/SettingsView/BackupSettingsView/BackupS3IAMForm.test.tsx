@@ -167,18 +167,54 @@ test('shows a retry action when settings cannot be loaded', async () => {
   restoreConsole();
 });
 
-test('warns when backups cannot be encrypted', async () => {
+async function renderWithSettings(overrides: Record<string, unknown>) {
   server.use(
     http.get('/api/backup/s3/settings', () =>
-      HttpResponse.json({ ...settings, encryptionConfigured: false })
+      HttpResponse.json({ ...settings, ...overrides })
     )
   );
 
   const Form = withTestQueryProvider(BackupS3IAMForm);
   render(<Form />);
 
-  expect(await screen.findByRole('alert')).toHaveTextContent(
-    'PORTAINER_BACKUP_PASSWORD_FILE'
+  return screen.findByRole('alert');
+}
+
+test('warns that a saved destination uploads unencrypted', async () => {
+  const alert = await renderWithSettings({
+    encryptionConfigured: false,
+    uploadsBlocked: false,
+  });
+
+  expect(alert).toHaveTextContent('PORTAINER_BACKUP_PASSWORD_FILE');
+  expect(alert).toHaveTextContent(
+    'backups to the saved destination are uploaded unencrypted'
   );
   expect(screen.getByText('Not encrypted.')).toBeVisible();
+});
+
+test('reports that uploads fail when the passphrase is unavailable', async () => {
+  const alert = await renderWithSettings({
+    encryptionConfigured: false,
+    uploadsBlocked: true,
+  });
+
+  expect(alert).toHaveTextContent('S3 backups are failing');
+  expect(alert).toHaveTextContent('PORTAINER_BACKUP_PASSWORD_FILE');
+  expect(alert).not.toHaveTextContent('unencrypted');
+});
+
+test('does not mention uploads before any destination is saved', async () => {
+  const alert = await renderWithSettings({
+    bucketName: '',
+    region: '',
+    prefix: '',
+    enabled: false,
+    lastRun: undefined,
+    encryptionConfigured: false,
+    uploadsBlocked: false,
+  });
+
+  expect(alert).toHaveTextContent('Settings cannot be saved until then');
+  expect(alert).not.toHaveTextContent('unencrypted');
 });
