@@ -170,3 +170,27 @@ func Test_portainerRegistriesToAuthConfigs(t *testing.T) {
 		require.Equal(t, "valid.example.com", result[0].ServerAddress)
 	})
 }
+
+func TestComposeStackManagerRuntimePolicyEligibility(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		kind   portainer.EndpointType
+		engine string
+		skip   bool
+	}{
+		{"local", portainer.DockerEnvironment, portainer.ContainerEngineDocker, false},
+		{"agent", portainer.AgentOnDockerEnvironment, portainer.ContainerEngineDocker, false},
+		{"podman", portainer.DockerEnvironment, portainer.ContainerEnginePodman, true},
+		{"edge", portainer.EdgeAgentOnDockerEnvironment, portainer.ContainerEngineDocker, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deployer := &vaultEnvironmentCaptureDeployer{}
+			manager := NewComposeStackManager(deployer, nil)
+			stack := &portainer.Stack{Name: "runtime", Type: portainer.DockerComposeStack, ProjectPath: t.TempDir(), EntryPoint: "compose.yaml"}
+			// Keep the transport local. Only the endpoint metadata is needed.
+			endpoint := &portainer.Endpoint{Type: tc.kind, ContainerEngine: tc.engine, URL: "unix:///var/run/docker.sock"}
+			require.NoError(t, manager.Up(t.Context(), stack, endpoint, portainer.ComposeUpOptions{}))
+			require.Equal(t, tc.skip, deployer.options.SkipRuntimePolicy)
+		})
+	}
+}

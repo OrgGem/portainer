@@ -1,0 +1,91 @@
+package endpoints
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/mux"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/adaptive"
+	"github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/stretchr/testify/require"
+)
+
+func TestResourcePolicyAuthorizationAndValidation(t *testing.T) {
+	h := setupTopology(t)
+	for _, path := range []string{"", "/rollback"} {
+		for _, method := range []string{"GET", "PUT", "POST", "DELETE"} {
+			r := httptest.NewRequest(method, "/endpoints/1/resource-policy"+path, nil)
+			allowed := path == "" && (method == "GET" || method == "PUT") || path != "" && method == "POST"
+			require.Equal(t, allowed, h.Match(r, &mux.RouteMatch{}))
+		}
+	}
+	admin, user := portainer.AdministratorRole, portainer.StandardUserRole
+	for _, r := range []*http.Request{topologyRequest("1", "", admin, user, 1), topologyRequest("1", "", user, user, 1), topologyRequest("1", "", admin, admin, 2)} {
+		for _, method := range []string{"GET", "PUT", "POST"} {
+			r.Method = method
+			require.Equal(t, 403, h.resourcePolicy(httptest.NewRecorder(), r).StatusCode)
+		}
+	}
+	for _, raw := range []string{`{}`, `{"revision":0,"policy":{}}`, `{"revision":-1}`, `{"revision":0}{}`, strings.Repeat(" ", 65536) + `{}`} {
+		r := topologyRequest("1", "", admin, admin, 1)
+		r.Method = "PUT"
+		r.Body = io.NopCloser(strings.NewReader(raw))
+		require.Equal(t, 400, h.resourcePolicy(httptest.NewRecorder(), r).StatusCode)
+	}
+}
+
+func TestResourcePolicyPersistsAcrossServerRestart(t *testing.T) {
+	h := setupTopology(t)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("API-Version", "1.48")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.Write([]byte("OK"))
+		case strings.HasSuffix(r.URL.Path, "/info"):
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"ID":"test-standalone","OSType":"linux","NCPU":4,"MemTotal":8589934592}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer daemon.Close()
+	ep, err := h.DataStore.Endpoint().Endpoint(1)
+	require.NoError(t, err)
+	ep.URL = "tcp://" + strings.TrimPrefix(daemon.URL, "http://")
+	require.NoError(t, h.DataStore.Endpoint().UpdateEndpoint(ep.ID, ep))
+	h.DockerClientFactory = client.NewClientFactory(nil, nil)
+	p := runtimepolicy.DefaultAdaptivePolicy()
+	p.Mode = "observe"
+	input, err := json.Marshal(adaptive.Change{Policy: p})
+	require.NoError(t, err)
+	for i, method := range []string{"PUT", "GET", "PUT"} {
+		// Load the persisted controller, without starting its background loop.
+		h.Adaptive, err = adaptive.New(h.DataStore, h.DockerClientFactory, h.policyMetrics)
+		require.NoError(t, err)
+		r := topologyRequest("1", "", portainer.AdministratorRole, portainer.AdministratorRole, 1)
+		r.Method = method
+		r.Body = io.NopCloser(strings.NewReader(string(input)))
+		w := httptest.NewRecorder()
+		he := h.resourcePolicy(w, r.WithContext(context.WithoutCancel(r.Context())))
+		if i == 2 {
+			require.NotNil(t, he)
+			require.Equal(t, 409, he.StatusCode)
+			continue
+		}
+		require.Nil(t, he)
+		var s adaptive.Status
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
+		require.Equal(t, int64(1), s.Revision)
+		require.Equal(t, "observe", s.Policy.Mode)
+		require.False(t, s.Supported)
+		require.Len(t, s.History, 1)
+		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	}
+}

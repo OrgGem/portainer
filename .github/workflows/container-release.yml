@@ -79,7 +79,7 @@ jobs:
             ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
             ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
             ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
-            ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
+            ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
             ./pkg/volumebrowser \
             ./api/stacks/stackconfig ./api/stacks/stackutils \
@@ -158,6 +158,7 @@ jobs:
             app/react/portainer/gitops/deployments \
             app/react/portainer/gitops/sources \
             app/react/sidebar/sidebarStore.test.ts \
+            app/react/portainer/settings/SettingsView/RuntimeResourcePolicyPanel.test.tsx \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \
             app/react/portainer/users/RolesView \
             app/react/portainer/environments/environment-groups/ItemView/tabs/AccessTab.test.tsx \

@@ -8,6 +8,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices"
 	dockerclient "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/docker/images"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/logs"
 
 	"github.com/Masterminds/semver/v3"
@@ -109,6 +110,34 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
+	// Reserve the replacement before stopping a healthy container. A failed
+	// admission must leave the running workload untouched.
+	var admission *runtimepolicy.Admission
+	if runtimepolicy.Eligible(endpoint) && !IsManagedInfrastructureContainer(container) {
+		policy, err := RuntimePolicy(c.dataStore, endpoint)
+		if err != nil {
+			return nil, errors.Wrap(err, "read runtime resource policy")
+		}
+		admission, err = runtimepolicy.Begin(ctx, cli, policy)
+		if err != nil {
+			return nil, err
+		}
+		if admission != nil {
+			defer admission.Close()
+			admission.ReplaceContainer(container.ID)
+			if container.Config.Labels == nil {
+				container.Config.Labels = make(map[string]string)
+			}
+			labels := container.Config.Labels
+			if err := admission.ApplyTo(container.HostConfig, labels, 1, container.Name, labels["com.docker.compose.project"], labels["com.docker.compose.service"]); err != nil {
+				return nil, err
+			}
+		} else if !policy.Enabled {
+			// A replacement outside the policy must not inherit the old reservation.
+			delete(container.Config.Labels, runtimepolicy.Label)
+		}
+	}
+
 	// 2. stop the current container
 	log.Debug().Str("container_id", containerId).Msg("starting to stop the container")
 	if err := cli.ContainerStop(ctx, containerId, dockercontainer.StopOptions{}); err != nil {
@@ -182,6 +211,10 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	create, err := cli.ContainerCreate(ctx, container.Config, container.HostConfig, &initialNetwork, nil, container.Name)
 	if err != nil {
 		return nil, errors.Wrap(err, "create container error")
+	}
+
+	if admission != nil {
+		admission.Commit()
 	}
 
 	defer func() {

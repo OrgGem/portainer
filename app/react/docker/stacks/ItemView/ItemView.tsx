@@ -12,6 +12,7 @@ import { queryKeys } from '@/react/common/stacks/queries/query-keys';
 import { notifyError } from '@/portainer/services/notifications';
 import { useUpdateStackResourcesOnDeployment } from '@/react/docker/stacks/ItemView/useUpdateStackResourcesOnDeployment';
 import { useCurrentUser, useIsPureAdmin } from '@/react/hooks/useUser';
+import { ResourcePolicyLink } from '@/react/docker/components/ResourceUsage/ResourcePolicy/ResourcePolicyLink';
 import { NetworkMapLink } from '@/react/portainer/network-map/NetworkMapLink';
 
 import { PageHeader } from '@@/PageHeader';
@@ -68,7 +69,13 @@ export function ItemView() {
       >
         {(stack?.Type ?? stackType) === StackType.DockerCompose &&
           (!isOrphaned || isOrphanedRunning) && (
-            <NetworkMapLink kind="project" id={stack?.Name || stackName} />
+            <div className="flex flex-wrap items-center gap-2">
+              <NetworkMapLink kind="project" id={stack?.Name || stackName} />
+              <ResourcePolicyLink
+                scope="stack"
+                target={stack?.Name || stackName}
+              />
+            </div>
           )}
       </PageHeader>
       <StackDetails

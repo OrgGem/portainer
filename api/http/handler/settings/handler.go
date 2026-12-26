@@ -14,6 +14,8 @@ import (
 func hideFields(settings *portainer.Settings) {
 	policy := settings.EffectiveComposeBuildPolicy()
 	settings.ComposeBuildPolicy = &policy
+	runtimePolicy := settings.EffectiveRuntimeResourcePolicy()
+	settings.RuntimeResourcePolicy = &runtimePolicy
 	appearance := settings.EffectiveAppearance()
 	settings.Appearance = &appearance
 	settings.LDAPSettings.Password = ""

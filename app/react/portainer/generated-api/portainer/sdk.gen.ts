@@ -276,6 +276,15 @@ import type {
   EndpointRegistryAccessData,
   EndpointRegistryAccessErrors,
   EndpointRegistryAccessResponses,
+  EndpointResourcePolicyData,
+  EndpointResourcePolicyErrors,
+  EndpointResourcePolicyResponses,
+  EndpointResourcePolicyRollbackData,
+  EndpointResourcePolicyRollbackErrors,
+  EndpointResourcePolicyRollbackResponses,
+  EndpointResourcePolicyUpdateData,
+  EndpointResourcePolicyUpdateErrors,
+  EndpointResourcePolicyUpdateResponses,
   EndpointSettingsUpdateData,
   EndpointSettingsUpdateErrors,
   EndpointSettingsUpdateResponses,
@@ -1173,6 +1182,14 @@ import {
   zEndpointRegistryAccessBody,
   zEndpointRegistryAccessPath,
   zEndpointRegistryAccessResponse,
+  zEndpointResourcePolicyPath,
+  zEndpointResourcePolicyResponse,
+  zEndpointResourcePolicyRollbackBody,
+  zEndpointResourcePolicyRollbackPath,
+  zEndpointResourcePolicyRollbackResponse,
+  zEndpointResourcePolicyUpdateBody,
+  zEndpointResourcePolicyUpdatePath,
+  zEndpointResourcePolicyUpdateResponse,
   zEndpointSettingsUpdateBody,
   zEndpointSettingsUpdatePath,
   zEndpointSettingsUpdateResponse,
@@ -4284,6 +4301,120 @@ export const endpointRegistryAccess = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/endpoints/{id}/registries/{registryId}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read Docker host resource policy and recent decisions
+ */
+export const endpointResourcePolicy = <ThrowOnError extends boolean = true>(
+  options: Options<EndpointResourcePolicyData, ThrowOnError>
+): RequestResult<
+  EndpointResourcePolicyResponses,
+  EndpointResourcePolicyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    EndpointResourcePolicyResponses,
+    EndpointResourcePolicyErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zEndpointResourcePolicyPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointResourcePolicyResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/resource-policy',
+    ...options,
+  });
+
+/**
+ * Set Docker host resource policy
+ */
+export const endpointResourcePolicyUpdate = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<EndpointResourcePolicyUpdateData, ThrowOnError>
+): RequestResult<
+  EndpointResourcePolicyUpdateResponses,
+  EndpointResourcePolicyUpdateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    EndpointResourcePolicyUpdateResponses,
+    EndpointResourcePolicyUpdateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zEndpointResourcePolicyUpdateBody,
+          path: zEndpointResourcePolicyUpdatePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointResourcePolicyUpdateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/resource-policy',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Restore safe runtime settings and switch to Observe Only
+ */
+export const endpointResourcePolicyRollback = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<EndpointResourcePolicyRollbackData, ThrowOnError>
+): RequestResult<
+  EndpointResourcePolicyRollbackResponses,
+  EndpointResourcePolicyRollbackErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    EndpointResourcePolicyRollbackResponses,
+    EndpointResourcePolicyRollbackErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zEndpointResourcePolicyRollbackBody,
+          path: zEndpointResourcePolicyRollbackPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointResourcePolicyRollbackResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/resource-policy/rollback',
     ...options,
     headers: {
       'Content-Type': 'application/json',

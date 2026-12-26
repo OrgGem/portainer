@@ -1,0 +1,89 @@
+package docker_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/system"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/datastore"
+	"github.com/portainer/portainer/api/docker"
+	"github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRuntimePolicyRecreate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		full bool
+	}{{"credits existing container", false}, {"checks capacity before stop", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, store := datastore.MustNewTestStore(t, true, false)
+			p := portainer.DefaultRuntimeResourcePolicy()
+			p.Enabled = true
+			p.HostCPUPercent = p.CPUPercent
+			require.NoError(t, store.Settings().UpdateSettings(&portainer.Settings{RuntimeResourcePolicy: &p}))
+			labels := map[string]string{runtimepolicy.Label: "200000000:167772160:0"}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/_ping" {
+					w.Header().Set("Api-Version", "1.51")
+					return
+				}
+				path := strings.TrimPrefix(r.URL.Path, "/v1.51")
+				if tc.full {
+					assert.Equal(t, http.MethodGet, r.Method, "a rejected recreate should not stop or change the old container")
+				}
+				switch path {
+				case "/containers/old/json", "/containers/new/json":
+					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
+					if path == "/containers/new/json" {
+						item.ID = "new"
+					}
+					_ = json.NewEncoder(w).Encode(item)
+				case "/info":
+					_ = json.NewEncoder(w).Encode(system.Info{ID: t.Name(), NCPU: 1, MemTotal: 1600 << 20, OSType: "linux", CPUCfsQuota: true, CPUCfsPeriod: true, MemoryLimit: true})
+				case "/containers/json":
+					items := []container.Summary{{ID: "old", Labels: labels}}
+					if tc.full {
+						items = append(items, container.Summary{ID: "other", Labels: labels})
+					}
+					_ = json.NewEncoder(w).Encode(items)
+				case "/containers/old/stop", "/containers/old/rename", "/containers/new/start", "/containers/old":
+					w.WriteHeader(http.StatusNoContent)
+				case "/containers/create":
+					var payload struct {
+						HostConfig container.HostConfig
+						Labels     map[string]string
+					}
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
+					assert.Equal(t, int64(200000000), payload.HostConfig.NanoCPUs)
+					assert.Equal(t, int64(160<<20), payload.HostConfig.Memory)
+					assert.Equal(t, labels, payload.Labels)
+					w.WriteHeader(http.StatusCreated)
+					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
+				default:
+					t.Errorf("unexpected Docker request %s %s", r.Method, path)
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			svc := docker.NewContainerService(client.NewClientFactory(nil, nil), store)
+			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
+			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
+			if tc.full {
+				require.ErrorContains(t, err, "CPU budget")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "new", item.ID)
+		})
+	}
+}

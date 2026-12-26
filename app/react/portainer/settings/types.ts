@@ -1,3 +1,5 @@
+import type { PortainerRuntimeResourcePolicy } from '@api/types.gen';
+
 import { TeamId } from '@/react/portainer/users/teams/types';
 import { Appearance } from '@/react/portainer/appearance/appearance';
 
@@ -107,6 +109,7 @@ export interface ExperimentalFeatures {}
 export interface Settings {
   Appearance?: Appearance;
   ComposeBuildPolicy?: ComposeBuildPolicy;
+  RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   LogoURL: string;
   CustomLoginBanner: string;
   BlackListedLabels: Pair[];

@@ -155,6 +155,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	if u.Memory.Used == nil {
 		u.Notes = append(u.Notes, "Host memory counters unavailable")
 	}
+	readPressure(root, &u)
 	data, err := readHost(root, "proc/1/mountinfo")
 	if err == nil {
 		u.Mounts = hostMounts(ctx, root, string(data))
@@ -258,4 +259,28 @@ func distinctFilesystems(mounts []Mount) []Mount {
 		out = append(out, m)
 	}
 	return out
+}
+
+// PSI full avg10 is the percentage of time all non-idle tasks were stalled
+// by memory pressure. Older kernels can omit either signal.
+func readPressure(root string, u *Usage) {
+	if data, err := readHost(root, "proc/pressure/memory"); err == nil {
+		for line := range strings.Lines(string(data)) {
+			f := strings.Fields(line)
+			if len(f) >= 2 && f[0] == "full" && strings.HasPrefix(f[1], "avg10=") {
+				if v, err := strconv.ParseFloat(strings.TrimPrefix(f[1], "avg10="), 64); err == nil && v >= 0 && v <= 100 {
+					u.MemoryPSI = &v
+				}
+			}
+		}
+	}
+	if data, err := readHost(root, "proc/vmstat"); err == nil {
+		for line := range strings.Lines(string(data)) {
+			if v, found := strings.CutPrefix(line, "oom_kill "); found {
+				if value, err := strconv.ParseUint(strings.TrimSpace(v), 10, 64); err == nil {
+					u.OOMKills = &value
+				}
+			}
+		}
+	}
 }

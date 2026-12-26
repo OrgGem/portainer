@@ -1,0 +1,63 @@
+package adaptive
+
+import (
+	"time"
+
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
+)
+
+type Sample struct {
+	MemoryPSI    *float64  `json:"memoryPSI,omitempty"`
+	OOMKills     uint64    `json:"oomKills,omitempty"`
+	At           time.Time `json:"at"`
+	CPU          float64   `json:"cpu"`
+	Memory       float64   `json:"memory"`
+	AvailableMiB int64     `json:"availableMiB"`
+	Pressure     string    `json:"pressure"` // normal, elevated, high, critical, unavailable
+}
+type Limits struct {
+	NanoCPUs          int64 `json:"nanoCPUs"`
+	CPUQuota          int64 `json:"cpuQuota"`
+	CPUPeriod         int64 `json:"cpuPeriod"`
+	CPUShares         int64 `json:"cpuShares"`
+	Memory            int64 `json:"memory"`
+	MemorySwap        int64 `json:"memorySwap"`
+	MemoryReservation int64 `json:"memoryReservation"`
+}
+type Workload struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Stack    string `json:"stack"`
+	Service  string `json:"service"`
+	Priority string `json:"priority"`
+	Managed  bool   `json:"managed"`
+	Current  Limits `json:"current"`
+	Proposed Limits `json:"proposed"`
+	Reason   string `json:"reason"`
+}
+type Event struct {
+	At      time.Time `json:"at"`
+	Name    string    `json:"name"`
+	Action  string    `json:"action"`
+	Message string    `json:"message"`
+}
+type Status struct {
+	Policy      runtimepolicy.AdaptivePolicy `json:"policy"`
+	Revision    int64                        `json:"revision"`
+	OwnerID     int                          `json:"ownerId"`
+	Supported   bool                         `json:"supported"`
+	Message     string                       `json:"message"`
+	Sample      Sample                       `json:"sample"`
+	Workloads   []Workload                   `json:"workloads"`
+	History     []Event                      `json:"history"`
+	CanRollback bool                         `json:"canRollback"`
+}
+
+type Change struct {
+	Revision int64                        `json:"revision" binding:"required" minimum:"0"`
+	Policy   runtimepolicy.AdaptivePolicy `json:"policy" binding:"required"`
+}
+
+type Rollback struct {
+	Revision int64 `json:"revision" binding:"required" minimum:"0"`
+}

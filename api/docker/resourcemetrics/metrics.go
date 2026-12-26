@@ -27,6 +27,8 @@ type Mount struct {
 }
 
 type Usage struct {
+	MemoryPSI        *float64   `json:"memoryPSI,omitempty"`
+	OOMKills         *uint64    `json:"oomKills,omitempty"`
 	SampledAt        time.Time  `json:"sampledAt"`
 	StorageSampledAt *time.Time `json:"storageSampledAt,omitempty"`
 	CPU              Metric     `json:"cpu"`

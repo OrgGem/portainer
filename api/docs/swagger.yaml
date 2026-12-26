@@ -1,5 +1,116 @@
 basePath: /api
 definitions:
+  adaptive.Change:
+    properties:
+      policy:
+        $ref: '#/definitions/runtimepolicy.AdaptivePolicy'
+      revision:
+        minimum: 0
+        type: integer
+    required:
+    - policy
+    - revision
+    type: object
+  adaptive.Event:
+    properties:
+      action:
+        type: string
+      at:
+        type: string
+      message:
+        type: string
+      name:
+        type: string
+    type: object
+  adaptive.Limits:
+    properties:
+      cpuPeriod:
+        type: integer
+      cpuQuota:
+        type: integer
+      cpuShares:
+        type: integer
+      memory:
+        type: integer
+      memoryReservation:
+        type: integer
+      memorySwap:
+        type: integer
+      nanoCPUs:
+        type: integer
+    type: object
+  adaptive.Rollback:
+    properties:
+      revision:
+        minimum: 0
+        type: integer
+    required:
+    - revision
+    type: object
+  adaptive.Sample:
+    properties:
+      at:
+        type: string
+      availableMiB:
+        type: integer
+      cpu:
+        type: number
+      memory:
+        type: number
+      memoryPSI:
+        type: number
+      oomKills:
+        type: integer
+      pressure:
+        description: normal, elevated, high, critical, unavailable
+        type: string
+    type: object
+  adaptive.Status:
+    properties:
+      canRollback:
+        type: boolean
+      history:
+        items:
+          $ref: '#/definitions/adaptive.Event'
+        type: array
+      message:
+        type: string
+      ownerId:
+        type: integer
+      policy:
+        $ref: '#/definitions/runtimepolicy.AdaptivePolicy'
+      revision:
+        type: integer
+      sample:
+        $ref: '#/definitions/adaptive.Sample'
+      supported:
+        type: boolean
+      workloads:
+        items:
+          $ref: '#/definitions/adaptive.Workload'
+        type: array
+    type: object
+  adaptive.Workload:
+    properties:
+      current:
+        $ref: '#/definitions/adaptive.Limits'
+      id:
+        type: string
+      managed:
+        type: boolean
+      name:
+        type: string
+      priority:
+        type: string
+      proposed:
+        $ref: '#/definitions/adaptive.Limits'
+      reason:
+        type: string
+      service:
+        type: string
+      stack:
+        type: string
+    type: object
   auth.authenticatePayload:
     properties:
       Password:
@@ -5597,6 +5708,53 @@ definitions:
       StandalonePolicy:
         $ref: '#/definitions/portainer.StandaloneRolePolicy'
     type: object
+  portainer.RuntimeResourcePolicy:
+    properties:
+      CPUPercent:
+        description: Per-container CPU ceiling as a percentage of the host.
+        example: 20
+        maximum: 100
+        minimum: 1
+        type: integer
+      DiskLimitMiB:
+        description: Writable layer quota in MiB per container. Use 0 to disable or
+          at least 64 to enable.
+        maximum: 1048576
+        minimum: 0
+        type: integer
+      Enabled:
+        type: boolean
+      HostCPUPercent:
+        description: Shared CPU budget across managed containers on one Docker host.
+        example: 80
+        maximum: 100
+        minimum: 1
+        type: integer
+      HostDiskMiB:
+        description: Shared writable layer budget in MiB. A nonzero budget requires
+          a per-container quota.
+        maximum: 16777216
+        minimum: 0
+        type: integer
+      HostMemoryPercent:
+        description: Shared RAM budget across managed containers on one Docker host.
+        example: 80
+        maximum: 100
+        minimum: 1
+        type: integer
+      LogSizeMiB:
+        description: Maximum size of each local or json-file log file in MiB. Use
+          0 to leave rotation unchanged.
+        maximum: 1024
+        minimum: 0
+        type: integer
+      MemoryPercent:
+        description: Per-container RAM ceiling as a percentage of the host.
+        example: 10
+        maximum: 100
+        minimum: 1
+        type: integer
+    type: object
   portainer.SSLSettings:
     properties:
       caCertPath:
@@ -5712,6 +5870,8 @@ definitions:
         type: string
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
+      RuntimeResourcePolicy:
+        $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:
         description: The interval in which environment(endpoint) snapshots are created
         example: 5m
@@ -7237,6 +7397,66 @@ definitions:
       Value:
         type: string
     type: object
+  runtimepolicy.AdaptivePolicy:
+    properties:
+      cooldownSeconds:
+        type: integer
+      cpuQuota:
+        type: boolean
+      cpuThresholds:
+        items:
+          type: integer
+        type: array
+      cpuWeights:
+        type: boolean
+      intervalSeconds:
+        type: integer
+      memoryGrowth:
+        type: boolean
+      memoryReservation:
+        type: boolean
+      memoryThresholds:
+        items:
+          type: integer
+        type: array
+      minAvailableMiB:
+        type: integer
+      mode:
+        description: inherit, observe, static, hybrid
+        type: string
+      reserveCPU:
+        type: integer
+      reserveMemory:
+        type: integer
+      rules:
+        items:
+          $ref: '#/definitions/runtimepolicy.Rule'
+        type: array
+      samples:
+        type: integer
+      stepPercent:
+        type: integer
+    type: object
+  runtimepolicy.Rule:
+    properties:
+      adopt:
+        type: boolean
+      maxCPUPercent:
+        type: integer
+      maxMemoryPercent:
+        type: integer
+      minCPUPercent:
+        type: integer
+      priority:
+        description: critical, high, normal, low, background
+        type: string
+      scope:
+        description: stack, service or container
+        type: string
+      target:
+        description: project, project/service or exact name
+        type: string
+    type: object
   s3backup.Configuration:
     properties:
       bucketName:
@@ -7455,6 +7675,8 @@ definitions:
         type: string
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
+      RuntimeResourcePolicy:
+        $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:
         description: The interval in which environment(endpoint) snapshots are created
         example: 5m
@@ -19967,6 +20189,111 @@ paths:
       - ApiKeyAuth: []
       - jwt: []
       summary: update registry access for environment
+      tags:
+      - endpoints
+  /endpoints/{id}/resource-policy:
+    get:
+      operationId: EndpointResourcePolicy
+      parameters:
+      - description: Environment ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/adaptive.Status'
+        "400":
+          description: Invalid request
+        "403":
+          description: Administrator required
+        "409":
+          description: Revision conflict or unavailable host limits
+        "502":
+          description: Docker unavailable
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read Docker host resource policy and recent decisions
+      tags:
+      - endpoints
+    put:
+      consumes:
+      - application/json
+      operationId: EndpointResourcePolicyUpdate
+      parameters:
+      - description: Environment ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Resource policy request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/adaptive.Change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/adaptive.Status'
+        "400":
+          description: Invalid request
+        "403":
+          description: Administrator required
+        "409":
+          description: Revision conflict or unavailable host limits
+        "502":
+          description: Docker unavailable
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Set Docker host resource policy
+      tags:
+      - endpoints
+  /endpoints/{id}/resource-policy/rollback:
+    post:
+      consumes:
+      - application/json
+      operationId: EndpointResourcePolicyRollback
+      parameters:
+      - description: Environment ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Resource policy request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/adaptive.Rollback'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/adaptive.Status'
+        "400":
+          description: Invalid request
+        "403":
+          description: Administrator required
+        "409":
+          description: Revision conflict or unavailable host limits
+        "502":
+          description: Docker unavailable
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Restore safe runtime settings and switch to Observe Only
       tags:
       - endpoints
   /endpoints/{id}/settings:

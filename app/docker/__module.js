@@ -653,7 +653,7 @@ angular.module('portainer.docker', ['portainer.app', reactModule]).config([
     $stateRegistryProvider.register(docker);
     $stateRegistryProvider.register({
       name: 'docker.monitoring',
-      url: '/monitoring',
+      url: '/monitoring?resource',
       views: { 'content@': { component: 'environmentMonitoring' } },
     });
     $stateRegistryProvider.register(dashboard);

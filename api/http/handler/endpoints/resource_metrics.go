@@ -321,17 +321,8 @@ func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httpe
 		u.Memory.Total = resourcemetrics.Number(float64(info.MemTotal))
 	}
 	if root := localMetricsRoot(ep); root != "" && info.OSType == "linux" {
-		sample, err := m.cache.Get(ctx, m.key+"host:"+root, 30*time.Second, func() ([]byte, error) {
-			sampleCtx, sampleCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			defer sampleCancel()
-			hostUsage := resourcemetrics.Host(sampleCtx, root, info)
-			if sampleCtx.Err() != nil {
-				return nil, sampleCtx.Err()
-			}
-			return json.Marshal(hostUsage)
-		})
-		if err == nil {
-			_ = json.Unmarshal(sample.Data, &u)
+		if sample, err := h.localHostSample(ctx, root, info); err == nil {
+			u = sample
 		}
 	} else {
 		u.Notes = append(u.Notes, "Host usage requires a read-only Linux host metrics mount")

@@ -19,6 +19,8 @@ import { supportsNetworkMap } from '@/react/portainer/network-map/supportsNetwor
 import { PageHeader } from '@@/PageHeader';
 import { Link } from '@@/Link';
 
+import { ResourcePolicy } from './ResourcePolicy/ResourcePolicy';
+import { useResourcePolicy } from './ResourcePolicy/useResourcePolicy';
 import { ArchiveSummary } from './ArchiveSummary';
 import { formatMetric } from './MiniMetric';
 import { Metric, ResourceUsage } from './types';
@@ -739,6 +741,7 @@ function Monitor({ env, admin }: { env: Environment; admin: boolean }) {
   const [interval, setIntervalMs] = useState(minimumDelay);
   const online = env.Status === EnvironmentStatus.Up;
   const host = useMetrics(env.Id, online, interval);
+  const policy = useResourcePolicy(env.Id, online && admin, interval);
   const loads = useMetrics<Batch>(
     env.Id,
     online && tab !== 'Storage',
@@ -773,7 +776,9 @@ function Monitor({ env, admin }: { env: Environment; admin: boolean }) {
         host.dataUpdatedAt,
         host.errorUpdatedAt,
         loads.dataUpdatedAt,
-        loads.errorUpdatedAt
+        loads.errorUpdatedAt,
+        policy.query.dataUpdatedAt,
+        policy.query.errorUpdatedAt
       ) >=
     minimumDelay;
   return (
@@ -802,10 +807,16 @@ function Monitor({ env, admin }: { env: Environment; admin: boolean }) {
                 type="button"
                 className="btn btn-default"
                 disabled={
-                  !online || !ready || host.isFetching || loads.isFetching
+                  !online ||
+                  !ready ||
+                  host.isFetching ||
+                  loads.isFetching ||
+                  policy.query.isFetching ||
+                  policy.mutation.isLoading
                 }
                 onClick={() => {
                   host.refresh();
+                  if (admin) policy.query.refresh();
                   if (tab !== 'Storage') loads.refresh();
                 }}
               >
@@ -847,6 +858,14 @@ function Monitor({ env, admin }: { env: Environment; admin: boolean }) {
             </p>
           )}
         </section>
+        {admin && online && (
+          <ResourcePolicy
+            id={env.Id}
+            host={data}
+            workloads={batch?.containers || []}
+            source={policy}
+          />
+        )}
         <div className={styles.tabs}>
           {['Overview', 'Top services', 'Containers', 'Storage'].map((name) => (
             <button

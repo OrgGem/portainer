@@ -8,6 +8,7 @@ import (
 	"path"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/http/proxy"
 	"github.com/portainer/portainer/api/logs"
@@ -66,9 +67,10 @@ func (manager *ComposeStackManager) Up(ctx context.Context, stack *portainer.Sta
 		}
 	}
 	if err = manager.deployer.Deploy(ctx, filePaths, libstack.DeployOptions{
-		ConfigOnly:    options.ConfigOnly,
-		ServiceImages: options.ServiceImages,
-		VaultEnv:      options.VaultEnv,
+		SkipRuntimePolicy: !runtimepolicy.Eligible(endpoint),
+		ConfigOnly:        options.ConfigOnly,
+		ServiceImages:     options.ServiceImages,
+		VaultEnv:          options.VaultEnv,
 		Options: libstack.Options{
 			WorkingDir:  stack.ProjectPath,
 			EnvFilePath: envFilePath,

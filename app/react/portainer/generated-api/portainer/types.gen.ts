@@ -4,6 +4,69 @@ export type ClientOptions = {
   baseURL: `${string}://${string}/api` | (string & {});
 };
 
+export type AdaptiveChange = {
+  policy: RuntimepolicyAdaptivePolicy;
+  revision: number;
+};
+
+export type AdaptiveEvent = {
+  action?: string;
+  at?: string;
+  message?: string;
+  name?: string;
+};
+
+export type AdaptiveLimits = {
+  cpuPeriod?: number;
+  cpuQuota?: number;
+  cpuShares?: number;
+  memory?: number;
+  memoryReservation?: number;
+  memorySwap?: number;
+  nanoCPUs?: number;
+};
+
+export type AdaptiveRollback = {
+  revision: number;
+};
+
+export type AdaptiveSample = {
+  at?: string;
+  availableMiB?: number;
+  cpu?: number;
+  memory?: number;
+  memoryPSI?: number;
+  oomKills?: number;
+  /**
+   * normal, elevated, high, critical, unavailable
+   */
+  pressure?: string;
+};
+
+export type AdaptiveStatus = {
+  canRollback?: boolean;
+  history?: Array<AdaptiveEvent>;
+  message?: string;
+  ownerId?: number;
+  policy?: RuntimepolicyAdaptivePolicy;
+  revision?: number;
+  sample?: AdaptiveSample;
+  supported?: boolean;
+  workloads?: Array<AdaptiveWorkload>;
+};
+
+export type AdaptiveWorkload = {
+  current?: AdaptiveLimits;
+  id?: string;
+  managed?: boolean;
+  name?: string;
+  priority?: string;
+  proposed?: AdaptiveLimits;
+  reason?: string;
+  service?: string;
+  stack?: string;
+};
+
 export type AuthAuthenticatePayload = {
   /**
    * Password
@@ -3881,6 +3944,38 @@ export type PortainerRole = {
   StandalonePolicy?: PortainerStandaloneRolePolicy;
 };
 
+export type PortainerRuntimeResourcePolicy = {
+  /**
+   * Per-container CPU ceiling as a percentage of the host.
+   */
+  CPUPercent?: number;
+  /**
+   * Writable layer quota in MiB per container. Use 0 to disable or at least 64 to enable.
+   */
+  DiskLimitMiB?: number;
+  Enabled?: boolean;
+  /**
+   * Shared CPU budget across managed containers on one Docker host.
+   */
+  HostCPUPercent?: number;
+  /**
+   * Shared writable layer budget in MiB. A nonzero budget requires a per-container quota.
+   */
+  HostDiskMiB?: number;
+  /**
+   * Shared RAM budget across managed containers on one Docker host.
+   */
+  HostMemoryPercent?: number;
+  /**
+   * Maximum size of each local or json-file log file in MiB. Use 0 to leave rotation unchanged.
+   */
+  LogSizeMiB?: number;
+  /**
+   * Per-container RAM ceiling as a percentage of the host.
+   */
+  MemoryPercent?: number;
+};
+
 export type PortainerSslSettings = {
   caCertPath?: string;
   certPath?: string;
@@ -3972,6 +4067,7 @@ export type PortainerSettings = {
    */
   LogoURL?: string;
   OAuthSettings?: PortainerOAuthSettings;
+  RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created
    */
@@ -5351,6 +5447,46 @@ export type RuntimeoptionsVariable = {
   Value?: string;
 };
 
+export type RuntimepolicyAdaptivePolicy = {
+  cooldownSeconds?: number;
+  cpuQuota?: boolean;
+  cpuThresholds?: Array<number>;
+  cpuWeights?: boolean;
+  intervalSeconds?: number;
+  memoryGrowth?: boolean;
+  memoryReservation?: boolean;
+  memoryThresholds?: Array<number>;
+  minAvailableMiB?: number;
+  /**
+   * inherit, observe, static, hybrid
+   */
+  mode?: string;
+  reserveCPU?: number;
+  reserveMemory?: number;
+  rules?: Array<RuntimepolicyRule>;
+  samples?: number;
+  stepPercent?: number;
+};
+
+export type RuntimepolicyRule = {
+  adopt?: boolean;
+  maxCPUPercent?: number;
+  maxMemoryPercent?: number;
+  minCPUPercent?: number;
+  /**
+   * critical, high, normal, low, background
+   */
+  priority?: string;
+  /**
+   * stack, service or container
+   */
+  scope?: string;
+  /**
+   * project, project/service or exact name
+   */
+  target?: string;
+};
+
 export type S3BackupConfiguration = {
   bucketName?: string;
   dailyTime?: string;
@@ -5522,6 +5658,7 @@ export type SettingsSettingsUpdatePayload = {
    */
   LogoURL?: string;
   OAuthSettings?: PortainerOAuthSettings;
+  RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created
    */
@@ -17615,6 +17752,135 @@ export type EndpointRegistryAccessResponses = {
 
 export type EndpointRegistryAccessResponse =
   EndpointRegistryAccessResponses[keyof EndpointRegistryAccessResponses];
+
+export type EndpointResourcePolicyData = {
+  body?: never;
+  path: {
+    /**
+     * Environment ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/resource-policy';
+};
+
+export type EndpointResourcePolicyErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Administrator required
+   */
+  403: unknown;
+  /**
+   * Revision conflict or unavailable host limits
+   */
+  409: unknown;
+  /**
+   * Docker unavailable
+   */
+  502: unknown;
+};
+
+export type EndpointResourcePolicyResponses = {
+  /**
+   * OK
+   */
+  200: AdaptiveStatus;
+};
+
+export type EndpointResourcePolicyResponse =
+  EndpointResourcePolicyResponses[keyof EndpointResourcePolicyResponses];
+
+export type EndpointResourcePolicyUpdateData = {
+  /**
+   * Resource policy request
+   */
+  body: AdaptiveChange;
+  path: {
+    /**
+     * Environment ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/resource-policy';
+};
+
+export type EndpointResourcePolicyUpdateErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Administrator required
+   */
+  403: unknown;
+  /**
+   * Revision conflict or unavailable host limits
+   */
+  409: unknown;
+  /**
+   * Docker unavailable
+   */
+  502: unknown;
+};
+
+export type EndpointResourcePolicyUpdateResponses = {
+  /**
+   * OK
+   */
+  200: AdaptiveStatus;
+};
+
+export type EndpointResourcePolicyUpdateResponse =
+  EndpointResourcePolicyUpdateResponses[keyof EndpointResourcePolicyUpdateResponses];
+
+export type EndpointResourcePolicyRollbackData = {
+  /**
+   * Resource policy request
+   */
+  body: AdaptiveRollback;
+  path: {
+    /**
+     * Environment ID
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/resource-policy/rollback';
+};
+
+export type EndpointResourcePolicyRollbackErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Administrator required
+   */
+  403: unknown;
+  /**
+   * Revision conflict or unavailable host limits
+   */
+  409: unknown;
+  /**
+   * Docker unavailable
+   */
+  502: unknown;
+};
+
+export type EndpointResourcePolicyRollbackResponses = {
+  /**
+   * OK
+   */
+  200: AdaptiveStatus;
+};
+
+export type EndpointResourcePolicyRollbackResponse =
+  EndpointResourcePolicyRollbackResponses[keyof EndpointResourcePolicyRollbackResponses];
 
 export type EndpointSettingsUpdateData = {
   /**

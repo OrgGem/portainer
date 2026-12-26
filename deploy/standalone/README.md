@@ -20,6 +20,9 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.5. Để thử 
 - Tùy chỉnh tên, logo, favicon, màu, font và bố cục tại **Settings → Appearance**.
   Xem [hướng dẫn Appearance](../../docs/customization/appearance.md).
 
+- [Container resource limits](RUNTIME-LIMITS.md) cho phép admin tự động giới hạn CPU, RAM, lớp ghi và log Docker khi tạo container hay deploy Compose. Ngân sách dùng chung theo Docker host trên Local và Agent. Mặc định tắt.
+
+- [Bảo vệ tài nguyên Docker host](ADAPTIVE-RESOURCES.md) hướng dẫn Observe Only, Static, Hybrid, điều chỉnh CPU/RAM và kiểm soát build tại Monitoring.
 - Chính sách build Compose được quản lý: tối đa 50% CPU/RAM mỗi Docker host,
   mặc định một build/lần. Tại **Settings → Compose build policy**, admin có thể
   cho phép host networking khi build hoặc chuyển sang legacy Compose build.

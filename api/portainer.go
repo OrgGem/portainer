@@ -1190,7 +1190,8 @@ type (
 
 	// Settings represents the application settings
 	Settings struct {
-		ComposeBuildPolicy *ComposeBuildPolicy `json:"ComposeBuildPolicy,omitempty"`
+		ComposeBuildPolicy    *ComposeBuildPolicy    `json:"ComposeBuildPolicy,omitempty"`
+		RuntimeResourcePolicy *RuntimeResourcePolicy `json:"RuntimeResourcePolicy,omitempty"`
 		// Appearance controls instance-wide branding and presentation.
 		Appearance *AppearanceSettings `json:"Appearance,omitempty"`
 		// URL to a logo that will be displayed on the login page as well as on top of the sidebar. Will use default Portainer logo when value is empty string

@@ -1,0 +1,35 @@
+import { Status } from './types';
+
+export const mockStatus: Status = {
+  revision: 7,
+  ownerId: 1,
+  supported: true,
+  canRollback: false,
+  message: '',
+  sample: {
+    at: '2026-10-04T03:02:01Z',
+    pressure: 'normal',
+    availableMiB: 1536,
+    cpu: 20,
+    memory: 75,
+  },
+  workloads: [],
+  history: [],
+  policy: {
+    mode: 'observe',
+    reserveCPU: 20,
+    reserveMemory: 20,
+    minAvailableMiB: 1024,
+    intervalSeconds: 30,
+    cooldownSeconds: 180,
+    stepPercent: 10,
+    samples: 3,
+    cpuWeights: true,
+    cpuQuota: true,
+    memoryReservation: true,
+    memoryGrowth: false,
+    cpuThresholds: [70, 85, 95],
+    memoryThresholds: [75, 85, 92],
+    rules: [],
+  },
+};

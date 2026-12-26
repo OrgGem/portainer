@@ -5,6 +5,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/docker/adaptive"
 	dockerclient "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
 	"github.com/portainer/portainer/api/http/proxy"
@@ -55,6 +56,7 @@ type Handler struct {
 	PullLimitCheckDisabled bool
 	LogTargets             logexport.TopologyTargets
 	resourceMetrics        *resourcemetrics.Cache
+	Adaptive               *adaptive.Controller
 	workloadSamples        workloadCache
 	observations           observationReads
 }
@@ -68,6 +70,9 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 		observations:    observationReads{slots: make(chan struct{}, 6)},
 	}
 
+	h.Handle("/endpoints/{id}/resource-policy", bouncer.AdminAccess(httperror.LoggerHandler(h.endpointResourcePolicy))).Methods(http.MethodGet)
+	h.Handle("/endpoints/{id}/resource-policy", bouncer.AdminAccess(httperror.LoggerHandler(h.endpointResourcePolicyUpdate))).Methods(http.MethodPut)
+	h.Handle("/endpoints/{id}/resource-policy/rollback", bouncer.AdminAccess(httperror.LoggerHandler(h.endpointResourcePolicyRollback))).Methods(http.MethodPost)
 	h.Handle("/endpoints/{id}/traffic/operations/{operationID}", bouncer.AdminAccess(httperror.LoggerHandler(h.trafficAPI))).Methods(http.MethodGet)
 	for path, methods := range map[string][]string{
 		"gateway|images|stats|revisions|summary": {"GET"}, "routes": {"GET", "PUT"}, "gateway/actions|preview|apply|rollback": {"POST"},

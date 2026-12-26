@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { HttpResponse } from 'msw';
 import { vi } from 'vitest';
 
+import { createMockUser } from '@/react-tools/test-mocks';
 import { http, server } from '@/setup-tests/server';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
 import { withTestRouter } from '@/react/test-utils/withRouter';
@@ -10,6 +11,7 @@ import { withUserProvider } from '@/react/test-utils/withUserProvider';
 
 import { GlobalMonitoring, EnvironmentMonitoring } from './Monitoring';
 import { Workload, top } from './workloads';
+import { mockStatus } from './ResourcePolicy/mockStatus';
 
 vi.mock('@/react/hooks/useCurrentEnvironment', () => ({
   useCurrentEnvironment: () => ({
@@ -106,6 +108,7 @@ test('global page samples visible Docker hosts only, filters groups and never re
 test('overview, rankings and storage use one host sample and one authorized batch', async () => {
   let hosts = 0;
   let workloads = 0;
+  let policies = 0;
   server.use(
     http.get('/api/endpoints/1/metrics', () => {
       hosts += 1;
@@ -117,6 +120,10 @@ test('overview, rankings and storage use one host sample and one authorized batc
         sampledAt: new Date().toISOString(),
         containers: [item('db-1', 'orders', 2), item('db-2', 'orders', 1)],
       });
+    }),
+    http.get('/api/endpoints/1/resource-policy', () => {
+      policies += 1;
+      return HttpResponse.json(mockStatus);
     }),
     http.get('/api/stacks/log-mappings/collector', () =>
       HttpResponse.json({ ContainerID: 'test', SyncState: 'Synced' })
@@ -138,4 +145,31 @@ test('overview, rankings and storage use one host sample and one authorized batc
   expect(screen.getByText('Refresh now')).toBeDisabled();
   expect(hosts).toBe(1);
   expect(workloads).toBe(1);
+  expect(policies).toBe(1);
+  expect(screen.getByText('Resource management')).toBeVisible();
+});
+
+test('regular users cannot see or fetch the resource policy', async () => {
+  let requests = 0;
+  server.use(
+    http.get('/api/endpoints/1/metrics', () => HttpResponse.json(sample())),
+    http.get('/api/endpoints/1/monitoring/metrics', () =>
+      HttpResponse.json({
+        sampledAt: new Date().toISOString(),
+        containers: [item('db', 'orders', 1)],
+      })
+    ),
+    http.get('/api/endpoints/1/resource-policy', () => {
+      requests += 1;
+      return HttpResponse.json(mockStatus);
+    })
+  );
+  const View = withUserProvider(
+    withTestQueryProvider(withTestRouter(EnvironmentMonitoring)),
+    createMockUser({ Role: 2 })
+  );
+  render(<View />);
+  expect(await screen.findByText('1.000')).toBeVisible();
+  expect(screen.queryByText('Resource management')).not.toBeInTheDocument();
+  expect(requests).toBe(0);
 });

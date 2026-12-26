@@ -26,6 +26,7 @@ import (
 	"github.com/docker/docker/errdefs"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/pkg/libstack"
 	"github.com/rs/zerolog/log"
 )
@@ -427,6 +428,11 @@ func (c *ComposeDeployer) build(ctx context.Context, cli *command.DockerCli, ser
 			return cleanup, err
 		}
 	}
+	if runtimepolicy.HasGates() {
+		if err := runtimepolicy.CheckUnmanagedBuild(ctx, cli.Client()); err != nil {
+			return nil, err
+		}
+	}
 	return buildAndPinImages(ctx, cli, service, project, api.BuildOptions{})
 }
 
@@ -521,6 +527,9 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 	q := value.(*hostBuildQueue)
 	log.Info().Str("host", info.ID).Str("stack", project.Name).Msg("Waiting for managed Compose build slot")
 	readPolicy := func() (portainer.ComposeBuildPolicy, error) {
+		if err := runtimepolicy.WaitBuild(ctx, info.ID); err != nil {
+			return portainer.ComposeBuildPolicy{}, err
+		}
 		policy, err := c.buildPolicy()
 		if err != nil {
 			return policy, err
@@ -547,7 +556,31 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 		}
 		return calculateBuildBudgetFromAvailable(info, policy, availableBytes)
 	}
+	// Hold the shared builder reservation through Build, including startup
+	// failures. Never reserve while queued behind another job.
+	var releaseResources, release func()
+	defer func() {
+		if releaseResources != nil {
+			releaseResources()
+		}
+		if release != nil {
+			release()
+		}
+	}()
 	release, p, b, err := q.acquireWithBudget(ctx, readPolicy, info, resolveBudget, func(policy portainer.ComposeBuildPolicy, b buildBudget, first bool) error {
+		var runtime portainer.RuntimeResourcePolicy
+		var err error
+		if runtimepolicy.HasGates() {
+			runtime, err = c.runtimePolicy()
+			if err != nil {
+				return err
+			}
+		}
+		// CPU period below is 100000 microseconds.
+		releaseResources, err = runtimepolicy.ReserveBuild(ctx, cli.Client(), info, runtime, b.Quota*10000, b.Memory)
+		if err != nil {
+			return err
+		}
 		ng.Nodes[0].DriverOpts = map[string]string{
 			"image": managedBuildkitImage, "cpu-period": "100000", "cpu-quota": strconv.FormatInt(b.Quota, 10),
 			"memory": strconv.FormatInt(b.Memory, 10), "memory-swap": strconv.FormatInt(b.Memory, 10),
@@ -565,7 +598,6 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 	if err != nil {
 		return nil, fmt.Errorf("unable to enforce Compose build policy: %w", err)
 	}
-	defer release()
 	log.Info().
 		Str("host", info.ID).
 		Int("cpuPercent", p.CPUPercent).

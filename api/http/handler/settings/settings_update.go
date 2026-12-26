@@ -24,7 +24,8 @@ import (
 )
 
 type settingsUpdatePayload struct {
-	ComposeBuildPolicy *portainer.ComposeBuildPolicy
+	ComposeBuildPolicy    *portainer.ComposeBuildPolicy
+	RuntimeResourcePolicy *portainer.RuntimeResourcePolicy
 	// Appearance is replaced as a complete object when supplied.
 	Appearance *portainer.AppearanceSettings
 	// URL to a logo that will be displayed on the login page as well as on top of the sidebar. Will use default Portainer logo when value is empty string
@@ -71,6 +72,11 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 	}
 	if payload.ComposeBuildPolicy != nil {
 		if err := payload.ComposeBuildPolicy.Validate(); err != nil {
+			return err
+		}
+	}
+	if payload.RuntimeResourcePolicy != nil {
+		if err := payload.RuntimeResourcePolicy.Validate(); err != nil {
 			return err
 		}
 	}
@@ -169,6 +175,10 @@ func (handler *Handler) updateSettings(tx dataservices.DataStoreTx, payload sett
 	if payload.ComposeBuildPolicy != nil {
 		normalized := payload.ComposeBuildPolicy.Normalized()
 		settings.ComposeBuildPolicy = &normalized
+	}
+	if payload.RuntimeResourcePolicy != nil {
+		normalized := payload.RuntimeResourcePolicy.Normalized()
+		settings.RuntimeResourcePolicy = &normalized
 	}
 	if payload.Appearance != nil {
 		settings.Appearance = payload.Appearance

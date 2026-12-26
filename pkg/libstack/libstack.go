@@ -105,6 +105,8 @@ type Options struct {
 
 type DeployOptions struct {
 	Options
+	// SkipRuntimePolicy excludes endpoint types outside the managed Docker runtime.
+	SkipRuntimePolicy bool
 	// VaultEnv is applied to service environments only during this deployment.
 	VaultEnv      map[string]map[string]string
 	ConfigOnly    bool

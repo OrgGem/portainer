@@ -187,6 +187,9 @@ func (server *Server) Start(ctx context.Context) error {
 	endpointHandler.SnapshotService = server.SnapshotService
 	endpointHandler.K8sClientFactory = server.KubernetesClientFactory
 	endpointHandler.DockerClientFactory = server.DockerClientFactory
+	if err := endpointHandler.StartResourcePolicies(ctx); err != nil {
+		return err
+	}
 	endpointHandler.ReverseTunnelService = server.ReverseTunnelService
 	endpointHandler.ComposeStackManager = server.ComposeStackManager
 	endpointHandler.AuthorizationService = server.AuthorizationService

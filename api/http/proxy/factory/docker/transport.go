@@ -233,7 +233,19 @@ func (transport *Transport) executeDockerRequest(request *http.Request) (*http.R
 		return transport.handleLocalVolumeBrowse(request)
 	}
 
+	admission, err := transport.prepareRuntimeRequest(request)
+	if err != nil {
+		return textError(http.StatusConflict, "Container resource policy: "+err.Error())
+	}
+	if admission != nil {
+		defer admission.Close()
+	}
+
 	response, err := transport.HTTPTransport.RoundTrip(request)
+	if admission != nil && (err != nil || (response.StatusCode >= 200 && response.StatusCode < 300)) {
+		// A lost response can still mean Docker created the container.
+		admission.Commit()
+	}
 
 	if transport.endpoint.Type != portainer.EdgeAgentOnDockerEnvironment {
 		return response, err

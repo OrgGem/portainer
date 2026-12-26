@@ -1,4 +1,11 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 
 import axios from '@/portainer/services/axios/axios';
@@ -74,7 +81,11 @@ export function useMetrics<T = ResourceUsage>(
   interval = minimumDelay,
   containerId?: string,
   node?: string,
-  view?: 'inventory' | 'workloads' | `/stacks/log-mappings/${string}`
+  view?:
+    | 'inventory'
+    | 'workloads'
+    | `/endpoints/${number}/resource-policy`
+    | `/stacks/log-mappings/${string}`
 ) {
   const user = useContext(UserContext)?.user?.Id;
   const path =
@@ -181,5 +192,5 @@ export function useMetrics<T = ResourceUsage>(
     );
     return () => clearTimeout(timer);
   }, [enabled, visible, isFetching, end, interval, refetch, refresh]);
-  return { ...query, refresh: () => setRefresh(Date.now()) };
+  return { ...query, queryKey, refresh: () => setRefresh(Date.now()) };
 }

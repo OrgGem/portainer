@@ -7,6 +7,7 @@ import { trimContainerName } from '@/docker/filters/utils';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { useEnvironmentRegistries } from '@/react/portainer/environments/queries/useEnvironmentRegistries';
 import { Registry } from '@/react/portainer/registries/types/registry';
+import { ResourcePolicyLink } from '@/react/docker/components/ResourceUsage/ResourcePolicy/ResourcePolicyLink';
 import { NetworkMapLink } from '@/react/portainer/network-map/NetworkMapLink';
 
 import { PageHeader } from '@@/PageHeader';
@@ -62,7 +63,13 @@ export function ItemView() {
           containerName,
         ]}
       >
-        <NetworkMapLink kind="container" id={container.Id} />
+        <div className="flex flex-wrap items-center gap-2">
+          <NetworkMapLink kind="container" id={container.Id} />
+          <ResourcePolicyLink
+            scope="container"
+            target={trimContainerName(container.Name)}
+          />
+        </div>
       </PageHeader>
 
       <div className="mx-4 mb-4 space-y-4 [&>*]:block">

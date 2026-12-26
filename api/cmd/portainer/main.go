@@ -23,6 +23,7 @@ import (
 	"github.com/portainer/portainer/api/datastore/migrator"
 	"github.com/portainer/portainer/api/datastore/postinit"
 	"github.com/portainer/portainer/api/docker"
+	"github.com/portainer/portainer/api/docker/adaptive"
 	dockerclient "github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/exec"
 	"github.com/portainer/portainer/api/filesystem"
@@ -489,6 +490,9 @@ func buildServer(flags *portainer.CLIFlags, shutdownCtx context.Context, shutdow
 
 	reverseTunnelService.ProxyManager = proxyManager
 
+	if err := adaptive.PrimeGates(dataStore); err != nil {
+		log.Fatal().Err(err).Msg("failed to load Docker resource policies")
+	}
 	composeDeployer := compose.NewComposeDeployer()
 	composeDeployer.GetBuildPolicy = func() (portainer.ComposeBuildPolicy, error) {
 		settings, err := dataStore.Settings().Settings()
@@ -496,6 +500,13 @@ func buildServer(flags *portainer.CLIFlags, shutdownCtx context.Context, shutdow
 			return portainer.ComposeBuildPolicy{}, err
 		}
 		return settings.EffectiveComposeBuildPolicy(), nil
+	}
+	composeDeployer.GetRuntimePolicy = func() (portainer.RuntimeResourcePolicy, error) {
+		settings, err := dataStore.Settings().Settings()
+		if err != nil {
+			return portainer.RuntimeResourcePolicy{}, err
+		}
+		return settings.EffectiveRuntimeResourcePolicy(), nil
 	}
 
 	composeStackManager := exec.NewComposeStackManager(composeDeployer, proxyManager)

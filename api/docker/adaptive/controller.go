@@ -1,0 +1,315 @@
+package adaptive
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/system"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/docker"
+	"github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/api/docker/resourcemetrics"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/rs/zerolog/log"
+)
+
+var ErrConflict = errors.New("resource policy conflict")
+
+type engine interface {
+	runtimepolicy.Client
+	ContainerStatsOneShot(context.Context, string) (container.StatsResponseReader, error)
+	ContainerInspect(context.Context, string) (container.InspectResponse, error)
+	ContainerUpdate(context.Context, string, container.UpdateConfig) (container.UpdateResponse, error)
+	Close() error
+}
+
+type checkpoint struct {
+	Name              string
+	Original, Applied Limits
+	At                time.Time
+}
+
+type saved struct {
+	Owner    portainer.EndpointID
+	Revision int64
+	Policy   runtimepolicy.AdaptivePolicy
+	History  []Event
+	Changes  map[string]checkpoint
+}
+
+type host struct {
+	mu sync.Mutex
+	saved
+	next          time.Time
+	count, cursor int
+	oom           *uint64
+	sample        Sample
+	workloads     []Workload
+	message       string
+}
+
+type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
+type Controller struct {
+	hosts     sync.Map // Docker daemon ID -> *host. Never hold a global lock over I/O.
+	open      func(*portainer.Endpoint) (engine, error)
+	endpoint  func(portainer.EndpointID) (*portainer.Endpoint, error)
+	read      Reader
+	save      func(string, saved) error
+	limits    func(*portainer.Endpoint) (portainer.RuntimeResourcePolicy, error)
+	collector func(portainer.EndpointID) (string, error)
+	wake      chan struct{}
+}
+
+const stateKey = "docker-resource-policies-v1"
+
+func New(store dataservices.DataStore, factory *client.ClientFactory, read Reader) (*Controller, error) {
+	c := &Controller{read: read, wake: make(chan struct{}, 1)}
+	c.endpoint = store.Endpoint().Endpoint
+	c.open = func(ep *portainer.Endpoint) (engine, error) {
+		timeout := 10 * time.Second
+		return factory.CreateClient(ep, "", &timeout)
+	}
+	c.limits = func(ep *portainer.Endpoint) (portainer.RuntimeResourcePolicy, error) {
+		return docker.RuntimePolicy(store, ep)
+	}
+	c.collector = func(id portainer.EndpointID) (string, error) {
+		var reg struct{ ContainerID string }
+		err := store.Connection().GetObject(portainer.LogExportBucket, portainer.LogCollectorKey(id), &reg)
+		if dataservices.IsErrObjectNotFound(err) {
+			return "", nil
+		}
+		return reg.ContainerID, err
+	}
+	c.save = func(id string, v saved) error {
+		return store.Connection().UpdateTx(func(tx portainer.Transaction) error {
+			states := map[string]saved{}
+			err := tx.GetObject("settings", []byte(stateKey), &states)
+			if err != nil && !dataservices.IsErrObjectNotFound(err) {
+				return err
+			}
+			states[id] = v
+			return tx.UpdateObject("settings", []byte(stateKey), &states)
+		})
+	}
+	states, err := load(store)
+	if err != nil {
+		return nil, err
+	}
+	for id, v := range states {
+		if v.Changes == nil {
+			v.Changes = map[string]checkpoint{}
+		}
+		c.hosts.Store(id, &host{saved: v})
+		runtimepolicy.SetGate(id, v.Policy, time.Time{}, "unavailable", 0)
+	}
+	return c, nil
+}
+
+func load(store dataservices.DataStore) (map[string]saved, error) {
+	states := map[string]saved{}
+	err := store.Connection().GetObject("settings", []byte(stateKey), &states)
+	if err != nil && !dataservices.IsErrObjectNotFound(err) {
+		return nil, err
+	}
+	for _, v := range states {
+		if err := v.Policy.Validate(); err != nil {
+			return nil, fmt.Errorf("stored Docker resource policy: %w", err)
+		}
+	}
+	return states, nil
+}
+
+// PrimeGates runs before background Git jobs are registered. An enforcing
+// policy cannot admit deployments until the new server has sampled the host.
+func PrimeGates(store dataservices.DataStore) error {
+	states, err := load(store)
+	if err != nil {
+		return err
+	}
+	for id, v := range states {
+		runtimepolicy.SetGate(id, v.Policy, time.Time{}, "unavailable", 0)
+	}
+	return nil
+}
+
+func (c *Controller) Run(ctx context.Context) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	slots := make(chan struct{}, 4)
+	for {
+		now := time.Now()
+		c.hosts.Range(func(key, value any) bool {
+			h := value.(*host)
+			if !h.mu.TryLock() {
+				return true
+			}
+			if h.Policy.Mode == "inherit" || now.Before(h.next) {
+				h.mu.Unlock()
+				return true
+			}
+			select {
+			case slots <- struct{}{}:
+				go func() {
+					defer func() { <-slots; h.mu.Unlock() }()
+					child, cancel := context.WithTimeout(ctx, 18*time.Second)
+					defer cancel()
+					c.tick(child, key.(string), h)
+					h.next = time.Now().Add(time.Duration(h.Policy.IntervalSeconds) * time.Second)
+				}()
+			default:
+				h.mu.Unlock()
+			}
+			return true
+		})
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-c.wake:
+		}
+	}
+}
+
+func (h *host) event(name, action, message string) {
+	if len(h.History) > 0 && h.History[0].Name == name && h.History[0].Action == action && h.History[0].Message == message {
+		return
+	}
+	h.History = append([]Event{{At: time.Now().UTC(), Name: name, Action: action, Message: message}}, h.History[:min(63, len(h.History))]...)
+}
+
+func (h *host) status(info system.Info) Status {
+	reason := unsupported(info)
+	p := h.Policy
+	p.Rules = append([]runtimepolicy.Rule{}, p.Rules...)
+	msg := h.message
+	if reason != "" {
+		msg = reason + " " + msg
+	}
+	return Status{Policy: p, Revision: h.Revision, OwnerID: int(h.Owner), Supported: reason == "", Message: msg, Sample: h.sample,
+		Workloads: append([]Workload{}, h.workloads...), History: append([]Event{}, h.History...), CanRollback: len(h.Changes) != 0}
+}
+
+func enforcing(p runtimepolicy.AdaptivePolicy) bool { return p.Mode == "hybrid" || p.Mode == "static" }
+
+// Request resolves aliases to the daemon before reading a policy. Only the
+// background sampler changes running containers, except for explicit rollback.
+func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change *Change, rollback bool) (Status, error) {
+	if !runtimepolicy.Eligible(ep) {
+		return Status{}, ErrConflict
+	}
+	cli, err := c.open(ep)
+	if err != nil {
+		return Status{}, err
+	}
+	defer cli.Close()
+	info, err := cli.Info(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if info.ID == "" || info.OSType != "linux" || (info.Swarm.LocalNodeState != "" && info.Swarm.LocalNodeState != "inactive") {
+		return Status{}, fmt.Errorf("%w: select a standalone Linux Docker host", ErrConflict)
+	}
+	entry, _ := c.hosts.LoadOrStore(info.ID, &host{saved: saved{Policy: runtimepolicy.DefaultAdaptivePolicy(), Changes: map[string]checkpoint{}}})
+	h := entry.(*host)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if change == nil {
+		return h.status(info), nil
+	}
+	if change.Revision != h.Revision {
+		return Status{}, fmt.Errorf("%w: reload the latest policy before saving", ErrConflict)
+	}
+	p := change.Policy
+	if rollback {
+		p = h.Policy
+		p.Mode = "observe"
+	}
+	if err := p.Validate(); err != nil {
+		return Status{}, err
+	}
+	if enforcing(p) {
+		if reason := unsupported(info); reason != "" {
+			return Status{}, fmt.Errorf("%w: %s", ErrConflict, reason)
+		}
+		if (int64(p.MinAvailableMiB) << 20) >= info.MemTotal {
+			return Status{}, fmt.Errorf("%w: minimum available RAM must be below host capacity", ErrConflict)
+		}
+		// An unverified host feed would keep the deployment gate closed indefinitely.
+		if h.sample.Pressure == "" || h.sample.Pressure == "unavailable" || h.Owner != ep.ID || time.Since(h.sample.At) > time.Duration(h.Policy.IntervalSeconds+45)*time.Second {
+			return Status{}, fmt.Errorf("%w: save Observe Only and wait for fresh host metrics on this environment first", ErrConflict)
+		}
+	}
+	release, err := runtimepolicy.LockHost(ctx, info.ID)
+	if err != nil {
+		return Status{}, err
+	}
+	defer release()
+	old := h.saved
+	h.Policy = p
+	h.Owner = ep.ID
+	h.Revision++
+	h.event("Host", "policy", "Mode set to "+p.Mode)
+	if err := c.save(info.ID, h.saved); err != nil {
+		h.saved = old
+		return Status{}, err
+	}
+	h.count = 0
+	h.workloads = nil
+	h.message = ""
+	if h.Policy.Mode == "inherit" {
+		h.sample = Sample{}
+		h.oom = nil
+		h.next = time.Time{}
+	}
+	if old.Owner != ep.ID {
+		h.sample = Sample{}
+		h.oom = nil
+		h.next = time.Time{}
+	}
+	if enforcing(p) {
+		h.message = "Waiting for the next sample. New admissions are held."
+	}
+	runtimepolicy.SetGate(info.ID, p, time.Time{}, "unavailable", 0)
+	if rollback {
+		if err := c.restore(ctx, ep, info, h, cli); err != nil {
+			return Status{}, err
+		}
+	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return h.status(info), nil
+}
+
+func (c *Controller) tick(ctx context.Context, id string, h *host) {
+	original := h.saved
+	original.Changes = maps.Clone(h.Changes)
+	err := c.sample(ctx, id, h)
+	if err != nil {
+		h.sample = Sample{Pressure: "unavailable"}
+		h.count = 0
+		h.workloads = nil
+		h.message = "Host data unavailable. Automatic updates are paused."
+		if enforcing(h.Policy) {
+			h.message += " New admissions are held."
+		}
+		h.event("Host", "paused", h.message)
+		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
+		log.Debug().Err(err).Int("endpoint", int(h.Owner)).Msg("Docker resource sample unavailable")
+	}
+	if !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
+		if err := c.save(id, h.saved); err != nil {
+			runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
+			h.message = "Cannot persist resource history. Check Portainer storage."
+			log.Error().Err(err).Msg("Docker resource history write failed")
+		}
+	}
+}

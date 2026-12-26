@@ -171,6 +171,18 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 			project.Services[name] = service
 		}
 
+		if !options.SkipRuntimePolicy {
+			prune := opts.Create.RemoveOrphans && !opts.Create.IgnoreOrphans
+			admission, err := c.admitRuntime(ctx, cli, project, prune)
+			if err != nil {
+				return err
+			}
+			if admission != nil {
+				defer admission.Close()
+				// A partial Up failure may still leave some replicas running.
+				defer admission.Commit()
+			}
+		}
 		if err := composeService.Up(ctx, project, opts); err != nil {
 			if len(options.VaultEnv) != 0 {
 				// Docker or Compose may include escaped environment values in its

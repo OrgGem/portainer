@@ -2,6 +2,49 @@
 
 import * as z from 'zod';
 
+export const zAdaptiveEvent = z.object({
+  action: z.string().optional(),
+  at: z.string().optional(),
+  message: z.string().optional(),
+  name: z.string().optional(),
+});
+
+export const zAdaptiveLimits = z.object({
+  cpuPeriod: z.int().optional(),
+  cpuQuota: z.int().optional(),
+  cpuShares: z.int().optional(),
+  memory: z.int().optional(),
+  memoryReservation: z.int().optional(),
+  memorySwap: z.int().optional(),
+  nanoCPUs: z.int().optional(),
+});
+
+export const zAdaptiveRollback = z.object({
+  revision: z.int().gte(0),
+});
+
+export const zAdaptiveSample = z.object({
+  at: z.string().optional(),
+  availableMiB: z.int().optional(),
+  cpu: z.number().optional(),
+  memory: z.number().optional(),
+  memoryPSI: z.number().optional(),
+  oomKills: z.int().optional(),
+  pressure: z.string().optional(),
+});
+
+export const zAdaptiveWorkload = z.object({
+  current: zAdaptiveLimits.optional(),
+  id: z.string().optional(),
+  managed: z.boolean().optional(),
+  name: z.string().optional(),
+  priority: z.string().optional(),
+  proposed: zAdaptiveLimits.optional(),
+  reason: z.string().optional(),
+  service: z.string().optional(),
+  stack: z.string().optional(),
+});
+
 export const zAuthAuthenticatePayload = z.object({
   Password: z.string(),
   Username: z.string(),
@@ -2043,6 +2086,17 @@ export const zPortainerResourceControlType = z.union([
   z.literal(9),
 ]);
 
+export const zPortainerRuntimeResourcePolicy = z.object({
+  CPUPercent: z.int().gte(1).lte(100).optional(),
+  DiskLimitMiB: z.int().gte(0).lte(1048576).optional(),
+  Enabled: z.boolean().optional(),
+  HostCPUPercent: z.int().gte(1).lte(100).optional(),
+  HostDiskMiB: z.int().gte(0).lte(16777216).optional(),
+  HostMemoryPercent: z.int().gte(1).lte(100).optional(),
+  LogSizeMiB: z.int().gte(0).lte(1024).optional(),
+  MemoryPercent: z.int().gte(1).lte(100).optional(),
+});
+
 export const zPortainerSslSettings = z.object({
   caCertPath: z.string().optional(),
   certPath: z.string().optional(),
@@ -2287,6 +2341,7 @@ export const zPortainerSettings = z.object({
   LDAPSettings: zPortainerLdapSettings.optional(),
   LogoURL: z.string().optional(),
   OAuthSettings: zPortainerOAuthSettings.optional(),
+  RuntimeResourcePolicy: zPortainerRuntimeResourcePolicy.optional(),
   SnapshotInterval: z.string().optional(),
   TemplatesURL: z.string().optional(),
   TrustOnFirstConnect: z.boolean().optional(),
@@ -2974,6 +3029,51 @@ export const zRuntimeoptionsOptions = z.object({
   NetworkID: z.string().optional(),
 });
 
+export const zRuntimepolicyRule = z.object({
+  adopt: z.boolean().optional(),
+  maxCPUPercent: z.int().optional(),
+  maxMemoryPercent: z.int().optional(),
+  minCPUPercent: z.int().optional(),
+  priority: z.string().optional(),
+  scope: z.string().optional(),
+  target: z.string().optional(),
+});
+
+export const zRuntimepolicyAdaptivePolicy = z.object({
+  cooldownSeconds: z.int().optional(),
+  cpuQuota: z.boolean().optional(),
+  cpuThresholds: z.array(z.int()).optional(),
+  cpuWeights: z.boolean().optional(),
+  intervalSeconds: z.int().optional(),
+  memoryGrowth: z.boolean().optional(),
+  memoryReservation: z.boolean().optional(),
+  memoryThresholds: z.array(z.int()).optional(),
+  minAvailableMiB: z.int().optional(),
+  mode: z.string().optional(),
+  reserveCPU: z.int().optional(),
+  reserveMemory: z.int().optional(),
+  rules: z.array(zRuntimepolicyRule).optional(),
+  samples: z.int().optional(),
+  stepPercent: z.int().optional(),
+});
+
+export const zAdaptiveChange = z.object({
+  policy: zRuntimepolicyAdaptivePolicy,
+  revision: z.int().gte(0),
+});
+
+export const zAdaptiveStatus = z.object({
+  canRollback: z.boolean().optional(),
+  history: z.array(zAdaptiveEvent).optional(),
+  message: z.string().optional(),
+  ownerId: z.int().optional(),
+  policy: zRuntimepolicyAdaptivePolicy.optional(),
+  revision: z.int().optional(),
+  sample: zAdaptiveSample.optional(),
+  supported: z.boolean().optional(),
+  workloads: z.array(zAdaptiveWorkload).optional(),
+});
+
 export const zS3BackupConfiguration = z.object({
   bucketName: z.string().optional(),
   dailyTime: z.string().optional(),
@@ -3051,6 +3151,7 @@ export const zSettingsSettingsUpdatePayload = z.object({
   LDAPSettings: zPortainerLdapSettings.optional(),
   LogoURL: z.string().optional(),
   OAuthSettings: zPortainerOAuthSettings.optional(),
+  RuntimeResourcePolicy: zPortainerRuntimeResourcePolicy.optional(),
   SnapshotInterval: z.string().optional(),
   TemplatesURL: z.string().optional(),
   TrustOnFirstConnect: z.boolean().optional(),
@@ -7077,6 +7178,43 @@ export const zEndpointRegistryAccessPath = z.object({
  * Success
  */
 export const zEndpointRegistryAccessResponse = z.void();
+
+export const zEndpointResourcePolicyPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zEndpointResourcePolicyResponse = zAdaptiveStatus;
+
+/**
+ * Resource policy request
+ */
+export const zEndpointResourcePolicyUpdateBody = zAdaptiveChange;
+
+export const zEndpointResourcePolicyUpdatePath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zEndpointResourcePolicyUpdateResponse = zAdaptiveStatus;
+
+/**
+ * Resource policy request
+ */
+export const zEndpointResourcePolicyRollbackBody = zAdaptiveRollback;
+
+export const zEndpointResourcePolicyRollbackPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zEndpointResourcePolicyRollbackResponse = zAdaptiveStatus;
 
 /**
  * Environment(Endpoint) details

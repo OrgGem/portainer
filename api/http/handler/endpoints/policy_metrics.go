@@ -1,0 +1,53 @@
+package endpoints
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/docker/docker/api/types/system"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/adaptive"
+	"github.com/portainer/portainer/api/docker/resourcemetrics"
+)
+
+func (h *Handler) StartResourcePolicies(ctx context.Context) error {
+	c, err := adaptive.New(h.DataStore, h.DockerClientFactory, h.policyMetrics)
+	if err != nil {
+		return err
+	}
+	h.Adaptive = c
+	go c.Run(ctx)
+	return nil
+}
+
+func (h *Handler) policyMetrics(ctx context.Context, ep *portainer.Endpoint, info system.Info) (resourcemetrics.Usage, error) {
+	if ep.Type == portainer.AgentOnDockerEnvironment {
+		return h.DockerClientFactory.AgentHostMetrics(ctx, ep)
+	}
+	root := localMetricsRoot(ep)
+	if root == "" {
+		return resourcemetrics.Usage{}, errors.New("missing local host metrics mount")
+	}
+	return h.localHostSample(ctx, root, resourcemetrics.Info{NCPU: info.NCPU, MemTotal: info.MemTotal, DockerRootDir: info.DockerRootDir})
+}
+
+// Local Host() contains no Docker workload data. Use one read-only host
+// sample across authorized monitoring viewers and the admission controller.
+func (h *Handler) localHostSample(ctx context.Context, root string, info resourcemetrics.Info) (resourcemetrics.Usage, error) {
+	sample, err := h.resourceMetrics.Get(ctx, "local-host:"+root, 30*time.Second, func() ([]byte, error) {
+		child, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		u := resourcemetrics.Host(child, root, info)
+		if err := child.Err(); err != nil {
+			return nil, err
+		}
+		return json.Marshal(u)
+	})
+	var u resourcemetrics.Usage
+	if err == nil {
+		err = json.Unmarshal(sample.Data, &u)
+	}
+	return u, err
+}

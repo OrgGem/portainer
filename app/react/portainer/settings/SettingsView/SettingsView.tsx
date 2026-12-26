@@ -18,6 +18,7 @@ import { KubeSettingsPanel } from './KubeSettingsPanel';
 import { SSLSettingsPanelWrapper } from './SSLSettingsPanel/SSLSettingsPanel';
 import { ExperimentalFeatures } from './ExperimentalFeatures';
 import { BuildPolicyPanel } from './BuildPolicyPanel';
+import { RuntimeResourcePolicyPanel } from './RuntimeResourcePolicyPanel';
 
 export function SettingsView() {
   const settingsQuery = useSettings();
@@ -49,6 +50,9 @@ export function SettingsView() {
             />
 
             <KubeSettingsPanel settings={settingsQuery.data} />
+            <RuntimeResourcePolicyPanel
+              policy={settingsQuery.data.RuntimeResourcePolicy}
+            />
             <BuildPolicyPanel policy={settingsQuery.data.ComposeBuildPolicy} />
           </>
         )}
