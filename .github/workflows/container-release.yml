@@ -119,6 +119,26 @@ jobs:
           go test -mod=readonly -count=1 -timeout=5m ./http/proxy ./http/handler/browse ./http/handler/host -run 'TestLocalProxyUpgrade|TestVolumeBrowser|TestDockerStorage|TestHost'
           go build -mod=readonly -o /dev/null ./cmd/agent
 
+  policy-race:
+    name: Check resource policy concurrency
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Test resource sampling, CPU recovery and concurrent deployments
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
+            ./api/docker/adaptive ./api/docker/runtimepolicy \
+            ./api/docker/resourcemetrics ./api/docker/client
+
   frontend:
     name: Validate frontend
     runs-on: ubuntu-24.04
@@ -167,7 +187,7 @@ jobs:
   publish:
     name: Publish ${{ matrix.component }} (linux/amd64)
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [backend, frontend]
+    needs: [backend, frontend, policy-race]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

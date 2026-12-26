@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15H
+# Bảo vệ tài nguyên Docker host · Phase 15A–15I.4
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -70,3 +70,10 @@ Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đ
 - Trong lúc thay thế, chỉ lượt đo ban đầu được trừ phần RAM của replica đang chạy. Lượt đo mới có thể rơi vào khoảng giữa lúc dừng và chạy lại. Portainer giữ đủ chỗ cho bản mới và cả trường hợp cần chạy lại bản cũ khi recreate thất bại, cho đến khi có mẫu sau thao tác.
 - Khi vượt ngân sách, service khởi tạo đã thoát cần có dung lượng để chạy lại. Hãy triển khai riêng các service đang chạy hoặc giảm tổng tài nguyên trước. **Inherit** vẫn tuân theo giới hạn chung nếu đã bật trong Settings.
 - Nếu nhiều nhãn cấp phát sai, có thể sửa lần lượt bằng **Recreate** dưới chính sách có số liệu hợp lệ. Container cần đang chạy và Docker phải xác nhận được trần CPU, RAM và lớp ghi nếu có quota. Không được tăng các trần này. Hãy kiểm tra dung lượng RAM khả dụng trước, vì nhãn lỗi không được dùng để trừ phần RAM đã đặt.
+
+## 15I · Kiểm tra khi thay container và chuyển đầu mối lấy mẫu
+
+- **15I.1 · RAM dự phòng.** Local và Agent ghi thời điểm lấy mẫu trước khi đọc RAM, rồi ghi thời điểm hoàn tất đo disk riêng. Một lượt quét disk chậm có thể kết thúc sau khi Docker đã chạy lại container. Trong trường hợp đó, Portainer vẫn giữ phần RAM cần cho lần thay thế cho đến khi có số đo RAM mới. Khi bật lại Static hoặc Hybrid, kể cả sau khi khởi động lại Server, Portainer đợi mẫu được lấy sau lúc bật bảo vệ trước khi cho phép cấp phát.
+- **15I.2 · Recreate.** Thay đổi RAM hoặc CPU shares không làm mất mức CPU trước khi bị giảm tạm thời. Portainer so sánh `NanoCPUs`, `CPUQuota` và `CPUPeriod` với lần áp dụng đã xác nhận. Thay đổi thủ công các trường này được giữ trong phạm vi trần hiện tại. Nếu cần phục hồi nhưng chưa đủ điều kiện, Portainer từ chối thao tác trước khi dừng container cũ. Chờ host trở lại Normal và kiểm tra lại ngân sách trước khi thử lại.
+- **15I.3 · Kiểm thử.** Job **Check resource policy concurrency** chạy trên GitHub Actions khi tạo PR vào nhánh này, đẩy code lên nhánh hoặc đẩy tag phát hành. Có thể chạy lại bằng `CGO_ENABLED=1 go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m ./api/docker/adaptive ./api/docker/runtimepolicy ./api/docker/resourcemetrics ./api/docker/client`. Test đọc mẫu Agent và kiểm tra Recreate trước bước dừng container nằm trong job backend.
+- **15I.4 · Chuyển Local và Agent.** Khi hai kết nối trỏ đến cùng Docker daemon, dùng **Observe Only** để chuyển đầu mối đo. Kiểm tra cả hai màn hình cho cùng revision và thời điểm mẫu. Đợi lần đo tiếp theo theo chu kỳ đã chọn, tối thiểu 30 giây. Khi Rollback và Recreate cùng xử lý một container, Recreate có thể yêu cầu thử lại sau khi Rollback hoàn tất. Kiểm tra **History** và trạng thái hiện tại trước khi thử lại.

@@ -109,6 +109,10 @@ func cpuTicks(b []byte) (total, idle uint64, err error) {
 }
 
 func Host(ctx context.Context, root string, info Info) Usage {
+	return sampleHost(ctx, root, info, readHost)
+}
+
+func sampleHost(ctx context.Context, root string, info Info, read func(string, string) ([]byte, error)) Usage {
 	u := Usage{SampledAt: time.Now().UTC(), CPU: Unknown("cores", "host CPU capacity"), Memory: Unknown("bytes", "host physical memory"), State: "host", Source: "Linux host (Docker VM when using Docker Desktop)", Mounts: []Mount{}, Notes: []string{}}
 	if info.NCPU > 0 {
 		u.CPU.Total = Number(float64(info.NCPU))
@@ -116,7 +120,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	if info.MemTotal > 0 {
 		u.Memory.Total = Number(float64(info.MemTotal))
 	}
-	first, e1 := readHost(root, "proc/stat")
+	first, e1 := read(root, "proc/stat")
 	timer := time.NewTimer(200 * time.Millisecond)
 	defer timer.Stop()
 	select {
@@ -125,7 +129,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 		return u
 	case <-timer.C:
 	}
-	second, e2 := readHost(root, "proc/stat")
+	second, e2 := read(root, "proc/stat")
 	a, ai, ea := cpuTicks(first)
 	b, bi, eb := cpuTicks(second)
 	if e1 == nil && e2 == nil && ea == nil && eb == nil && b > a && bi >= ai && b-a >= bi-ai && info.NCPU > 0 {
@@ -133,7 +137,10 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	} else {
 		u.Notes = append(u.Notes, "Host CPU counters unavailable")
 	}
-	mem, err := readHost(root, "proc/meminfo")
+	// Admission compares this timestamp with completed deployments. A
+	// replacement can finish while we are still reading pressure or mounts.
+	u.SampledAt = time.Now().UTC()
+	mem, err := read(root, "proc/meminfo")
 	if err == nil {
 		values := map[string]float64{}
 		for _, line := range strings.Split(string(mem), "\n") {
@@ -156,7 +163,7 @@ func Host(ctx context.Context, root string, info Info) Usage {
 		u.Notes = append(u.Notes, "Host memory counters unavailable")
 	}
 	readPressure(root, &u)
-	data, err := readHost(root, "proc/1/mountinfo")
+	data, err := read(root, "proc/1/mountinfo")
 	if err == nil {
 		u.Mounts = hostMounts(ctx, root, string(data))
 		prioritizeMounts(u.Mounts, info.DockerRootDir)
@@ -165,8 +172,8 @@ func Host(ctx context.Context, root string, info Info) Usage {
 	if len(u.Mounts) == 0 {
 		u.Notes = append(u.Notes, "Host mount capacity unavailable; enable the read-only host metrics mount")
 	}
-	u.SampledAt = time.Now().UTC()
-	u.StorageSampledAt = &u.SampledAt
+	storageAt := time.Now().UTC()
+	u.StorageSampledAt = &storageAt
 	return u
 }
 

@@ -22,13 +22,15 @@ import (
 
 func TestRuntimePolicyRecreate(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		full    bool
-		recover bool
+		name      string
+		full      bool
+		pressure  string
+		wantError string
 	}{
 		{name: "credits existing container"},
-		{name: "checks capacity before stop", full: true},
-		{name: "uses verified pre-throttle allocation", recover: true},
+		{name: "checks capacity before stop", full: true, wantError: "CPU budget"},
+		{name: "uses verified pre-throttle allocation", pressure: "normal"},
+		{name: "defers unsafe CPU recovery before stop", pressure: "high", wantError: "healthy and within budget"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
@@ -44,14 +46,15 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 					return
 				}
 				path := strings.TrimPrefix(r.URL.Path, "/v1.51")
-				if tc.full {
+				if tc.wantError != "" {
 					assert.Equal(t, http.MethodGet, r.Method, "a rejected recreate should not stop or change the old container")
 				}
 				switch path {
 				case "/containers/old/json", "/containers/new/json":
 					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
-					if tc.recover && path == "/containers/old/json" {
+					if tc.pressure != "" && path == "/containers/old/json" {
 						item.HostConfig.NanoCPUs = 50000000
+						item.HostConfig.MemoryReservation = 80 << 20
 					}
 					if path == "/containers/new/json" {
 						item.ID = "new"
@@ -75,6 +78,9 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 					assert.Equal(t, int64(200000000), payload.HostConfig.NanoCPUs)
 					assert.Equal(t, int64(160<<20), payload.HostConfig.Memory)
+					if tc.pressure != "" {
+						assert.Equal(t, int64(80<<20), payload.HostConfig.MemoryReservation)
+					}
 					assert.Equal(t, labels, payload.Labels)
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
@@ -85,18 +91,18 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 			}))
 			defer srv.Close()
 			svc := docker.NewContainerService(client.NewClientFactory(nil, nil), store)
-			if tc.recover {
+			if tc.pressure != "" {
 				a := runtimepolicy.DefaultAdaptivePolicy()
 				a.Mode = "hybrid"
-				runtimepolicy.SetGate(t.Name(), a, time.Now(), "normal", 1400)
+				runtimepolicy.SetGate(t.Name(), a, time.Now(), tc.pressure, 1400)
 				runtimepolicy.RememberManagedHost(t.Name())
 				t.Cleanup(func() { runtimepolicy.RemoveGate(t.Name()) })
 				svc.CPURecovery = &recreateBaseline{t}
 			}
 			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
-			if tc.full {
-				require.ErrorContains(t, err, "CPU budget")
+			if tc.wantError != "" {
+				require.ErrorContains(t, err, tc.wantError)
 				return
 			}
 			require.NoError(t, err)

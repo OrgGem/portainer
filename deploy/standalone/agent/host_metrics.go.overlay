@@ -26,7 +26,7 @@ func (h *Handler) hostMetrics(w http.ResponseWriter, r *http.Request) *httperror
 		return nil
 	}
 	s, err := hostSamples.Get(r.Context(), root, 30*time.Second, func() ([]byte, error) {
-		sampleCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
+		sampleCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resourcemetrics.HostSampleTimeout)
 		defer cancel()
 		cli, err := agentdocker.NewClient()
 		if err != nil {

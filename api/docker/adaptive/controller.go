@@ -60,16 +60,17 @@ type saved struct {
 type host struct {
 	mu sync.Mutex
 	saved
-	next      time.Time
-	cursor    int
-	streaks   [4]int
-	sourceAt  time.Time
-	retries   map[string]retryState
-	needsSave bool
-	oom       *uint64
-	sample    Sample
-	workloads []Workload
-	message   string
+	next          time.Time
+	cursor        int
+	streaks       [4]int
+	sourceAt      time.Time
+	enforcedSince time.Time // ignore observations taken while there was no admission gate
+	retries       map[string]retryState
+	needsSave     bool
+	oom           *uint64
+	sample        Sample
+	workloads     []Workload
+	message       string
 }
 
 type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
@@ -123,7 +124,12 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 		if v.Changes == nil {
 			v.Changes = map[string]checkpoint{}
 		}
-		c.hosts.Store(id, &host{saved: v})
+		h := &host{saved: v}
+		if enforcing(v.Policy) {
+			// A cached Agent observation can predate the server restart.
+			h.enforcedSince = time.Now()
+		}
+		c.hosts.Store(id, h)
 		if v.PreviouslyEnforced || enforcing(v.Policy) {
 			runtimepolicy.RememberManagedHost(id)
 		}
@@ -294,6 +300,9 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		h.next = time.Time{}
 	}
 	if enforcing(p) {
+		if !enforcing(old.Policy) {
+			h.enforcedSince = time.Now()
+		}
 		runtimepolicy.RememberManagedHost(info.ID)
 		h.message = "Waiting for the next sample. New admissions are held."
 	}

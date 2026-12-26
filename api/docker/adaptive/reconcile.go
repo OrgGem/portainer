@@ -42,6 +42,9 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 		return err
 	}
 	s := pressure(h.Policy, u, h.oom, info, time.Now())
+	if enforcing(h.Policy) && !s.At.After(h.enforcedSince) {
+		return errors.New("waiting for a new host sample after enabling resource protection")
+	}
 	if s.Pressure == "unavailable" || !s.At.After(h.sample.At) || !u.SourceSampledAt.IsZero() && u.SourceSampledAt.Equal(h.sourceAt) {
 		return errors.New("missing or stale Linux host counters")
 	}

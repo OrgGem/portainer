@@ -24,7 +24,20 @@ func (h *Handler) StartResourcePolicies(ctx context.Context) error {
 
 func (h *Handler) policyMetrics(ctx context.Context, ep *portainer.Endpoint, info system.Info) (resourcemetrics.Usage, error) {
 	if ep.Type == portainer.AgentOnDockerEnvironment {
-		return h.DockerClientFactory.AgentHostMetrics(ctx, ep)
+		u, err := h.DockerClientFactory.AgentHostMetrics(ctx, ep)
+		if err != nil {
+			return resourcemetrics.Usage{}, err
+		}
+		if u.SourceSampledAt.IsZero() {
+			return resourcemetrics.Usage{}, errors.New("missing comparable Agent sample time")
+		}
+		// Older Agents stamped the entire scan after reading storage. Their
+		// RAM read can predate that time by up to the full scan timeout.
+		// Compare the Agent timestamps before adjusting the server estimate.
+		if u.StorageSampledAt == nil || !u.StorageSampledAt.After(u.SourceSampledAt) {
+			u.SampledAt = u.SampledAt.Add(-resourcemetrics.HostSampleTimeout)
+		}
+		return u, nil
 	}
 	root := localMetricsRoot(ep)
 	if root == "" {
@@ -37,7 +50,7 @@ func (h *Handler) policyMetrics(ctx context.Context, ep *portainer.Endpoint, inf
 // sample across authorized monitoring viewers and the admission controller.
 func (h *Handler) localHostSample(ctx context.Context, root string, info resourcemetrics.Info) (resourcemetrics.Usage, error) {
 	sample, err := h.resourceMetrics.Get(ctx, "local-host:"+root, 30*time.Second, func() ([]byte, error) {
-		child, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		child, cancel := context.WithTimeout(context.WithoutCancel(ctx), resourcemetrics.HostSampleTimeout)
 		defer cancel()
 		u := resourcemetrics.Host(child, root, info)
 		if err := child.Err(); err != nil {

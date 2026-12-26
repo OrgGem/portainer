@@ -30,17 +30,25 @@ func (c *Controller) RecreateCPU(daemon, id string, hostConfig *container.HostCo
 		return 0, errors.New("wait for Docker to confirm the previous resource adjustment before recreating")
 	}
 	current := LimitsFrom(hostConfig)
-	if current != cp.Applied || cpuLimit(current) == 0 {
+	// Shares and memory can change independently of the throttle. Compare
+	// Docker's exact CPU settings, even if a different quota and period
+	// would give the same effective limit.
+	if current.NanoCPUs != cp.Applied.NanoCPUs || current.CPUQuota != cp.Applied.CPUQuota || current.CPUPeriod != cp.Applied.CPUPeriod {
+		return 0, nil
+	}
+	cpu := cpuLimit(current)
+	if cpu == 0 {
 		return 0, nil
 	}
 	target := cp.recoveryCPU()
 	if target == 0 {
 		return 0, errors.New("set a finite CPU ceiling and complete rollback before recreating this workload")
 	}
-	if target <= cpuLimit(current) {
+	if target <= cpu {
 		return 0, nil
 	}
-	if !enforcing(h.Policy) || h.sample.Pressure != "normal" || time.Since(h.sample.At) > time.Duration(h.Policy.IntervalSeconds+15)*time.Second {
+	age := time.Since(h.sample.At)
+	if !enforcing(h.Policy) || h.sample.Pressure != "normal" || age < -5*time.Second || age > time.Duration(h.Policy.IntervalSeconds+15)*time.Second {
 		return 0, errors.New("CPU is temporarily reduced. Wait for a healthy host or finish rollback before recreating")
 	}
 	return target, nil

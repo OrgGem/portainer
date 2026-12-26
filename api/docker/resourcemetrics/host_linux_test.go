@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
@@ -43,4 +45,30 @@ func TestCPUTicksExcludeGuestAndCountIOWaitIdle(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(360), total)
 	require.Equal(t, uint64(90), idle)
+}
+
+func TestHostMemorySamplePrecedesSlowStorage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var readMemory, handoff time.Time
+		u := sampleHost(t.Context(), t.TempDir(), Info{NCPU: 4}, func(_, name string) ([]byte, error) {
+			switch name {
+			case "proc/meminfo":
+				readMemory = time.Now().UTC()
+				time.Sleep(time.Millisecond)
+				return []byte("MemTotal: 10240000 kB\nMemAvailable: 3481600 kB\n"), nil
+			case "proc/1/mountinfo":
+				// Docker restarts the replacement after the RAM read,
+				// while a slow mount is still being sampled.
+				handoff = time.Now().UTC()
+				time.Sleep(3 * time.Second)
+			}
+			return nil, os.ErrNotExist
+		})
+		require.NotNil(t, u.Memory.Used)
+		require.EqualValues(t, 3400<<20, *u.Memory.Total-*u.Memory.Used)
+		require.Equal(t, readMemory, u.SampledAt)
+		require.True(t, u.SampledAt.Before(handoff))
+		require.NotNil(t, u.StorageSampledAt)
+		require.Equal(t, time.Now().UTC(), *u.StorageSampledAt)
+	})
 }

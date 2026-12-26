@@ -137,3 +137,9 @@ python deploy/standalone/tests/agent_ping_smoke.py
 ```
 
 Script dùng container/volume tên ngẫu nhiên rồi xóa đúng các resource đó.
+
+## Thời điểm đo RAM và disk trên Docker host
+
+`sampledAt` của mẫu host Linux dùng thời điểm ngay trước khi đọc RAM. `storageSampledAt` ghi thời điểm hoàn tất quét filesystem. Khi trả kết quả từ cache, Agent giữ nguyên hai thời điểm này. `servedAt` là lúc trả phản hồi. Server tính tuổi mẫu từ thời gian trên cùng đồng hồ Agent và tính cả độ trễ yêu cầu khi kiểm tra ngân sách.
+
+Với Agent cũ thiếu thời gian disk riêng hoặc có hai thời điểm trùng nhau, bộ điều khiển cộng thêm 10 giây vào tuổi mẫu khi xét cấp phát. Đây là thời gian tối đa của một lượt đo host. Nếu thiếu cả thời gian trả phản hồi và HTTP Date hợp lệ, bộ điều khiển chờ mẫu có thể xác minh. Cập nhật cả Server và Agent để hai bên cùng dùng thời điểm đo RAM mới.

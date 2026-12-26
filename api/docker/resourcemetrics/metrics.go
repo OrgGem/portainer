@@ -9,6 +9,9 @@ import (
 	"time"
 )
 
+// HostSampleTimeout bounds the Linux host scan on both Server and Agent.
+const HostSampleTimeout = 10 * time.Second
+
 type Metric struct {
 	Used  *float64 `json:"used"`
 	Total *float64 `json:"total"`
