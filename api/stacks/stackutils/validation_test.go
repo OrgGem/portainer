@@ -1,6 +1,7 @@
 package stackutils
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2202,4 +2203,29 @@ services:
 	f(deviceCgroupRules, false, forbidden)
 	f(devices, true, "")
 	f(deviceCgroupRules, true, "")
+}
+
+// Lifecycle hooks run as execs and can ask for privileges of their own.
+func TestIsValidStackFile_PrivilegedLifecycleHooks(t *testing.T) {
+	t.Parallel()
+
+	for _, hook := range []string{"post_start", "pre_stop"} {
+		t.Run(hook, func(t *testing.T) {
+			t.Parallel()
+			validate := func(allowed, privileged bool) error {
+				return IsValidStackFile(t.Context(), StackFileValidationConfig{
+					Content: fmt.Appendf(nil, "services:\n  app:\n    image: alpine\n    %s:\n      - command: [\"true\"]\n        user: root\n        privileged: %t\n", hook, privileged),
+					SecuritySettings: &portainer.EndpointSecuritySettings{
+						AllowBindMountsForRegularUsers:     true,
+						AllowPrivilegedModeForRegularUsers: allowed,
+					},
+					NetworkAccess: &NetworkAccess{Unrestricted: true},
+				})
+			}
+
+			require.ErrorContains(t, validate(false, true), "privileged mode disabled")
+			require.NoError(t, validate(false, false))
+			require.NoError(t, validate(true, true))
+		})
+	}
 }

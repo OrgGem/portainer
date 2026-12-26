@@ -198,7 +198,7 @@ func standaloneDockerRequest(role portainer.StandaloneRole, method, p string, up
 		return ok
 	}
 	if method == http.MethodGet || method == http.MethodHead {
-		if upgrade || strings.Contains(p, "/attach") {
+		if upgrade || dockerContainerAction(p) == "attach" {
 			return !readOnly && match("/containers/*/attach/ws")
 		}
 		for _, exact := range []string{"/_ping", "/version", "/info", "/events", "/system/df", "/host/docker-storage", "/host/metrics", "/containers/json", "/images/json", "/images/search", "/networks", "/volumes"} {

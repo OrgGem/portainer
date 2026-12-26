@@ -20,6 +20,8 @@ func newServiceTestStore(t *testing.T) *datastore.Store {
 	return store
 }
 
+func testPassphrase() (string, error) { return "test-passphrase", nil }
+
 func testConfiguration() Configuration {
 	return Configuration{
 		BucketName: "portainer-backups",
@@ -34,7 +36,8 @@ func newServiceWithArchive(t *testing.T, store *datastore.Store) *Service {
 	t.Helper()
 	service := NewService(store, offlinegate.NewOfflineGate(), t.TempDir())
 	workRoot := t.TempDir()
-	service.createArchive = func() (string, error) {
+	service.passphrase = testPassphrase
+	service.createArchive = func(string) (string, error) {
 		parent, err := os.MkdirTemp(workRoot, "backup-workspace-")
 		if err != nil {
 			return "", err
@@ -99,6 +102,7 @@ func TestSavePersistsConfigurationAcrossServiceInstances(t *testing.T) {
 
 	store := newServiceTestStore(t)
 	service := NewService(store, offlinegate.NewOfflineGate(), t.TempDir())
+	service.passphrase = testPassphrase
 	config := testConfiguration()
 
 	saved, err := service.Save(config)
@@ -161,7 +165,7 @@ func TestExecuteRecordsFailureAndCleansTemporaryArchive(t *testing.T) {
 	}))
 	parent := ""
 	workRoot := t.TempDir()
-	service.createArchive = func() (string, error) {
+	service.createArchive = func(string) (string, error) {
 		var err error
 		parent, err = os.MkdirTemp(workRoot, "backup-workspace-")
 		if err != nil {

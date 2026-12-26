@@ -1,6 +1,9 @@
 name: Release custom containers
 
 on:
+  pull_request:
+    branches:
+      - codex/standalone-stack-controls
   push:
     branches:
       - codex/standalone-stack-controls
@@ -79,8 +82,9 @@ jobs:
             ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
             ./pkg/volumebrowser \
-            ./api/stacks/stackconfig \
+            ./api/stacks/stackconfig ./api/stacks/stackutils \
             ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
+            ./api/backup ./api/backup/s3backup ./api/http/handler/backup \
             ./api/http/handler/auth ./api/http/handler/useractivity \
             ./api/http/handler/docker/... ./api/http/handler/roles \
             ./api/http/handler/users ./api/http/handler/teams ./api/http/handler/stacks \
@@ -146,6 +150,7 @@ jobs:
             app/react/docker/volumes/BrowseView \
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
+            app/react/portainer/settings/SettingsView/BackupSettingsView \
             app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/portainer/traffic \
             app/react/portainer/network-map \

@@ -114,6 +114,10 @@ func uploadArchiveWithHTTPClient(ctx context.Context, destination Configuration,
 		return "", errors.New("unable to generate a backup object name")
 	}
 	name := fmt.Sprintf("portainer-backup_%s_%s.tar.gz", time.Now().UTC().Format("20060102T150405Z"), identifier)
+	// The restore screen recognises encrypted archives by this extension.
+	if strings.HasSuffix(archivePath, ".encrypted") {
+		name += ".encrypted"
+	}
 	key := name
 	if destination.Prefix != "" {
 		key = strings.TrimSuffix(destination.Prefix, "/") + "/" + name

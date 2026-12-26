@@ -102,7 +102,9 @@ func applyStackPruneOption(stack *portainer.Stack, prune bool) {
 // credentials with empty/redacted PAT or Username values:
 //   - If SourceID != 0, validates and repoints to that Source.
 //   - If PAT or Username is empty (and ClearRepositoryAuthentication is false), defaults
-//     to the existing stored Source credentials instead of clearing Authentication.
+//     to the existing stored Source credentials instead of clearing Authentication,
+//     unless the URL changes or TLS verification is disabled: a stored PAT never
+//     follows the repository to a new destination.
 //   - If a non-empty PAT is provided, verifies repository connectivity via gitService
 //     BEFORE allowing any database write.
 func applyStackGitConfigUpdate(
@@ -135,6 +137,13 @@ func applyStackGitConfigUpdate(
 	urlChanged := input.RepositoryURL != "" && !sameNormalizedGitURL(input.RepositoryURL, gitConfig.URL)
 	tlsChanged := input.TLSSkipVerify != nil && *input.TLSSkipVerify != gitConfig.TLSSkipVerify
 
+	// Sources keep one form of a repository URL, without ".git" or a trailing
+	// slash, which deployment shares. An equivalent spelling is not a change:
+	// leave the stored form in place so no second source is created for it.
+	if !urlChanged {
+		input.RepositoryURL = ""
+	}
+
 	// Only a source edit can change the destination or authentication for a
 	// linked credential. Stack updates may still change the ref and path.
 	if auth := gitConfig.Authentication; auth != nil && auth.GitCredentialID != 0 {
@@ -156,6 +165,19 @@ func applyStackGitConfigUpdate(
 			return 0, 0, err
 		}
 		return 0, existingSourceID, nil
+	}
+
+	// A stored secret is only valid for the destination it was entered for.
+	// Moving the repository, or no longer verifying its certificate, needs it
+	// again. A move that asks for no authentication connects anonymously. At the
+	// same URL the Source, which other stacks may share, stays in use, so only
+	// ClearRepositoryAuthentication removes its secret.
+	weakensTLS := tlsChanged && *input.TLSSkipVerify
+	if auth := gitConfig.Authentication; !hasPass && (urlChanged || weakensTLS) && auth != nil && auth.Password != "" {
+		if input.RepositoryAuthentication || !urlChanged {
+			return 0, 0, httperror.BadRequest("Enter the access token again when changing the repository URL or disabling TLS verification", nil)
+		}
+		gitConfig.Authentication = nil
 	}
 
 	if hasPass {

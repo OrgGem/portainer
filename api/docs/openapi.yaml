@@ -21150,6 +21150,8 @@ components:
           type: string
         destination:
           $ref: "#/components/schemas/s3backup.Destination"
+        encrypted:
+          type: boolean
         key:
           type: string
         message:
@@ -21165,12 +21167,20 @@ components:
           type: string
         enabled:
           type: boolean
+        encryptionConfigured:
+          description: EncryptionConfigured reports whether the next upload can be encrypted.
+          type: boolean
         lastRun:
           $ref: "#/components/schemas/s3backup.Run"
         prefix:
           type: string
         region:
           type: string
+        uploadsBlocked:
+          description: |-
+            UploadsBlocked reports that the next upload would fail for want of the
+            passphrase, as opposed to going out unencrypted.
+          type: boolean
       type: object
     settings.publicSettingsResponse:
       properties:

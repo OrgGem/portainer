@@ -22,13 +22,20 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 		if strings.HasPrefix(p, "/v2/browse/") {
 			return []string{"volumes.view", "volumes.files"}
 		}
-		if strings.Contains(p, "/exec") || strings.Contains(p, "/attach") || strings.Contains(p, "/resize") {
+		// Classify by position: names are chosen by users and must never be
+		// read as a resource kind or an action.
+		kind, _, _ := strings.Cut(strings.TrimPrefix(p, "/"), "/")
+		action := ""
+		if r.Method != http.MethodDelete {
+			action = dockerContainerAction(p)
+		}
+		if kind == "exec" || action == "exec" || action == "attach" || action == "resize" {
 			return []string{"containers.view", "containers.console"}
 		}
-		if strings.Contains(p, "/archive") || strings.Contains(p, "/export") {
+		if action == "archive" || action == "export" {
 			return []string{"containers.view", "containers.files"}
 		}
-		if strings.HasPrefix(p, "/containers") {
+		if kind == "containers" {
 			if read {
 				if strings.HasSuffix(p, "/stats") {
 					return []string{"containers.view", "metrics.view"}
@@ -40,15 +47,14 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 			}
 			return []string{"containers.view", "containers.operate"}
 		}
-		for _, kind := range []string{"images", "networks", "volumes"} {
-			if strings.HasPrefix(p, "/"+kind) {
-				if read && !strings.HasSuffix(p, "/get") {
-					return []string{kind + ".view"}
-				}
-				return []string{kind + ".view", kind + ".manage"}
+		if kind == "images" || kind == "networks" || kind == "volumes" {
+			// GET /images/get and /images/{name}/get export image contents.
+			if read && (kind != "images" || !strings.HasSuffix(p, "/get")) {
+				return []string{kind + ".view"}
 			}
+			return []string{kind + ".view", kind + ".manage"}
 		}
-		if strings.HasPrefix(p, "/build") || p == "/commit" || p == "/auth" {
+		if kind == "build" || p == "/commit" || p == "/auth" {
 			return []string{"images.view", "images.manage"}
 		}
 		if strings.HasPrefix(p, "/distribution/") || strings.HasPrefix(p, "/v2/dockerhub/") {
@@ -117,6 +123,20 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 		}
 	}
 	return []string{"environment.view"}
+}
+
+// dockerContainerAction returns the action of a version-trimmed
+// /containers/{id}/{action} path, or "" for any other path.
+func dockerContainerAction(p string) string {
+	parts := strings.Split(strings.Trim(p, "/"), "/")
+	if len(parts) < 3 || parts[0] != "containers" {
+		return ""
+	}
+	action := parts[len(parts)-1]
+	if len(parts) > 3 && action == "ws" && parts[len(parts)-2] == "attach" {
+		return "attach"
+	}
+	return action
 }
 
 func StandalonePolicyAllowsRequest(policy *portainer.StandaloneRolePolicy, role portainer.StandaloneRole, r *http.Request, dockerProxy bool, endpointType portainer.EndpointType) bool {

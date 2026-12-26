@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +47,9 @@ func TestS3BackupSettingsRequireAdministrator(t *testing.T) {
 }
 
 func TestS3BackupSettingsRoutesPersistConfigurationAndRejectCredentials(t *testing.T) {
-	t.Parallel()
+	passphrase := filepath.Join(t.TempDir(), "backup-password")
+	require.NoError(t, os.WriteFile(passphrase, []byte("test-passphrase"), 0600))
+	t.Setenv("PORTAINER_BACKUP_PASSWORD_FILE", passphrase)
 	handler := newS3BackupHandler(t)
 
 	response := httptest.NewRecorder()
@@ -130,4 +134,14 @@ func TestS3BackupSettingsPreserveLegacyRunWithoutDestination(t *testing.T) {
 	require.Equal(t, "daily/legacy-backup.tar.gz", settings.LastRun.Key)
 	require.Nil(t, settings.LastRun.Destination)
 	require.NotContains(t, response.Body.String(), `"destination"`)
+}
+
+func TestS3BackupScheduleRequiresAPassphrase(t *testing.T) {
+	t.Setenv("PORTAINER_BACKUP_PASSWORD_FILE", "")
+	handler := newS3BackupHandler(t)
+
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, s3AdminRequest(http.MethodPost, "/backup/s3/settings", `{"bucketName":"portainer-backups","region":"ap-southeast-1","prefix":"daily","enabled":true,"dailyTime":"04:15"}`, true))
+	require.Equal(t, http.StatusBadRequest, response.Code)
+	require.Contains(t, response.Body.String(), "PORTAINER_BACKUP_PASSWORD_FILE")
 }
