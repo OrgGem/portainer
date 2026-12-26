@@ -270,6 +270,9 @@ import type {
   EndpointListData,
   EndpointListErrors,
   EndpointListResponses,
+  EndpointMetricsData,
+  EndpointMetricsErrors,
+  EndpointMetricsResponses,
   EndpointRegistriesListData,
   EndpointRegistriesListErrors,
   EndpointRegistriesListResponses,
@@ -1176,6 +1179,9 @@ import {
   zEndpointInspectResponse,
   zEndpointListQuery,
   zEndpointListResponse,
+  zEndpointMetricsHeaders,
+  zEndpointMetricsPath,
+  zEndpointMetricsResponse,
   zEndpointRegistriesListPath,
   zEndpointRegistriesListQuery,
   zEndpointRegistriesListResponse,
@@ -4229,6 +4235,45 @@ export const helmRollback = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/endpoints/{id}/kubernetes/helm/{release}/rollback',
+    ...options,
+  });
+
+/**
+ * Get Docker host resource usage
+ *
+ * Return CPU, memory and filesystem usage for a Docker Standalone environment.
+ * Missing counters are null. Older Agents may omit page size and memory pressure counters.
+ * **Access policy**: restricted
+ */
+export const endpointMetrics = <ThrowOnError extends boolean = true>(
+  options: Options<EndpointMetricsData, ThrowOnError>
+): RequestResult<
+  EndpointMetricsResponses,
+  EndpointMetricsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    EndpointMetricsResponses,
+    EndpointMetricsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          headers: zEndpointMetricsHeaders.optional(),
+          path: zEndpointMetricsPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointMetricsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/metrics',
     ...options,
   });
 

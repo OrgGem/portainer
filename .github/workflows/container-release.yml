@@ -114,7 +114,8 @@ jobs:
           PORTAINER_TEST_HYBRID_IMAGE: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
         run: |
           docker pull "$PORTAINER_TEST_HYBRID_IMAGE"
-          go test -mod=readonly -count=1 -timeout=4m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+          docker tag "$PORTAINER_TEST_HYBRID_IMAGE" portainer-hybrid-fixture:ci
+          PORTAINER_TEST_HYBRID_IMAGE=portainer-hybrid-fixture:ci go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive
 
   companion-agent:
     name: Test and build Companion Agent
@@ -145,6 +146,7 @@ jobs:
           cp deploy/standalone/agent/local_upgrade_test.go.overlay "$work/agent/http/proxy/local_upgrade_test.go"
           cp deploy/standalone/agent/host_handler.go.overlay "$work/agent/http/handler/host/handler.go"
           cp deploy/standalone/agent/host_metrics.go.overlay "$work/agent/http/handler/host/host_metrics.go"
+          cp deploy/standalone/agent/host_memory_test.go.overlay "$work/agent/http/handler/host/host_memory_test.go"
           cp deploy/standalone/agent/browse_handler.go.overlay "$work/agent/http/handler/browse/handler.go"
           cp deploy/standalone/agent/browse_volume.go.overlay "$work/agent/http/handler/browse/browse_volume.go"
           cp deploy/standalone/agent/browse_volume_test.go.overlay "$work/agent/http/handler/browse/browse_volume_test.go"

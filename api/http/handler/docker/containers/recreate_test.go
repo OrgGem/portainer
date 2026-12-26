@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	portainer "github.com/portainer/portainer/api"
@@ -37,6 +38,7 @@ const (
 func fakeRecreateDaemon(t *testing.T, inspectStatus int) string {
 	t.Helper()
 
+	var stopped atomic.Bool
 	container := func(id string) map[string]any {
 		return map[string]any{
 			"Id":              id,
@@ -44,7 +46,7 @@ func fakeRecreateDaemon(t *testing.T, inspectStatus int) string {
 			"Config":          map[string]any{"Image": "nginx:latest", "Labels": map[string]string{}},
 			"HostConfig":      map[string]any{},
 			"NetworkSettings": map[string]any{"Networks": map[string]any{}},
-			"State":           map[string]any{"Running": true},
+			"State":           map[string]any{"Running": id != recreateOldContainerID || !stopped.Load()},
 		}
 	}
 
@@ -74,6 +76,9 @@ func fakeRecreateDaemon(t *testing.T, inspectStatus int) string {
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": recreateNewContainerID, "Warnings": []string{}})
 		case (r.Method == http.MethodPost || r.Method == http.MethodDelete) && strings.Contains(r.URL.Path, "/"+recreateContainerName+"/"):
 			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/"+recreateOldContainerID+"/stop"):
+			stopped.Store(true)
+			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodPost, r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:

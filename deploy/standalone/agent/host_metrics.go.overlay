@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"time"
 
 	agentdocker "github.com/portainer/agent/docker"
@@ -24,6 +25,21 @@ func (h *Handler) hostMetrics(w http.ResponseWriter, r *http.Request) *httperror
 	if runtime.GOOS != "linux" || !filepath.IsAbs(root) || filepath.Clean(root) == "/" {
 		w.WriteHeader(http.StatusNoContent)
 		return nil
+	}
+	// A one-off replacement check must not reuse or refresh the dashboard cache.
+	if r.URL.Query().Get("view") == "admission" {
+		request, err := strconv.ParseInt(r.URL.Query().Get("sample"), 10, 64)
+		if err != nil || request <= 0 {
+			return httperror.BadRequest("Invalid sample ID", nil)
+		}
+		m, err := resourcemetrics.HostMemory(root)
+		if err != nil {
+			return httperror.InternalServerError("Host memory unavailable", nil)
+		}
+		return response.JSON(w, struct {
+			Sample int64                          `json:"sample"`
+			Memory resourcemetrics.MemorySnapshot `json:"memory"`
+		}{request, m})
 	}
 	s, err := hostSamples.Get(r.Context(), root, 30*time.Second, func() ([]byte, error) {
 		sampleCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), resourcemetrics.HostSampleTimeout)

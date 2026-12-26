@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -54,6 +55,7 @@ func (cp checkpoint) recoveryCPU() int64 {
 }
 
 type saved struct {
+	Recoveries         map[string]runtimepolicy.Recovery `json:",omitempty"`
 	PreviouslyEnforced bool
 	Owner              portainer.EndpointID
 	Revision           int64
@@ -84,6 +86,7 @@ type Controller struct {
 	open      func(*portainer.Endpoint) (engine, error)
 	endpoint  func(portainer.EndpointID) (*portainer.Endpoint, error)
 	read      Reader
+	memory    MemoryReader
 	save      func(string, saved) error
 	limits    func(*portainer.Endpoint) (portainer.RuntimeResourcePolicy, error)
 	collector func(portainer.EndpointID) (string, error)
@@ -92,8 +95,11 @@ type Controller struct {
 
 const stateKey = "docker-resource-policies-v1"
 
-func New(store dataservices.DataStore, factory *client.ClientFactory, read Reader) (*Controller, error) {
+func New(store dataservices.DataStore, factory *client.ClientFactory, read Reader, memory ...MemoryReader) (*Controller, error) {
 	c := &Controller{read: read, wake: make(chan struct{}, 1)}
+	if len(memory) > 0 {
+		c.memory = memory[0]
+	}
 	c.endpoint = store.Endpoint().Endpoint
 	c.open = func(ep *portainer.Endpoint) (engine, error) {
 		timeout := 10 * time.Second
@@ -225,6 +231,14 @@ func (h *host) status(info system.Info) Status {
 	p := h.Policy
 	p.Rules = append([]runtimepolicy.Rule{}, p.Rules...)
 	msg := h.message
+	if !strings.Contains(msg, errRecovery.Error()) {
+		for _, r := range h.Recoveries {
+			if r.Reason != "" {
+				msg = fmt.Sprintf("%s for %s. %s. Waiting for Docker verification.", errRecovery, r.Name, r.Reason)
+				break
+			}
+		}
+	}
 	if reason != "" {
 		msg = reason + " " + msg
 	}
@@ -287,6 +301,11 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		return Status{}, err
 	}
 	defer release()
+	// Do not invalidate an admitted replacement between its final
+	// verification and Docker Start. Emergency Observe Only is always allowed.
+	if enforcing(p) && h.startingReplacement(info.ID) {
+		return Status{}, fmt.Errorf("%w: Recreate in progress. Retry saving after the operation finishes", ErrConflict)
+	}
 	old := h.saved
 	h.PreviouslyEnforced = h.PreviouslyEnforced || enforcing(p) || enforcing(h.Policy)
 	h.Policy = p
@@ -336,6 +355,7 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	original := h.saved
 	original.Changes = maps.Clone(h.Changes)
+	original.Recoveries = maps.Clone(h.Recoveries)
 	err := c.sample(ctx, id, h)
 	if errors.Is(err, errHostBusy) {
 		// Contention is not a failed measurement. Existing samples expire
@@ -348,6 +368,9 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		h.streaks = [4]int{}
 		h.workloads = nil
 		h.message = "Host data unavailable. Automatic updates are paused."
+		if errors.Is(err, errRecovery) {
+			h.message = err.Error() + ". Automatic updates are paused."
+		}
 		if errors.Is(err, errAwaitingDeployment) {
 			h.message = "Waiting for deployments started in Observe Only to finish and a fresh RAM sample."
 		}
@@ -358,7 +381,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
 		log.Debug().Err(err).Int("endpoint", int(h.Owner)).Msg("Docker resource sample unavailable")
 	}
-	if h.needsSave || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
+	if h.needsSave || !maps.Equal(h.Recoveries, original.Recoveries) || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
 		err := c.save(id, h.saved)
 		h.needsSave = err != nil
 		if err != nil {

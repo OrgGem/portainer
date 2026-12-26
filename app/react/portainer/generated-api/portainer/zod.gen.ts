@@ -3001,6 +3001,37 @@ export const zResourcecontrolsResourceControlUpdatePayload = z.object({
   Users: z.array(z.int()).optional(),
 });
 
+export const zResourcemetricsMetric = z.object({
+  basis: z.string(),
+  total: z.number().nullable(),
+  unit: z.enum(['cores', 'bytes']),
+  used: z.number().nullable(),
+});
+
+export const zResourcemetricsMount = z.object({
+  data: zResourcemetricsMetric,
+  filesystem: zResourcemetricsMetric.optional(),
+  name: z.string().optional(),
+  readOnly: z.boolean(),
+  target: z.string(),
+  type: z.string(),
+});
+
+export const zResourcemetricsUsage = z.object({
+  cpu: zResourcemetricsMetric,
+  memory: zResourcemetricsMetric,
+  memoryPSI: z.number().optional(),
+  mounts: z.array(zResourcemetricsMount),
+  notes: z.array(z.string()),
+  oomKills: z.int().optional(),
+  pageSize: z.int().optional(),
+  sampledAt: z.string(),
+  source: z.string(),
+  state: z.string(),
+  storageSampledAt: z.string().optional(),
+  writableLayer: zResourcemetricsMetric.optional(),
+});
+
 export const zRoarRoarPortainerEndpointId = z.record(z.string(), z.unknown());
 
 export const zPortainerEdgeGroup = z.object({
@@ -7154,6 +7185,19 @@ export const zHelmRollbackQuery = z.object({
  * Success
  */
 export const zHelmRollbackResponse = zReleaseRelease;
+
+export const zEndpointMetricsHeaders = z.object({
+  'X-PortainerAgent-Target': z.string().optional(),
+});
+
+export const zEndpointMetricsPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * Host resource usage and capacity
+ */
+export const zEndpointMetricsResponse = zResourcemetricsUsage;
 
 export const zEndpointRegistriesListPath = z.object({
   id: z.int(),

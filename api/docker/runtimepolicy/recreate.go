@@ -48,7 +48,7 @@ func (a *Admission) reservePredecessor(id string, inspected ...*container.HostCo
 // a new plan so readers already listing Docker keep an immutable snapshot.
 func (a *Admission) CommitReplacement(id string) {
 	a.Commit()
-	if a.published == nil || a.plan.predecessor == nil || id == "" {
+	if a.published == nil || a.plan.containerID == "" || id == "" {
 		return
 	}
 	registry.Lock()
@@ -72,6 +72,7 @@ func (a *Admission) CompleteReplacement() {
 // the outcome per daemon and original ID until a newer observation. All
 // access, including the handoff from the deployment, is under registry.Lock.
 type recreateOutcome struct {
+	record   Recovery
 	at       time.Time
 	restored *Adopted
 }
@@ -79,7 +80,7 @@ type recreateOutcome struct {
 var recreateOutcomes = make(map[string]map[string]recreateOutcome)
 
 func (a *Admission) finishRecreate() {
-	if a.plan.predecessor == nil {
+	if a.plan.predecessor == nil && !a.recoveryPending {
 		return
 	}
 	id := a.info.ID
@@ -90,12 +91,15 @@ func (a *Admission) finishRecreate() {
 	if recreateOutcomes[id] == nil {
 		recreateOutcomes[id] = make(map[string]recreateOutcome)
 	}
-	v := recreateOutcome{at: time.Now()}
+	v := recreateOutcome{at: time.Now(), record: a.recovery()}
+	if a.recoveryPending && g != nil {
+		g.pressure = "unavailable"
+	}
 	if g != nil && g.sampleAt.After(v.at) {
 		// Do not let a small clock skew make the current gate look newer.
 		v.at = g.sampleAt
 	}
-	if !a.replaced {
+	if !a.replaced && a.plan.predecessor != nil {
 		v.restored = &a.plan.predecessor.original
 	}
 	recreateOutcomes[id][a.plan.containerID] = v

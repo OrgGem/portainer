@@ -5430,6 +5430,40 @@ export type ResourcecontrolsResourceControlUpdatePayload = {
   Users?: Array<number>;
 };
 
+export type ResourcemetricsMetric = {
+  basis: string;
+  total: number | null;
+  unit: 'cores' | 'bytes';
+  used: number | null;
+};
+
+export type ResourcemetricsMount = {
+  data: ResourcemetricsMetric;
+  filesystem?: ResourcemetricsMetric;
+  name?: string;
+  readOnly: boolean;
+  target: string;
+  type: string;
+};
+
+export type ResourcemetricsUsage = {
+  cpu: ResourcemetricsMetric;
+  memory: ResourcemetricsMetric;
+  memoryPSI?: number;
+  mounts: Array<ResourcemetricsMount>;
+  notes: Array<string>;
+  oomKills?: number;
+  /**
+   * Kernel base page in bytes. Older Agents omit it.
+   */
+  pageSize?: number;
+  sampledAt: string;
+  source: string;
+  state: string;
+  storageSampledAt?: string;
+  writableLayer?: ResourcemetricsMetric;
+};
+
 export type RoarRoarPortainerEndpointId = {
   [key: string]: unknown;
 };
@@ -17669,6 +17703,57 @@ export type HelmRollbackResponses = {
 
 export type HelmRollbackResponse =
   HelmRollbackResponses[keyof HelmRollbackResponses];
+
+export type EndpointMetricsData = {
+  body?: never;
+  headers?: {
+    /**
+     * Target node for an Agent connection
+     */
+    'X-PortainerAgent-Target'?: string;
+  };
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/metrics';
+};
+
+export type EndpointMetricsErrors = {
+  /**
+   * Invalid environment or Agent target
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Environment not found
+   */
+  404: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+  /**
+   * Docker metrics source unavailable
+   */
+  502: unknown;
+};
+
+export type EndpointMetricsResponses = {
+  /**
+   * Host resource usage and capacity
+   */
+  200: ResourcemetricsUsage;
+};
+
+export type EndpointMetricsResponse =
+  EndpointMetricsResponses[keyof EndpointMetricsResponses];
 
 export type EndpointRegistriesListData = {
   body?: never;

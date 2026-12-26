@@ -361,3 +361,13 @@ test('names only adopted containers still waiting for a finite CPU limit', async
   expect(notice).not.toHaveTextContent('bounded');
   expect(writes).toEqual([]);
 });
+
+test('warns about unresolved Recreate outcomes without sending an update', async () => {
+  const { writes } = await setup({
+    message: 'Recreate recovery pending for worker. Check both container IDs.',
+  });
+  const warning = screen.getByText(/Recreate recovery pending/);
+  expect(warning).toHaveAttribute('role', 'alert');
+  expect(warning).toHaveTextContent('Keep only one running');
+  expect(writes).toEqual([]);
+});

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
@@ -22,39 +23,12 @@ func (f *ClientFactory) AgentHostMetrics(ctx context.Context, ep *portainer.Endp
 		Version  int
 		Host     resourcemetrics.Usage
 	}
-	u, err := url.Parse(ep.URL)
-	if err != nil || ep.Type != portainer.AgentOnDockerEnvironment || u.Host == "" || u.User != nil {
-		return result.Host, errors.New("invalid Agent address")
-	}
-	scheme := "http"
-	if ep.TLSConfig.TLS {
-		scheme = "https"
-	}
-	address := url.URL{Scheme: scheme, Host: u.Host, Path: "/host/metrics"}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
-	if err != nil {
-		return result.Host, err
-	}
-	headers, err := agentClientHeaders(f.signatureService, "", fips.FIPSMode())
-	if err != nil {
-		return result.Host, err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	cli, err := httpClient(ep, nil)
-	if err != nil {
-		return result.Host, err
-	}
-	defer cli.CloseIdleConnections()
-	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	started := time.Now().UTC()
-	resp, err := cli.Do(req)
+	headers, err := f.readAgentHost(ctx, ep, "", &result)
 	if err != nil {
-		return result.Host, err
+		return resourcemetrics.Usage{}, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&result) != nil || result.Version != 1 || result.Host.State != "host" {
+	if result.Version != 1 || result.Host.State != "host" {
 		return resourcemetrics.Usage{}, errors.New("Agent host metrics unavailable")
 	}
 	// Compare times from one clock. A cached response retains its original
@@ -62,7 +36,7 @@ func (f *ClientFactory) AgentHostMetrics(ctx context.Context, ep *portainer.Endp
 	// conservatively. Older Agents supply the standard HTTP Date header.
 	served := result.ServedAt
 	if served.IsZero() {
-		if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
+		if d, err := http.ParseTime(headers.Get("Date")); err == nil {
 			served = d.Add(time.Second) // HTTP Date truncates fractional seconds
 		}
 	}
@@ -75,4 +49,62 @@ func (f *ClientFactory) AgentHostMetrics(ctx context.Context, ep *portainer.Endp
 		result.Host.SampledAt = started.Add(-age)
 	}
 	return result.Host, nil
+}
+
+// AgentHostMemory requires the response to identify this admission read. An
+// older Agent returning the ordinary 30 second sample cannot grant credit.
+func (f *ClientFactory) AgentHostMemory(ctx context.Context, ep *portainer.Endpoint) (resourcemetrics.MemorySnapshot, error) {
+	var result struct {
+		Sample int64
+		Memory resourcemetrics.MemorySnapshot
+	}
+	sample := time.Now().UnixNano()
+	_, err := f.readAgentHost(ctx, ep, "view=admission&sample="+strconv.FormatInt(sample, 10), &result)
+	if err != nil {
+		return resourcemetrics.MemorySnapshot{}, err
+	}
+	m := result.Memory
+	if sample != result.Sample || m.Total <= 0 || m.Available < 0 || m.Available > m.Total {
+		return resourcemetrics.MemorySnapshot{}, errors.New("fresh Agent memory sample unavailable")
+	}
+	return m, nil
+}
+
+func (f *ClientFactory) readAgentHost(ctx context.Context, ep *portainer.Endpoint, query string, target any) (http.Header, error) {
+	u, err := url.Parse(ep.URL)
+	if err != nil || ep.Type != portainer.AgentOnDockerEnvironment || u.Host == "" || u.User != nil {
+		return nil, errors.New("invalid Agent address")
+	}
+	scheme := "http"
+	if ep.TLSConfig.TLS {
+		scheme = "https"
+	}
+	address := url.URL{Scheme: scheme, Host: u.Host, Path: "/host/metrics", RawQuery: query}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	headers, err := agentClientHeaders(f.signatureService, "", fips.FIPSMode())
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	cli, err := httpClient(ep, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cli.CloseIdleConnections()
+	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	resp, err := cli.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(target) != nil {
+		return nil, errors.New("Agent host metrics unavailable")
+	}
+	return resp.Header, nil
 }

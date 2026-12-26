@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
@@ -64,25 +65,31 @@ var hostLocks sync.Map // Docker daemon ID, shared by all local and Agent endpoi
 // Admission owns the daemon lock until Close or ReserveDeployment.
 // All replacements must be declared before the first Apply.
 type Admission struct {
-	policy       portainer.RuntimeResourcePolicy
-	info         system.Info
-	remaining    allocation
-	existing     []container.Summary
-	release      func()
-	gate         *hostGate
-	freeBytes    int64
-	requested    int64
-	plan         deployment
-	credits      map[string][]replica
-	verifyMemory func(*replica)
-	repair       *allocation
-	liveCPU      int64 // verified finite limit at direct Recreate
-	deferredCPU  int64 // recovery ceiling carried across IDs during overcommit
-	charged      bool
-	published    *deployment
-	committed    bool
-	replaced     bool
-	trackingOnly bool
+	policy          portainer.RuntimeResourcePolicy
+	info            system.Info
+	remaining       allocation
+	existing        []container.Summary
+	release         func()
+	gate            *hostGate
+	freeBytes       int64
+	requested       int64
+	plan            deployment
+	credits         map[string][]replica
+	verifyMemory    func(*replica)
+	repair          *allocation
+	liveCPU         int64 // verified finite limit at direct Recreate
+	deferredCPU     int64 // recovery ceiling carried across IDs during overcommit
+	charged         bool
+	published       *deployment
+	committed       bool
+	replaced        bool
+	trackingOnly    bool
+	wasRunning      bool
+	recoveryPending bool
+	recoveryReason  string
+	uncertainID     string
+	recheckMemory   func() (int64, error)
+	refreshDebit    int64
 }
 
 type operation uint8
@@ -228,6 +235,18 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 	}
 	if g != nil && replacement {
 		a.verifyMemory = replacementReader(ctx, cli, g.sampleAt, info.MemTotal, g.pageSize)
+		if g.ReadMemory != nil {
+			deadline := time.Now().Add(3 * time.Second)
+			a.recheckMemory = func() (int64, error) {
+				child, cancel := context.WithDeadline(ctx, deadline)
+				defer cancel()
+				n, err := g.ReadMemory(child)
+				if err != nil || child.Err() != nil || n < 0 || n > info.MemTotal {
+					return 0, errors.New("cannot confirm free host memory for the replacement. Check the host metrics mount and Companion Agent")
+				}
+				return n, nil
+			}
+		}
 	}
 	a.existing = items
 	return a, nil
@@ -235,6 +254,11 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 
 func (a *Admission) Close() {
 	if a.published != nil {
+		if a.recoveryPending && a.gate != nil && a.gate.Record != nil {
+			// A record was persisted before Stop. Keep the gate closed even
+			// if updating it fails while the server is losing storage.
+			_ = a.gate.Record(a.recovery())
+		}
 		registry.Lock()
 		a.debit(a.committed)
 		a.finishRecreate()

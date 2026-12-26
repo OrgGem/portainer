@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 )
 
 func (l Limits) sameCPU(other Limits) bool {
@@ -74,6 +75,10 @@ func (c *Controller) CarryRecreateCPU(daemon, oldID, newID string, current *cont
 	h := entry.(*host)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	revision, active := runtimepolicy.ReplacementRevision(daemon, oldID, newID)
+	if !active || revision != h.Revision {
+		return errors.New("resource policy changed during recreation. Refresh and retry")
+	}
 	cp, found := h.Changes[oldID]
 	applied := LimitsFrom(current)
 	_, duplicate := h.Changes[newID]

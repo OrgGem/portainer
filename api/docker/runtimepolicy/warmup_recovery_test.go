@@ -153,7 +153,7 @@ func TestGlobalDeploymentClosesBeforeFirstEnforcingSample(t *testing.T) {
 		require.EqualValues(t, 8000, usable)
 		// The adaptive planner publishes the capped number. Never charge the
 		// same growth again at publish or later admission.
-		SetGate(id, p, at, "normal", usable)
+		SetPlannedHostGate(id, p, at, "normal", 9000, usable, 0, nil, false, "")
 		a := acquire(t, d, enabled())
 		defer a.Close()
 		require.EqualValues(t, 6000*mib, a.freeBytes)

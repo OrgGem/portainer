@@ -47,7 +47,7 @@ func TestHybridDockerCgroup(t *testing.T) {
 	if image == "" {
 		t.Skip("set PORTAINER_TEST_HYBRID_IMAGE to a local Alpine image on an isolated Docker host")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
 	defer cancel()
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	require.NoError(t, err)
@@ -64,7 +64,7 @@ func TestHybridDockerCgroup(t *testing.T) {
 	// Docker keeps the requested bytes. Linux enforces a page-aligned limit.
 	const ram = (64 << 20) + 2862
 	cfg := &container.Config{
-		Image: image, Cmd: []string{"sleep", "180"}, User: "65534:65534",
+		Image: image, Cmd: []string{"sleep", "360"}, User: "65534:65534",
 		Labels: map[string]string{runtimepolicy.Label: fmt.Sprintf("%d:%d:0", initial, ram)},
 	}
 	host := &container.HostConfig{

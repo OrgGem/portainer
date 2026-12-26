@@ -7370,6 +7370,87 @@ definitions:
           type: integer
         type: array
     type: object
+  resourcemetrics.Metric:
+    properties:
+      basis:
+        type: string
+      total:
+        type: number
+        x-nullable: true
+      unit:
+        enum:
+        - cores
+        - bytes
+        type: string
+      used:
+        type: number
+        x-nullable: true
+    required:
+    - basis
+    - total
+    - unit
+    - used
+    type: object
+  resourcemetrics.Mount:
+    properties:
+      data:
+        $ref: '#/definitions/resourcemetrics.Metric'
+      filesystem:
+        $ref: '#/definitions/resourcemetrics.Metric'
+      name:
+        type: string
+      readOnly:
+        type: boolean
+      target:
+        type: string
+      type:
+        type: string
+    required:
+    - data
+    - readOnly
+    - target
+    - type
+    type: object
+  resourcemetrics.Usage:
+    properties:
+      cpu:
+        $ref: '#/definitions/resourcemetrics.Metric'
+      memory:
+        $ref: '#/definitions/resourcemetrics.Metric'
+      memoryPSI:
+        type: number
+      mounts:
+        items:
+          $ref: '#/definitions/resourcemetrics.Mount'
+        type: array
+      notes:
+        items:
+          type: string
+        type: array
+      oomKills:
+        type: integer
+      pageSize:
+        description: Kernel base page in bytes. Older Agents omit it.
+        type: integer
+      sampledAt:
+        type: string
+      source:
+        type: string
+      state:
+        type: string
+      storageSampledAt:
+        type: string
+      writableLayer:
+        $ref: '#/definitions/resourcemetrics.Metric'
+    required:
+    - cpu
+    - memory
+    - mounts
+    - notes
+    - sampledAt
+    - source
+    - state
+    type: object
   roar.Roar-portainer_EndpointID:
     type: object
   runtimeoptions.Mount:
@@ -20122,6 +20203,46 @@ paths:
       summary: Rollback a helm release
       tags:
       - helm
+  /endpoints/{id}/metrics:
+    get:
+      description: |-
+        Return CPU, memory and filesystem usage for a Docker Standalone environment.
+        Missing counters are null. Older Agents may omit page size and memory pressure counters.
+        **Access policy**: restricted
+      operationId: EndpointMetrics
+      parameters:
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Target node for an Agent connection
+        in: header
+        name: X-PortainerAgent-Target
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Host resource usage and capacity
+          schema:
+            $ref: '#/definitions/resourcemetrics.Usage'
+        "400":
+          description: Invalid environment or Agent target
+        "403":
+          description: Access denied
+        "404":
+          description: Environment not found
+        "500":
+          description: Server error
+        "502":
+          description: Docker metrics source unavailable
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Get Docker host resource usage
+      tags:
+      - endpoints
   /endpoints/{id}/registries:
     get:
       description: |-

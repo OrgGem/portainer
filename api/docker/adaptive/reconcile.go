@@ -70,6 +70,9 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 	if err != nil {
 		return err
 	}
+	if err := checkRecoveries(h, id, snapshot, s.At); err != nil {
+		return err
+	}
 	if h.sample.Pressure != s.Pressure {
 		h.event("Host", "pressure", fmt.Sprintf("%s · CPU %.1f%% · RAM %.1f%% · %d MiB available", s.Pressure, s.CPU, s.Memory, s.AvailableMiB))
 	}
@@ -128,17 +131,8 @@ type candidate struct {
 }
 
 func cpuLimit(l Limits) int64 {
-	if l.NanoCPUs > 0 {
-		return l.NanoCPUs
-	}
-	if l.CPUQuota <= 0 {
-		return 0
-	}
-	period := l.CPUPeriod
-	if period <= 0 {
-		period = defaultPeriod
-	}
-	return l.CPUQuota/period*nanoPerCPU + (l.CPUQuota%period*nanoPerCPU+period-1)/period
+	cpu, _ := runtimepolicy.CPUCeiling(l.NanoCPUs, l.CPUQuota, l.CPUPeriod)
+	return cpu
 }
 
 func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info, h *host, snapshot workloadSnapshot, limits portainer.RuntimeResourcePolicy, collector string) error {
@@ -232,7 +226,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	runtimepolicy.SetMeasuredHostGate(info.ID, p, h.sample.At, h.sample.Pressure, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid)
+	runtimepolicy.SetPlannedHostGate(info.ID, p, h.sample.At, h.sample.Pressure, h.sample.AvailableMiB, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid, c.gateContext(info.ID, h, info.MemTotal))
 	return nil
 }
 

@@ -161,3 +161,38 @@ func TestAgentHostMetricsUsesSampleAgeAcrossClockSkew(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentHostMemoryBypassesCachedSample(t *testing.T) {
+	for _, tc := range []string{"valid", "legacy", "stale", "invalid"} {
+		t.Run(tc, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/host/metrics", r.URL.Path)
+				assert.Equal(t, "admission", r.URL.Query().Get("view"))
+				assert.Equal(t, testhelpers.StubSignature, r.Header.Get(portainer.PortainerAgentSignatureHeader))
+				if tc == "legacy" {
+					_, _ = io.WriteString(w, hostMetricsResponse)
+					return
+				}
+				sample := r.URL.Query().Get("sample")
+				if tc == "stale" {
+					sample = "42"
+				}
+				available := "256"
+				if tc == "invalid" {
+					available = "2048"
+				}
+				_, _ = io.WriteString(w, `{"sample":`+sample+`,"memory":{"total":1024,"available":`+available+`}}`)
+			}))
+			defer srv.Close()
+			factory := NewClientFactory(testhelpers.NewStubSignatureService(), nil)
+			m, err := factory.AgentHostMemory(t.Context(), agentMetricsEndpoint(srv))
+			if tc == "valid" {
+				require.NoError(t, err)
+				require.EqualValues(t, 256, m.Available)
+			} else {
+				require.Error(t, err)
+				require.Zero(t, m)
+			}
+		})
+	}
+}

@@ -193,6 +193,9 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 	if err != nil {
 		return err
 	}
+	if err := checkRecoveries(h, info.ID, snapshot, h.sample.At); err != nil {
+		return err
+	}
 	_, budget, err := inventory(ctx, cli, h, snapshot, info, global, collector)
 	if err != nil {
 		return err

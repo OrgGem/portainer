@@ -3,6 +3,7 @@ package runtimepolicy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"time"
 
@@ -102,4 +103,45 @@ func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, tot
 			}
 		}
 	}
+}
+
+// Verify a batch against a fresh host reading taken AFTER Docker stats.
+// Never let a newer measurement release existing holds. Charge only the
+// largest observed shortfall across all services in this admission.
+func (a *Admission) verifyReplacement(old []replica) error {
+	credit := false
+	for i := range old {
+		if old[i].running && old[i].memory > 0 {
+			a.verifyMemory(&old[i])
+			credit = credit || old[i].credit > 0
+		}
+	}
+	if !credit {
+		return nil
+	}
+	if a.recheckMemory == nil {
+		// Gates without a live reader may only pair readings collected together.
+		if time.Since(a.gate.sampleAt) > 2*time.Second {
+			for i := range old {
+				old[i].credit = 0
+			}
+		}
+		return nil
+	}
+	available, err := a.recheckMemory()
+	if err != nil {
+		return err
+	}
+	deficit := a.gate.usableMiB()*mib - available
+	if deficit > a.refreshDebit {
+		// A competing admission against this sample must see the same
+		// lower starting balance, even if this replacement is rejected.
+		capRecheckedMemory(a.info.ID, available)
+		a.freeBytes -= deficit - a.refreshDebit
+		a.refreshDebit = deficit
+	}
+	if a.freeBytes < 0 {
+		return errors.New("insufficient host memory after rechecking replacement capacity")
+	}
+	return nil
 }

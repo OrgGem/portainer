@@ -3,7 +3,6 @@ package docker
 import (
 	"context"
 	"strings"
-	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
@@ -79,7 +78,7 @@ func clearMacAddrs(n network.NetworkingConfig) network.NetworkingConfig {
 }
 
 // Recreate a container
-func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.Endpoint, containerId string, forcePullImage bool, imageTag, nodeName string) (*types.ContainerJSON, error) {
+func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.Endpoint, containerId string, forcePullImage bool, imageTag, nodeName string) (_ *types.ContainerJSON, retErr error) {
 	cli, err := c.factory.CreateClient(endpoint, nodeName, nil)
 	if err != nil {
 		return nil, errors.Wrap(err, "create client error")
@@ -95,7 +94,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 
 	// Docker also accepts names and short IDs. Rollback must always
 	// address the original ID, even after its name has been reused.
-	if container.ContainerJSONBase == nil || container.ID == "" || container.Name == "" || container.Config == nil || container.HostConfig == nil || container.NetworkSettings == nil {
+	if container.ContainerJSONBase == nil || container.ID == "" || container.Name == "" || container.State == nil || container.Config == nil || container.HostConfig == nil || container.NetworkSettings == nil {
 		return nil, errors.New("cannot verify the container identity and network configuration before recreation")
 	}
 	for _, net := range container.NetworkSettings.Networks {
@@ -152,6 +151,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 		if admission != nil && !admission.TrackingOnly() {
 			admission.ReplaceContainer(container.ID, container.HostConfig)
+			admission.ReserveRollbackMemory(container.State != nil && container.State.Running, container.HostConfig)
 			if baseline > 0 {
 				if err := admission.RestoreCPUForReplacement(container.HostConfig, container.Config.Labels, baseline); err != nil {
 					return nil, err
@@ -173,47 +173,24 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
-	// 2. stop the current container
-	log.Debug().Str("container_id", containerId).Msg("starting to stop the container")
+	// Install recovery before Stop. A lost response may still mean Docker
+	// applied a change. Reconcile by ID before restarting either workload.
+	op := recreateOperation{cli: cli, admission: admission, original: container, detached: map[string]*network.EndpointSettings{}}
+	if admission != nil {
+		if err := admission.VerifyReplacement(); err != nil {
+			return nil, err
+		}
+	}
+	defer op.rollbackOnError(ctx, &retErr)
 	if err := cli.ContainerStop(ctx, containerId, dockercontainer.StopOptions{}); err != nil {
 		return nil, errors.Wrap(err, "stop container error")
 	}
-
-	// Install the rollback before rename and network changes. Only undo
-	// completed steps, and never start a previously stopped container.
-	restore, renamed := true, false
-	var detached []*network.EndpointSettings
-	defer func() {
-		if !restore {
-			return
-		}
-		rollback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		log.Debug().Str("container_id", containerId).Msg("restoring the previous container")
-		if renamed {
-			if err := cli.ContainerRename(rollback, containerId, container.Name); err != nil {
-				log.Warn().Err(err).Msg("failure to restore the container name")
-			}
-		}
-		for _, net := range detached {
-			if err := cli.NetworkConnect(rollback, net.NetworkID, containerId, net); err != nil {
-				log.Warn().Err(err).Msg("failure to reconnect the previous container")
-			}
-		}
-		if container.State != nil && container.State.Running {
-			if err := cli.ContainerStart(rollback, containerId, dockercontainer.StartOptions{}); err != nil {
-				log.Warn().Err(err).Msg("failure to restart the previous container")
-			}
-		}
-	}()
 
 	// 3. rename the current container
 	log.Debug().Str("container_id", containerId).Msg("starting to rename the container")
 	if err := cli.ContainerRename(ctx, containerId, container.Name+"-old"); err != nil {
 		return nil, errors.Wrap(err, "rename container error")
 	}
-
-	renamed = true
 
 	initialNetwork := network.NetworkingConfig{
 		EndpointsConfig: make(map[string]*network.EndpointSettings),
@@ -222,11 +199,10 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	// 4. disconnect all networks from the current container
 	for name, network := range container.NetworkSettings.Networks {
 		// This allows new container to use the same IP address if specified
+		op.detached[name] = network
 		if err := cli.NetworkDisconnect(ctx, network.NetworkID, containerId, true); err != nil {
 			return nil, errors.Wrap(err, "disconnect network from old container error")
 		}
-
-		detached = append(detached, network)
 
 		// 5. get the first network attached to the current container
 		if len(initialNetwork.EndpointsConfig) == 0 {
@@ -252,32 +228,19 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		return nil, err
 	}
 
+	op.createAttempted = true
 	create, err := cli.ContainerCreate(ctx, container.Config, container.HostConfig, &initialNetwork, nil, container.Name)
 	if err != nil {
 		return nil, errors.Wrap(err, "create container error")
 	}
 
+	if create.ID == "" || create.ID == containerId {
+		return nil, errors.New("Docker did not identify the replacement container")
+	}
+	op.newID = create.ID
 	if admission != nil {
 		admission.CommitReplacement(create.ID)
 	}
-
-	defer func() {
-		if !restore {
-			return
-		}
-
-		log.Debug().Str("container_id", create.ID).Msg("removing the new container")
-
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		if err := cli.ContainerStop(cleanup, create.ID, dockercontainer.StopOptions{}); err != nil {
-			log.Warn().Err(err).Msg("failure to stop container")
-		}
-
-		if err := cli.ContainerRemove(cleanup, create.ID, dockercontainer.RemoveOptions{}); err != nil {
-			log.Warn().Err(err).Msg("failure to remove container")
-		}
-	}()
 
 	newContainerId := create.ID
 
@@ -305,31 +268,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
-	// 8. start the new container
-	log.Debug().Str("container_id", newContainerId).Msg("starting the new container")
-	if err := cli.ContainerStart(ctx, newContainerId, dockercontainer.StartOptions{}); err != nil {
-		return nil, errors.Wrap(err, "start container error")
-	}
-
-	// 9. delete the old container
-	log.Debug().Str("container_id", containerId).Msg("starting to remove the old container")
-	removeErr := cli.ContainerRemove(ctx, containerId, dockercontainer.RemoveOptions{})
-
-	// The replacement is running. A failed cleanup must not tear it down,
-	// but retain the prior reservation until inventory confirms the result.
-	restore = false
-	if removeErr != nil {
-		log.Warn().Err(removeErr).Msg("failure to remove the previous container after recreation")
-	} else if admission != nil {
-		admission.CompleteReplacement()
-	}
-
-	newContainer, _, err := cli.ContainerInspectWithRaw(ctx, newContainerId, true)
-	if err != nil {
-		return nil, errors.Wrap(err, "fetch container information error")
-	}
-
-	return &newContainer, nil
+	return op.start(ctx)
 }
 
 // A pull or an admission wait can outlast a controller tick. Re-inspect under
@@ -355,7 +294,7 @@ func (c *ContainerService) replacementCPU(ctx context.Context, cli *client.Clien
 	if err != nil {
 		return 0, errors.Wrap(err, "verify current limits before recreation")
 	}
-	if latest.ContainerJSONBase == nil || latest.HostConfig == nil || latest.ID != old.ID {
+	if latest.ContainerJSONBase == nil || latest.HostConfig == nil || latest.ID != old.ID || latest.State == nil || latest.Name != old.Name {
 		return 0, errors.New("Docker did not confirm the current container configuration")
 	}
 	old.HostConfig = latest.HostConfig

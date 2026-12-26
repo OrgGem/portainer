@@ -198,6 +198,11 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			continue
 		}
 		v.Current = LimitsFrom(ins.HostConfig)
+		if v.Managed || v.rule.Adopt {
+			if _, err := runtimepolicy.CPUCeiling(v.Current.NanoCPUs, v.Current.CPUQuota, v.Current.CPUPeriod); err != nil {
+				return nil, b, err
+			}
+		}
 		h.resolveIntent(v.ID, v.Current)
 		if !v.Managed && v.rule.Adopt {
 			b.adopt(v, h, info)

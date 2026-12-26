@@ -291,17 +291,11 @@ func checkHostUpdate(daemonID string, current container.InspectResponse, update 
 		return false, nil
 	}
 	host := current.HostConfig
-	limit := allocation{cpu: host.NanoCPUs, memory: host.Memory}
-	if limit.cpu == 0 && host.CPUQuota > 0 {
-		period := host.CPUPeriod
-		if period == 0 {
-			period = 100000
-		}
-		if period < 1000 || period > 1000000 {
-			return true, errors.New("invalid current container CPU period")
-		}
-		limit.cpu = nanoForQuota(host.CPUQuota, period)
+	cpu, err := CPUCeiling(host.NanoCPUs, host.CPUQuota, host.CPUPeriod)
+	if err != nil {
+		return true, err
 	}
+	limit := allocation{cpu: cpu, memory: host.Memory}
 	if limit.cpu <= 0 && adopted {
 		// The first finite cap reduces an unbounded workload. Its charged
 		// CPU is zero until the next measurement, not a zero-CPU ceiling.

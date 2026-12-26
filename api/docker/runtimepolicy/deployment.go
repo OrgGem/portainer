@@ -42,21 +42,11 @@ func readAllocation(item container.Summary, info system.Info) (allocation, error
 
 // A missing or ambiguous CPU setting cannot prove a finite reservation.
 func (a *Admission) inspectedCPU(h *container.HostConfig) int64 {
-	if h == nil || h.NanoCPUs < 0 || h.CPUPeriod < 0 || h.CPUQuota < -1 {
+	if h == nil {
 		return 0
 	}
-	cpu := h.NanoCPUs
-	if h.CPUQuota > 0 {
-		period := h.CPUPeriod
-		if period == 0 {
-			period = 100000
-		}
-		if cpu != 0 || period < 1000 || period > 1000000 || h.CPUQuota > int64(a.info.NCPU)*period {
-			return 0
-		}
-		cpu = nanoForQuota(h.CPUQuota, period)
-	}
-	if cpu > int64(a.info.NCPU)*nano {
+	cpu, err := CPUCeiling(h.NanoCPUs, h.CPUQuota, h.CPUPeriod)
+	if err != nil || cpu > int64(a.info.NCPU)*nano {
 		return 0
 	}
 	return cpu
@@ -89,12 +79,14 @@ type replica struct {
 }
 
 type deployment struct {
+	revision       int64
 	desired        allocation
 	predecessor    *recreateReservation
 	replacementID  string
 	growth         int64
 	creditedAt     time.Time
-	rollbackMemory int64 // a failed direct recreate can restart a larger predecessor
+	rollbackMemory int64 // full reservation during a gap between Stop and Start
+	rollbackGrowth int64 // incremental bytes if the predecessor restarts
 	project        string
 	containerID    string
 	name           string
@@ -109,7 +101,7 @@ func (d *deployment) heldMemory(sample time.Time) int64 {
 	if sample.After(d.creditedAt) {
 		return max(d.desired.memory, d.rollbackMemory)
 	}
-	return d.growth
+	return max(d.growth, d.rollbackGrowth)
 }
 
 // DeploymentSnapshot keeps the immutable plans that were pending before
@@ -223,6 +215,19 @@ func admissionSnapshot(id string) (*hostGate, []*deployment) {
 	return g, pending
 }
 
+// ReserveRollbackMemory snapshots the original before ApplyTo changes the
+// limits. A running unmanaged ID may be missing from the label-filtered
+// inventory. Its full finite limit must fit in case Docker restarts it.
+// Unlimited originals have no finite amount to hold or to credit.
+func (a *Admission) ReserveRollbackMemory(running bool, host *container.HostConfig) {
+	a.wasRunning = running
+	if a.gate == nil || !running || host == nil || host.Memory <= 0 {
+		return
+	}
+	a.plan.rollbackMemory = host.Memory
+	a.plan.rollbackGrowth = host.Memory
+}
+
 // ReserveDeployment transfers a validated budget to a short-lived lease.
 // Only the bookkeeping remains under the lock. The caller defers Close to
 // release the lease on every return path, including partial Up failures.
@@ -232,6 +237,18 @@ func (a *Admission) ReserveDeployment() error {
 	}
 	if a.published != nil || a.release == nil {
 		return errors.New("deployment has no active admission")
+	}
+	// ApplyTo already deducted the target growth from freeBytes. Before
+	// Docker Stop, reserve the difference if restarting the old ID costs
+	// more. Either outcome can occur, but only one should run.
+	if source := a.plan.predecessor; source != nil && a.plan.rollbackMemory == 0 {
+		// A newly adopted ID can be absent from the previous inventory.
+		// Without verified resident bytes, hold the full inspected limit.
+		a.plan.rollbackMemory = source.original.Memory
+		a.plan.rollbackGrowth = source.original.Memory
+	}
+	if a.gate != nil && a.plan.rollbackGrowth > a.requested && a.plan.rollbackGrowth-a.requested > a.freeBytes {
+		return errors.New("Docker host memory (minimum available) budget insufficient to restart the previous container")
 	}
 	registry.Lock()
 	defer registry.Unlock()
@@ -252,6 +269,7 @@ func (a *Admission) ReserveDeployment() error {
 	a.plan.growth = a.requested
 	if a.gate != nil {
 		a.plan.creditedAt = a.gate.sampleAt
+		a.plan.revision = a.gate.Revision
 	}
 	active[&a.plan] = struct{}{}
 	a.published = &a.plan
@@ -271,10 +289,8 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 	}
 	old := a.credits[service]
 	if a.verifyMemory != nil && len(old) > 0 {
-		for i := range old {
-			if old[i].running && old[i].memory > 0 {
-				a.verifyMemory(&old[i])
-			}
+		if err := a.verifyReplacement(old); err != nil {
+			return err
 		}
 		if err := a.gate.validate(); err != nil {
 			return err
@@ -312,15 +328,20 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 		}
 		a.freeBytes -= growth
 	}
-	if a.plan.containerID != "" && len(old) == 1 {
-		// Rollback can restart the original at full capacity, even when its
-		// resident footprint at admission was much smaller.
-		if old[0].running {
-			a.plan.rollbackMemory = max(old[0].memory, old[0].hard)
+	if a.plan.containerID != "" && len(old) == 1 && old[0].running {
+		// Keep the full allocation for a sample taken during the gap. For
+		// the opening sample, Docker restarts the old ID at its inspected
+		// limit, which can be lower than its immutable reservation.
+		prev := old[0]
+		hard := prev.hard
+		if hard <= 0 {
+			hard = max(prev.memory, a.plan.rollbackMemory)
 		}
 		if a.repair != nil {
-			a.plan.rollbackMemory = a.repair.memory
+			hard = a.repair.memory
 		}
+		a.plan.rollbackMemory = max(prev.memory, hard)
+		a.plan.rollbackGrowth = max(0, hard-prev.credit)
 	}
 	delete(a.credits, service)
 	a.requested += growth

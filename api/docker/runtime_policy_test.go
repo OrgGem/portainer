@@ -51,7 +51,7 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 				}
 				switch path {
 				case "/containers/old/json", "/containers/new/json":
-					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
+					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", State: &container.State{Running: path == "/containers/new/json"}, HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
 					if tc.pressure != "" && path == "/containers/old/json" {
 						item.HostConfig.NanoCPUs = 50000000
 						item.HostConfig.MemoryReservation = 80 << 20
@@ -136,35 +136,41 @@ func TestRecreateRestoresPredecessorOnEarlyFailure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
 			var renamed, restarted, disconnected, reconnected int
+			name := "/app"
+			running := tc.running
+			connections := map[string]*network.EndpointSettings{"a": {NetworkID: "a"}, "b": {NetworkID: "b"}}
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch path := strings.TrimPrefix(r.URL.Path, "/v1.51"); path {
 				case "/_ping":
 					w.Header().Set("Api-Version", "1.51")
 					return
-				case "/containers/app/json":
+				case "/containers/app/json", "/containers/original/json":
 					_ = json.NewEncoder(w).Encode(container.InspectResponse{
-						ContainerJSONBase: &container.ContainerJSONBase{ID: "original", Name: "/app", HostConfig: &container.HostConfig{}, State: &container.State{Running: tc.running}},
+						ContainerJSONBase: &container.ContainerJSONBase{ID: "original", Name: name, HostConfig: &container.HostConfig{}, State: &container.State{Running: running}},
 						Config:            &container.Config{Image: "alpine:3.20"},
-						NetworkSettings:   &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"a": {NetworkID: "a"}, "b": {NetworkID: "b"}}},
+						NetworkSettings:   &container.NetworkSettings{Networks: connections},
 					})
 					return
 				case "/info":
 					_ = json.NewEncoder(w).Encode(system.Info{ID: t.Name(), OSType: "linux"})
 					return
 				case "/containers/original/stop":
+					running = false
 				case "/containers/original/rename":
 					renamed++
 					if tc.rename {
 						http.Error(w, "rename failed", 500)
 						return
 					}
+					name = r.URL.Query().Get("name")
 				case "/networks/a/disconnect", "/networks/b/disconnect":
 					disconnected++
 					if disconnected == 2 {
 						http.Error(w, "network failed", 500)
 						return
 					}
+					delete(connections, strings.Split(path, "/")[2])
 				case "/networks/a/connect", "/networks/b/connect":
 					reconnected++
 				case "/containers/original/start":

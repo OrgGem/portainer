@@ -1,0 +1,231 @@
+package docker_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/system"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/datastore"
+	"github.com/portainer/portainer/api/docker"
+	"github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/stretchr/testify/require"
+)
+
+// Exercise the real Docker SDK and rollback path with a lost response at
+// each handoff. No case may start a second copy or remove a running one.
+func TestRecreateReconcilesPartialOperations(t *testing.T) {
+	const (
+		pending  = "pending"
+		restored = "restored"
+		replaced = "replaced"
+	)
+	for _, tc := range []struct {
+		step    string
+		outcome string
+	}{
+		{"stop timeout", restored},
+		{"rename timeout", restored},
+		{"create failed", restored},
+		{"create timeout name occupied", pending},
+		{"failed to restore name", pending},
+		{"start timeout accepted", replaced},
+		{"start timeout unverified", pending},
+		{"start timeout wrong ID", pending},
+		{"start rejected", restored},
+		{"start rejected and cleanup failed", pending},
+		{"start rejected and cleanup timeout", restored},
+		{"both IDs running after timeout", pending},
+		{"old removal failed stopped", replaced},
+		{"old removal failed running", pending},
+		{"old restart timeout accepted", restored},
+		{"policy changed before Start", restored},
+	} {
+		t.Run(tc.step, func(t *testing.T) {
+			_, store := datastore.MustNewTestStore(t, true, false)
+			p := runtimepolicy.DefaultAdaptivePolicy()
+			p.Mode = "hybrid"
+			p.Rules = []runtimepolicy.Rule{{Scope: "container", Target: "job-0", Priority: "normal", Adopt: true, MaxCPUPercent: 5}}
+			daemon := t.Name()
+			runtimepolicy.SetHostGate(daemon, p, time.Now(), "normal", 9000, map[string]runtimepolicy.Adopted{"old": {CPU: 3000000000, Memory: 1000 << 20, MaxCPU: 200000000, MaxMemory: 1000 << 20}}, false)
+			defer runtimepolicy.RemoveGate(daemon)
+			var mu sync.Mutex
+			name := "/job-0"
+			oldRunning, newRunning := true, false
+			var oldStarts, newStarts int
+			removed := false
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				fail := func(status int) {
+					w.WriteHeader(status)
+					_ = json.NewEncoder(w).Encode(map[string]string{"message": "Docker operation failed"})
+				}
+				inspect := func(id, name string, running bool) {
+					_ = json.NewEncoder(w).Encode(container.InspectResponse{
+						ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: name, State: &container.State{Running: running}, HostConfig: &container.HostConfig{Resources: container.Resources{NanoCPUs: 3000000000, Memory: 1000 << 20}}},
+						Config:            &container.Config{Image: "alpine:3.20", Labels: map[string]string{}}, NetworkSettings: &container.NetworkSettings{},
+					})
+				}
+				switch path := strings.TrimPrefix(r.URL.Path, "/v1.51"); path {
+				case "/_ping":
+					w.Header().Set("Api-Version", "1.51")
+					return
+				case "/info":
+					_ = json.NewEncoder(w).Encode(system.Info{ID: daemon, NCPU: 4, MemTotal: 10000 << 20, OSType: "linux", CPUCfsQuota: true, CPUCfsPeriod: true, MemoryLimit: true})
+					return
+				case "/containers/json":
+					_ = json.NewEncoder(w).Encode([]container.Summary{{ID: "old", Names: []string{name}, State: "running"}})
+					return
+				case "/containers/old/json":
+					inspect("old", name, oldRunning)
+					return
+				case "/containers/new/json":
+					switch {
+					case removed:
+						fail(404)
+					case tc.step == "start timeout unverified":
+						fail(503)
+					case tc.step == "start timeout wrong ID":
+						inspect("another", "/job-0", false)
+					default:
+						inspect("new", "/job-0", newRunning)
+					}
+					return
+				case "/containers/job-0/json":
+					if tc.step == "create timeout name occupied" {
+						inspect("other", "/job-0", true)
+					} else {
+						fail(404)
+					}
+					return
+				case "/containers/old/stop":
+					oldRunning = false
+					if tc.step == "stop timeout" {
+						fail(504)
+						return
+					}
+				case "/containers/old/rename":
+					if tc.step == "failed to restore name" && name == "/job-0-old" {
+						fail(409)
+						return
+					}
+					name = r.URL.Query().Get("name")
+					if tc.step == "rename timeout" && name == "/job-0-old" {
+						fail(504)
+						return
+					}
+				case "/containers/create":
+					switch tc.step {
+					case "create failed", "failed to restore name", "old restart timeout accepted":
+						fail(500)
+						return
+					case "create timeout name occupied":
+						fail(504)
+						return
+					case "policy changed before Start":
+						changed := p
+						changed.Mode = "static"
+						runtimepolicy.SetGate(daemon, changed, time.Now(), "normal", 9000)
+					}
+					w.WriteHeader(201)
+					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
+					return
+				case "/containers/new/start":
+					newStarts++
+					if oldRunning {
+						t.Error("starting replacement with original running")
+					}
+					if strings.HasPrefix(tc.step, "start rejected") {
+						fail(500)
+						return
+					}
+					newRunning = true
+					if strings.HasPrefix(tc.step, "old removal failed") {
+						break
+					}
+					oldRunning = tc.step == "both IDs running after timeout"
+					fail(504)
+					return
+				case "/containers/new":
+					if r.Method != http.MethodDelete || r.URL.Query().Get("force") == "1" || newRunning {
+						t.Error("unsafe cleanup of replacement")
+					}
+					if tc.step == "start rejected and cleanup failed" {
+						fail(500)
+						return
+					}
+					removed = true
+					if tc.step == "start rejected and cleanup timeout" {
+						fail(504)
+						return
+					}
+				case "/containers/old":
+					if r.Method != http.MethodDelete || oldRunning || !newRunning {
+						t.Error("unsafe removal of original")
+					}
+					if strings.HasPrefix(tc.step, "old removal failed") {
+						oldRunning = tc.step == "old removal failed running"
+						fail(409)
+						return
+					}
+				case "/containers/old/start":
+					oldStarts++
+					if newRunning || oldRunning || name != "/job-0" {
+						t.Error("unsafe restart of original")
+					}
+					oldRunning = true
+					if tc.step == "old restart timeout accepted" {
+						fail(504)
+						return
+					}
+				default:
+					t.Errorf("unexpected operation %s %s", r.Method, path)
+					fail(500)
+					return
+				}
+				w.WriteHeader(204)
+			}))
+			svc := docker.NewContainerService(client.NewClientFactory(nil, nil), store)
+			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
+			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
+			srv.Close()
+			if tc.outcome == pending || tc.step == "old removal failed stopped" {
+				record, ok := runtimepolicy.RecoveryRecords(daemon)["old"]
+				require.True(t, ok)
+				require.Equal(t, "job-0", record.Name)
+				require.NotEmpty(t, record.Reason)
+				if newStarts > 0 {
+					require.Equal(t, "new", record.ReplacementID)
+				}
+			}
+			switch tc.outcome {
+			case replaced:
+				require.NoError(t, err)
+				require.Equal(t, "new", item.ID)
+				require.Zero(t, oldStarts)
+				require.True(t, newRunning)
+			case restored:
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "recovery pending")
+				require.Equal(t, 1, oldStarts)
+				if tc.step == "policy changed before Start" {
+					require.ErrorContains(t, err, "policy changed")
+					require.Zero(t, newStarts)
+					require.True(t, removed)
+				}
+			case pending:
+				require.ErrorContains(t, err, "recovery pending")
+				require.Zero(t, oldStarts)
+			}
+		})
+	}
+}

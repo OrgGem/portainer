@@ -145,21 +145,9 @@ func sampleHost(ctx context.Context, root string, info Info, read func(string, s
 	u.PageSize = os.Getpagesize()
 	mem, err := read(root, "proc/meminfo")
 	if err == nil {
-		values := map[string]float64{}
-		for _, line := range strings.Split(string(mem), "\n") {
-			f := strings.Fields(line)
-			if len(f) >= 2 {
-				n, e := strconv.ParseFloat(f[1], 64)
-				if e == nil {
-					values[strings.TrimSuffix(f[0], ":")] = n * 1024
-				}
-			}
-		}
-		total, ok := values["MemTotal"]
-		available, hasAvailable := values["MemAvailable"]
-		if ok && hasAvailable && total > 0 && available <= total {
-			u.Memory.Total = Number(total)
-			u.Memory.Used = Number(total - available)
+		if m, err := parseMemory(mem); err == nil {
+			u.Memory.Total = Number(float64(m.Total))
+			u.Memory.Used = Number(float64(m.Total - m.Available))
 		}
 	}
 	if u.Memory.Used == nil {
@@ -293,4 +281,13 @@ func readPressure(root string, u *Usage) {
 			}
 		}
 	}
+}
+
+// HostMemory reads only meminfo, without sampling CPU or scanning mounts.
+func HostMemory(root string) (MemorySnapshot, error) {
+	data, err := readHost(root, "proc/meminfo")
+	if err != nil {
+		return MemorySnapshot{}, err
+	}
+	return parseMemory(data)
 }

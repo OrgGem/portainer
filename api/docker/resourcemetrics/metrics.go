@@ -13,19 +13,19 @@ import (
 const HostSampleTimeout = 10 * time.Second
 
 type Metric struct {
-	Used  *float64 `json:"used"`
-	Total *float64 `json:"total"`
-	Unit  string   `json:"unit"`
-	Basis string   `json:"basis"`
+	Used  *float64 `json:"used" binding:"required" extensions:"x-nullable"`
+	Total *float64 `json:"total" binding:"required" extensions:"x-nullable"`
+	Unit  string   `json:"unit" binding:"required" enums:"cores,bytes"`
+	Basis string   `json:"basis" binding:"required"`
 }
 
 type Mount struct {
 	device     string
 	Name       string  `json:"name,omitempty"`
-	Target     string  `json:"target"`
-	Type       string  `json:"type"`
-	ReadOnly   bool    `json:"readOnly"`
-	Data       Metric  `json:"data"`
+	Target     string  `json:"target" binding:"required"`
+	Type       string  `json:"type" binding:"required"`
+	ReadOnly   bool    `json:"readOnly" binding:"required"`
+	Data       Metric  `json:"data" binding:"required"`
 	Filesystem *Metric `json:"filesystem,omitempty"`
 }
 
@@ -36,15 +36,15 @@ type Usage struct {
 	PageSize         int        `json:"pageSize,omitempty"` // Kernel base page in bytes. Older Agents omit it.
 	MemoryPSI        *float64   `json:"memoryPSI,omitempty"`
 	OOMKills         *uint64    `json:"oomKills,omitempty"`
-	SampledAt        time.Time  `json:"sampledAt"`
+	SampledAt        time.Time  `json:"sampledAt" binding:"required"`
 	StorageSampledAt *time.Time `json:"storageSampledAt,omitempty"`
-	CPU              Metric     `json:"cpu"`
-	Memory           Metric     `json:"memory"`
+	CPU              Metric     `json:"cpu" binding:"required"`
+	Memory           Metric     `json:"memory" binding:"required"`
 	WritableLayer    *Metric    `json:"writableLayer,omitempty"`
-	Mounts           []Mount    `json:"mounts"`
-	State            string     `json:"state"`
-	Source           string     `json:"source"`
-	Notes            []string   `json:"notes"`
+	Mounts           []Mount    `json:"mounts" binding:"required"`
+	State            string     `json:"state" binding:"required"`
+	Source           string     `json:"source" binding:"required"`
+	Notes            []string   `json:"notes" binding:"required"`
 }
 
 type Info struct {

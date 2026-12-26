@@ -22,6 +22,7 @@ type Adopted struct {
 
 // Local and Agent aliases use the same immutable snapshot, keyed by daemon.
 type hostGate struct {
+	GateContext
 	policy       AdaptivePolicy
 	sampleAt     time.Time
 	pressure     string
@@ -66,7 +67,7 @@ func SetGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressur
 	if len(extra) >= 2 {
 		reserved = allocation{cpu: extra[0], memory: extra[1]}
 	}
-	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB, adopted: reserved})
+	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB, adopted: reserved}, availableMiB)
 }
 
 // SetHostGate preserves the measured pressure independently of the allocation
@@ -82,13 +83,23 @@ func SetHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pre
 // SetMeasuredHostGate publishes the page size with the same host measurement
 // used to verify any replacement memory credits.
 func SetMeasuredHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressure string, availableMiB int64, pageSize int, adopted map[string]Adopted, overBudget bool, diagnostic string) {
+	SetPlannedHostGate(daemonID, policy, sampleAt, pressure, availableMiB, availableMiB, pageSize, adopted, overBudget, diagnostic)
+}
+
+// SetPlannedHostGate commits both the raw reading and the lower amount left
+// by the planner. Only the raw reading can initialize a startup ceiling.
+func SetPlannedHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressure string, measuredMiB, availableMiB int64, pageSize int, adopted map[string]Adopted, overBudget bool, diagnostic string, meta ...GateContext) {
+	var callbacks GateContext
+	if len(meta) > 0 {
+		callbacks = meta[0]
+	}
 	for _, entry := range adopted {
 		if entry.CPU <= 0 || entry.Memory <= 0 {
 			overBudget = true
 		}
 	}
 	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB,
-		pageSize: pageSize, byContainer: maps.Clone(adopted), overBudget: overBudget, diagnostic: diagnostic})
+		pageSize: pageSize, byContainer: maps.Clone(adopted), overBudget: overBudget, diagnostic: diagnostic, GateContext: callbacks}, measuredMiB)
 }
 
 func AdoptedLimits(daemonID, id string) (Adopted, bool) {
@@ -99,7 +110,7 @@ func AdoptedLimits(daemonID, id string) (Adopted, bool) {
 	return Adopted{}, false
 }
 
-func publish(daemonID string, g *hostGate) {
+func publish(daemonID string, g *hostGate, measuredMiB int64) {
 	if daemonID == "" {
 		return
 	}
@@ -120,7 +131,7 @@ func publish(daemonID string, g *hostGate) {
 	// An unavailable gate still rejects admissions. Deployments already
 	// approved can finish while closed and must debit the last real sample.
 	if valid {
-		g.recordSample(g.sampleAt, g.availableMiB)
+		g.recordSample(g.sampleAt, measuredMiB, g.availableMiB)
 		applyRecreateOutcomes(daemonID, g)
 	}
 	if old := registry.gates[daemonID]; old != nil {
@@ -209,20 +220,38 @@ func (g *memoryAccount) debt(sample time.Time) int64 {
 	return 0
 }
 
-// Caller holds registry.Lock. Keep only two counters per host, not a log
-// of all replacements since the last sample. A failed recreate may restart
-// the predecessor, so its credit remains subject to the same handoff rule.
-func (a *Admission) debit(committed bool) {
-	var growth, credit int64
-	if committed {
-		growth = a.requested
-	}
-	if a.published != nil {
-		credit = max(a.plan.desired.memory, a.plan.rollbackMemory) - a.plan.growth
-		if !committed {
-			credit = max(credit, a.plan.rollbackMemory)
+// memoryDebit returns the incremental charge against the admission sample
+// and the remaining bytes at risk if a sample taken during Stop arrives late.
+// Docker Create alone never proves that the previous container was retired.
+func (a *Admission) memoryDebit(committed bool) (growth, credit int64) {
+	if a.published == nil {
+		if committed {
+			return a.requested, 0
 		}
+		return 0, 0
 	}
+	d := a.published
+	switch {
+	case a.recoveryPending:
+		// Until Docker confirms which ID survived, protect both. Only
+		// the original may have been resident in the admission sample.
+		return d.desired.memory + d.rollbackGrowth, d.rollbackMemory - d.rollbackGrowth
+	case !committed:
+		return d.rollbackGrowth, d.rollbackMemory - d.rollbackGrowth
+	case d.containerID != "" && !a.replaced:
+		// The new ID was created but retirement of the predecessor was
+		// not confirmed. Keep the more expensive path during warmup.
+		growth = max(d.growth, d.rollbackGrowth)
+		return growth, max(d.desired.memory, d.rollbackMemory) - growth
+	default:
+		return d.growth, d.desired.memory - d.growth
+	}
+}
+
+// Caller holds registry.Lock. Keep only two counters per host, not a log
+// of all replacements since the last sample.
+func (a *Admission) debit(committed bool) {
+	growth, credit := a.memoryDebit(committed)
 	// Account if the host was enforcing at admission or at completion.
 	// Global-only traffic entirely within Observe Only stays unmetered.
 	var account *memoryAccount

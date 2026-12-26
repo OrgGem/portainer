@@ -13,7 +13,7 @@ import (
 )
 
 func (h *Handler) StartResourcePolicies(ctx context.Context) error {
-	c, err := adaptive.New(h.DataStore, h.DockerClientFactory, h.policyMetrics)
+	c, err := adaptive.New(h.DataStore, h.DockerClientFactory, h.policyMetrics, h.policyMemory)
 	if err != nil {
 		return err
 	}
@@ -63,4 +63,17 @@ func (h *Handler) localHostSample(ctx context.Context, root string, info resourc
 		err = json.Unmarshal(sample.Data, &u)
 	}
 	return u, err
+}
+
+// Re-read only RAM during replacement admission. The monitoring cache is
+// intentionally left untouched for dashboard viewers and pressure sampling.
+func (h *Handler) policyMemory(ctx context.Context, ep *portainer.Endpoint) (resourcemetrics.MemorySnapshot, error) {
+	if ep.Type == portainer.AgentOnDockerEnvironment {
+		return h.DockerClientFactory.AgentHostMemory(ctx, ep)
+	}
+	root := localMetricsRoot(ep)
+	if root == "" {
+		return resourcemetrics.MemorySnapshot{}, errors.New("missing local host metrics mount")
+	}
+	return resourcemetrics.HostMemory(root)
 }

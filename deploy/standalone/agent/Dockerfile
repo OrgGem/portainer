@@ -8,6 +8,7 @@ COPY deploy/standalone/agent/local.go.overlay /src/agent/http/proxy/local.go
 COPY deploy/standalone/agent/local_upgrade_test.go.overlay /src/agent/http/proxy/local_upgrade_test.go
 COPY deploy/standalone/agent/host_handler.go.overlay /src/agent/http/handler/host/handler.go
 COPY deploy/standalone/agent/host_metrics.go.overlay /src/agent/http/handler/host/host_metrics.go
+COPY deploy/standalone/agent/host_memory_test.go.overlay /src/agent/http/handler/host/host_memory_test.go
 COPY deploy/standalone/agent/browse_handler.go.overlay /src/agent/http/handler/browse/handler.go
 COPY deploy/standalone/agent/browse_volume.go.overlay /src/agent/http/handler/browse/browse_volume.go
 COPY deploy/standalone/agent/browse_volume_test.go.overlay /src/agent/http/handler/browse/browse_volume_test.go

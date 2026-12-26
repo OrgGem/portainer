@@ -1,0 +1,35 @@
+package host
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestHostMemoryAdmission(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PORTAINER_METRICS_HOST_ROOT", root)
+	if err := os.Mkdir(filepath.Join(root, "proc"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for i, available := range []int{1024, 768, 0} {
+		if err := os.WriteFile(filepath.Join(root, "proc/meminfo"), []byte(fmt.Sprintf("MemTotal: 2048 kB\nMemAvailable: %d kB\n", available)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", fmt.Sprintf("/host/metrics?view=admission&sample=%d", i+1), nil)
+		w := httptest.NewRecorder()
+		if err := new(Handler).hostMetrics(w, r); err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Sample int
+			Memory struct{ Available, Total int }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.Sample != i+1 || reply.Memory.Available != available*1024 || reply.Memory.Total != 2048*1024 || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("unexpected memory response %s", w.Body.String())
+		}
+	}
+}

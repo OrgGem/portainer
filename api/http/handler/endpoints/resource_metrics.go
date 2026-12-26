@@ -300,6 +300,24 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 	return response.JSON(w, u)
 }
 
+// @id EndpointMetrics
+// @summary Get Docker host resource usage
+// @description Return CPU, memory and filesystem usage for a Docker Standalone environment.
+// @description Missing counters are null. Older Agents may omit page size and memory pressure counters.
+// @description **Access policy**: restricted
+// @tags endpoints
+// @security ApiKeyAuth
+// @security jwt
+// @produce json
+// @param id path int true "Environment identifier"
+// @param X-PortainerAgent-Target header string false "Target node for an Agent connection"
+// @success 200 {object} resourcemetrics.Usage "Host resource usage and capacity"
+// @failure 400 "Invalid environment or Agent target"
+// @failure 403 "Access denied"
+// @failure 404 "Environment not found"
+// @failure 500 "Server error"
+// @failure 502 "Docker metrics source unavailable"
+// @router /endpoints/{id}/metrics [get]
 func (h *Handler) endpointMetrics(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()

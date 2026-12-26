@@ -36,6 +36,7 @@ function workloadType(row: Status['workloads'][number]) {
 
 export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   const { sample, history, workloads } = status;
+  const recoveryPending = status.message?.includes('Recreate recovery pending');
   const unbounded = workloads?.filter(
     ({ adopted, current }) =>
       adopted && current.nanoCPUs <= 0 && current.cpuQuota <= 0
@@ -43,7 +44,19 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   const available = sample?.pressure && sample.pressure !== 'unavailable';
   return (
     <>
-      {status.message && <p role="status">{status.message}</p>}
+      {status.message && (
+        <p role={recoveryPending ? 'alert' : 'status'}>
+          {status.message}
+          {recoveryPending && (
+            <>
+              <br />
+              Check the original and replacement in Docker. Keep only one
+              running and verify its name and networks before retrying.
+              Portainer will check both IDs on the next sample.
+            </>
+          )}
+        </p>
+      )}
       {available && (
         <div className={styles.row}>
           <strong>CPU {sample.cpu.toFixed(1)}%</strong>
@@ -93,6 +106,12 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
             waits for a healthy host and available capacity. If Portainer cannot
             verify the limits, it stops the operation before stopping the
             container.
+          </p>
+          <p>
+            <strong>Before Recreate</strong> Portainer checks available RAM and
+            reserves capacity for rollback. If the policy changes before the
+            final check, retry with the latest settings. A policy save may need
+            to wait while the replacement starts.
           </p>
           <div className={styles.log}>
             <table className={common.table}>

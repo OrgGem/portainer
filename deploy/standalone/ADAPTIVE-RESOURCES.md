@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15K.6
+# Bảo vệ tài nguyên Docker host · Phase 15A–15L.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -110,7 +110,7 @@ Nếu Docker đã áp quota nhưng mất phản hồi, Server so sánh chính x�
 CI dùng một container Alpine tạm, giới hạn 0,1 CPU và 64 MiB cộng 2.862 byte để kiểm tra cách kernel làm tròn, tắt mạng và mô phỏng tín hiệu tải trong bộ điều khiển kiểm thử. Kiểm tra thay đổi quota xuống 0,09 CPU rồi Rollback, thời điểm khởi động và số lần restart. Trên cgroup v2 còn đối chiếu trực tiếp cpu.max và memory.max. Trên host thử riêng đã có image Alpine, chạy từ thư mục gốc của repo với Docker CLI và Docker SDK trỏ cùng daemon.
 
 ```sh
-PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=4m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive
 ```
 
 Bài kiểm tra bỏ qua nếu thiếu biến môi trường hoặc Docker local không hỗ trợ áp trần. CI yêu cầu daemon hỗ trợ. Bài kiểm tra không thay đổi chế độ của Portainer Server đang chạy.
@@ -148,3 +148,35 @@ Ví dụ, nếu cam kết khởi động chỉ còn cho phép cấp 8.000 MiB, m
 Mở **Monitoring → Resource management** ở Local và Agent. Nếu cùng daemon, xác nhận chế độ **Observe Only**, cùng revision, cùng thời điểm đo và có mẫu tiếp theo sau ít nhất 30 giây. So sánh ID, thời điểm khởi chạy, số lần restart, quota CPU và giới hạn RAM của ứng dụng trước và sau khi cập nhật Server và Agent.
 
 Giữ Observe Only nếu Docker báo không hỗ trợ giới hạn CPU hoặc RAM. Trước khi bật Hybrid trên host khác, thử mục 15J.6 trên daemon biệt lập có cgroup hoạt động, theo dõi độ trễ và mức dùng RAM trong một chu kỳ tải đại diện. Bài kiểm thử mô phỏng áp lực chỉ xác minh đường điều chỉnh và hoàn tác trên Docker, không đánh giá được độ trễ thực tế của ứng dụng.
+
+## 15L · Xác minh Recreate và giữ dung lượng để khôi phục
+
+### 15L.1 · Nhận diện container sau khi đổi tên
+
+Với Static và Hybrid, trước khi dừng container, Server lưu ID gốc, tên, trạng thái chạy và thông tin nhận quản lý. Trước khi chạy bản thay thế, Server lưu cả ID mới. Nếu không ghi được thông tin cần thiết, thao tác dừng tại bước kiểm tra đó. Khi Portainer khởi động lại, bộ điều khiển đối chiếu bản ghi với danh sách Docker mới, kể cả các container đã dừng. Container cũ mang hậu tố `-old` vẫn cần được đối soát, ngay cả khi quy tắc chỉ khớp với tên gốc.
+
+### 15L.2 · Mất phản hồi từ Docker
+
+Sau khi mất phản hồi Start, Server kiểm tra hai ID. Nếu bản mới đã chạy và bản gốc đã dừng, Server giữ bản mới. Chỉ chạy lại bản gốc sau khi xác minh an toàn và loại bỏ bản thay thế đã tạo. Các bước dọn dẹp dùng thời hạn riêng và không ép xóa container đang chạy.
+
+Khi thấy **Recreate recovery pending** trong **Monitoring → Resource management**, kiểm tra cả hai ID, trạng thái, tên, kết nối mạng và quy tắc nhận quản lý. Nếu giữ bản gốc, hãy khôi phục tên, quy tắc và trạng thái chạy ban đầu, đồng thời kiểm tra rằng bản thay thế không còn. Nếu giữ bản mới, xác minh dịch vụ và dữ liệu trước khi dọn bản gốc đã dừng. Chờ lần đo mới để xác nhận. Trong khi chưa xác định được kết quả, Static và Hybrid tạm giữ cấp phát cần kiểm tra và dừng tự điều chỉnh. Vòng giám sát không tự khởi động hay xóa container để giải quyết xung đột.
+
+### 15L.3 · Dự phòng RAM để quay lại bản cũ
+
+Recreate tính cả khả năng phải chạy lại bản gốc. Khi biết trần RAM hữu hạn của bản đang chạy, phải có đủ RAM cho phương án tốn nhiều hơn giữa bản mới và việc phục hồi bản gốc. Khi chưa rõ kết quả, hệ thống giữ phần dự phòng tương ứng trong thời gian khởi động, kể cả khi bản mới yêu cầu ít RAM hơn. Trần tạm trong bộ nhớ vẫn có giới hạn nêu ở 15K.4. Với bản gốc chưa có trần RAM, không thể dự phòng toàn bộ mức đỉnh chưa biết. Nên đặt trần trong cửa sổ bảo trì và quan sát một chu kỳ tải trước khi tự động hóa.
+
+### 15L.4 · Đọc lại RAM trên Local và Agent
+
+Nếu dùng RAM có thể giải phóng từ container cũ để duyệt Recreate hoặc Compose, Server đọc lại MemAvailable sau khi lấy thống kê Docker. Số đọc thấp hơn giới hạn cả các lượt cấp phát cạnh tranh. Ví dụ, khi RAM trống giảm từ 2.750 xuống 2.050 MiB, dự phòng là 2.000 MiB và cần tăng thêm 200 MiB, Portainer từ chối thay thế trước khi dừng dịch vụ.
+
+Nâng Companion Agent cùng phiên bản với Server hoặc nâng Agent trước. Kiểm tra mount chỉ đọc cho số liệu host. Nếu Agent cũ, mất kết nối hoặc không thể xác nhận số đo mới, thao tác cần khấu trừ RAM sẽ bị từ chối. Lần đọc này chỉ lấy RAM, không quét đĩa và không đổi chu kỳ dashboard tối thiểu 30 giây.
+
+### 15L.5 · Thay đổi chính sách trong lúc triển khai
+
+Server kiểm tra lại phiên bản chính sách, độ mới của mẫu và tình trạng host trước Stop và Start. Khi chuyển thông tin phục hồi CPU sang ID mới, cả hai ID phải thuộc cùng lượt triển khai đã được duyệt. Quota CFS được quy đổi với chu kỳ mặc định 100.000 µs khi Docker không ghi rõ và được làm tròn lên khi tính phần dự phòng. Nếu lưu Static hoặc Hybrid gặp HTTP 409 trong bước Start, đợi Recreate kết thúc, tải lại chính sách rồi lưu lại. Có thể chuyển về Observe Only để ngừng tự điều chỉnh.
+
+### 15L.6 · Kiểm thử và triển khai thử
+
+Lệnh ở 15J.6 chạy hai bài trên daemon Docker Linux biệt lập có image Alpine đã gắn tag. Bài CPU thay đổi quota và hoàn tác trên cùng container, kiểm tra không có restart. Bài Recreate chủ động dùng tag không tồn tại để bước Create thất bại, sau đó kiểm tra ID, tên, mạng, CPU, RAM và phần RAM dự phòng của bản được phục hồi. Chỉ chạy trên host thử. Bài Recreate có dừng và chạy lại container tạm.
+
+Trên host cần review, giữ **Observe Only**, xác minh cùng daemon qua Local và Agent theo 15K.6. Chỉ cân nhắc Hybrid sau khi Docker hỗ trợ các trần cần thiết, số liệu ổn định, còn đủ dung lượng đĩa và đã kiểm tra độ trễ trên tải thực. Observe Only không áp thêm giới hạn của chính sách thích ứng và vẫn tôn trọng cấu hình giới hạn chung của Portainer.
