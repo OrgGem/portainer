@@ -3,6 +3,9 @@ import { useCurrentStateAndParams } from '@uirouter/react';
 import { ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import { isEqual } from 'lodash';
 
+import { useSettings } from '@/react/portainer/settings/queries';
+import { defaultPolicy } from '@/react/portainer/settings/SettingsView/runtimeResourcePolicy';
+
 import { confirm } from '@@/modals/confirm';
 import { buildConfirmButton } from '@@/modals/utils';
 
@@ -48,6 +51,7 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
   const stale = !!draft && draft.revision !== revision;
   const transfer = !!ownerId && ownerId !== id;
   const pending = mutation.isLoading;
+  const rollingBack = !!mutation.variables && !mutation.variables.policy;
   const error = validate(policy);
   const blocked = query.isError || pending || stale;
   const enforcing = enforces(policy.mode);
@@ -64,10 +68,7 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
     mutation.reset();
     setDraft({
       revision: draft?.revision ?? revision,
-      policy:
-        patch.mode === 'inherit'
-          ? { ...saved, mode: 'inherit' }
-          : { ...policy, ...patch },
+      policy: { ...policy, ...patch },
     });
   }
 
@@ -83,8 +84,10 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
             {rollback ? (
               <p>
                 Portainer will switch to Observe Only and try to restore
-                eligible settings. Hard ceilings stay in place. Memory will not
-                increase. Check History for changes that could not be restored.
+                eligible settings. It keeps protective ceilings and does not
+                lower hard memory limits. If the host cannot safely restore all
+                limits, check History and retry the remaining adjustments after
+                the host recovers.
               </p>
             ) : (
               <>
@@ -205,6 +208,12 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                 before enforcing limits.
               </p>
             )}
+            {policy.mode === 'inherit' && draft && (
+              <p>
+                Inherit keeps your rules and reserve settings inactive. Select
+                another mode to review or edit them.
+              </p>
+            )}
             {error && <p role="alert">{error}</p>}
             {stale && (
               <p role="alert">
@@ -214,13 +223,22 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
             )}
             {mutation.isError && (
               <p role="alert">
-                {mutation.error.response?.data?.message ||
-                  'Unable to update the policy. Check the current revision and try again.'}
+                {rollingBack
+                  ? 'Rollback was not confirmed. The host may already be in Observe Only. Review the latest mode and History before retrying.'
+                  : mutation.error.response?.data?.message ||
+                    'Unable to update the policy. Check the current revision and try again.'}
               </p>
             )}
-            {mutation.isSuccess && (
-              <p role="status">Policy updated · {modes[saved.mode]}</p>
-            )}
+            {mutation.isSuccess &&
+              !query.isError &&
+              (rollingBack && status.canRollback ? (
+                <p role="alert">
+                  Rollback incomplete. Check History and retry when the
+                  remaining adjustments can be restored safely.
+                </p>
+              ) : (
+                <p role="status">Policy updated · {modes[saved.mode]}</p>
+              ))}
             {saved.mode === 'hybrid' && policy.mode !== 'hybrid' && (
               <p>
                 Changing mode stops live tuning. Previous adjustments remain
@@ -271,8 +289,22 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
 }
 
 function Capacity({ policy, host }: { policy: Policy; host?: ResourceUsage }) {
-  const cpu = 100 - policy.reserveCPU;
-  const ram = 100 - policy.reserveMemory;
+  const settings = useSettings((value) => ({
+    ...defaultPolicy,
+    ...value.RuntimeResourcePolicy,
+  }));
+  if (settings.isError || !settings.data) {
+    return (
+      <p role="status">
+        {settings.isError
+          ? 'Global limits unavailable. Check Settings before enforcing limits.'
+          : 'Loading global limits…'}
+      </p>
+    );
+  }
+  const limits = settings.data;
+  const cpu = Math.min(limits.HostCPUPercent, 100 - policy.reserveCPU);
+  const ram = Math.min(limits.HostMemoryPercent, 100 - policy.reserveMemory);
   const total = host?.memory.total;
   const memory =
     total &&
@@ -282,7 +314,11 @@ function Capacity({ policy, host }: { policy: Policy; host?: ResourceUsage }) {
     );
   return (
     <div className={styles.budget}>
-      <strong>Host budget before stricter limits</strong>
+      <strong>
+        {policy.mode === 'observe'
+          ? 'Preview for Static and Hybrid'
+          : 'Host budget'}
+      </strong>
       <span>
         CPU ≤ {cpu}%{' '}
         {host?.cpu.total &&
@@ -291,6 +327,16 @@ function Capacity({ policy, host }: { policy: Policy; host?: ResourceUsage }) {
       <span>
         Memory ≤ {ram}% {memory != null && `· ${formatMetric(memory, 'bytes')}`}
       </span>
+      <span>
+        New container ceilings · CPU {Math.min(limits.CPUPercent, cpu)}% ·
+        Memory {Math.min(limits.MemoryPercent, ram)}%
+      </span>
+      <small>
+        Settings · Host CPU {limits.HostCPUPercent}% · Host memory{' '}
+        {limits.HostMemoryPercent}% · Global enforcement{' '}
+        {limits.Enabled ? 'on' : 'off'}. Host reserves, workload rules and
+        available memory can further restrict new allocations.
+      </small>
       {memory === 0 && (
         <span role="alert">
           The memory reserve leaves no capacity for containers.

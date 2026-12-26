@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -285,4 +286,60 @@ func TestRuntimeGateComposeDeployAndBuild(t *testing.T) {
     build: .
 `)
 	require.ErrorContains(t, deployer.Deploy(t.Context(), []string{buildPath}, opts), "managed Compose builder")
+}
+
+type runtimeLeaseProbe struct {
+	api.Compose
+	check func()
+}
+
+func (m *runtimeLeaseProbe) Up(context.Context, *types.Project, api.UpOptions) error {
+	m.check()
+	return errors.New("simulated partial deployment")
+}
+
+func TestRuntimeDeploymentReleasesLockBeforeUp(t *testing.T) {
+	prev := func(id string) container.Summary {
+		return container.Summary{ID: id, State: "running", Labels: map[string]string{
+			api.ProjectLabel: "runtime", api.ServiceLabel: "api", api.OneoffLabel: "False", api.ConfigHashLabel: "same",
+			runtimepolicy.Label: "1000000000:2097152000:268435456",
+		}}
+	}
+	current := []container.Summary{prev("first"), prev("second")}
+	deployer, _, opts := runtimeTestDeployer(t, current...)
+	path := createFile(t, t.TempDir(), "compose.yaml", `services:
+  api:
+    image: alpine
+    deploy:
+      replicas: 2
+`)
+	id := t.Name()
+	p := runtimepolicy.DefaultAdaptivePolicy()
+	p.Mode = "hybrid"
+	when := time.Now()
+	runtimepolicy.SetGate(id, p, when, "normal", 4500)
+	t.Cleanup(func() { runtimepolicy.RemoveGate(id) })
+	checked := false
+	deployer.createComposeServiceFn = func(command.Cli, ...dockercompose.Option) api.Compose {
+		return &runtimeLeaseProbe{check: func() {
+			release, locked := runtimepolicy.TryLockHost(id)
+			require.True(t, locked)
+			defer release()
+			cpu, memory := runtimepolicy.PendingDeployments(id)
+			require.EqualValues(t, 2000000000, cpu)
+			require.EqualValues(t, 4000<<20, memory)
+			require.Zero(t, runtimepolicy.PendingMemory(id, when))
+			cpu, memory = runtimepolicy.PendingDeployments(id, current)
+			require.Zero(t, cpu)
+			require.Zero(t, memory)
+			checked = true
+		}}
+	}
+	err := deployer.Deploy(t.Context(), []string{path}, opts)
+	require.ErrorContains(t, err, "simulated partial deployment")
+	require.True(t, checked)
+	cpu, memory := runtimepolicy.PendingDeployments(id)
+	require.Zero(t, cpu)
+	require.Zero(t, memory)
+	require.Zero(t, runtimepolicy.PendingMemory(id, when))
 }

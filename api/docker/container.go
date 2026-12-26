@@ -118,7 +118,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		if err != nil {
 			return nil, errors.Wrap(err, "read runtime resource policy")
 		}
-		admission, err = runtimepolicy.Begin(ctx, cli, policy)
+		admission, err = runtimepolicy.BeginReplacement(ctx, cli, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -130,6 +130,9 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 			}
 			labels := container.Config.Labels
 			if err := admission.ApplyTo(container.HostConfig, labels, 1, container.Name, labels["com.docker.compose.project"], labels["com.docker.compose.service"]); err != nil {
+				return nil, err
+			}
+			if err := admission.ReserveDeployment(); err != nil {
 				return nil, err
 			}
 		} else if !policy.Enabled {

@@ -60,7 +60,9 @@ export function WorkloadRules({
       <p>
         Container rules take precedence over service rules, then project rules.
         Percentages refer to total host capacity per replica. Use 0 to inherit
-        the default.
+        the default. Review existing containers in Observe Only before including
+        them in Hybrid. Set a hard memory limit during a planned redeploy for
+        workloads with unlimited memory.
       </p>
       <div className={styles.picker}>
         <label>

@@ -49,12 +49,18 @@ function releaseSlot() {
   else active -= 1;
 }
 
+interface MetricReader<T> {
+  url: string;
+  load: (signal?: AbortSignal) => Promise<T>;
+}
+
 async function read<T>(
   path: string,
   observed: () => boolean,
   onSkip: () => void,
   signal?: AbortSignal,
-  node?: string
+  node?: string,
+  reader?: MetricReader<T>
 ) {
   await acquireSlot(signal);
   try {
@@ -62,6 +68,7 @@ async function read<T>(
       onSkip();
       throw new Error('Sample cancelled');
     }
+    if (reader) return await reader.load(signal);
     const { data } = await axios.get<T>(path, {
       headers: withAgentTargetHeader(node),
       timeout: 30000,
@@ -84,7 +91,7 @@ export function useMetrics<T = ResourceUsage>(
   view?:
     | 'inventory'
     | 'workloads'
-    | `/endpoints/${number}/resource-policy`
+    | MetricReader<T>
     | `/stacks/log-mappings/${string}`
 ) {
   const user = useContext(UserContext)?.user?.Id;
@@ -95,11 +102,13 @@ export function useMetrics<T = ResourceUsage>(
         ? `/containers/${containerId}/metrics`
         : '/metrics';
   const url =
-    view === 'inventory'
-      ? '/endpoints?limit=0&excludeSnapshots=true'
-      : view?.startsWith('/')
-        ? view
-        : `/endpoints/${id}${path}`;
+    typeof view === 'object'
+      ? view.url
+      : view === 'inventory'
+        ? '/endpoints?limit=0&excludeSnapshots=true'
+        : view?.startsWith('/')
+          ? view
+          : `/endpoints/${id}${path}`;
   const [visible, setVisible] = useState(!document.hidden);
   useEffect(() => {
     function update() {
@@ -151,7 +160,8 @@ export function useMetrics<T = ResourceUsage>(
         () => !!client.getQueryCache().find(queryKey)?.getObserversCount(),
         cancelSilently,
         signal,
-        node
+        node,
+        typeof view === 'object' ? view : undefined
       ),
     enabled: false,
     cacheTime: 300000,

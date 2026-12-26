@@ -33,26 +33,33 @@ type engine interface {
 type checkpoint struct {
 	Name              string
 	Original, Applied Limits
-	At                time.Time
+	// Pending is durable across a crash between Docker update and read-back.
+	Pending *Limits
+	At      time.Time
 }
 
 type saved struct {
-	Owner    portainer.EndpointID
-	Revision int64
-	Policy   runtimepolicy.AdaptivePolicy
-	History  []Event
-	Changes  map[string]checkpoint
+	PreviouslyEnforced bool
+	Owner              portainer.EndpointID
+	Revision           int64
+	Policy             runtimepolicy.AdaptivePolicy
+	History            []Event
+	Changes            map[string]checkpoint
 }
 
 type host struct {
 	mu sync.Mutex
 	saved
-	next          time.Time
-	count, cursor int
-	oom           *uint64
-	sample        Sample
-	workloads     []Workload
-	message       string
+	next      time.Time
+	cursor    int
+	streaks   [4]int
+	sourceAt  time.Time
+	retries   map[string]retryState
+	needsSave bool
+	oom       *uint64
+	sample    Sample
+	workloads []Workload
+	message   string
 }
 
 type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
@@ -107,6 +114,9 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 			v.Changes = map[string]checkpoint{}
 		}
 		c.hosts.Store(id, &host{saved: v})
+		if v.PreviouslyEnforced || enforcing(v.Policy) {
+			runtimepolicy.RememberManagedHost(id)
+		}
 		runtimepolicy.SetGate(id, v.Policy, time.Time{}, "unavailable", 0)
 	}
 	return c, nil
@@ -134,6 +144,9 @@ func PrimeGates(store dataservices.DataStore) error {
 		return err
 	}
 	for id, v := range states {
+		if v.PreviouslyEnforced || enforcing(v.Policy) {
+			runtimepolicy.RememberManagedHost(id)
+		}
 		runtimepolicy.SetGate(id, v.Policy, time.Time{}, "unavailable", 0)
 	}
 	return nil
@@ -252,6 +265,7 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	}
 	defer release()
 	old := h.saved
+	h.PreviouslyEnforced = h.PreviouslyEnforced || enforcing(p) || enforcing(h.Policy)
 	h.Policy = p
 	h.Owner = ep.ID
 	h.Revision++
@@ -260,26 +274,28 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		h.saved = old
 		return Status{}, err
 	}
-	h.count = 0
+	h.streaks = [4]int{}
 	h.workloads = nil
 	h.message = ""
-	if h.Policy.Mode == "inherit" {
-		h.sample = Sample{}
-		h.oom = nil
-		h.next = time.Time{}
-	}
-	if old.Owner != ep.ID {
+	if p.Mode == "inherit" || old.Owner != ep.ID {
+		h.sourceAt = time.Time{}
 		h.sample = Sample{}
 		h.oom = nil
 		h.next = time.Time{}
 	}
 	if enforcing(p) {
+		runtimepolicy.RememberManagedHost(info.ID)
 		h.message = "Waiting for the next sample. New admissions are held."
 	}
 	runtimepolicy.SetGate(info.ID, p, time.Time{}, "unavailable", 0)
 	if rollback {
 		if err := c.restore(ctx, ep, info, h, cli); err != nil {
-			return Status{}, err
+			h.message = "Observe Only is active. Rollback could not finish. Review pending workloads and retry."
+			h.event("Host", "rollback pending", h.message)
+			log.Warn().Err(err).Int("endpoint", int(ep.ID)).Msg("Docker resource rollback incomplete")
+			if saveErr := c.save(info.ID, h.saved); saveErr != nil {
+				return Status{}, saveErr
+			}
 		}
 	}
 	select {
@@ -293,9 +309,15 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	original := h.saved
 	original.Changes = maps.Clone(h.Changes)
 	err := c.sample(ctx, id, h)
+	if errors.Is(err, errHostBusy) {
+		// Contention is not a failed measurement. Existing samples expire
+		// normally. Do not manufacture a newer timestamp or a pressure band.
+		h.message = "Host operation in progress. Keeping the last measurement until it expires."
+		return
+	}
 	if err != nil {
 		h.sample = Sample{Pressure: "unavailable"}
-		h.count = 0
+		h.streaks = [4]int{}
 		h.workloads = nil
 		h.message = "Host data unavailable. Automatic updates are paused."
 		if enforcing(h.Policy) {
@@ -305,8 +327,10 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
 		log.Debug().Err(err).Int("endpoint", int(h.Owner)).Msg("Docker resource sample unavailable")
 	}
-	if !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
-		if err := c.save(id, h.saved); err != nil {
+	if h.needsSave || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
+		err := c.save(id, h.saved)
+		h.needsSave = err != nil
+		if err != nil {
 			runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
 			h.message = "Cannot persist resource history. Check Portainer storage."
 			log.Error().Err(err).Msg("Docker resource history write failed")

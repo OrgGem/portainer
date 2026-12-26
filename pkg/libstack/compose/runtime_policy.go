@@ -19,8 +19,8 @@ func (c *ComposeDeployer) runtimePolicy() (portainer.RuntimeResourcePolicy, erro
 	return c.GetRuntimePolicy()
 }
 
-// admitRuntime runs after image builds and service selection. Hold the host
-// admission until Up returns so concurrent deployments see the new containers.
+// admitRuntime runs after image builds and service selection. The caller
+// publishes a reservation before Up and releases it when reconciliation ends.
 func (c *ComposeDeployer) admitRuntime(ctx context.Context, cli *command.DockerCli, project *types.Project, prune bool) (*runtimepolicy.Admission, error) {
 	policy, err := c.runtimePolicy()
 	if err != nil {
@@ -29,7 +29,7 @@ func (c *ComposeDeployer) admitRuntime(ctx context.Context, cli *command.DockerC
 	if !policy.Enabled && !runtimepolicy.HasGates() {
 		return nil, nil
 	}
-	admission, err := runtimepolicy.Begin(ctx, cli.Client(), policy)
+	admission, err := runtimepolicy.BeginReplacement(ctx, cli.Client(), policy)
 	if err != nil || admission == nil {
 		return nil, err
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +46,7 @@ func (v allocation) String() string {
 }
 
 func parseAllocation(s string) (allocation, error) {
-	parts := strings.Split(s, ":")
+	parts := strings.SplitN(s, ":", 3)
 	var v allocation
 	if len(parts) == 3 {
 		cpu, e1 := strconv.ParseInt(parts[0], 10, 64)
@@ -60,7 +61,7 @@ func parseAllocation(s string) (allocation, error) {
 
 var hostLocks sync.Map // Docker daemon ID, shared by all local and Agent endpoints in this server.
 
-// Admission owns the per-daemon lock until Docker has created the containers.
+// Admission owns the daemon lock until Close or ReserveDeployment.
 // All replacements must be declared before the first Apply.
 type Admission struct {
 	policy    portainer.RuntimeResourcePolicy
@@ -71,9 +72,24 @@ type Admission struct {
 	gate      *hostGate
 	freeBytes int64
 	requested int64
+	plan      deployment
+	credits   map[string][]replica
+	charged   bool
+	published bool
+	committed bool
 }
 
 func Begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy) (*Admission, error) {
+	return begin(ctx, cli, policy, false)
+}
+
+// BeginReplacement admits only non-expanding recovery operations when over
+// budget. Callers must identify the exact replaced container or services.
+func BeginReplacement(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy) (*Admission, error) {
+	return begin(ctx, cli, policy, true)
+}
+
+func begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy, replacement bool) (*Admission, error) {
 	if !policy.Enabled && !HasGates() {
 		return nil, nil
 	}
@@ -84,10 +100,10 @@ func Begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePoli
 	if info.OSType == "windows" || (info.Swarm.LocalNodeState != "" && info.Swarm.LocalNodeState != "inactive") {
 		return nil, nil
 	}
-	return beginOnHost(ctx, cli, info, policy, false)
+	return beginOnHost(ctx, cli, info, policy, false, replacement)
 }
 
-func beginOnHost(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build bool) (*Admission, error) {
+func beginOnHost(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build, replacement bool) (*Admission, error) {
 	if info.ID == "" {
 		return nil, errors.New("runtime limits require a Docker daemon ID")
 	}
@@ -98,7 +114,7 @@ func beginOnHost(ctx context.Context, cli Client, info system.Info, policy porta
 	if err != nil {
 		return nil, err
 	}
-	a, err := prepare(ctx, cli, info, policy, build)
+	a, err := prepare(ctx, cli, info, policy, build, replacement)
 	if err != nil || a == nil {
 		release()
 		return nil, err
@@ -107,12 +123,18 @@ func beginOnHost(ctx context.Context, cli Client, info system.Info, policy porta
 	return a, nil
 }
 
-func prepare(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build bool) (*Admission, error) {
+func prepare(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build, replacement bool) (*Admission, error) {
 	// Re-read after waiting for a concurrent create or controller tick.
-	g := currentGate(info.ID)
+	g, pending := admissionSnapshot(info.ID)
 	if g != nil {
 		if err := g.validate(); err != nil {
 			return nil, err
+		}
+		if g.overBudget && !replacement {
+			if g.diagnostic != "" {
+				return nil, fmt.Errorf("Docker host is over budget: %s", g.diagnostic)
+			}
+			return nil, errors.New("Docker host is over budget; only verified reductions or replacements are allowed")
 		}
 		if g.policy.Mode == "hybrid" && (g.pressure == "critical" || (build && g.pressure == "high")) {
 			return nil, fmt.Errorf("Docker host pressure is %s; retry after recovery", g.pressure)
@@ -139,8 +161,8 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 		remaining: allocation{int64(info.NCPU) * (nano / 100) * int64(policy.HostCPUPercent), info.MemTotal / 100 * int64(policy.HostMemoryPercent), int64(policy.HostDiskMiB) * mib},
 	}
 	if g != nil {
-		reserve := max(info.MemTotal/100*int64(g.policy.ReserveMemory), int64(g.policy.MinAvailableMiB)*mib)
-		a.remaining.memory = min(a.remaining.memory, info.MemTotal-reserve)
+		reserve := reserveMemory(info, g.policy)
+		a.remaining.cpu, a.remaining.memory = HostBudget(info, policy, g.policy)
 		a.freeBytes = min(g.availableMiB, info.MemTotal/mib)*mib - reserve - g.spent
 		if err := a.charge(g.adopted, 1); err != nil {
 			return nil, fmt.Errorf("adopted containers exceed host %s budget", err)
@@ -153,15 +175,37 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 			}
 		}
 	}
-	items, err := cli.ContainerList(ctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", Label))})
+	options := container.ListOptions{All: true}
+	if g == nil || len(g.byContainer) == 0 {
+		options.Filters = filters.NewArgs(filters.Arg("label", Label))
+	}
+	items, err := cli.ContainerList(ctx, options)
 	if err != nil {
 		return nil, fmt.Errorf("runtime limits: cannot list Docker host allocations: %w", err)
+	}
+	for _, d := range pending {
+		if err := a.charge(d.pending(items), 1); err != nil {
+			return nil, fmt.Errorf("in-progress deployments use the host %s budget", err)
+		}
+		a.freeBytes -= d.growth
 	}
 	a.existing = items
 	return a, nil
 }
 
 func (a *Admission) Close() {
+	if a.published {
+		registry.Lock()
+		if a.committed {
+			a.debit()
+		}
+		delete(registry.deployments[a.info.ID], &a.plan)
+		if len(registry.deployments[a.info.ID]) == 0 {
+			delete(registry.deployments, a.info.ID)
+		}
+		a.published = false
+		registry.Unlock()
+	}
 	if a.release != nil {
 		a.release()
 	}
@@ -169,12 +213,7 @@ func (a *Admission) Close() {
 
 // ReplaceContainer releases only the exact old container for a recreation.
 func (a *Admission) ReplaceContainer(id string) {
-	for i, c := range a.existing {
-		if c.ID == id {
-			a.existing[i].Labels = nil
-			return
-		}
-	}
+	a.plan.containerID = id
 }
 
 // Compose only reconciles containers with a config hash in the selected
@@ -188,19 +227,21 @@ func composeService(c container.Summary, project string) string {
 }
 
 func (a *Admission) ReplaceService(project, service string) {
-	for i, c := range a.existing {
-		if service != "" && composeService(c, project) == service {
-			a.existing[i].Labels = nil
-		}
+	if a.plan.services == nil {
+		a.plan.services = map[string]bool{}
+	}
+	if service != "" && project != "" {
+		a.plan.project = project
+		a.plan.services[service] = true
 	}
 }
 
 // RemoveOrphans credits only the services Compose will remove before creating
 // new ones. keep includes services in disabled profiles.
 func (a *Admission) RemoveOrphans(project string, keep []string) {
-	for i, c := range a.existing {
+	for _, c := range a.existing {
 		if service := composeService(c, project); service != "" && !slices.Contains(keep, service) {
-			a.existing[i].Labels = nil
+			a.ReplaceService(project, service)
 		}
 	}
 }
@@ -239,20 +280,63 @@ func (a *Admission) chargeNew(v allocation, copies int64) error {
 }
 
 func (a *Admission) chargeExisting() error {
+	if a.charged {
+		return nil
+	}
+	adopted := map[string]Adopted{}
+	if a.gate != nil {
+		adopted = maps.Clone(a.gate.byContainer)
+	}
+	a.credits = map[string][]replica{}
 	for _, item := range a.existing {
-		raw, ok := item.Labels[Label]
-		if !ok {
+		_, managed := item.Labels[Label]
+		value, selected := adopted[item.ID]
+		if !managed && !selected {
 			continue
 		}
-		reserved, err := parseAllocation(raw)
+		delete(adopted, item.ID)
+		v, err := readAllocation(item, a.info)
+		if !managed {
+			v = allocation{cpu: value.CPU, memory: value.Memory}
+		}
+		if a.plan.includes(item) {
+			// Direct recreate and Compose both stop the old replica before
+			// starting its replacement. No available-RAM credit for stopped
+			// containers or unusable metadata.
+			if item.ID != "" {
+				key := composeService(item, a.plan.project)
+				a.credits[key] = append(a.credits[key], replica{allocation: v, running: item.State == "running"})
+			}
+			continue
+		}
 		if err != nil {
 			return err
 		}
-		if err := a.charge(reserved, 1); err != nil {
-			return fmt.Errorf("existing containers exceed the Docker host %s budget. Remove unused containers (including stopped ones) or increase the budget in Settings", err)
+		if err := a.chargeExistingAllocation(v); err != nil {
+			return err
+		}
+	}
+	// A disappeared adopted ID must not silently release its reservation.
+	// The next confirmed measurement will reconcile it.
+	for _, v := range adopted {
+		if err := a.chargeExistingAllocation(allocation{cpu: v.CPU, memory: v.Memory}); err != nil {
+			return err
 		}
 	}
 	a.existing = nil
+	a.charged = true
+	return nil
+}
+
+func (a *Admission) chargeExistingAllocation(v allocation) error {
+	if a.gate != nil && a.gate.overBudget {
+		// Recovery can proceed incrementally even when unrelated services
+		// still exceed the budget. Each service must prove non-expansion.
+		return nil
+	}
+	if err := a.charge(v, 1); err != nil {
+		return fmt.Errorf("Docker host %s budget exceeded by existing reservations. Wait for pending deployments, remove unused containers (including stopped ones) or review the budget in Settings", err)
+	}
 	return nil
 }
 
@@ -278,10 +362,18 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 	if err != nil {
 		return err
 	}
-	if err := a.chargeNew(v, int64(copies)); err != nil {
+	if a.plan.containerID != "" {
+		a.plan.name = strings.TrimPrefix(name, "/")
+		a.plan.project = stack
+	}
+	if err := a.chargeReplacement(v, int64(copies), service); err != nil {
 		return fmt.Errorf("Docker host %s budget exceeded. Lower the requested limits or replica count, remove unused containers (including stopped ones), or increase the budget in Settings", err)
 	}
-	a.requested += v.memory * int64(copies)
+	a.plan.desired.cpu += v.cpu * int64(copies)
+	a.plan.desired.memory += v.memory * int64(copies)
+	if a.policy.HostDiskMiB > 0 {
+		a.plan.desired.disk += v.disk * int64(copies)
+	}
 	labels[Label] = v.String()
 	return nil
 }

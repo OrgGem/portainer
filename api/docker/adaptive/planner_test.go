@@ -97,7 +97,7 @@ func TestAdaptivePlanCPUCeilingsAndFloors(t *testing.T) {
 	current := orig
 	for range 10 {
 		got, _ := Plan(p, rule, Sample{Pressure: "critical"}, host, current, orig, orig.NanoCPUs, orig.Memory, true)
-		require.LessOrEqual(t, got.NanoCPUs, int64(800_000_000))
+		require.LessOrEqual(t, current.NanoCPUs-got.NanoCPUs, int64(80_000_000), "tightening a ceiling must not skip steps")
 		current = got
 	}
 	require.Equal(t, int64(400_000_000), current.NanoCPUs)

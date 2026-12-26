@@ -55,22 +55,29 @@ export function RuntimeResourcePolicyPanel({
                 checked={values.Enabled}
                 disabled={mutation.isLoading}
                 onChange={(enabled) =>
-                  setValues({ ...initialValues, Enabled: enabled })
+                  setValues({
+                    ...(isValid ? values : initialValues),
+                    Enabled: enabled,
+                  })
                 }
               />
               <p>
-                Applies to containers created or recreated through Portainer,
-                including Compose services, on Linux Docker Standalone hosts
-                connected locally or through an Agent. Existing containers keep
-                their limits until recreated.
+                Apply these defaults to new and recreated containers in all
+                Docker Standalone environments, including Compose services on
+                Local and Agent hosts.
               </p>
-              {values.Enabled && (
-                <fieldset disabled={mutation.isLoading} className="space-y-4">
-                  <ResourceLimits />
-                  <DiskLimits />
-                  {isValid && <CapacityEstimate values={values} />}
-                </fieldset>
+              {!values.Enabled && (
+                <Alert color="info" title="Global enforcement is off">
+                  Hosts using Static or Hybrid still use the limits below. You
+                  can edit and save these limits without enabling them for other
+                  hosts. Changes affect all hosts using Static or Hybrid.
+                </Alert>
               )}
+              <fieldset disabled={mutation.isLoading} className="space-y-4">
+                <ResourceLimits />
+                <DiskLimits />
+                {isValid && <CapacityEstimate values={values} />}
+              </fieldset>
               <LoadingButton
                 type="submit"
                 isLoading={mutation.isLoading}
@@ -195,8 +202,8 @@ function CapacityEstimate({ values }: { values: PolicyValues }) {
       title={`Estimated capacity at full limits is ${count} ${count === 1 ? 'container' : 'containers'} per host.`}
     >
       Portainer rejects new requests that exceed the budget. Stopped containers
-      keep their reservation until removed. Containers created outside this
-      policy use host resources without counting toward the budget.
+      keep their reservation until removed. Host reserves, adopted workloads and
+      active builds can further reduce this estimate.
     </Alert>
   );
 }

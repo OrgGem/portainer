@@ -3136,6 +3136,7 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Read Docker host resource policy and recent decisions
+      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
     put:
@@ -3173,6 +3174,7 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Set Docker host resource policy
+      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
   "/endpoints/{id}/resource-policy/rollback":
@@ -3211,6 +3213,7 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Restore safe runtime settings and switch to Observe Only
+      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
   "/endpoints/{id}/settings":

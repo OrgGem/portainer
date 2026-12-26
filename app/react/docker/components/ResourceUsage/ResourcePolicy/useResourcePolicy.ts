@@ -5,7 +5,12 @@ import {
 } from '@tanstack/react-query';
 import type { AxiosError } from 'axios';
 
-import axios from '@/portainer/services/axios/axios';
+import {
+  endpointResourcePolicy,
+  endpointResourcePolicyRollback,
+  endpointResourcePolicyUpdate,
+} from '@api/sdk.gen';
+import type { AdaptiveStatus } from '@api/types.gen';
 
 import { useMetrics } from '../useMetrics';
 
@@ -16,12 +21,25 @@ interface Request {
   policy?: Policy;
 }
 
+function statusFrom(data: AdaptiveStatus): Status {
+  if (
+    !data.policy?.mode ||
+    data.revision === undefined ||
+    !data.sample ||
+    !data.workloads ||
+    !data.history
+  ) {
+    throw new Error('Incomplete resource policy status');
+  }
+  return data as Status;
+}
+
 export function useResourcePolicy(
   id: number,
   enabled: boolean,
   interval: number
 ) {
-  const url = `/endpoints/${id}/resource-policy` as const;
+  const url = `/endpoints/${id}/resource-policy`;
   const client = useQueryClient();
   const mutationKey = [url];
   const updating = useIsMutating({ mutationKey }) > 0;
@@ -31,7 +49,17 @@ export function useResourcePolicy(
     interval,
     undefined,
     undefined,
-    url
+    {
+      url,
+      load: async (signal) => {
+        const { data } = await endpointResourcePolicy({
+          path: { id },
+          timeout: 30000,
+          signal,
+        });
+        return statusFrom(data);
+      },
+    }
   );
   const mutation = useMutation<
     Status,
@@ -41,16 +69,26 @@ export function useResourcePolicy(
     mutationKey,
     mutationFn: async ({ revision, policy }) => {
       const { data } = policy
-        ? await axios.put<Status>(url, { revision, policy })
-        : await axios.post<Status>(`${url}/rollback`, { revision });
-      return data;
+        ? await endpointResourcePolicyUpdate({
+            path: { id },
+            body: { revision, policy },
+          })
+        : await endpointResourcePolicyRollback({
+            path: { id },
+            body: { revision },
+          });
+      return statusFrom(data);
     },
     retry: false,
     onMutate: () =>
       client.cancelQueries({ queryKey: query.queryKey, exact: true }),
     onSuccess: (status) => client.setQueryData(query.queryKey, status),
-    onError: (error) => {
-      if (error.response?.status === 409) query.refresh();
+    onSettled: async (_, error, request) => {
+      // Rollback saves Observe Only before attempting Docker changes.
+      // Even an error can mean the stored mode or revision has changed.
+      if (!request.policy || error?.response?.status === 409) {
+        await query.refetch();
+      }
     },
   });
   return { query, mutation };

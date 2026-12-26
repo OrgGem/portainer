@@ -1,11 +1,13 @@
 package runtimepolicy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/system"
@@ -52,15 +54,16 @@ func (a *Admission) limit(h *container.HostConfig, rule Rule) (allocation, error
 		if period < 1000 || period > 1000000 {
 			return allocation{}, errors.New("CPU period must be between 1000 and 1000000 microseconds")
 		}
-		quota := v.cpu * period / nano
+		quota := quotaForCPU(v.cpu, period)
 		if h.CPUQuota > 0 {
 			quota = min(quota, h.CPUQuota)
 		}
 		if quota < 1000 {
 			return allocation{}, errors.New("CPU limit is too small for the requested CPU period")
 		}
+		h.CPUPeriod = period
 		h.CPUQuota = quota
-		v.cpu = (quota*nano + period - 1) / period
+		v.cpu = nanoForQuota(quota, period)
 	} else {
 		if h.NanoCPUs > 0 {
 			v.cpu = min(v.cpu, h.NanoCPUs)
@@ -147,6 +150,47 @@ func limitLogs(cfg *container.LogConfig, fallback string, size int64) error {
 	return nil
 }
 
+// Match the actual CFS configuration, rounding down for a quota and up
+// when recording the allocation. Avoid multiplying a full CPU count by a
+// high-resolution period on high-core-count hosts.
+func quotaForCPU(cpu, period int64) int64 {
+	return cpu/nano*period + cpu%nano*period/nano
+}
+
+func nanoForQuota(quota, period int64) int64 {
+	return quota/period*nano + (quota%period*nano+period-1)/period
+}
+
+// A disabled policy no longer creates allocations, but a managed container
+// retains its immutable reservation until recreation, even after a restart.
+var managedHosts sync.Map
+
+func RememberManagedHost(daemonID string) {
+	if daemonID != "" {
+		managedHosts.Store(daemonID, struct{}{})
+	}
+}
+
+func HasManagedHistory() bool {
+	found := false
+	managedHosts.Range(func(_, _ any) bool { found = true; return false })
+	return found
+}
+
+func HasHostLimits(daemonID string) bool {
+	_, seen := managedHosts.Load(daemonID)
+	return seen || currentGate(daemonID) != nil
+}
+
+// BeginUpdate serializes the inspect and update with live adjustments.
+func BeginUpdate(ctx context.Context, daemonID string) (*Admission, error) {
+	release, err := LockHost(ctx, daemonID)
+	if err != nil {
+		return nil, err
+	}
+	return &Admission{release: release}, nil
+}
+
 // CheckUpdate protects the reservation stored on a managed container. Docker
 // treats zero as "unchanged" on update. Changing the original allocation
 // requires recreation so its immutable label and the host accounting agree.
@@ -162,30 +206,85 @@ func CheckUpdate(current container.InspectResponse, update *container.Resources)
 	if err != nil {
 		return err
 	}
-	if update.Memory < 0 || update.Memory > reserved.memory || update.NanoCPUs < 0 || update.NanoCPUs > reserved.cpu {
+	return checkUpdateLimits(current.HostConfig, update, reserved)
+}
+
+func checkUpdateLimits(host *container.HostConfig, update *container.Resources, reserved allocation) error {
+	if update.Memory < 0 || update.Memory > reserved.memory ||
+		update.NanoCPUs < 0 || update.NanoCPUs > reserved.cpu ||
+		update.MemoryReservation < 0 || update.MemoryReservation > reserved.memory {
 		return fmt.Errorf("runtime allocation exceeded (%.3f CPUs, %d MiB RAM). Recreate the container to request a new allocation", float64(reserved.cpu)/nano, reserved.memory/mib)
 	}
 	if update.CPUPeriod != 0 || update.CPUQuota != 0 {
+		if update.NanoCPUs != 0 {
+			return errors.New("cannot combine cpus with cpu_quota or cpu_period")
+		}
 		period := update.CPUPeriod
 		if period == 0 {
-			period = current.HostConfig.CPUPeriod
+			period = host.CPUPeriod
 		}
 		if period == 0 {
 			period = 100000
 		}
 		quota := update.CPUQuota
 		if quota == 0 {
-			quota = current.HostConfig.CPUQuota
+			quota = host.CPUQuota
 		}
-		if period < 1000 || period > 1000000 || quota < 1000 || quota > reserved.cpu*period/nano {
+		if period < 1000 || period > 1000000 || quota < 1000 || quota > quotaForCPU(reserved.cpu, period) {
 			return errors.New("CPU quota exceeds the runtime allocation. Recreate the container to request a new allocation")
 		}
+		update.CPUQuota, update.CPUPeriod = quota, period
 	}
-	if current.HostConfig.MemorySwap > 0 && current.HostConfig.Memory == current.HostConfig.MemorySwap && (update.MemorySwap != 0 || update.Memory != 0) {
-		update.MemorySwap = current.HostConfig.Memory
+	if host.MemorySwap > 0 && host.Memory == host.MemorySwap && (update.MemorySwap != 0 || update.Memory != 0) {
+		update.MemorySwap = host.Memory
 		if update.Memory > 0 {
 			update.MemorySwap = update.Memory
 		}
+	} else if update.MemorySwap != 0 && host.MemorySwap >= 0 && (update.MemorySwap < 0 || update.MemorySwap > host.MemorySwap) {
+		return errors.New("swap exceeds the current allocation")
 	}
 	return nil
+}
+
+// CheckHostUpdate returns whether this request updates a managed or adopted
+// workload. A manual change does not reserve additional host capacity.
+// Existing containers above their desired ceiling can still move down in
+// steps. Do not force an abrupt drop on an unrelated settings change.
+func CheckHostUpdate(daemonID string, current container.InspectResponse, update *container.Resources) (bool, error) {
+	if current.Config == nil || current.ContainerJSONBase == nil || current.HostConfig == nil {
+		return false, errors.New("Docker did not return the current container limits")
+	}
+	if _, managed := current.Config.Labels[Label]; managed {
+		return true, CheckUpdate(current, update)
+	}
+	g := currentGate(daemonID)
+	if g == nil {
+		return false, nil
+	}
+	budget, adopted := AdoptedLimits(daemonID, current.ID)
+	labels := current.Config.Labels
+	if !adopted && !g.policy.RuleFor(current.Name, labels["com.docker.compose.project"], labels["com.docker.compose.service"]).Adopt {
+		return false, nil
+	}
+	host := current.HostConfig
+	limit := allocation{cpu: host.NanoCPUs, memory: host.Memory}
+	if limit.cpu == 0 && host.CPUQuota > 0 {
+		period := host.CPUPeriod
+		if period == 0 {
+			period = 100000
+		}
+		if period < 1000 || period > 1000000 {
+			return true, errors.New("invalid current container CPU period")
+		}
+		limit.cpu = nanoForQuota(host.CPUQuota, period)
+	}
+	if limit.cpu <= 0 && adopted {
+		// An initially unlimited CPU can be bounded only within an
+		// explicit reservation that the controller has accounted for.
+		limit.cpu = min(budget.CPU, budget.MaxCPU)
+	}
+	if limit.memory == 0 && (update.Memory != 0 || update.MemorySwap != 0 || update.MemoryReservation != 0) {
+		return true, errors.New("recreate this adopted container with a finite RAM allocation before changing memory limits")
+	}
+	return true, checkUpdateLimits(host, update, limit)
 }

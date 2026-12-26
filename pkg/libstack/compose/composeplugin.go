@@ -179,6 +179,9 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 			}
 			if admission != nil {
 				defer admission.Close()
+				if err := admission.ReserveDeployment(); err != nil {
+					return err
+				}
 				// A partial Up failure may still leave some replicas running.
 				defer admission.Commit()
 			}

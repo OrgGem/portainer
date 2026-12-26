@@ -15,6 +15,7 @@ import (
 
 // @id EndpointResourcePolicy
 // @summary Read Docker host resource policy and recent decisions
+// @description **Access policy**: Global administrators only.
 // @tags endpoints
 // @security ApiKeyAuth
 // @security jwt
@@ -32,6 +33,7 @@ func (h *Handler) endpointResourcePolicy(w http.ResponseWriter, r *http.Request)
 
 // @id EndpointResourcePolicyUpdate
 // @summary Set Docker host resource policy
+// @description **Access policy**: Global administrators only.
 // @tags endpoints
 // @security ApiKeyAuth
 // @security jwt
@@ -51,6 +53,7 @@ func (h *Handler) endpointResourcePolicyUpdate(w http.ResponseWriter, r *http.Re
 
 // @id EndpointResourcePolicyRollback
 // @summary Restore safe runtime settings and switch to Observe Only
+// @description **Access policy**: Global administrators only.
 // @tags endpoints
 // @security ApiKeyAuth
 // @security jwt

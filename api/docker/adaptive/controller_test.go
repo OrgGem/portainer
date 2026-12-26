@@ -207,17 +207,22 @@ func TestVerifyWritesAndProtectExternalChanges(t *testing.T) {
 	for range p.Samples {
 		c.tick(t.Context(), e.info.ID, h)
 	}
-	require.Equal(t, "unavailable", h.sample.Pressure)
+	require.Equal(t, "critical", h.sample.Pressure)
 	require.Len(t, e.writes, 1)
+	require.Empty(t, h.Changes)
 	e.ignore = false
-	for range 5 {
-		c.tick(t.Context(), e.info.ID, h)
-	}
+	delete(h.retries, "worker") // next scheduled attempt
+	c.tick(t.Context(), e.info.ID, h)
+	require.Len(t, e.writes, 2)
+	r := e.resources["worker"]
+	r.CPUShares = 300
+	e.resources["worker"] = r
+	c.tick(t.Context(), e.info.ID, h)
 	require.Contains(t, h.workloads[0].Reason, "outside")
 	s, err := c.Request(t.Context(), ep, &Change{Revision: 2}, true)
 	require.NoError(t, err)
 	require.True(t, s.CanRollback)
-	require.Len(t, e.writes, 1)
+	require.Len(t, e.writes, 2)
 }
 
 func TestPressureSignals(t *testing.T) {
@@ -231,7 +236,7 @@ func TestPressureSignals(t *testing.T) {
 		psi   float64
 		kills uint64
 		want  string
-	}{{0, 4, "normal"}, {0, 1, "normal"}, {1, 4, "high"}, {5, 4, "critical"}, {0, 5, "critical"}} {
+	}{{0, 4, "normal"}, {0, 1, "normal"}, {1, 4, "high"}, {5, 4, "critical"}, {0, 5, "elevated"}, {1, 5, "critical"}} {
 		u.MemoryPSI = &v.psi
 		u.OOMKills = &v.kills
 		require.Equal(t, v.want, pressure(p, u, &old, e.info, now).Pressure)
@@ -310,13 +315,14 @@ func TestStaticAdmissionAndOptInAdoption(t *testing.T) {
 	require.Empty(t, e.writes)
 	require.Contains(t, h.message, "unlimited")
 	_, err = runtimepolicy.Begin(t.Context(), e, portainer.RuntimeResourcePolicy{})
-	require.ErrorContains(t, err, "unavailable")
-	e.resources["legacy"] = container.Resources{Memory: 384 << 20, MemorySwap: 384 << 20}
+	require.ErrorContains(t, err, "over budget")
+	e.resources["legacy"] = container.Resources{CPUQuota: 20000, Memory: 384 << 20, MemorySwap: 384 << 20}
 	c.tick(t.Context(), e.info.ID, h)
 	a, err := runtimepolicy.Begin(t.Context(), e, portainer.RuntimeResourcePolicy{})
 	require.NoError(t, err)
 	require.NotNil(t, a)
 	a.Close()
+	e.resources["legacy"] = container.Resources{Memory: 384 << 20, MemorySwap: 384 << 20}
 	p.Mode = "hybrid"
 	_, err = c.Request(t.Context(), ep, &Change{Policy: p, Revision: 3}, false)
 	require.NoError(t, err)

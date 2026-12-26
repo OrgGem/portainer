@@ -165,6 +165,11 @@ func (transport *Transport) proxyDockerRequest(request *http.Request, fipsMode b
 	}
 
 	unversionedPath := httprequest.TrimDockerVersion(request.URL.Path)
+	if _, _, mutation := containerMutation(unversionedPath); request.Method == http.MethodPost && mutation {
+		if _, err := containerDocument(request); err != nil {
+			return containerDocumentError(err)
+		}
+	}
 	if transport.dataStore != nil {
 		if token, err := security.RetrieveTokenData(request); roleauth.SupportsStandaloneRoles(transport.endpoint) && err == nil && token.Role != portainer.AdministratorRole {
 			endpoint, err := transport.dataStore.Endpoint().Endpoint(transport.endpoint.ID)

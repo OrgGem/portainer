@@ -1,6 +1,6 @@
 # Tự động giới hạn tài nguyên container
 
-Admin vào **Settings → Container resource limits**, bật **Automatically limit containers**, nhập hạn mức rồi chọn **Save container limits**. Mặc định tính năng tắt. Khi bật, có thể tiếp tục dùng Docker và file Compose không khai báo giới hạn.
+Admin vào **Settings → Container resource limits**, bật **Automatically limit containers**, nhập hạn mức rồi chọn **Save container limits**. Mặc định tính năng tắt. Có thể xem và sửa các mức đã lưu khi tắt. Các host dùng Static hoặc Hybrid vẫn sử dụng các mức này cùng phần dự phòng của host. Khi bật, có thể tiếp tục dùng Docker và file Compose không khai báo giới hạn.
 
 Chính sách này áp dụng chung cho các môi trường **Docker Standalone Linux** qua Local hoặc Portainer Agent trên cùng Portainer Server. Mỗi Docker daemon có ngân sách riêng. Hai environment trỏ tới cùng daemon dùng chung ngân sách. Đây là chính sách cho ứng dụng khi chạy. [Compose build policy](BUILD-POLICY.md) quản lý tài nguyên trong lúc build riêng.
 
@@ -29,6 +29,12 @@ Trên máy 8 CPU, 16 GiB RAM, mức mặc định khi bật cho phép tối đa 
 - Portainer kiểm tra tổng **hạn mức đã cấp**. Dữ liệu được lưu trên label `io.portainer.runtime.allocation.v1` theo thứ tự nanoCPU, byte RAM và byte quota lớp ghi. Ngừng container vẫn giữ phần đã cấp để container có thể khởi động lại. Xóa container sẽ giải phóng phần này ở lần kiểm tra tiếp theo. Khi thay thế service, chỉ phần được thay thế hoặc bị xóa theo tùy chọn prune mới được tính lại.
 - Với container đã được cấp tài nguyên, có thể giảm giới hạn trực tiếp. Muốn thay đổi phần đã cấp thì recreate hoặc redeploy. Tắt chính sách chỉ ngừng tự cấp cho container mới. Docker vẫn giữ giới hạn hiện có. Nếu cần gỡ giới hạn, hãy kiểm tra cấu hình khi tạo lại container.
 - Khi thiếu ngân sách, thao tác tạo trực tiếp trả HTTP 409. Compose báo lỗi kèm tên service trước bước `up`. Hãy giảm hạn mức, giảm replica, dọn container đã dừng nếu không còn cần hoặc tăng ngân sách. Không tự động dừng các ứng dụng khác.
+
+## Cập nhật an toàn
+
+- Portainer kiểm tra cấu hình CPU thực tế từ cả quota lẫn period của Docker. Nếu chỉ đổi một trường, trường còn lại được xác định theo cấu hình đang có. Khi Static hoặc Hybrid nhận quản lý container cũ, cập nhật thủ công không được tăng quá hạn mức hiện tại. Muốn thay đổi ngân sách, hãy tạo lại container với mức mới.
+- Với API tạo và cập nhật container qua Docker proxy, phần cấu hình JSON tối đa 8 MiB và 128 cấp lồng. Trong cùng một object, tên trường phải duy nhất khi so sánh không phân biệt hoa thường, kể cả trong labels. Quy tắc này không giới hạn dung lượng upload image hay build context.
+- Xem [kiểm soát cấp phát theo host](ADAPTIVE-RESOURCES.md#15d--kiểm-soát-cấp-phát) để biết cách giữ chỗ khi triển khai đồng thời và tính phần RAM tăng thêm lúc thay thế.
 
 ## Phạm vi bảo vệ
 

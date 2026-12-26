@@ -41,9 +41,8 @@ test('keeps legacy settings off and submits only the selected resource policy', 
   render(<Panel />);
   expect(policySwitch()).not.toBeChecked();
   expect(saveButton()).toBeDisabled();
-  expect(
-    screen.queryByLabelText('CPU per container (%)')
-  ).not.toBeInTheDocument();
+  expect(screen.getByLabelText('CPU per container (%)')).toBeEnabled();
+  expect(screen.getByText('Global enforcement is off')).toBeVisible();
 
   fireEvent.click(policySwitch());
   expect(screen.getByLabelText('CPU per container (%)')).toHaveValue(20);
@@ -143,4 +142,28 @@ test('allows a writable layer quota without setting a host disk budget', async (
   };
   expect(await policyValidation.isValid(policy)).toBe(true);
   expect(capacityAtFullLimits(policy)).toBe(4);
+});
+
+test('edits ceilings used by Static and Hybrid without turning on global enforcement', async () => {
+  const updates = recordUpdates();
+  const Panel = withTestQueryProvider(RuntimeResourcePolicyPanel);
+  render(<Panel policy={defaultPolicy} />);
+  expect(policySwitch()).not.toBeChecked();
+  change('CPU per container (%)', '36');
+  change('Host memory budget (%)', '70');
+  await waitFor(() => expect(saveButton()).toBeEnabled());
+  fireEvent.click(saveButton());
+  await waitFor(() =>
+    expect(updates).toEqual([
+      {
+        RuntimeResourcePolicy: {
+          ...defaultPolicy,
+          Enabled: false,
+          CPUPercent: 36,
+          HostMemoryPercent: 70,
+        },
+      },
+    ])
+  );
+  expect(policySwitch()).not.toBeChecked();
 });

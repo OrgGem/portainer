@@ -51,7 +51,8 @@ func (h *Handler) hostMetrics(w http.ResponseWriter, r *http.Request) *httperror
 		return httperror.InternalServerError("Host sample unavailable", nil)
 	}
 	return response.JSON(w, struct {
-		Version int             `json:"version"`
-		Host    json.RawMessage `json:"host"`
-	}{1, s.Data})
+		Version  int             `json:"version"`
+		ServedAt time.Time       `json:"servedAt"`
+		Host     json.RawMessage `json:"host"`
+	}{Version: 1, ServedAt: time.Now().UTC(), Host: s.Data})
 }

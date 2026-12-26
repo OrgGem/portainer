@@ -1,10 +1,9 @@
 package docker
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -20,7 +19,6 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/client"
-	"github.com/segmentio/encoding/json"
 )
 
 const containerObjectIdentifier = "Id"
@@ -307,6 +305,10 @@ func containerHasBlackListedLabel(containerLabels map[string]any, labelBlackList
 }
 
 func (transport *Transport) decorateContainerCreationOperation(request *http.Request, resourceIdentifierAttribute string, resourceType portainer.ResourceControlType) (*http.Response, error) {
+	body, err := containerDocument(request)
+	if err != nil {
+		return containerDocumentError(err)
+	}
 	type PartialContainer struct {
 		HostConfig struct {
 			Privileged        bool           `json:"Privileged"`
@@ -348,16 +350,10 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 
 	var partialContainer PartialContainer
 	if tokenData.Role != portainer.AdministratorRole {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			return nil, err
-		}
-
 		if err := json.Unmarshal(body, &partialContainer); err != nil {
 			return nil, err
 		}
 
-		request.Body = io.NopCloser(bytes.NewReader(body))
 		host := partialContainer.HostConfig
 		ext, err := security.ReadExternalCollectorResources(transport.dataStore.Connection(), transport.endpoint.ID)
 		if err != nil {
@@ -503,6 +499,10 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 }
 
 func (transport *Transport) decorateContainerUpdateOperation(request *http.Request, containerID string) (*http.Response, error) {
+	body, err := containerDocument(request)
+	if err != nil {
+		return containerDocumentError(err)
+	}
 	type PartialContainerUpdate struct {
 		Devices []any `json:"Devices"`
 	}
@@ -525,11 +525,6 @@ func (transport *Transport) decorateContainerUpdateOperation(request *http.Reque
 		return nil, err
 	}
 
-	body, err := io.ReadAll(request.Body)
-	if err != nil {
-		return nil, err
-	}
-
 	partialUpdate := &PartialContainerUpdate{}
 	if err := json.Unmarshal(body, partialUpdate); err != nil {
 		return nil, err
@@ -538,8 +533,6 @@ func (transport *Transport) decorateContainerUpdateOperation(request *http.Reque
 	if !securitySettings.AllowDeviceMappingForRegularUsers && len(partialUpdate.Devices) > 0 {
 		return forbiddenResponse, ErrDeviceMappingForbidden
 	}
-
-	request.Body = io.NopCloser(bytes.NewBuffer(body))
 
 	return transport.restrictedResourceOperation(request, containerID, containerID, portainer.ContainerResourceControl, false)
 }

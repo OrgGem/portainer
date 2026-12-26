@@ -64,6 +64,11 @@ func Plan(p runtimepolicy.AdaptivePolicy, rule runtimepolicy.Rule, sample Sample
 		target.CPUShares = profile.shares
 	}
 	if p.CPUQuota && info.CPUCfsQuota && info.CPUCfsPeriod && info.NCPU > 0 {
+		if !managed && cpuLimit(baseline) > 0 {
+			// Adoption must not silently turn the default for *new*
+			// containers into a cut to an existing finite quota.
+			cpuCap = cpuLimit(baseline)
+		}
 		if err := planCPU(&target, baseline, p, rule, info.NCPU, cpuCap, retain, level == 0); err != nil {
 			reasons = append(reasons, err.Error())
 		}
@@ -157,6 +162,9 @@ func planCPU(target *Limits, baseline Limits, p runtimepolicy.AdaptivePolicy, ru
 	if original > 0 {
 		upper = min(upper, original)
 	}
+	if recovering && *value > upper && upper >= floor {
+		return errors.New("Existing CPU exceeds the target. Keeping the running quota at normal pressure")
+	}
 	if upper < floor {
 		return errors.New("CPU ceiling below Docker minimum")
 	}
@@ -167,8 +175,10 @@ func planCPU(target *Limits, baseline Limits, p runtimepolicy.AdaptivePolicy, ru
 	switch {
 	case *value <= 0:
 		*value = max(goal, upper-step)
-	case *value > goal:
-		*value = min(upper, max(goal, *value-step))
+	case *value > goal && !recovering:
+		// A tighter admission ceiling does not justify an immediate
+		// reduction to an existing service. Converge one step at a time.
+		*value = max(goal, *value-step)
 	case *value < goal && recovering:
 		*value = min(goal, *value+step)
 	}

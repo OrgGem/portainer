@@ -27,6 +27,9 @@ type Mount struct {
 }
 
 type Usage struct {
+	// SourceSampledAt identifies a cached Agent measurement independently
+	// of the local timestamp used by admission and cooldown decisions.
+	SourceSampledAt  time.Time  `json:"-"`
 	MemoryPSI        *float64   `json:"memoryPSI,omitempty"`
 	OOMKills         *uint64    `json:"oomKills,omitempty"`
 	SampledAt        time.Time  `json:"sampledAt"`

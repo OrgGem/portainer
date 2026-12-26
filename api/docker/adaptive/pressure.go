@@ -44,8 +44,39 @@ func pressure(p runtimepolicy.AdaptivePolicy, u resourcemetrics.Usage, previous 
 	if u.MemoryPSI != nil && *u.MemoryPSI >= 1 && s.Pressure != "critical" {
 		s.Pressure = "high"
 	}
-	if s.OOMKills > 0 || u.MemoryPSI != nil && *u.MemoryPSI >= 5 || s.AvailableMiB <= int64(p.MinAvailableMiB) {
+	// vmstat counts cgroup-local OOMs too. Require corroborating host
+	// pressure before escalating to Critical. An isolated event still
+	// inhibits capacity growth until normal samples return.
+	if s.OOMKills > 0 && s.Pressure == "normal" {
+		s.Pressure = "elevated"
+	}
+	hostOOM := s.OOMKills > 0 && (s.Memory >= float64(p.MemoryThresholds[1]) || u.MemoryPSI != nil && *u.MemoryPSI >= 1)
+	if hostOOM || u.MemoryPSI != nil && *u.MemoryPSI >= 5 || s.AvailableMiB <= int64(p.MinAvailableMiB) {
 		s.Pressure = "critical"
 	}
 	return s
+}
+
+// Each sample contributes to every threshold it meets. Alternating High and
+// Critical therefore qualifies as sustained High, never sustained Critical.
+// Normal has a separate streak, so recovery requires consecutive healthy reads.
+func (h *host) recordPressure(band string) {
+	level := pressureLevel[band]
+	for i := range h.streaks {
+		if i == 0 && level == 0 || i > 0 && level >= i {
+			h.streaks[i] = min(h.streaks[i]+1, h.Policy.Samples)
+		} else {
+			h.streaks[i] = 0
+		}
+	}
+}
+
+func (h *host) decisionPressure() (string, int) {
+	level := pressureLevel[h.sample.Pressure]
+	for i := level; i >= 1; i-- {
+		if h.streaks[i] >= h.Policy.Samples {
+			return [...]string{"normal", "elevated", "high", "critical"}[i], h.streaks[i]
+		}
+	}
+	return h.sample.Pressure, h.streaks[level]
 }

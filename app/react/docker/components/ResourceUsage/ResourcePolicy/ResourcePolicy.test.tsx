@@ -46,17 +46,30 @@ function Panel() {
 
 async function setup(status: Partial<Status> = {}) {
   const writes: unknown[] = [];
-  const initial = { ...mockStatus, ...status };
+  let current = { ...mockStatus, ...status };
   server.use(
-    http.get(url, () => HttpResponse.json(initial)),
+    http.get('/api/settings', () =>
+      HttpResponse.json({
+        RuntimeResourcePolicy: {
+          Enabled: false,
+          CPUPercent: 15,
+          HostCPUPercent: 65,
+          MemoryPercent: 30,
+          HostMemoryPercent: 90,
+        },
+      })
+    ),
+    http.get(url, () => HttpResponse.json(current)),
     http.put(url, async ({ request }) => {
       const change = (await request.json()) as { policy: Status['policy'] };
       writes.push(change);
-      return HttpResponse.json({ ...initial, ...change, revision: 8 });
+      current = { ...current, ...change, revision: 8 };
+      return HttpResponse.json(current);
     }),
     http.post(`${url}/rollback`, async ({ request }) => {
       writes.push(await request.json());
-      return HttpResponse.json({ ...mockStatus, revision: 8 });
+      current = { ...mockStatus, revision: 8 };
+      return HttpResponse.json(current);
     })
   );
   const View = withUserProvider(withTestQueryProvider(withTestRouter(Panel)));
@@ -224,3 +237,85 @@ test('requires a sample from this environment before enforcement and supports ex
   expect(await screen.findByText('Revision 8')).toBeVisible();
   expect(writes).toEqual([{ revision: 7, policy: mockStatus.policy }]);
 });
+
+test('previews the stricter global ceilings and preserves edits through Inherit', async () => {
+  const { user } = await setup();
+  expect(await screen.findByText(/CPU ≤ 65%/)).toBeVisible();
+  expect(screen.getByText(/Memory ≤ 80%/)).toBeVisible();
+  expect(
+    screen.getByText(/New container ceilings · CPU 15% · Memory 30%/)
+  ).toBeVisible();
+  await user.click(screen.getByText('Add rule'));
+  await user.selectOptions(
+    screen.getByRole('combobox', { name: 'Priority' }),
+    'critical'
+  );
+  fireEvent.change(screen.getByLabelText('CPU reserve (%)'), {
+    target: { value: '60' },
+  });
+  expect(screen.getByText(/CPU ≤ 40%/)).toBeVisible();
+  await user.click(screen.getByRole('radio', { name: 'Inherit' }));
+  expect(screen.queryByRole('combobox', { name: 'Priority' })).toBeNull();
+  await user.click(screen.getByRole('radio', { name: 'Observe Only' }));
+  expect(screen.getByRole('combobox', { name: 'Priority' })).toHaveValue(
+    'critical'
+  );
+  expect(screen.getByLabelText('CPU reserve (%)')).toHaveValue(60);
+});
+
+test.each([200, 502])(
+  'refreshes the latest mode and shows partial rollback after HTTP %i',
+  async (code) => {
+    const { user } = await setup({
+      policy: { ...mockStatus.policy, mode: 'hybrid' },
+      canRollback: true,
+    });
+    const updated = {
+      ...mockStatus,
+      revision: 8,
+      canRollback: true,
+      message: 'One workload is still waiting.',
+    };
+    let reads = 0;
+    server.use(
+      http.post(`${url}/rollback`, () =>
+        HttpResponse.json(code === 200 ? updated : { message: 'Failed' }, {
+          status: code,
+        })
+      ),
+      http.get(url, () => {
+        reads += 1;
+        return HttpResponse.json(updated);
+      })
+    );
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    const log =
+      code === 502
+        ? vi.spyOn(console, 'error').mockImplementation(() => {})
+        : undefined;
+    try {
+      await user.click(screen.getByText('Roll back adjustments'));
+      expect(await screen.findByText('Revision 8')).toBeVisible();
+      expect(
+        await screen.findByText(
+          code === 200 ? /Rollback incomplete/ : /Rollback was not confirmed/
+        )
+      ).toBeVisible();
+      expect(screen.getByRole('radio', { name: 'Observe Only' })).toBeChecked();
+      expect(screen.getByText('One workload is still waiting.')).toBeVisible();
+      expect(reads).toBe(1);
+      expect(screen.getByText('Roll back adjustments')).toBeEnabled();
+
+      if (log) {
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log).toHaveBeenCalledWith(
+          expect.objectContaining({
+            response: expect.objectContaining({ status: 502 }),
+          })
+        );
+      }
+    } finally {
+      log?.mockRestore();
+    }
+  }
+);

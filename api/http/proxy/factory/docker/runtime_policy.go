@@ -31,21 +31,24 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		defer cli.Close()
 		return nil, runtimepolicy.CheckUnmanagedBuild(r.Context(), cli)
 	}
-	target, ok := strings.CutPrefix(path, "/containers/")
-	if !ok {
-		return nil, nil
-	}
-	id, update := strings.CutSuffix(target, "/update")
-	if target != "create" && (!update || id == "") {
+	id, update, matched := containerMutation(path)
+	if !matched || r.Body == nil || r.Body == http.NoBody {
 		return nil, nil
 	}
 	policy, err := dockertypes.RuntimePolicy(t.dataStore, t.endpoint)
-	if err != nil || (!hasGates && policy == (portainer.RuntimeResourcePolicy{})) {
+	if err != nil {
 		return nil, err
 	}
-	// Turning off automatic limits applies to new containers. Existing
-	// reservations stay valid until recreation, even across a later re-enable.
-	if !policy.Enabled && !update && !hasGates {
+	unconfigured := policy == (portainer.RuntimeResourcePolicy{})
+	if !hasGates && unconfigured && !runtimepolicy.HasManagedHistory() {
+		return nil, nil
+	}
+	// Updates unrelated to quotas need neither Docker inspect nor a host
+	// lock. Retained hard limits are checked even when settings are off.
+	if update {
+		return t.prepareLimitUpdate(r, id, hasGates, unconfigured)
+	}
+	if !policy.Enabled && !hasGates {
 		return nil, clearCopiedReservation(r)
 	}
 	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
@@ -53,22 +56,12 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, err
 	}
 	defer cli.Close()
-	if update {
-		current, err := cli.ContainerInspect(r.Context(), id)
-		if err != nil {
-			return nil, err
-		}
-		if current.Config == nil || current.Config.Labels[runtimepolicy.Label] == "" {
-			return nil, nil
-		}
-		return nil, limitUpdate(r, current)
-	}
 	admission, err := runtimepolicy.Begin(r.Context(), cli, policy)
 	if err != nil {
 		return nil, err
 	}
 	if admission == nil {
-		if !policy.Enabled && policy != (portainer.RuntimeResourcePolicy{}) {
+		if !policy.Enabled {
 			return nil, clearCopiedReservation(r)
 		}
 		return nil, nil
@@ -115,11 +108,7 @@ func (fields dockerFields) set(name string, value any) error {
 }
 
 func readDockerFields(r *http.Request) (dockerFields, error) {
-	if r.Body == nil {
-		return nil, errors.New("missing Docker request body")
-	}
-	defer r.Body.Close()
-	data, err := io.ReadAll(r.Body)
+	data, err := containerDocument(r)
 	if err != nil {
 		return nil, err
 	}
@@ -145,20 +134,8 @@ func (fields dockerFields) write(r *http.Request) error {
 
 // A Docker duplicate/redeploy can copy the source container's labels.
 func clearCopiedReservation(r *http.Request) error {
-	if r.Body == nil {
-		return nil
-	}
-	body, err := io.ReadAll(r.Body)
-	r.Body.Close()
+	fields, err := readDockerFields(r)
 	if err != nil {
-		return err
-	}
-	r.Body = io.NopCloser(bytes.NewReader(body))
-	if !bytes.Contains(body, []byte(runtimepolicy.Label)) {
-		return nil
-	}
-	var fields dockerFields
-	if err := json.Unmarshal(body, &fields); err != nil {
 		return err
 	}
 	var labels map[string]string
@@ -201,7 +178,10 @@ func limitCreate(r *http.Request, admission *runtimepolicy.Admission) error {
 	if config == nil {
 		config = make(dockerFields)
 	}
-	values := map[string]any{"NanoCpus": host.NanoCPUs, "CpuQuota": host.CPUQuota, "Memory": host.Memory, "MemorySwap": host.MemorySwap}
+	values := map[string]any{
+		"NanoCpus": host.NanoCPUs, "CpuQuota": host.CPUQuota, "CpuPeriod": host.CPUPeriod,
+		"Memory": host.Memory, "MemorySwap": host.MemorySwap,
+	}
 	if host.StorageOpt != nil {
 		values["StorageOpt"] = host.StorageOpt
 	}
@@ -219,27 +199,88 @@ func limitCreate(r *http.Request, admission *runtimepolicy.Admission) error {
 	if err := fields.set("Labels", labels); err != nil {
 		return err
 	}
-	return fields.write(r)
+	if err := fields.write(r); err != nil {
+		return err
+	}
+	// Preserve capacity through the Docker round trip without blocking
+	// sampling or independent operations on the same daemon.
+	return admission.ReserveDeployment()
 }
 
-func limitUpdate(r *http.Request, current container.InspectResponse) error {
+func (t *Transport) prepareLimitUpdate(r *http.Request, id string, hasGates, unconfigured bool) (*runtimepolicy.Admission, error) {
 	fields, err := readDockerFields(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var u container.Resources
-	for key, dest := range map[string]*int64{"NanoCpus": &u.NanoCPUs, "CpuQuota": &u.CPUQuota, "CpuPeriod": &u.CPUPeriod, "Memory": &u.Memory, "MemorySwap": &u.MemorySwap} {
+	resourceFields := map[string]*int64{
+		"NanoCpus": &u.NanoCPUs, "CpuQuota": &u.CPUQuota, "CpuPeriod": &u.CPUPeriod,
+		"Memory": &u.Memory, "MemorySwap": &u.MemorySwap, "MemoryReservation": &u.MemoryReservation,
+	}
+	changesLimits := false
+	for key, dest := range resourceFields {
 		if err := fields.get(key, dest); err != nil {
-			return err
+			return nil, err
+		}
+		changesLimits = changesLimits || *dest != 0
+	}
+	if !changesLimits {
+		return nil, nil
+	}
+
+	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+	var daemonID string
+	var hold *runtimepolicy.Admission
+	if hasGates || unconfigured {
+		info, err := cli.Info(r.Context())
+		if err != nil {
+			return nil, err
+		}
+		daemonID = info.ID
+		if daemonID == "" {
+			return nil, errors.New("unable to identify Docker host for update")
+		}
+		limited := runtimepolicy.HasHostLimits(daemonID)
+		if unconfigured && !limited {
+			return nil, nil
+		}
+		if limited {
+			hold, err = runtimepolicy.BeginUpdate(r.Context(), daemonID)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
-	if err := runtimepolicy.CheckUpdate(current, &u); err != nil {
-		return err
+	// Keep the lock through the Docker response only for a protected
+	// update. Release on any validation failure or unchanged passthrough.
+	defer func() {
+		if hold != nil {
+			hold.Close()
+		}
+	}()
+	current, err := cli.ContainerInspect(r.Context(), id)
+	if err != nil {
+		return nil, err
 	}
-	if u.MemorySwap != 0 {
-		if err := fields.set("MemorySwap", u.MemorySwap); err != nil {
-			return err
+	limited, err := runtimepolicy.CheckHostUpdate(daemonID, current, &u)
+	if err != nil || !limited {
+		return nil, err
+	}
+	for key, amount := range resourceFields {
+		if *amount != 0 {
+			if err := fields.set(key, *amount); err != nil {
+				return nil, err
+			}
 		}
 	}
-	return fields.write(r)
+	if err := fields.write(r); err != nil {
+		return nil, err
+	}
+	admission := hold
+	hold = nil
+	return admission, nil
 }

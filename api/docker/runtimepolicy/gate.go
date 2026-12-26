@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -12,14 +13,23 @@ import (
 	portainer "github.com/portainer/portainer/api"
 )
 
-// The controller publishes immutable snapshots. Docker Local and Agent aliases
-// share a gate because the key is the daemon ID, never the endpoint URL.
+// Adopted describes an explicitly selected workload with no allocation label.
+type Adopted struct {
+	CPU, Memory       int64 // nanoCPUs and bytes reserved, zero denotes unlimited
+	MaxCPU, MaxMemory int64 // applicable manual ceilings
+	Stack, Service    string
+}
+
+// Local and Agent aliases use the same immutable snapshot, keyed by daemon.
 type hostGate struct {
 	policy       AdaptivePolicy
 	sampleAt     time.Time
 	pressure     string
 	availableMiB int64
 	adopted      allocation
+	byContainer  map[string]Adopted
+	overBudget   bool
+	diagnostic   string
 	changed      chan struct{}
 	spent        int64
 	lastCommit   time.Time
@@ -32,25 +42,60 @@ type buildLease struct {
 
 var registry = struct {
 	sync.Mutex
-	gates  map[string]*hostGate
-	builds map[string]buildLease
-}{gates: make(map[string]*hostGate), builds: make(map[string]buildLease)}
+	gates       map[string]*hostGate
+	builds      map[string]buildLease
+	deployments map[string]map[*deployment]struct{}
+}{
+	deployments: make(map[string]map[*deployment]struct{}),
+	gates:       make(map[string]*hostGate),
+	builds:      make(map[string]buildLease),
+}
 
 // SetGate includes optional reservations for adopted containers without
 // allocation labels, expressed as total nanoCPUs and bytes respectively.
 func SetGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressure string, availableMiB int64, extra ...int64) {
+	var reserved allocation
+	if len(extra) >= 2 {
+		reserved = allocation{cpu: extra[0], memory: extra[1]}
+	}
+	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB, adopted: reserved})
+}
+
+// SetHostGate preserves the measured pressure independently of the allocation
+// decision. The exact adopted IDs are necessary to admit bounded replacements.
+func SetHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressure string, availableMiB int64, adopted map[string]Adopted, overBudget bool, diagnostic ...string) {
+	var reason string
+	if len(diagnostic) > 0 {
+		reason = diagnostic[0]
+	}
+	for _, entry := range adopted {
+		if entry.CPU <= 0 || entry.Memory <= 0 {
+			overBudget = true
+		}
+	}
+	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB,
+		byContainer: maps.Clone(adopted), overBudget: overBudget, diagnostic: reason})
+}
+
+func AdoptedLimits(daemonID, id string) (Adopted, bool) {
+	if g := currentGate(daemonID); g != nil {
+		v, ok := g.byContainer[id]
+		return v, ok
+	}
+	return Adopted{}, false
+}
+
+func publish(daemonID string, g *hostGate) {
 	if daemonID == "" {
 		return
 	}
-	if policy.Mode != "static" && policy.Mode != "hybrid" {
+	if g.policy.Mode != "static" && g.policy.Mode != "hybrid" {
 		RemoveGate(daemonID)
 		return
 	}
-	policy.Rules = slices.Clone(policy.Rules)
-	g := &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB, changed: make(chan struct{})}
-	if len(extra) >= 2 {
-		g.adopted = allocation{cpu: extra[0], memory: extra[1]}
-	}
+	g.policy.Rules = slices.Clone(g.policy.Rules)
+	g.changed = make(chan struct{})
+	sampleAt := g.sampleAt
 	registry.Lock()
 	defer registry.Unlock()
 	if old := registry.gates[daemonID]; old != nil {
@@ -104,11 +149,19 @@ func ActiveBuildBudget(daemonID string) (cpuNano, memory int64) {
 // Use the server's accounting rather than comparing wall clocks with an
 // Agent host. Docker labels remain authoritative for aggregate quotas.
 func (a *Admission) Commit() {
-	if a.gate == nil || a.requested == 0 {
+	if a.published {
+		a.committed = true
 		return
 	}
 	registry.Lock()
 	defer registry.Unlock()
+	a.debit()
+}
+
+func (a *Admission) debit() {
+	if a.requested == 0 {
+		return
+	}
 	if g := registry.gates[a.info.ID]; g != nil {
 		g.spent += a.requested
 		g.lastCommit = time.Now()
@@ -138,6 +191,19 @@ func LockHost(ctx context.Context, daemonID string) (release func(), err error) 
 	}
 }
 
+// TryLockHost is for the periodic sampler. Ordinary contention is not a
+// telemetry failure. Gate freshness still expires at the original deadline.
+func TryLockHost(daemonID string) (func(), bool) {
+	value, _ := hostLocks.LoadOrStore(daemonID, make(chan struct{}, 1))
+	lock := value.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return sync.OnceFunc(func() { <-lock }), true
+	default:
+		return nil, false
+	}
+}
+
 func (g *hostGate) validate() error {
 	if err := g.policy.Validate(); err != nil {
 		return err
@@ -154,6 +220,17 @@ func (g *hostGate) validate() error {
 		return errors.New("stale host resource measurements; retry after the next sample")
 	}
 	return nil
+}
+
+func reserveMemory(info system.Info, p AdaptivePolicy) int64 {
+	return max(info.MemTotal/100*int64(p.ReserveMemory), int64(p.MinAvailableMiB)*mib)
+}
+
+// HostBudget is the shared ceiling for the planner, builder and admissions.
+func HostBudget(info system.Info, p portainer.RuntimeResourcePolicy, policy AdaptivePolicy) (cpu, memory int64) {
+	effective := (&hostGate{policy: policy}).effectivePolicy(p)
+	return int64(info.NCPU) * (nano / 100) * int64(effective.HostCPUPercent),
+		min(info.MemTotal/100*int64(effective.HostMemoryPercent), info.MemTotal-reserveMemory(info, policy))
 }
 
 func (g *hostGate) effectivePolicy(p portainer.RuntimeResourcePolicy) portainer.RuntimeResourcePolicy {
@@ -215,7 +292,7 @@ func WaitBuild(ctx context.Context, daemonID string) error {
 // ReserveBuild is called at the head of the managed build queue. One shared
 // BuildKit container serves concurrent slots, so charge its limits only once.
 func ReserveBuild(ctx context.Context, cli Client, info system.Info, p portainer.RuntimeResourcePolicy, cpuNano, memory int64) (func(), error) {
-	a, err := beginOnHost(ctx, cli, info, p, true)
+	a, err := beginOnHost(ctx, cli, info, p, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -262,9 +339,15 @@ func ReserveBuild(ctx context.Context, cli Client, info system.Info, p portainer
 // PendingMemory returns reservations not yet reflected in the sampled
 // MemAvailable. The caller holds LockHost across planning and verification.
 func PendingMemory(daemonID string, sample time.Time) int64 {
-	g := currentGate(daemonID)
-	if g != nil && (!sample.After(g.sampleAt) || !sample.After(g.lastCommit)) {
-		return g.spent
+	registry.Lock()
+	defer registry.Unlock()
+	var held int64
+	for d := range registry.deployments[daemonID] {
+		held += d.growth
 	}
-	return 0
+	g := registry.gates[daemonID]
+	if g != nil && (!sample.After(g.sampleAt) || !sample.After(g.lastCommit)) {
+		held += g.spent
+	}
+	return held
 }

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
@@ -140,4 +142,21 @@ func TestAgentHostMetricsPreflight(t *testing.T) {
 	_, err = client.AgentHostMetrics(ctx, ep)
 	require.ErrorIs(t, err, context.Canceled)
 	require.False(t, contacted.Load())
+}
+
+func TestAgentHostMetricsUsesSampleAgeAcrossClockSkew(t *testing.T) {
+	for _, skew := range []time.Duration{-2 * time.Hour, 2 * time.Hour} {
+		for _, age := range []time.Duration{12 * time.Second, 60 * time.Second} {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				now := time.Now().Add(skew)
+				json.NewEncoder(w).Encode(map[string]any{"version": 1, "servedAt": now, "host": resourcemetrics.Usage{State: "host", SampledAt: now.Add(-age)}})
+			}))
+			c := NewClientFactory(testhelpers.NewStubSignatureService(), nil)
+			sample, err := c.AgentHostMetrics(t.Context(), agentMetricsEndpoint(srv))
+			srv.Close()
+			require.NoError(t, err)
+			require.WithinDuration(t, time.Now().Add(-age), sample.SampledAt, time.Second)
+			require.WithinDuration(t, time.Now().Add(skew-age), sample.SourceSampledAt, time.Second)
+		}
+	}
 }
