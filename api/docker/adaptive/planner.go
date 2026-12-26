@@ -64,11 +64,6 @@ func Plan(p runtimepolicy.AdaptivePolicy, rule runtimepolicy.Rule, sample Sample
 		target.CPUShares = profile.shares
 	}
 	if p.CPUQuota && info.CPUCfsQuota && info.CPUCfsPeriod && info.NCPU > 0 {
-		if !managed && cpuLimit(baseline) > 0 {
-			// Adoption must not silently turn the default for *new*
-			// containers into a cut to an existing finite quota.
-			cpuCap = cpuLimit(baseline)
-		}
 		if err := planCPU(&target, baseline, p, rule, info.NCPU, cpuCap, retain, level == 0); err != nil {
 			reasons = append(reasons, err.Error())
 		}
@@ -156,7 +151,7 @@ func planCPU(target *Limits, baseline Limits, p runtimepolicy.AdaptivePolicy, ru
 		}
 		// Round down the ceiling and up the floor without multiplying the
 		// full nanocore count by a period on high-core-count machines.
-		upper = upper/nanoPerCPU*period + upper%nanoPerCPU*period/nanoPerCPU
+		upper = cpuQuota(upper, period)
 		lower = lower/nanoPerCPU*period + (lower%nanoPerCPU*period+nanoPerCPU-1)/nanoPerCPU
 	}
 	if original > 0 {
@@ -183,6 +178,24 @@ func planCPU(target *Limits, baseline Limits, p runtimepolicy.AdaptivePolicy, ru
 		*value = min(goal, *value+step)
 	}
 	return nil
+}
+
+func cpuQuota(nano, period int64) int64 {
+	return nano/nanoPerCPU*period + nano%nanoPerCPU*period/nanoPerCPU
+}
+
+// Recovery uses the existing Docker representation. Round CFS quota down
+// so the effective CPU increase never exceeds the available nanocores.
+func (l *Limits) setCPU(nano int64) {
+	if l.NanoCPUs > 0 {
+		l.NanoCPUs = nano
+		return
+	}
+	period := l.CPUPeriod
+	if period == 0 {
+		period = defaultPeriod
+	}
+	l.CPUQuota = cpuQuota(nano, period)
 }
 
 func LimitsFrom(h *container.HostConfig) Limits {

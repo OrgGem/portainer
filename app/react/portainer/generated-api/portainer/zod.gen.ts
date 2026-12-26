@@ -34,12 +34,15 @@ export const zAdaptiveSample = z.object({
 });
 
 export const zAdaptiveWorkload = z.object({
+  adopted: z.boolean().optional(),
   current: zAdaptiveLimits.optional(),
   id: z.string().optional(),
   managed: z.boolean().optional(),
   name: z.string().optional(),
+  originalCPU: z.int().optional(),
   priority: z.string().optional(),
   proposed: zAdaptiveLimits.optional(),
+  protectedCPU: z.int().optional(),
   reason: z.string().optional(),
   service: z.string().optional(),
   stack: z.string().optional(),

@@ -279,12 +279,56 @@ func CheckHostUpdate(daemonID string, current container.InspectResponse, update 
 		limit.cpu = nanoForQuota(host.CPUQuota, period)
 	}
 	if limit.cpu <= 0 && adopted {
-		// An initially unlimited CPU can be bounded only within an
-		// explicit reservation that the controller has accounted for.
-		limit.cpu = min(budget.CPU, budget.MaxCPU)
+		// The first finite cap reduces an unbounded workload. Its charged
+		// CPU is zero until the next measurement, not a zero-CPU ceiling.
+		limit.cpu = budget.MaxCPU
+		if budget.CPU > 0 {
+			limit.cpu = min(limit.cpu, budget.CPU)
+		}
+	}
+	if limit.cpu == 0 && (update.NanoCPUs != 0 || update.CPUQuota != 0 || update.CPUPeriod != 0) {
+		return true, errors.New("set an explicit maximum CPU in the adoption rule and wait for a fresh sample before applying the first CPU limit")
 	}
 	if limit.memory == 0 && (update.Memory != 0 || update.MemorySwap != 0 || update.MemoryReservation != 0) {
 		return true, errors.New("recreate this adopted container with a finite RAM allocation before changing memory limits")
 	}
 	return true, checkUpdateLimits(host, update, limit)
+}
+
+// RestoreCPUForReplacement sets the input to ApplyTo, which still enforces
+// current policy, service rules and the aggregate budget. An exact existing
+// reservation is a hard upper bound, never permission to raise a manual cap.
+func (a *Admission) RestoreCPUForReplacement(h *container.HostConfig, labels map[string]string, baseline int64) error {
+	if a == nil || a.gate == nil || a.gate.overBudget || a.gate.pressure != "normal" {
+		return errors.New("cannot restore a temporary CPU reduction until the host is healthy and within budget")
+	}
+	if _, managed := labels[Label]; managed {
+		allocated, _, valid := Allocation(labels)
+		if !valid {
+			return errors.New("cannot restore CPU with an invalid allocation label")
+		}
+		baseline = min(baseline, allocated)
+	} else {
+		held, adopted := a.gate.byContainer[a.plan.containerID]
+		if !adopted || held.CPU <= 0 || held.MaxCPU <= 0 {
+			return errors.New("wait for the adopted CPU reservation to be confirmed before recreating")
+		}
+		baseline = min(baseline, held.CPU, held.MaxCPU)
+	}
+	if baseline <= 0 || baseline > int64(a.info.NCPU)*nano {
+		return errors.New("invalid CPU baseline for recreation")
+	}
+	if h.NanoCPUs > 0 {
+		h.NanoCPUs = baseline
+		return nil
+	}
+	period := h.CPUPeriod
+	if period == 0 {
+		period = 100000
+	}
+	if period < 1000 || period > 1000000 || h.CPUQuota <= 0 || quotaForCPU(baseline, period) < 1000 {
+		return errors.New("unsupported Docker CPU configuration for recreation")
+	}
+	h.CPUQuota = quotaForCPU(baseline, period)
+	return nil
 }

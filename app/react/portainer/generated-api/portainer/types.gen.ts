@@ -56,12 +56,15 @@ export type AdaptiveStatus = {
 };
 
 export type AdaptiveWorkload = {
+  adopted?: boolean;
   current?: AdaptiveLimits;
   id?: string;
   managed?: boolean;
   name?: string;
+  originalCPU?: number;
   priority?: string;
   proposed?: AdaptiveLimits;
+  protectedCPU?: number;
   reason?: string;
   service?: string;
   stack?: string;

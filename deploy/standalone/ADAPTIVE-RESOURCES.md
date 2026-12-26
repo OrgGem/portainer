@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15G
+# Bảo vệ tài nguyên Docker host · Phase 15A–15H
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -61,3 +61,12 @@ Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đ
 - Trong **Settings → Container resource limits**, kiểm tra giá trị đã lưu ngay cả khi tắt cấp phát chung. Static và Hybrid vẫn dùng các giá trị này cùng phần dự phòng trên host. Mở **Monitoring → Resource management → Manage** để xem trần dự kiến và nguồn cấu hình. Chuyển thử về Inherit trước khi lưu vẫn giữ nội dung đang sửa.
 - Trước khi đổi hạn mức, Portainer lưu trạng thái dự kiến, sau đó đọc lại Docker để xác nhận, kể cả khi Docker báo lỗi. Nếu Docker giữ nguyên giá trị cũ, thời gian chờ thử lại tăng theo từng workload, tối đa 10 phút. Nếu chưa đọc được kết quả, bộ điều khiển chờ xác minh ở lần đo kế tiếp hoặc sau khi Server khởi động lại. Nếu giá trị thực tế khác cả hai trạng thái, kiểm tra thay đổi thủ công trước khi tiếp tục.
 - Khi Docker báo thiếu khả năng áp quota CPU hoặc giới hạn RAM, chỉ dùng Observe Only hoặc Inherit. Kiểm tra lại cả hai kết nối khi thay Agent. Việc đổi đầu mối lấy mẫu không đặt lại giới hạn đã áp trên Docker.
+
+## 15H · Khôi phục CPU và thay thế workload
+
+- **Original CPU** là giới hạn trước lần điều chỉnh đầu tiên còn lưu. **Recovery ceiling** là trần sau khi áp rule và ngân sách cho workload. CPU thực tế có thể thấp hơn nếu host chưa đủ chỗ. Xem hai giá trị này cùng cột đề xuất trong **Monitoring → Resource management**.
+- Khi tải trở về Normal, Portainer giữ nguyên phần đã cấp cho container có nhãn, kể cả container đã dừng, builder đang chạy và lần triển khai đang chờ. Các container nhận quản lý có thể khôi phục từng bước trong phần còn lại, ưu tiên service quan trọng khi tổng trần cũ vượt ngân sách. CPU tạm giảm không trở thành ngân sách cho workload mới.
+- **Rollback** giữ trần bảo vệ hữu hạn cho container vốn không giới hạn CPU. Nếu thiếu dữ liệu xác minh trần hoặc chưa đủ khả năng khôi phục, kiểm tra rule, tải host và History trước khi thử lại. Với **Recreate**, Portainer đối chiếu cấu hình Docker với lần điều chỉnh đã xác nhận. Nếu chưa thể khôi phục an toàn, thao tác có thể bị hoãn trước khi dừng container. Thay đổi thủ công không được tự động nâng lên theo nhãn cũ.
+- Trong lúc thay thế, chỉ lượt đo ban đầu được trừ phần RAM của replica đang chạy. Lượt đo mới có thể rơi vào khoảng giữa lúc dừng và chạy lại. Portainer giữ đủ chỗ cho bản mới và cả trường hợp cần chạy lại bản cũ khi recreate thất bại, cho đến khi có mẫu sau thao tác.
+- Khi vượt ngân sách, service khởi tạo đã thoát cần có dung lượng để chạy lại. Hãy triển khai riêng các service đang chạy hoặc giảm tổng tài nguyên trước. **Inherit** vẫn tuân theo giới hạn chung nếu đã bật trong Settings.
+- Nếu nhiều nhãn cấp phát sai, có thể sửa lần lượt bằng **Recreate** dưới chính sách có số liệu hợp lệ. Container cần đang chạy và Docker phải xác nhận được trần CPU, RAM và lớp ghi nếu có quota. Không được tăng các trần này. Hãy kiểm tra dung lượng RAM khả dụng trước, vì nhãn lỗi không được dùng để trừ phần RAM đã đặt.

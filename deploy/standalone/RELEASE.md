@@ -1,6 +1,6 @@
 # Custom container releases
 
-The server and Agent currently use Portainer CE 2.45.5. The custom image version comes from [VERSION](VERSION). A push to `codex/standalone-stack-controls` runs the [validation jobs](../../.github/workflows/container-release.yml). To test branch changes before a new release, [build the images from your checkout](README.md#build-và-chạy-bằng-docker-compose).
+The server and Agent currently use Portainer CE 2.45.6. The custom image version comes from [VERSION](VERSION). A push to `codex/standalone-stack-controls` runs the [validation jobs](../../.github/workflows/container-release.yml). To test branch changes before a new release, [build the images from your checkout](README.md#build-và-chạy-bằng-docker-compose).
 
 A tag such as `v2.45.5-custom.5` identifies one commit. Later branch commits are available in a published image only after a new release. The workflow checks that the tag equals `v` followed by the version in the tagged commit. It runs backend tests, frontend tests and TypeScript checks before publishing the following Linux amd64 images.
 

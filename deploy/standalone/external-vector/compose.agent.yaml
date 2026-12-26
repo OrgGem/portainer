@@ -7,7 +7,7 @@ services:
     build:
       context: .
       args:
-        AGENT_IMAGE: ${AGENT_IMAGE:-portainer/agent:2.45.5}
+        AGENT_IMAGE: ${AGENT_IMAGE:-portainer/agent:2.45.6}
         VECTOR_IMAGE: ${VECTOR_IMAGE:-timberio/vector:0.63.0-alpine}
     ports:
       - "${AGENT_BIND_IP:-127.0.0.1}:${AGENT_PORT:-9001}:9001"

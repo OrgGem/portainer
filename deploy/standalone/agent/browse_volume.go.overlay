@@ -69,10 +69,11 @@ func volumeRoot(volume string) (string, *httperror.HandlerError) {
 	if err != nil || !filepath.IsAbs(mount) || filepath.Clean(mount) == "/" {
 		return "", httperror.NotFound("Docker volume is unavailable on this node", nil)
 	}
-	root, err := filesystem.BuildPathToFileInsideVolumeFromMountpoint(mount, "")
+	root, err := filesystem.VolumeDirFromMountpoint(mount)
 	if errors.Is(err, filesystem.ErrSystemVolumePathNotMounted) {
 		// Alternate Docker data roots may be mounted at the default Agent path.
-		root, err = filesystem.BuildPathToFileInsideVolume(volume, "")
+		root = filesystem.DefaultVolumeDir(volume)
+		_, err = os.Stat(root)
 	}
 	if err != nil {
 		return "", httperror.NotFound("Docker volume is not mounted on this Agent", nil)

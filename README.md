@@ -4,7 +4,7 @@
 
 # OrgGem Portainer for Docker Standalone
 
-This fork builds on Portainer CE 2.45.5. The `codex/standalone-stack-controls` branch adds tools for running Compose stacks on a local Docker socket and on hosts connected through Portainer Agent. See the [standalone deployment guide in Vietnamese](deploy/standalone/README.md) for permissions, Docker Desktop and upgrades.
+This fork builds on Portainer CE 2.45.6. The `codex/standalone-stack-controls` branch adds tools for running Compose stacks on a local Docker socket and on hosts connected through Portainer Agent. See the [standalone deployment guide in Vietnamese](deploy/standalone/README.md) for permissions, Docker Desktop and upgrades.
 
 | Where to start | What you can do |
 | --- | --- |

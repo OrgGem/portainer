@@ -15,13 +15,20 @@ import (
 	"github.com/docker/docker/api/types"
 	dockercontainer "github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/client"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
+// CPURecovery provides a verified baseline when recreating an adjusted container.
+type CPURecovery interface {
+	RecreateCPU(daemon, id string, current *dockercontainer.HostConfig) (int64, error)
+}
+
 type ContainerService struct {
-	factory   *dockerclient.ClientFactory
-	dataStore dataservices.DataStore
+	CPURecovery CPURecovery
+	factory     *dockerclient.ClientFactory
+	dataStore   dataservices.DataStore
 }
 
 func NewContainerService(factory *dockerclient.ClientFactory, dataStore dataservices.DataStore) *ContainerService {
@@ -124,7 +131,18 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 		if admission != nil {
 			defer admission.Close()
-			admission.ReplaceContainer(container.ID)
+		}
+		baseline, err := c.replacementCPU(ctx, cli, admission, &container)
+		if err != nil {
+			return nil, err
+		}
+		if admission != nil {
+			admission.ReplaceContainer(container.ID, container.HostConfig)
+			if baseline > 0 {
+				if err := admission.RestoreCPUForReplacement(container.HostConfig, container.Config.Labels, baseline); err != nil {
+					return nil, err
+				}
+			}
 			if container.Config.Labels == nil {
 				container.Config.Labels = make(map[string]string)
 			}
@@ -272,4 +290,38 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	}
 
 	return &newContainer, nil
+}
+
+// A pull or an admission wait can outlast a controller tick. Re-inspect under
+// the admission lock so a temporary throttle is not treated as a new baseline.
+func (c *ContainerService) replacementCPU(ctx context.Context, cli *client.Client, admission *runtimepolicy.Admission, old *dockercontainer.InspectResponse) (int64, error) {
+	if c.CPURecovery == nil || !runtimepolicy.HasManagedHistory() {
+		return 0, nil
+	}
+	var daemon string
+	if admission != nil {
+		daemon = admission.DaemonID()
+	} else {
+		info, err := cli.Info(ctx)
+		if err != nil {
+			return 0, errors.Wrap(err, "check Docker host before recreation")
+		}
+		daemon = info.ID
+	}
+	if !runtimepolicy.HasHostLimits(daemon) {
+		return 0, nil
+	}
+	latest, err := cli.ContainerInspect(ctx, old.ID)
+	if err != nil {
+		return 0, errors.Wrap(err, "verify current limits before recreation")
+	}
+	if latest.ContainerJSONBase == nil || latest.HostConfig == nil || latest.ID != old.ID {
+		return 0, errors.New("Docker did not confirm the current container configuration")
+	}
+	old.HostConfig = latest.HostConfig
+	baseline, err := c.CPURecovery.RecreateCPU(daemon, old.ID, old.HostConfig)
+	if err == nil && baseline > 0 && admission == nil {
+		return 0, errors.New("finish pending CPU recovery before recreating this container")
+	}
+	return baseline, err
 }

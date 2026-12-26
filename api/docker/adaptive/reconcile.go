@@ -60,7 +60,7 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 		}
 		defer release()
 	}
-	items, err := cli.ContainerList(ctx, container.ListOptions{All: true})
+	snapshot, err := snapshotWorkloads(ctx, cli, id)
 	if err != nil {
 		return err
 	}
@@ -82,7 +82,7 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 	if h.Policy.Mode == "observe" {
 		h.message += "Observe Only. No Docker updates or additional admission restrictions."
 	}
-	return c.reconcile(ctx, cli, info, h, items, limits.Normalized(), collector)
+	return c.reconcile(ctx, cli, info, h, snapshot, limits.Normalized(), collector)
 }
 
 func infrastructure(v container.Summary, collector string) bool {
@@ -134,9 +134,9 @@ func cpuLimit(l Limits) int64 {
 	return l.CPUQuota/period*nanoPerCPU + (l.CPUQuota%period*nanoPerCPU+period-1)/period
 }
 
-func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info, h *host, items []container.Summary, limits portainer.RuntimeResourcePolicy, collector string) error {
+func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info, h *host, snapshot workloadSnapshot, limits portainer.RuntimeResourcePolicy, collector string) error {
 	p := h.Policy
-	rows, budget, err := inventory(ctx, cli, h, items, info, limits, collector)
+	rows, budget, err := inventory(ctx, cli, h, snapshot, info, limits, collector)
 	if err != nil {
 		return err
 	}
@@ -159,6 +159,14 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 		s.Pressure = band
 		s.AvailableMiB = max(0, available-held)
 		maxCPU, maxMem := v.ceilings(info, limits, p)
+		v.Adopted = !v.Managed && v.rule.Adopt
+		if v.Adopted || v.Managed {
+			v.OriginalCPU = cpuLimit(base)
+			if v.OriginalCPU > 0 {
+				maxCPU = min(maxCPU, v.OriginalCPU)
+			}
+			v.ProtectedCPU = maxCPU
+		}
 		options := p
 		if budget.memoryFull || budget.invalid != "" {
 			options.MemoryGrowth = false
@@ -172,10 +180,8 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			}
 			reads++
 		}
-		if (budget.cpuFull || budget.invalid != "") && cpuLimit(v.Current) > 0 && cpuLimit(v.Proposed) > cpuLimit(v.Current) {
-			v.Proposed.NanoCPUs = v.Current.NanoCPUs
-			v.Proposed.CPUQuota = v.Current.CPUQuota
-			v.Reason = "CPU recovery waiting for reserved capacity"
+		if budget.limitRecovery(&v.Workload) {
+			v.Reason = "CPU recovery limited by the remaining host budget"
 		}
 		if budget.memoryFull || budget.invalid != "" {
 			v.Proposed.MemoryReservation = min(v.Proposed.MemoryReservation, v.Current.MemoryReservation)
@@ -186,6 +192,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			v.Reason = "Limits changed outside the controller. Review manually."
 		case v.Proposed == v.Current:
 		case p.Mode == "observe":
+			budget.reserveRecovery(v.Workload)
 			available -= toMiB(v.Proposed.Memory - v.Current.Memory)
 		case p.Mode != "hybrid":
 		case streak < p.Samples:
@@ -198,6 +205,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			v.Reason = "Deferred to the next sample"
 		default:
 			writes++
+			budget.reserveRecovery(v.Workload)
 			available -= toMiB(v.Proposed.Memory - v.Current.Memory)
 			if err := c.apply(ctx, cli, info.ID, h, &v.Workload, base); err != nil {
 				return err

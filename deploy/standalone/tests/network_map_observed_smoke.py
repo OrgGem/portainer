@@ -187,7 +187,7 @@ def main():
         docker("run", "--pull=never", "-d", "--network", os.getenv("FLOW_ENGINE_NETWORK", "host"),
                "--name", fixture, "python:3.13-alpine", "python", "-c", ORIGIN)
         docker("run", "--pull=never", "-d", "--name", agent, "--network", project, "-v", mount,
-               os.getenv("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.5"))
+               os.getenv("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.6"))
         docker("run", "--pull=never", "-d", "--name", server, "--network", project, "-v", mount,
                "-p", "127.0.0.1::9000", "--tmpfs", "/data", "-e", "NO_PROXY=" + agent,
                os.environ["PORTAINER_TEST_IMAGE"], "--http-enabled", "--setup-token", setup)

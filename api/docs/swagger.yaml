@@ -92,6 +92,8 @@ definitions:
     type: object
   adaptive.Workload:
     properties:
+      adopted:
+        type: boolean
       current:
         $ref: '#/definitions/adaptive.Limits'
       id:
@@ -100,10 +102,14 @@ definitions:
         type: boolean
       name:
         type: string
+      originalCPU:
+        type: integer
       priority:
         type: string
       proposed:
         $ref: '#/definitions/adaptive.Limits'
+      protectedCPU:
+        type: integer
       reason:
         type: string
       service:

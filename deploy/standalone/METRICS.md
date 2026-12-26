@@ -1,6 +1,6 @@
 # Monitoring cho Docker Standalone
 
-Áp dụng cho bản tùy chỉnh Portainer CE 2.45.5 và Docker Standalone Linux.
+Áp dụng cho bản tùy chỉnh Portainer CE 2.45.6 và Docker Standalone Linux.
 
 ## Theo dõi môi trường
 

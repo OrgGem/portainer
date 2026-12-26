@@ -25,7 +25,7 @@ import uuid
 
 BOOTSTRAP = '{"data_dir":"/var/lib/vector","timezone":"UTC","sources":{"init":{"type":"internal_metrics"}},"sinks":{"idle":{"type":"blackhole","inputs":["init"]}}}'
 SOCKET = "/var/run/docker.sock:/var/run/docker.sock:ro"
-AGENT = os.getenv("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.5")
+AGENT = os.getenv("PORTAINER_TEST_AGENT_IMAGE", "portainer/agent:2.45.6")
 VECTOR = os.getenv("PORTAINER_TEST_VECTOR_IMAGE", "timberio/vector:0.63.0-alpine")
 COMBINED = os.getenv("PORTAINER_TEST_COMBINED_IMAGE")
 

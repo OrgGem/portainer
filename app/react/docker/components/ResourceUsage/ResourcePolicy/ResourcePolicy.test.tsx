@@ -180,6 +180,9 @@ test('shows the proposed limit and history then confirms rollback and returns to
         service: 'db',
         priority: 'low',
         managed: true,
+        adopted: false,
+        originalCPU: 1000000000,
+        protectedCPU: 800000000,
         current: limits,
         proposed: { ...limits, cpuQuota: 60000 },
         reason: 'Sustained pressure',
@@ -189,6 +192,8 @@ test('shows the proposed limit and history then confirms rollback and returns to
   vi.mocked(confirm).mockResolvedValueOnce(true);
   await user.click(screen.getByText('Recommendations (1)'));
   expect(screen.getByText(/0.60 cores/)).toBeVisible();
+  expect(screen.getByText('Original CPU · 1.00 cores')).toBeVisible();
+  expect(screen.getByText('Recovery ceiling · 0.80 cores')).toBeVisible();
   await user.click(screen.getByText('History (1)'));
   expect(screen.getByText('Adjusted quota')).toBeVisible();
   await user.click(screen.getByText('Roll back adjustments'));
@@ -289,10 +294,7 @@ test.each([200, 502])(
       })
     );
     vi.mocked(confirm).mockResolvedValueOnce(true);
-    const log =
-      code === 502
-        ? vi.spyOn(console, 'error').mockImplementation(() => {})
-        : undefined;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       await user.click(screen.getByText('Roll back adjustments'));
       expect(await screen.findByText('Revision 8')).toBeVisible();
@@ -306,16 +308,12 @@ test.each([200, 502])(
       expect(reads).toBe(1);
       expect(screen.getByText('Roll back adjustments')).toBeEnabled();
 
-      if (log) {
-        expect(log).toHaveBeenCalledTimes(1);
-        expect(log).toHaveBeenCalledWith(
-          expect.objectContaining({
-            response: expect.objectContaining({ status: 502 }),
-          })
-        );
-      }
+      const failure = expect.objectContaining({
+        response: expect.objectContaining({ status: 502 }),
+      });
+      expect(log.mock.calls).toEqual(code === 502 ? [[failure]] : []);
     } finally {
-      log?.mockRestore();
+      log.mockRestore();
     }
   }
 );

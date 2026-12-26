@@ -1,6 +1,6 @@
-# Portainer CE 2.45.5 — Docker Standalone controls
+# Portainer CE 2.45.6 — Docker Standalone controls
 
-Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.5. Để thử code mới nhất, [build từ mã nguồn của nhánh](#build-và-chạy-bằng-docker-compose). Mỗi lần push branch, GitHub Actions chạy kiểm thử. Chỉ tag khớp [VERSION](VERSION) mới kích hoạt xuất bản các image lên GHCR. Xem [quy trình phát hành](RELEASE.md).
+Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử code mới nhất, [build từ mã nguồn của nhánh](#build-và-chạy-bằng-docker-compose). Mỗi lần push branch, GitHub Actions chạy kiểm thử. Chỉ tag khớp [VERSION](VERSION) mới kích hoạt xuất bản các image lên GHCR. Xem [quy trình phát hành](RELEASE.md).
 
 ## Kiểm thử trên host khác
 
@@ -108,11 +108,11 @@ chưa có. Thư mục cấu hình phải được mount vào Portainer **cùng �
 đối trên host**; đừng đổi riêng `target` hoặc biến môi trường.
 
 Biến tùy chọn: `PORTAINER_HTTPS_PORT` (9445), `STACK_CONFIG_ROOT`
-(`/var/lib/portainer-stack-configs`), `PORTAINER_IMAGE` (`portainer-custom:2.45.5`). Nếu đổi root phải di chuyển cả lịch sử file
+(`/var/lib/portainer-stack-configs`), `PORTAINER_IMAGE` (`portainer-custom:2.45.6`). Nếu đổi root phải di chuyển cả lịch sử file
 và mount tương ứng trước khi khởi động lại. Không chạy đồng thời nhiều instance
 Portainer ghi vào cùng DB/root.
 
-Dockerfile build từ source dùng Go 1.26.11, Node 22.22.1 và lockfile pnpm trong repo.
+Dockerfile build từ source dùng Go 1.26.12, Node 22.22.1 và lockfile pnpm trong repo.
 `--ignore-pnpmfile` giữ frozen lockfile khi checkout CE không chứa pnpmfile của
 quy trình build upstream.
 
@@ -128,7 +128,7 @@ docker build -f deploy/standalone/logsync/Dockerfile -t orggem/portainer-logsync
 Nếu đã build `dist/portainer` (Linux) và `dist/public` từ cùng commit, có thể dùng Dockerfile prebuilt.
 
 ```sh
-docker build -f deploy/standalone/Dockerfile.prebuilt -t portainer-custom:2.45.5 .
+docker build -f deploy/standalone/Dockerfile.prebuilt -t portainer-custom:2.45.6 .
 docker compose -f deploy/standalone/compose.yaml up -d --no-build
 ```
 
@@ -142,7 +142,7 @@ docker compose -f deploy/standalone/compose.yaml -f deploy/standalone/compose.de
 docker compose -f deploy/standalone/compose.yaml -f deploy/standalone/compose.desktop.yaml up -d --no-build
 ```
 
-Nếu image `portainer-custom:2.45.5` đã có, bỏ qua dòng `build`. Giữ nguyên giá trị
+Nếu image `portainer-custom:2.45.6` đã có, bỏ qua dòng `build`. Giữ nguyên giá trị
 `STACK_CONFIG_ROOT` khi chạy lại Compose; đây là đường dẫn **trong Docker daemon**,
 không phải đường dẫn ổ C:/D:. Volume external không bị `compose down -v` xóa.
 

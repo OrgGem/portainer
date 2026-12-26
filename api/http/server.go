@@ -213,6 +213,7 @@ func (server *Server) Start(ctx context.Context) error {
 	var kubernetesHandler = kubehandler.NewHandler(requestBouncer, server.AuthorizationService, server.DataStore, server.JWTService, server.KubeClusterAccessService, server.KubernetesClientFactory, nil)
 
 	containerService := docker.NewContainerService(server.DockerClientFactory, server.DataStore)
+	containerService.CPURecovery = endpointHandler.Adaptive
 
 	var dockerHandler = dockerhandler.NewHandler(requestBouncer, server.AuthorizationService, server.DataStore, server.DockerClientFactory, containerService)
 

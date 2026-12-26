@@ -37,7 +37,7 @@ Nếu cần lưu log lên host, thay dòng `- exports:/exports` trong compose.ya
 
 ### Agent và Vector trong cùng container
 
-Mẫu này tạo Agent mới. Kiểm tra xung đột cổng với Agent đang có trước khi dùng. Mặc định chỉ bind cổng 9001 lên loopback. Khi Portainer Server chạy từ máy khác, đặt `AGENT_BIND_IP` bằng IP nội bộ của host và chỉ cho phép kết nối từ Server. Có thể đặt `AGENT_PORT`, `AGENT_IMAGE` hoặc `VECTOR_IMAGE` trước khi build. Mặc định là Agent 2.45.5 và Vector 0.63.0 Alpine. Chọn image Agent tùy chỉnh nếu cần các tính năng bổ sung của bản fork.
+Mẫu này tạo Agent mới. Kiểm tra xung đột cổng với Agent đang có trước khi dùng. Mặc định chỉ bind cổng 9001 lên loopback. Khi Portainer Server chạy từ máy khác, đặt `AGENT_BIND_IP` bằng IP nội bộ của host và chỉ cho phép kết nối từ Server. Có thể đặt `AGENT_PORT`, `AGENT_IMAGE` hoặc `VECTOR_IMAGE` trước khi build. Mặc định là Agent 2.45.6 và Vector 0.63.0 Alpine. Chọn image Agent tùy chỉnh nếu cần các tính năng bổ sung của bản fork.
 
 ```sh
 docker compose -f compose.yaml -f compose.agent.yaml config --quiet

@@ -3,6 +3,7 @@ package docker
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,7 +14,6 @@ import (
 	"github.com/docker/docker/api/types/network"
 
 	"github.com/docker/docker/client"
-	"github.com/segmentio/encoding/json"
 
 	"github.com/portainer/portainer/api/http/proxy/factory/utils"
 	"github.com/portainer/portainer/api/http/security"

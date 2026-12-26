@@ -42,6 +42,66 @@ func TestContainerDocumentRequiresUniqueMembers(t *testing.T) {
 	}
 }
 
+func TestContainerDocumentTreatsOnlyKnownMapKeysAsCaseSensitive(t *testing.T) {
+	const create = "/v1.51/containers/create"
+	const update = "/containers/demo/update"
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{create, `{"labels":{"maintainer":"one","Maintainer":"two"},"Volumes":{"/data":{},"/Data":{}}}`},
+		{create, `{"NetworkingConfig":{"EndpointsConfig":{"web":{"DriverOpts":{"Zone":"1","zone":"2"}},"Web":{}}}}`},
+		{create, `{"hostConfig":{"Tmpfs":{"/tmp/cache":"","/tmp/Cache":""},"StorageOpt":{"key":"a","Key":"b"}}}`},
+		{create, `{"HostConfig":{"LogConfig":{"Config":{"option":"a","Option":"b"}},"Annotations":{"K":"a","K":"b"}}}`},
+		{create, `{"HostConfig":{"Mounts":[{"VolumeOptions":{"Labels":{"tag":"a","Tag":"b"},"DriverConfig":{"Options":{"a":"x","A":"y"}}}}]}}`},
+		{update, `{"DeviceRequests":[{"Options":{"theme":"red","Theme":"blue"}}]}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		data, err := containerDocument(r)
+		require.NoError(t, err, tc.body)
+		require.Equal(t, tc.body, string(data))
+	}
+
+	for _, tc := range []struct {
+		path, body string
+	}{
+		{create, `{"Labels":{"team":"a","\u0074eam":"b"}}`},
+		{create, `{"Volumes":{"/data":{},"/data":{}}}`},
+		{create, `{"Labels":{"team":"a"},"labels":{"Team":"b"}}`},
+		{create, `{"NetworkingConfig":{"EndpointsConfig":{"web":{"Aliases":[],"aliases":[]}}}}`},
+		{create, `{"HostConfig":{"PortBindings":{"80/tcp":[{"HostPort":"8080","hostPort":"8081"}]}}}`},
+		{create, `{"FutureExtension":{"Labels":{"team":"a","Team":"b"}}}`},
+		{update, `{"DeviceRequests":[{"Options":{},"options":{}}]}`},
+		{update, `{"Labels":{"team":"a","Team":"b"}}`},
+	} {
+		r := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+		_, err := containerDocument(r)
+		require.ErrorIs(t, err, errContainerField, tc.body)
+	}
+}
+
+func TestContainerMapKeysSurvivePolicyRewrite(t *testing.T) {
+	host := policyHost{system.Info{ID: t.Name(), NCPU: 4, MemTotal: 8 << 30, OSType: "linux", CPUCfsQuota: true, CPUCfsPeriod: true, MemoryLimit: true}}
+	p := portainer.DefaultRuntimeResourcePolicy()
+	p.Enabled = true
+	a, err := runtimepolicy.Begin(t.Context(), host, p)
+	require.NoError(t, err)
+	defer a.Close()
+
+	const body = `{"Labels":{"Team":"red","team":"blue"},"Volumes":{"/data":{},"/Data":{}},"HostConfig":{"StorageOpt":{"Zone":"east","zone":"west"}}}`
+	r := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(body))
+	require.NoError(t, limitCreate(r, a))
+	var actual container.CreateRequest
+	require.NoError(t, json.NewDecoder(r.Body).Decode(&actual))
+	require.NotNil(t, actual.Config)
+	require.NotNil(t, actual.HostConfig)
+	require.Equal(t, "red", actual.Labels["Team"])
+	require.Equal(t, "blue", actual.Labels["team"])
+	require.NotEmpty(t, actual.Labels[runtimepolicy.Label])
+	require.Contains(t, actual.Volumes, "/data")
+	require.Contains(t, actual.Volumes, "/Data")
+	require.Equal(t, map[string]string{"Zone": "east", "zone": "west"}, actual.HostConfig.StorageOpt)
+}
+
 func TestContainerDocumentRetainsUnchangedBytes(t *testing.T) {
 	const input = `{ "Labels":{"team":"blue"}, "items":[{"Name":"a"},{"name":"b"}], "extra":987654321098765432109 }`
 	req := httptest.NewRequest("POST", "/containers/create", strings.NewReader(input))

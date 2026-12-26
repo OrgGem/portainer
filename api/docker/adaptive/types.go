@@ -25,15 +25,18 @@ type Limits struct {
 	MemoryReservation int64 `json:"memoryReservation"`
 }
 type Workload struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Stack    string `json:"stack"`
-	Service  string `json:"service"`
-	Priority string `json:"priority"`
-	Managed  bool   `json:"managed"`
-	Current  Limits `json:"current"`
-	Proposed Limits `json:"proposed"`
-	Reason   string `json:"reason"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Stack        string `json:"stack"`
+	Service      string `json:"service"`
+	Priority     string `json:"priority"`
+	Managed      bool   `json:"managed"`
+	Adopted      bool   `json:"adopted"`
+	OriginalCPU  int64  `json:"originalCPU"`  // Nanocores before the first adjustment, zero if unlimited.
+	ProtectedCPU int64  `json:"protectedCPU"` // Finite CPU ceiling for recovery, in nanocores.
+	Current      Limits `json:"current"`
+	Proposed     Limits `json:"proposed"`
+	Reason       string `json:"reason"`
 }
 type Event struct {
 	At      time.Time `json:"at"`

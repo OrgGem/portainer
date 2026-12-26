@@ -959,7 +959,8 @@ func TestTransport_proxyCommitRequest(t *testing.T) {
 	require.NoError(t, err)
 
 	srv, version := mockDockerAPIServer(t, RoutesDefinition{
-		{http.MethodPost, "/commit"}: struct{}{},
+		{http.MethodGet, "/containers/" + containerID + "/json"}: container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: containerID, Name: "application"}},
+		{http.MethodPost, "/commit"}:                             struct{}{},
 	})
 	defer srv.Close()
 
@@ -1883,6 +1884,15 @@ func TestTransport_proxyContainerRequest_exec(t *testing.T) {
 	}))
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == "/_ping" {
+			w.Header().Set("API-Version", dockerAPIVersion)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/v"+dockerAPIVersion+"/containers/"+containerID+"/json" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: containerID, Name: "application"}})
+			return
+		}
 		if r.URL.Path != "/v"+dockerAPIVersion+"/containers/"+containerID+"/exec" {
 			http.NotFound(w, r)
 			return

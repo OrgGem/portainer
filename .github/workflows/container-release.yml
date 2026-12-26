@@ -116,7 +116,7 @@ jobs:
           cp deploy/standalone/agent/browse_volume.go.overlay "$work/agent/http/handler/browse/browse_volume.go"
           cp deploy/standalone/agent/browse_volume_test.go.overlay "$work/agent/http/handler/browse/browse_volume_test.go"
           cd "$work/agent"
-          go test -mod=readonly -count=1 -timeout=5m ./http/proxy ./http/handler/browse -run 'TestLocalProxyUpgrade|TestVolumeBrowser'
+          go test -mod=readonly -count=1 -timeout=5m ./http/proxy ./http/handler/browse ./http/handler/host -run 'TestLocalProxyUpgrade|TestVolumeBrowser|TestDockerStorage|TestHost'
           go build -mod=readonly -o /dev/null ./cmd/agent
 
   frontend:

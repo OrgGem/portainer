@@ -32,8 +32,8 @@ Trên máy 8 CPU, 16 GiB RAM, mức mặc định khi bật cho phép tối đa 
 
 ## Cập nhật an toàn
 
-- Portainer kiểm tra cấu hình CPU thực tế từ cả quota lẫn period của Docker. Nếu chỉ đổi một trường, trường còn lại được xác định theo cấu hình đang có. Khi Static hoặc Hybrid nhận quản lý container cũ, cập nhật thủ công không được tăng quá hạn mức hiện tại. Muốn thay đổi ngân sách, hãy tạo lại container với mức mới.
-- Với API tạo và cập nhật container qua Docker proxy, phần cấu hình JSON tối đa 8 MiB và 128 cấp lồng. Trong cùng một object, tên trường phải duy nhất khi so sánh không phân biệt hoa thường, kể cả trong labels. Quy tắc này không giới hạn dung lượng upload image hay build context.
+- Portainer kiểm tra cấu hình CPU thực tế từ cả quota lẫn period của Docker. Nếu chỉ đổi một trường, trường còn lại được xác định theo cấu hình đang có. Khi Static hoặc Hybrid nhận quản lý container cũ, cập nhật thủ công không được tăng quá hạn mức hiện tại. Nếu trước đó CPU không giới hạn, đặt CPU tối đa trong rule nhận quản lý và chờ lượt đo mới trước khi áp trần hữu hạn đầu tiên. Muốn tăng ngân sách, hãy tạo lại container với mức mới.
+- Với API tạo và cập nhật container qua Docker proxy, phần cấu hình JSON tối đa 8 MiB và 128 cấp lồng. Tên trường cấu hình Docker phải duy nhất trong từng object khi so sánh không phân biệt hoa thường. Các khóa dữ liệu như tên label, đường dẫn volume và tên network phân biệt hoa thường. Ví dụ `/data` và `/Data` có thể cùng tồn tại. Mọi khóa trùng hoàn toàn đều bị từ chối. Quy tắc này không giới hạn dung lượng upload image hay build context.
 - Xem [kiểm soát cấp phát theo host](ADAPTIVE-RESOURCES.md#15d--kiểm-soát-cấp-phát) để biết cách giữ chỗ khi triển khai đồng thời và tính phần RAM tăng thêm lúc thay thế.
 
 ## Phạm vi bảo vệ

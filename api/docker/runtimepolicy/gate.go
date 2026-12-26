@@ -32,6 +32,7 @@ type hostGate struct {
 	diagnostic   string
 	changed      chan struct{}
 	spent        int64
+	credited     int64 // portion at risk if an in-flight sample arrives after Close
 	lastCommit   time.Time
 }
 
@@ -102,7 +103,10 @@ func publish(daemonID string, g *hostGate) {
 		// The controller can collect counters before it acquires the
 		// admission lock. Do not discard allocations made since that read.
 		if !sampleAt.After(old.sampleAt) || !sampleAt.After(old.lastCommit) {
-			g.spent = old.spent
+			g.spent = old.debt(sampleAt)
+			if !sampleAt.After(old.sampleAt) {
+				g.credited = old.credited
+			}
 			g.lastCommit = old.lastCommit
 		}
 		close(old.changed)
@@ -155,15 +159,43 @@ func (a *Admission) Commit() {
 	}
 	registry.Lock()
 	defer registry.Unlock()
-	a.debit()
+	a.debit(true)
 }
 
-func (a *Admission) debit() {
-	if a.requested == 0 {
-		return
+// debt is the completed work not known to be reflected in a sample. The
+// sampler may read counters while a replacement is running and publish them
+// after it closes. At that point the deployment lease has already gone.
+func (g *hostGate) debt(sample time.Time) int64 {
+	if !sample.After(g.sampleAt) {
+		return g.spent
 	}
-	if g := registry.gates[a.info.ID]; g != nil {
-		g.spent += a.requested
+	if !sample.After(g.lastCommit) {
+		return g.spent + g.credited
+	}
+	return 0
+}
+
+// Caller holds registry.Lock. Keep only two counters per host, not a log
+// of all replacements since the last sample. A failed recreate may restart
+// the predecessor, so its credit remains subject to the same handoff rule.
+func (a *Admission) debit(committed bool) {
+	var growth, credit int64
+	if committed {
+		growth = a.requested
+	}
+	if a.published {
+		credit = max(a.plan.desired.memory, a.plan.rollbackMemory) - a.plan.growth
+		if !committed {
+			credit = max(credit, a.plan.rollbackMemory)
+		}
+	}
+	if g := registry.gates[a.info.ID]; g != nil && (growth > 0 || credit > 0) {
+		if g.sampleAt.After(a.plan.creditedAt) {
+			g.spent += credit
+		} else {
+			g.credited += credit
+		}
+		g.spent += growth
 		g.lastCommit = time.Now()
 	}
 	a.requested = 0
@@ -343,11 +375,11 @@ func PendingMemory(daemonID string, sample time.Time) int64 {
 	defer registry.Unlock()
 	var held int64
 	for d := range registry.deployments[daemonID] {
-		held += d.growth
+		held += d.heldMemory(sample)
 	}
 	g := registry.gates[daemonID]
-	if g != nil && (!sample.After(g.sampleAt) || !sample.After(g.lastCommit)) {
-		held += g.spent
+	if g != nil {
+		held += g.debt(sample)
 	}
 	return held
 }

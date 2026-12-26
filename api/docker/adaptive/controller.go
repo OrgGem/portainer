@@ -33,9 +33,19 @@ type engine interface {
 type checkpoint struct {
 	Name              string
 	Original, Applied Limits
+	// For an originally unlimited CPU, remember the finite protection
+	// ceiling (nanocores) separately from any temporary throttle.
+	ProtectedCPU int64
 	// Pending is durable across a crash between Docker update and read-back.
 	Pending *Limits
 	At      time.Time
+}
+
+func (cp checkpoint) recoveryCPU() int64 {
+	if original := cpuLimit(cp.Original); original > 0 {
+		return original
+	}
+	return cp.ProtectedCPU
 }
 
 type saved struct {

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
@@ -21,9 +22,14 @@ import (
 
 func TestRuntimePolicyRecreate(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		full bool
-	}{{"credits existing container", false}, {"checks capacity before stop", true}} {
+		name    string
+		full    bool
+		recover bool
+	}{
+		{name: "credits existing container"},
+		{name: "checks capacity before stop", full: true},
+		{name: "uses verified pre-throttle allocation", recover: true},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
 			p := portainer.DefaultRuntimeResourcePolicy()
@@ -44,6 +50,9 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 				switch path {
 				case "/containers/old/json", "/containers/new/json":
 					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
+					if tc.recover && path == "/containers/old/json" {
+						item.HostConfig.NanoCPUs = 50000000
+					}
 					if path == "/containers/new/json" {
 						item.ID = "new"
 					}
@@ -76,6 +85,14 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 			}))
 			defer srv.Close()
 			svc := docker.NewContainerService(client.NewClientFactory(nil, nil), store)
+			if tc.recover {
+				a := runtimepolicy.DefaultAdaptivePolicy()
+				a.Mode = "hybrid"
+				runtimepolicy.SetGate(t.Name(), a, time.Now(), "normal", 1400)
+				runtimepolicy.RememberManagedHost(t.Name())
+				t.Cleanup(func() { runtimepolicy.RemoveGate(t.Name()) })
+				svc.CPURecovery = &recreateBaseline{t}
+			}
 			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
 			if tc.full {
@@ -86,4 +103,13 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 			require.Equal(t, "new", item.ID)
 		})
 	}
+}
+
+type recreateBaseline struct{ t *testing.T }
+
+func (c *recreateBaseline) RecreateCPU(daemon, id string, h *container.HostConfig) (int64, error) {
+	require.Equal(c.t, c.t.Name(), daemon)
+	require.Equal(c.t, "old", id)
+	require.EqualValues(c.t, 50000000, h.NanoCPUs)
+	return 200000000, nil
 }

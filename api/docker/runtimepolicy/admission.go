@@ -74,6 +74,7 @@ type Admission struct {
 	requested int64
 	plan      deployment
 	credits   map[string][]replica
+	repair    *allocation
 	charged   bool
 	published bool
 	committed bool
@@ -187,7 +188,9 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 		if err := a.charge(d.pending(items), 1); err != nil {
 			return nil, fmt.Errorf("in-progress deployments use the host %s budget", err)
 		}
-		a.freeBytes -= d.growth
+		if g != nil {
+			a.freeBytes -= d.heldMemory(g.sampleAt)
+		}
 	}
 	a.existing = items
 	return a, nil
@@ -196,9 +199,7 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 func (a *Admission) Close() {
 	if a.published {
 		registry.Lock()
-		if a.committed {
-			a.debit()
-		}
+		a.debit(a.committed)
 		delete(registry.deployments[a.info.ID], &a.plan)
 		if len(registry.deployments[a.info.ID]) == 0 {
 			delete(registry.deployments, a.info.ID)
@@ -211,9 +212,26 @@ func (a *Admission) Close() {
 	}
 }
 
+// DaemonID identifies the daemon whose budget this admission owns.
+func (a *Admission) DaemonID() string { return a.info.ID }
+
 // ReplaceContainer releases only the exact old container for a recreation.
-func (a *Admission) ReplaceContainer(id string) {
+// Snapshot the original Docker inspection before the caller adjusts its
+// copy. A malformed label must not be used to infer a previous ceiling.
+func (a *Admission) ReplaceContainer(id string, inspected ...*container.HostConfig) {
 	a.plan.containerID = id
+	a.repair = nil
+	if len(inspected) != 1 || inspected[0] == nil || id == "" {
+		return
+	}
+	for _, item := range a.existing {
+		if item.ID == id && item.State == "running" {
+			if _, err := readAllocation(item, a.info); err != nil {
+				a.repair = a.inspectedLimits(inspected[0])
+			}
+			return
+		}
+	}
 }
 
 // Compose only reconciles containers with a config hash in the selected
@@ -310,7 +328,13 @@ func (a *Admission) chargeExisting() error {
 			continue
 		}
 		if err != nil {
-			return err
+			// An invalid allocation on another workload cannot be
+			// counted as zero. The only individual exception is a
+			// non-expanding repair under a measured, closed gate.
+			if a.repair != nil && a.gate != nil && a.gate.overBudget {
+				continue
+			}
+			return fmt.Errorf("%w. Replace affected replicas together or repair a running container with verified CPU and memory limits under a measured host policy", err)
 		}
 		if err := a.chargeExistingAllocation(v); err != nil {
 			return err
@@ -335,6 +359,9 @@ func (a *Admission) chargeExistingAllocation(v allocation) error {
 		return nil
 	}
 	if err := a.charge(v, 1); err != nil {
+		if a.gate == nil {
+			return fmt.Errorf("Docker host %s budget exceeded by existing reservations. The global limits in Settings still apply. Reduce enough replicas or services together to fit the total budget, including stopped containers", err)
+		}
 		return fmt.Errorf("Docker host %s budget exceeded by existing reservations. Wait for pending deployments, remove unused containers (including stopped ones) or review the budget in Settings", err)
 	}
 	return nil
@@ -362,11 +389,17 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 	if err != nil {
 		return err
 	}
+	if a.repair != nil && (copies != 1 || v.cpu > a.repair.cpu || v.memory > a.repair.memory || v.disk > a.repair.disk) {
+		return errors.New("repair must not increase the inspected CPU, memory or writable layer ceiling")
+	}
 	if a.plan.containerID != "" {
 		a.plan.name = strings.TrimPrefix(name, "/")
 		a.plan.project = stack
 	}
 	if err := a.chargeReplacement(v, int64(copies), service); err != nil {
+		if errors.Is(err, errReplacement) {
+			return err
+		}
 		return fmt.Errorf("Docker host %s budget exceeded. Lower the requested limits or replica count, remove unused containers (including stopped ones), or increase the budget in Settings", err)
 	}
 	a.plan.desired.cpu += v.cpu * int64(copies)

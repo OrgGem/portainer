@@ -1,9 +1,11 @@
 package adaptive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -13,7 +15,12 @@ import (
 )
 
 type hostBudget struct {
+	// cpu includes the full baseline of every adopted container, keeping
+	// that capacity unavailable to unrelated deployments. spareCPU is the
+	// smaller accounting scope used *only* to restore running workloads.
 	cpu, memory         int64
+	hostCPU, spareCPU   int64
+	liveOver            bool
 	cpuFull, memoryFull bool
 	unboundedCPU        bool
 	adopted             map[string]runtimepolicy.Adopted
@@ -55,20 +62,27 @@ func (b *hostBudget) charge(cpu, memory int64) {
 
 func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 	cpu := cpuLimit(v.Current)
+	if cpu > b.spareCPU {
+		b.liveOver = true
+		b.spareCPU = 0
+	} else {
+		b.spareCPU -= cpu
+	}
+	total := int64(info.NCPU) * nanoPerCPU
 	if previous, ok := h.Changes[v.ID]; ok && cpu > 0 {
-		// Charge the reserved baseline, not the throttled value. This
-		// ensures recovery cannot consume another deployment's capacity.
-		cpu = max(cpu, cpuLimit(previous.Original))
+		// Older checkpoints may not have recorded the protective ceiling.
+		// Reconstruct it only with an explicit rule on this active adoption.
+		if previous.recoveryCPU() == 0 && v.rule.MaxCPUPercent > 0 && previous.Applied == v.Current {
+			previous.ProtectedCPU = min(b.hostCPU, part(total, v.rule.MaxCPUPercent))
+			h.Changes[v.ID] = previous
+		}
+		cpu = max(cpu, previous.recoveryCPU())
 	}
 	mem := v.Current.Memory
-	total := int64(info.NCPU) * nanoPerCPU
-	capCPU, capMem := cpu, mem
+	capCPU, capMem := min(cpu, b.hostCPU), mem
 	if v.rule.MaxCPUPercent > 0 {
-		capCPU = part(total, v.rule.MaxCPUPercent)
+		capCPU = min(b.hostCPU, part(total, v.rule.MaxCPUPercent))
 		if cpu > 0 {
-			if cp, ok := h.Changes[v.ID]; ok && cpuLimit(cp.Original) == 0 {
-				cpu = max(cpu, capCPU)
-			}
 			capCPU = min(capCPU, cpu)
 		}
 	}
@@ -90,16 +104,30 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 	b.charge(cpu, mem)
 }
 
+type workloadSnapshot struct {
+	items       []container.Summary
+	deployments runtimepolicy.DeploymentSnapshot
+}
+
+// The admission lock prevents a new deployment from starting while planning.
+// An existing one may finish during the Docker list request. Capture its
+// reservation first so it cannot disappear from both accounting sources.
+func snapshotWorkloads(ctx context.Context, cli engine, daemon string) (workloadSnapshot, error) {
+	pending := runtimepolicy.SnapshotDeployments(daemon)
+	items, err := cli.ContainerList(ctx, container.ListOptions{All: true})
+	return workloadSnapshot{items: items, deployments: pending}, err
+}
+
 // Count all immutable allocations, including stopped containers, and inspect
 // every active adoption. Other workloads use a rotating, bounded batch.
-func inventory(ctx context.Context, cli engine, h *host, items []container.Summary, info system.Info, limits portainer.RuntimeResourcePolicy, collector string) ([]candidate, hostBudget, error) {
+func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapshot, info system.Info, limits portainer.RuntimeResourcePolicy, collector string) ([]candidate, hostBudget, error) {
 	cpu, mem := runtimepolicy.HostBudget(info, limits, h.Policy)
-	b := hostBudget{cpu: cpu, memory: mem, adopted: map[string]runtimepolicy.Adopted{}}
+	b := hostBudget{cpu: cpu, hostCPU: cpu, memory: mem, adopted: map[string]runtimepolicy.Adopted{}}
 	b.charge(runtimepolicy.ActiveBuildBudget(info.ID))
-	b.charge(runtimepolicy.PendingDeployments(info.ID, items))
+	b.charge(snapshot.deployments.Pending(snapshot.items))
 	var adopted, others []candidate
 	seen := map[string]bool{}
-	for _, v := range items {
+	for _, v := range snapshot.items {
 		seen[v.ID] = true
 		c, m, err := runtimepolicy.ReadAllocation(v, info)
 		if err != nil {
@@ -120,6 +148,10 @@ func inventory(ctx context.Context, cli engine, h *host, items []container.Summa
 			others = append(others, row)
 		}
 	}
+	// Builders, pending deployments and all immutable labels (even stopped
+	// containers) keep their full reservations. Only actively verified
+	// adoptions may share the remainder for bounded CPU recovery.
+	b.spareCPU, b.liveOver = max(0, b.cpu), b.cpuFull
 	for id := range h.Changes {
 		if !seen[id] {
 			delete(h.Changes, id)
@@ -166,6 +198,9 @@ func inventory(ctx context.Context, cli engine, h *host, items []container.Summa
 		}
 		rows = append(rows, v)
 	}
+	if b.cpuFull && h.sample.Pressure == "normal" {
+		prioritizeRecovery(rows)
+	}
 	return rows, b, ctx.Err()
 }
 
@@ -174,7 +209,9 @@ func (v candidate) ceilings(info system.Info, limits portainer.RuntimeResourcePo
 		return v.cpu, v.mem
 	}
 	cpu, mem := runtimepolicy.HostBudget(info, limits, p)
-	return min(v.cpu, cpu, part(int64(info.NCPU)*nanoPerCPU, limits.CPUPercent)), max(1, min(v.mem, mem, part(info.MemTotal, limits.MemoryPercent)))
+	total := int64(info.NCPU) * nanoPerCPU
+	cpu = ceiling(min(cpu, v.cpu, part(total, limits.CPUPercent)), total, 0, v.rule.MaxCPUPercent)
+	return cpu, max(1, min(v.mem, mem, part(info.MemTotal, limits.MemoryPercent)))
 }
 
 // Return a conservative MiB estimate, reserving space for pending operations.
@@ -194,17 +231,38 @@ func toMiB(n int64) int64 {
 	return 1 + ((n - 1) >> 20)
 }
 
-func (b hostBudget) canRestoreCPU(info system.Info, h *host, global portainer.RuntimeResourcePolicy, w Workload, rule runtimepolicy.Rule, cp checkpoint) bool {
-	if b.cpuFull || b.invalid != "" || h.sample.Pressure != "normal" || time.Since(h.sample.At) > time.Duration(h.Policy.IntervalSeconds+15)*time.Second {
+// Preserve the existing rotation within a priority class. The profiles use
+// descending Docker CPU shares from critical through background.
+func prioritizeRecovery(rows []candidate) {
+	slices.SortStableFunc(rows, func(a, b candidate) int {
+		return cmp.Compare(profiles[b.Priority].shares, profiles[a.Priority].shares)
+	})
+}
+
+// Restrict a proposed increase without undoing other independent adjustments.
+// A managed workload's ceiling was already charged in full. Never reuse a
+// decrease from this pass until Docker confirms it in a subsequent inventory.
+func (b hostBudget) limitRecovery(w *Workload) bool {
+	current, target := cpuLimit(w.Current), cpuLimit(w.Proposed)
+	if current == 0 || target <= current {
 		return false
 	}
-	original := cpuLimit(cp.Original)
-	total := int64(info.NCPU) * nanoPerCPU
-	hostCap, _ := runtimepolicy.HostBudget(info, global, h.Policy)
-	bound := ceiling(hostCap, total, 0, rule.MaxCPUPercent)
-	if w.Managed {
-		return original <= min(bound, part(total, global.CPUPercent))
+	if b.invalid != "" || b.liveOver || b.unboundedCPU && !w.Managed {
+		w.Proposed.NanoCPUs = w.Current.NanoCPUs
+		w.Proposed.CPUQuota = w.Current.CPUQuota
+		return true
 	}
-	adopted, ok := b.adopted[w.ID]
-	return ok && original <= min(bound, adopted.MaxCPU)
+	if w.Managed || target-current <= b.spareCPU {
+		return false
+	}
+	w.Proposed.setCPU(current + b.spareCPU)
+	return true
+}
+
+// Debit even an unconfirmed write. A lost response can still mean Docker
+// accepted the higher limit.
+func (b *hostBudget) reserveRecovery(w Workload) {
+	if current := cpuLimit(w.Current); !w.Managed && current > 0 {
+		b.spareCPU -= max(0, cpuLimit(w.Proposed)-current)
+	}
 }

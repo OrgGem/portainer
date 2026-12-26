@@ -29,6 +29,11 @@ function Summary({ limits }: { limits: Limits }) {
   );
 }
 
+function workloadType(row: Status['workloads'][number]) {
+  if (row.managed) return 'Managed';
+  return row.adopted ? 'Adopted' : 'Unmanaged';
+}
+
 export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   const { sample, history, workloads } = status;
   const available = sample?.pressure && sample.pressure !== 'unavailable';
@@ -54,7 +59,8 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
           <summary>Recommendations ({workloads.length})</summary>
           <p>
             Based on the latest sample and saved policy. A proposed limit may
-            still be waiting for consecutive samples or cooldown.
+            still be waiting for consecutive samples or cooldown. Recovery
+            depends on available host capacity and workload priority.
           </p>
           <div className={styles.log}>
             <table className={common.table}>
@@ -79,11 +85,7 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
                         {row.name}
                       </Link>
                       <div className={common.muted}>
-                        {[
-                          row.stack,
-                          row.service,
-                          row.managed ? 'Managed' : 'Unmanaged',
-                        ]
+                        {[row.stack, row.service, workloadType(row)]
                           .filter(Boolean)
                           .join(' · ')}
                       </div>
@@ -91,6 +93,23 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
                     <td>{row.priority}</td>
                     <td>
                       <Summary limits={row.current} />
+                      {(row.managed || row.adopted) &&
+                        row.originalCPU != null && (
+                          <div className={common.muted}>
+                            <div>
+                              Original CPU ·{' '}
+                              {row.originalCPU > 0
+                                ? formatMetric(row.originalCPU / 1e9, 'cores')
+                                : 'Unlimited'}
+                            </div>
+                            <div>
+                              Recovery ceiling ·{' '}
+                              {row.protectedCPU > 0
+                                ? formatMetric(row.protectedCPU / 1e9, 'cores')
+                                : 'Not set'}
+                            </div>
+                          </div>
+                        )}
                     </td>
                     <td>
                       <Summary limits={row.proposed} />

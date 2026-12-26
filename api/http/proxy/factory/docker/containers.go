@@ -362,6 +362,9 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 
 	var partialContainer PartialContainer
 	if tokenData.Role != portainer.AdministratorRole {
+		if err := validateHostConfigPlacement(body); err != nil {
+			return containerDocumentError(err)
+		}
 		if err := json.Unmarshal(body, &partialContainer); err != nil {
 			return nil, err
 		}

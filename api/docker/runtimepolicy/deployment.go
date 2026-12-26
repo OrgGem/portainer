@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/system"
+	"github.com/docker/go-units"
 )
 
 // ReadAllocation distinguishes absent metadata from an unusable reservation.
@@ -37,6 +39,37 @@ func readAllocation(item container.Summary, info system.Info) (allocation, error
 	return v, nil
 }
 
+// Only a finite, verifiable Docker configuration permits one-at-a-time
+// repair while other allocation labels on the same daemon are unreadable.
+// This bound is for comparison only. It never credits available memory.
+func (a *Admission) inspectedLimits(h *container.HostConfig) *allocation {
+	v := allocation{cpu: h.NanoCPUs, memory: h.Memory}
+	if h.CPUQuota > 0 && v.cpu != 0 {
+		return nil
+	}
+	if v.cpu == 0 && h.CPUQuota > 0 {
+		period := h.CPUPeriod
+		if period == 0 {
+			period = 100000
+		}
+		if period < 1000 || period > 1000000 || h.CPUQuota > int64(a.info.NCPU)*period {
+			return nil
+		}
+		v.cpu = nanoForQuota(h.CPUQuota, period)
+	}
+	if v.cpu <= 0 || v.cpu > int64(a.info.NCPU)*nano || v.memory <= 0 || v.memory > a.info.MemTotal {
+		return nil
+	}
+	if a.policy.DiskLimitMiB > 0 {
+		size, err := units.RAMInBytes(h.StorageOpt["size"])
+		if err != nil || size <= 0 {
+			return nil
+		}
+		v.disk = size
+	}
+	return &v
+}
+
 type replica struct {
 	allocation
 	running bool
@@ -50,27 +83,57 @@ func (r replica) credit() int64 {
 }
 
 type deployment struct {
-	desired     allocation
-	growth      int64
-	project     string
-	containerID string
-	name        string
-	services    map[string]bool
+	desired        allocation
+	growth         int64
+	creditedAt     time.Time
+	rollbackMemory int64 // a failed direct recreate can restart a larger predecessor
+	project        string
+	containerID    string
+	name           string
+	services       map[string]bool
 }
 
-// PendingDeployments reports outstanding ceilings. Provide the same list
-// used by the controller to account for replicas Docker has already created.
-func PendingDeployments(daemonID string, inventory ...[]container.Summary) (cpu, memory int64) {
+// A running predecessor can only be credited against the sample used to
+// approve its replacement. A later sample may have observed the predecessor
+// stopped and its memory free, before the new replica starts. Protect that
+// memory until a measurement taken after the handoff.
+func (d *deployment) heldMemory(sample time.Time) int64 {
+	if sample.After(d.creditedAt) {
+		return max(d.desired.memory, d.rollbackMemory)
+	}
+	return d.growth
+}
+
+// DeploymentSnapshot keeps the immutable plans that were pending before
+// Docker started listing containers. A lease can close during that call.
+// Retain the plans until their labels have been reconciled with the list.
+type DeploymentSnapshot struct {
+	plans []*deployment
+}
+
+// SnapshotDeployments must precede ContainerList under the host lock.
+func SnapshotDeployments(daemonID string) DeploymentSnapshot {
 	_, pending := admissionSnapshot(daemonID)
-	for _, d := range pending {
-		v := d.desired
-		if len(inventory) > 0 {
-			v = d.pending(inventory[0])
-		}
+	return DeploymentSnapshot{plans: pending}
+}
+
+// Pending excludes reservations already counted in the same inventory.
+func (s DeploymentSnapshot) Pending(items []container.Summary) (cpu, memory int64) {
+	for _, d := range s.plans {
+		v := d.pending(items)
 		cpu += v.cpu
 		memory += v.memory
 	}
 	return cpu, memory
+}
+
+// PendingDeployments reports outstanding ceilings for a point-in-time check.
+func PendingDeployments(daemonID string, inventory ...[]container.Summary) (cpu, memory int64) {
+	var items []container.Summary
+	if len(inventory) > 0 {
+		items = inventory[0]
+	}
+	return SnapshotDeployments(daemonID).Pending(items)
 }
 
 // A deployment may be partway through Compose Up. Discount the portion that
@@ -141,12 +204,17 @@ func (a *Admission) ReserveDeployment() error {
 		registry.deployments[a.info.ID] = active
 	}
 	a.plan.growth = a.requested
+	if a.gate != nil {
+		a.plan.creditedAt = a.gate.sampleAt
+	}
 	active[&a.plan] = struct{}{}
 	a.published = true
 	a.release()
 	a.release = nil
 	return nil
 }
+
+var errReplacement = errors.New("Docker host over budget")
 
 // Compose reconciles each replica by stopping its predecessor before starting
 // the new container. Credit only running reservations of this exact service.
@@ -158,14 +226,14 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 	old := a.credits[service]
 	if a.gate != nil && a.gate.overBudget {
 		if copies > int64(len(old)) {
-			return errors.New("over budget: expected a running replacement")
+			return fmt.Errorf("%w. Only replacement of existing running replicas is allowed", errReplacement)
 		}
 		for _, prev := range old {
 			if !prev.running {
-				return errors.New("over budget: replacement must be running")
+				return fmt.Errorf("%w: replacement must be running. Starting an exited service requires free capacity. Reduce running allocations first or deploy only the running services", errReplacement)
 			}
 			if prev.cpu > 0 && v.cpu > prev.cpu || prev.memory > 0 && v.memory > prev.memory || prev.disk > 0 && v.disk > prev.disk {
-				return errors.New("over budget: replacement must not increase existing limits")
+				return fmt.Errorf("%w. A replacement must not increase existing limits", errReplacement)
 			}
 		}
 	}
@@ -184,6 +252,12 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 			return errors.New("memory (minimum available)")
 		}
 		a.freeBytes -= growth
+	}
+	if a.plan.containerID != "" && len(old) == 1 {
+		a.plan.rollbackMemory = old[0].credit()
+		if a.repair != nil {
+			a.plan.rollbackMemory = a.repair.memory
+		}
 	}
 	delete(a.credits, service)
 	a.requested += growth

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/system"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
@@ -82,6 +81,9 @@ func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string,
 	if !hasOld {
 		cp = checkpoint{Name: work.Name, Original: base, Applied: current}
 	}
+	if cp.recoveryCPU() == 0 && cpuLimit(work.Current) == 0 && cpuLimit(work.Proposed) > 0 {
+		cp.ProtectedCPU = work.ProtectedCPU
+	}
 	target := work.Proposed
 	cp.Pending = &target
 	h.Changes[work.ID] = cp
@@ -134,14 +136,22 @@ func (c *Controller) apply(ctx context.Context, cli engine, id string, h *host, 
 	return nil
 }
 
-func rollbackTarget(cp checkpoint, canRecover bool) (Limits, bool) {
+func rollbackTarget(cp checkpoint, ceiling int64, healthy bool) (Limits, bool) {
 	target := cp.Original
-	// Never revert to an unbounded CPU or decrease hard memory. For a
-	// finite CPU baseline defer just the unsafe increase, retaining intent.
-	deferred := !canRecover && cpuLimit(target) > cpuLimit(cp.Applied)
-	if cpuLimit(target) == 0 || deferred {
-		target.NanoCPUs = cp.Applied.NanoCPUs
-		target.CPUQuota = cp.Applied.CPUQuota
+	// Never return to unlimited CPU. An explicit protection ceiling is the
+	// recovery goal for a workload that was originally unlimited. If its
+	// safe limit cannot be determined, leave the change pending.
+	target.NanoCPUs, target.CPUQuota = cp.Applied.NanoCPUs, cp.Applied.CPUQuota
+	target.CPUPeriod = cp.Applied.CPUPeriod
+	current, goal := cpuLimit(cp.Applied), cp.recoveryCPU()
+	deferred := current > 0 && goal == 0
+	if current > 0 && goal > current {
+		desired := cp.Applied
+		desired.setCPU(goal)
+		if healthy && ceiling > current {
+			target.setCPU(min(goal, ceiling))
+		}
+		deferred = cpuLimit(target) < cpuLimit(desired)
 	}
 	target.Memory = cp.Applied.Memory
 	target.MemorySwap = cp.Applied.MemorySwap
@@ -167,52 +177,60 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 	if err != nil {
 		return err
 	}
-	items, err := cli.ContainerList(ctx, container.ListOptions{All: true})
+	snapshot, err := snapshotWorkloads(ctx, cli, info.ID)
 	if err != nil {
 		return err
 	}
-	_, budget, err := inventory(ctx, cli, h, items, info, global, collector)
+	_, budget, err := inventory(ctx, cli, h, snapshot, info, global, collector)
 	if err != nil {
 		return err
 	}
-	active := map[string]container.Summary{}
-	for _, v := range items {
-		if v.State == "running" && !infrastructure(v, collector) {
-			active[v.ID] = v
+	active := make([]candidate, 0, len(h.Changes))
+	for _, item := range snapshot.items {
+		cp, changed := h.Changes[item.ID]
+		if !changed {
+			continue
 		}
-	}
-	for id, cp := range h.Changes {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		item, eligible := active[id]
-		if !eligible {
+		if item.State != "running" || infrastructure(item, collector) {
 			h.event(cp.Name, "skipped", "Workload stopped or no longer eligible")
 			continue
 		}
+		w, r := workload(item, h.Policy)
+		cpu := budget.adopted[w.ID].MaxCPU
+		if w.Managed {
+			cpu, _, _ = runtimepolicy.Allocation(item.Labels)
+		}
+		active = append(active, candidate{Workload: w, rule: r, cpu: cpu})
+	}
+	prioritizeRecovery(active)
+	for _, v := range active {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		id := v.ID
 		current, ok := readLimits(ctx, cli, id)
 		if ok {
 			h.resolveIntent(id, current)
-			cp, eligible = h.Changes[id]
-			if !eligible {
-				continue
-			}
+		}
+		cp, changed := h.Changes[id]
+		if !changed {
+			continue
 		}
 		if !ok || current != cp.Applied {
 			h.event(cp.Name, "skipped", "Workload unavailable or changed outside the controller")
 			continue
 		}
-		w, r := workload(item, h.Policy)
-		w.Current = current
-		allowed := budget.canRestoreCPU(info, h, global, w, r, cp)
-		if w.Managed {
-			cpu, _, valid := runtimepolicy.Allocation(item.Labels)
-			allowed = allowed && valid && cpuLimit(cp.Original) <= cpu
+		maxCPU, _ := v.ceilings(info, global, h.Policy)
+		age := time.Since(h.sample.At)
+		healthy := h.sample.Pressure == "normal" && age >= -5*time.Second && age <= time.Duration(h.Policy.IntervalSeconds+15)*time.Second && unsupported(info) == ""
+		target, deferred := rollbackTarget(cp, maxCPU, healthy)
+		v.Current, v.Proposed = current, target
+		if budget.limitRecovery(&v.Workload) {
+			deferred = true
 		}
-		target, deferred := rollbackTarget(cp, allowed)
-		if target != current {
-			w.Proposed = target
-			done, err := c.writeLimits(ctx, cli, info.ID, h, w, cp.Original)
+		if v.Proposed != current {
+			budget.reserveRecovery(v.Workload)
+			done, err := c.writeLimits(ctx, cli, info.ID, h, v.Workload, cp.Original)
 			if err != nil {
 				return err
 			}
