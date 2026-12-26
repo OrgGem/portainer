@@ -2,6 +2,7 @@ package docker_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -26,6 +27,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		pending  = "pending"
 		restored = "restored"
 		replaced = "replaced"
+		handoff  = "handoff"
 	)
 	for _, tc := range []struct {
 		step    string
@@ -47,6 +49,10 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		{"old removal failed running", pending},
 		{"old restart timeout accepted", restored},
 		{"policy changed before Start", restored},
+		{"final inspection failed", handoff},
+		{"old removal failed then final inspection failed", handoff},
+		{"final inspection different ID", pending},
+		{"final inspection missing", pending},
 	} {
 		t.Run(tc.step, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
@@ -90,8 +96,12 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 					return
 				case "/containers/new/json":
 					switch {
-					case removed:
+					case removed || tc.step == "final inspection missing":
 						fail(404)
+					case strings.HasSuffix(tc.step, "final inspection failed"):
+						fail(503)
+					case tc.step == "final inspection different ID":
+						inspect("another", "/job-0", true)
 					case tc.step == "start timeout unverified":
 						fail(503)
 					case tc.step == "start timeout wrong ID":
@@ -149,7 +159,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 					newRunning = true
-					if strings.HasPrefix(tc.step, "old removal failed") {
+					if strings.HasPrefix(tc.step, "old removal failed") || strings.HasPrefix(tc.step, "final inspection") {
 						break
 					}
 					oldRunning = tc.step == "both IDs running after timeout"
@@ -207,7 +217,16 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 					require.Equal(t, "new", record.ReplacementID)
 				}
 			}
+			var confirmed *docker.RecreateHandoffError
+			require.Equal(t, tc.outcome == handoff, errors.As(err, &confirmed))
 			switch tc.outcome {
+			case handoff:
+				require.Nil(t, item)
+				require.Equal(t, "new", confirmed.ReplacementID)
+				require.NotNil(t, errors.Unwrap(confirmed))
+				require.True(t, newRunning)
+				require.False(t, oldRunning)
+				require.Zero(t, oldStarts)
 			case replaced:
 				require.NoError(t, err)
 				require.Equal(t, "new", item.ID)

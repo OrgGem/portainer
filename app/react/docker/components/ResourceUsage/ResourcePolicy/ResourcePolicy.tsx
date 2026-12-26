@@ -148,6 +148,14 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                   Pressure · {sample.pressure}
                 </span>
               )}
+          {!open && !query.isError && !!status.recoveries?.length && (
+            <span className={common.status}>
+              Pending recoveries · {status.recoveries.length}
+            </span>
+          )}
+          {!open && !query.isError && status.rollbackPending && (
+            <span className={common.status}>Rollback pending</span>
+          )}
           {!open && dirty && <small>Unsaved changes</small>}
         </span>
         <span className={common.tools}>
@@ -230,14 +238,23 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
               </p>
             )}
             {mutation.isSuccess &&
+              mutation.data?.revision === revision &&
               !query.isError &&
-              (rollingBack && status.canRollback ? (
+              !(rollingBack && status.rollbackPending) &&
+              (rollingBack &&
+              status.rollbackPending === undefined &&
+              status.canRollback ? (
                 <p role="alert">
                   Rollback incomplete. Check History and retry when the
                   remaining adjustments can be restored safely.
                 </p>
               ) : (
-                <p role="status">Policy updated · {modes[saved.mode]}</p>
+                <p role="status">
+                  {rollingBack && status.rollbackPending === false
+                    ? 'Rollback complete'
+                    : 'Policy updated'}{' '}
+                  · {modes[saved.mode]}
+                </p>
               ))}
             {saved.mode === 'hybrid' && policy.mode !== 'hybrid' && (
               <p>

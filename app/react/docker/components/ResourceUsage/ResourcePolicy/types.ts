@@ -9,7 +9,7 @@ import type {
 } from '@api/types.gen';
 
 // The controller always returns a complete policy and explicit limit values.
-// Only the host's optional Linux pressure counters may be absent.
+// Older servers can omit the structured recovery and rollback fields.
 export interface Rule extends Required<RuntimepolicyRule> {
   scope: 'stack' | 'service' | 'container';
   priority: 'critical' | 'high' | 'normal' | 'low' | 'background';
@@ -27,7 +27,12 @@ interface Recommendation extends Required<AdaptiveWorkload> {
   proposed: Limits;
 }
 
-export interface Status extends Required<AdaptiveStatus> {
+type RecoveryFields = 'recoveries' | 'rollbackPending';
+
+export interface Status
+  extends
+    Required<Omit<AdaptiveStatus, RecoveryFields>>,
+    Pick<AdaptiveStatus, RecoveryFields> {
   policy: Policy;
   sample: AdaptiveSample &
     Required<Omit<AdaptiveSample, 'memoryPSI' | 'oomKills'>>;

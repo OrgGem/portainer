@@ -3,6 +3,7 @@ import { Link } from '@@/Link';
 import { formatMetric } from '../MiniMetric';
 import common from '../Monitoring.module.css';
 
+import { RecoveryNotice } from './RecoveryNotice';
 import { Limits, Status } from './types';
 import styles from './ResourcePolicy.module.css';
 
@@ -36,7 +37,9 @@ function workloadType(row: Status['workloads'][number]) {
 
 export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   const { sample, history, workloads } = status;
-  const recoveryPending = status.message?.includes('Recreate recovery pending');
+  const legacyWarning =
+    status.recoveries === undefined &&
+    status.message?.includes('Recreate recovery pending');
   const unbounded = workloads?.filter(
     ({ adopted, current }) =>
       adopted && current.nanoCPUs <= 0 && current.cpuQuota <= 0
@@ -45,9 +48,9 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   return (
     <>
       {status.message && (
-        <p role={recoveryPending ? 'alert' : 'status'}>
+        <p role={legacyWarning ? 'alert' : 'status'}>
           {status.message}
-          {recoveryPending && (
+          {legacyWarning && (
             <>
               <br />
               Check the original and replacement in Docker. Keep only one
@@ -55,6 +58,15 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
               Portainer will check both IDs on the next sample.
             </>
           )}
+        </p>
+      )}
+      {!!status.recoveries?.length && (
+        <RecoveryNotice recoveries={status.recoveries} endpointId={id} />
+      )}
+      {status.rollbackPending && (
+        <p role="alert">
+          <strong>Rollback incomplete.</strong> Review History. Retry the
+          remaining adjustments after the next healthy host sample.
         </p>
       )}
       {available && (

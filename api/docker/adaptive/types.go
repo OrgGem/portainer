@@ -45,16 +45,26 @@ type Event struct {
 	Action  string    `json:"action"`
 	Message string    `json:"message"`
 }
+type RecoveryStatus struct {
+	Name             string `json:"name" binding:"required"`
+	OriginalID       string `json:"originalId" binding:"required"`
+	ReplacementID    string `json:"replacementId,omitempty"`
+	Reason           string `json:"reason" binding:"required"`
+	BlocksAdmissions bool   `json:"blocksAdmissions" binding:"required"`
+}
+
 type Status struct {
-	Policy      runtimepolicy.AdaptivePolicy `json:"policy"`
-	Revision    int64                        `json:"revision"`
-	OwnerID     int                          `json:"ownerId"`
-	Supported   bool                         `json:"supported"`
-	Message     string                       `json:"message"`
-	Sample      Sample                       `json:"sample"`
-	Workloads   []Workload                   `json:"workloads"`
-	History     []Event                      `json:"history"`
-	CanRollback bool                         `json:"canRollback"`
+	Recoveries      []RecoveryStatus             `json:"recoveries"`
+	RollbackPending bool                         `json:"rollbackPending"`
+	Policy          runtimepolicy.AdaptivePolicy `json:"policy"`
+	Revision        int64                        `json:"revision"`
+	OwnerID         int                          `json:"ownerId"`
+	Supported       bool                         `json:"supported"`
+	Message         string                       `json:"message"`
+	Sample          Sample                       `json:"sample"`
+	Workloads       []Workload                   `json:"workloads"`
+	History         []Event                      `json:"history"`
+	CanRollback     bool                         `json:"canRollback"`
 }
 
 type Change struct {

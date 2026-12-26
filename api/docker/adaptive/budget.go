@@ -113,6 +113,10 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 }
 
 type workloadSnapshot struct {
+	listedAt    time.Time
+	inspect     func(string) (container.InspectResponse, error)
+	info        system.Info
+	handoff     func(portainer.EndpointID, string, string) error
 	items       []container.Summary
 	deployments runtimepolicy.DeploymentSnapshot
 }
@@ -121,9 +125,12 @@ type workloadSnapshot struct {
 // An existing one may finish during the Docker list request. Capture its
 // reservation first so it cannot disappear from both accounting sources.
 func snapshotWorkloads(ctx context.Context, cli engine, daemon string) (workloadSnapshot, error) {
+	listedAt := time.Now()
 	pending := runtimepolicy.SnapshotDeployments(daemon)
 	items, err := cli.ContainerList(ctx, container.ListOptions{All: true})
-	return workloadSnapshot{items: items, deployments: pending}, err
+	return workloadSnapshot{items: items, deployments: pending, listedAt: listedAt,
+		inspect: func(id string) (container.InspectResponse, error) { return cli.ContainerInspect(ctx, id) },
+	}, err
 }
 
 // Count all immutable allocations, including stopped containers, and inspect
@@ -148,7 +155,7 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			continue
 		}
 		w, r := workload(v, h.Policy)
-		row := candidate{Workload: w, rule: r, cpu: c, mem: m, deploying: snapshot.deployments.Covers(v)}
+		row := candidate{Workload: w, rule: r, cpu: c, mem: m, deploying: snapshot.deployments.Covers(v) || h.heldIDs[v.ID]}
 		if !w.Managed && r.Adopt {
 			adopted = append(adopted, row)
 		} else {

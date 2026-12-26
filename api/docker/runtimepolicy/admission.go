@@ -17,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/system"
+	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
 )
 
@@ -65,31 +66,39 @@ var hostLocks sync.Map // Docker daemon ID, shared by all local and Agent endpoi
 // Admission owns the daemon lock until Close or ReserveDeployment.
 // All replacements must be declared before the first Apply.
 type Admission struct {
-	policy          portainer.RuntimeResourcePolicy
-	info            system.Info
-	remaining       allocation
-	existing        []container.Summary
-	release         func()
-	gate            *hostGate
-	freeBytes       int64
-	requested       int64
-	plan            deployment
-	credits         map[string][]replica
-	verifyMemory    func(*replica)
-	repair          *allocation
-	liveCPU         int64 // verified finite limit at direct Recreate
-	deferredCPU     int64 // recovery ceiling carried across IDs during overcommit
-	charged         bool
-	published       *deployment
-	committed       bool
-	replaced        bool
-	trackingOnly    bool
-	wasRunning      bool
-	recoveryPending bool
-	recoveryReason  string
-	uncertainID     string
-	recheckMemory   func() (int64, error)
-	refreshDebit    int64
+	endpointID       int
+	originalNetworks string
+	policy           portainer.RuntimeResourcePolicy
+	info             system.Info
+	remaining        allocation
+	existing         []container.Summary
+	release          func()
+	gate             *hostGate
+	freeBytes        int64
+	requested        int64
+	plan             deployment
+	credits          map[string][]replica
+	verifyMemory     func(*replica)
+	repair           *allocation
+	liveCPU          int64 // verified finite limit at direct Recreate
+	deferredCPU      int64 // recovery ceiling carried across IDs during overcommit
+	charged          bool
+	published        *deployment
+	committed        bool
+	replaced         bool
+	trackingOnly     bool
+	wasRunning       bool
+	operation        string
+	recoveryPending  bool
+	restored         bool
+	cleanupPending   bool
+	stopPending      bool
+	stoppingSince    string
+	recorded         *Recovery
+	recoveryReason   string
+	uncertainID      string
+	recheckMemory    func() (int64, error)
+	refreshDebit     int64
 }
 
 type operation uint8
@@ -254,11 +263,7 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 
 func (a *Admission) Close() {
 	if a.published != nil {
-		if a.recoveryPending && a.gate != nil && a.gate.Record != nil {
-			// A record was persisted before Stop. Keep the gate closed even
-			// if updating it fails while the server is losing storage.
-			_ = a.gate.Record(a.recovery())
-		}
+		a.closeJournal()
 		registry.Lock()
 		a.debit(a.committed)
 		a.finishRecreate()
@@ -281,6 +286,7 @@ func (a *Admission) DaemonID() string { return a.info.ID }
 // Snapshot the original Docker inspection before the caller adjusts its
 // copy. A malformed label must not be used to infer a previous ceiling.
 func (a *Admission) ReplaceContainer(id string, inspected ...*container.HostConfig) {
+	a.operation = uuid.NewString()
 	a.plan.containerID = id
 	a.liveCPU, a.deferredCPU = 0, 0
 	a.reservePredecessor(id, inspected...)
@@ -383,6 +389,9 @@ func (a *Admission) chargeExisting() error {
 			v = allocation{cpu: value.CPU, memory: value.Memory}
 		}
 		if a.plan.includes(item) {
+			if a.gate != nil && a.gate.HeldIDs[item.ID] {
+				return errors.New("Recreate recovery pending for this workload. Finish cleanup before replacing it")
+			}
 			// Direct recreate and Compose both stop the old replica before
 			// starting its replacement. No available-RAM credit for stopped
 			// containers or unusable metadata.
@@ -445,6 +454,9 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 	}
 	if copies < 1 || labels == nil || host == nil {
 		return errors.New("missing runtime resource configuration or replica count")
+	}
+	if a.gate != nil && a.gate.HeldIDs[a.plan.containerID] {
+		return errors.New("Recreate recovery pending for this workload. Finish cleanup before replacing it")
 	}
 	if err := a.chargeExisting(); err != nil {
 		return err

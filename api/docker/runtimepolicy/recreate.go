@@ -91,7 +91,12 @@ func (a *Admission) finishRecreate() {
 	if recreateOutcomes[id] == nil {
 		recreateOutcomes[id] = make(map[string]recreateOutcome)
 	}
-	v := recreateOutcome{at: time.Now(), record: a.recovery()}
+	v := recreateOutcome{at: time.Now()}
+	// A confirmed rollback still owes the old allocation to any sample
+	// measured before the restart. It does not owe another identity check.
+	if !a.restored || a.recoveryPending {
+		v.record = a.recovery()
+	}
 	if a.recoveryPending && g != nil {
 		g.pressure = "unavailable"
 	}
@@ -117,6 +122,14 @@ func applyRecreateOutcomes(id string, g *hostGate) {
 	// their maps in place.
 	g.byContainer = maps.Clone(g.byContainer)
 	for key, v := range pending {
+		// A concurrent observation can list Docker while Recreate is still
+		// active. Only a matched verification may release an uncertain outcome.
+		if v.record.Reason != "" {
+			if !g.HeldIDs[key] {
+				g.pressure = "unavailable"
+			}
+			continue
+		}
 		if g.sampleAt.After(v.at) {
 			delete(pending, key)
 			continue

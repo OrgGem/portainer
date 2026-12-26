@@ -371,3 +371,88 @@ test('warns about unresolved Recreate outcomes without sending an update', async
   expect(warning).toHaveTextContent('Keep only one running');
   expect(writes).toEqual([]);
 });
+
+test('shows recovery scope and immutable container links from structured records without relying on message text', async () => {
+  const { writes, user } = await setup({
+    policy: { ...mockStatus.policy, mode: 'hybrid' },
+    message: 'Automatic adjustments are paused.',
+    recoveries: [
+      {
+        name: 'db-1',
+        originalId: '0123456789abcdef',
+        replacementId: 'fedcba9876543210',
+        reason: 'Previous state unknown',
+        blocksAdmissions: true,
+      },
+      {
+        name: 'worker',
+        originalId: '1234567890123456',
+        reason: 'Waiting for network confirmation',
+        blocksAdmissions: false,
+      },
+    ],
+  });
+  const notice = screen.getByRole('region', { name: 'Recreate recovery' });
+  expect(notice).toHaveTextContent('Host-wide · New allocations paused');
+  expect(notice).toHaveTextContent('This workload only');
+  expect(notice).toHaveTextContent('Previous state unknown');
+  expect(notice).toHaveTextContent('Waiting for network confirmation');
+  expect(screen.getByText('Original · 0123456789ab')).toHaveAttribute(
+    'title',
+    '0123456789abcdef'
+  );
+  expect(screen.getByText('Replacement · fedcba987654')).toHaveAttribute(
+    'title',
+    'fedcba9876543210'
+  );
+  expect(screen.getAllByText(/^Replacement ·/)).toHaveLength(1);
+  await user.click(screen.getByText('Collapse'));
+  expect(screen.getByText('Pending recoveries · 2')).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('does not infer a recovery warning from old message text when records are explicitly empty', async () => {
+  await setup({
+    message: 'Recreate recovery pending was previously reported.',
+    recoveries: [],
+  });
+  expect(screen.getByText(/Recreate recovery pending/)).toHaveAttribute(
+    'role',
+    'status'
+  );
+  expect(screen.queryByText(/Keep only one running/)).toBeNull();
+});
+
+test.each([true, false])(
+  'uses the explicit rollback outcome after HTTP success with rollbackPending=%s',
+  async (rollbackPending) => {
+    const { user } = await setup({
+      policy: { ...mockStatus.policy, mode: 'hybrid' },
+      canRollback: true,
+    });
+    const updated = {
+      ...mockStatus,
+      revision: 8,
+      rollbackPending,
+      recoveries: [],
+    };
+    server.use(
+      http.post(`${url}/rollback`, () => HttpResponse.json(updated)),
+      http.get(url, () => HttpResponse.json(updated))
+    );
+    vi.mocked(confirm).mockResolvedValueOnce(true);
+    await user.click(screen.getByText('Roll back adjustments'));
+    expect(await screen.findByText('Revision 8')).toBeVisible();
+    if (rollbackPending) {
+      expect(await screen.findByText('Rollback incomplete.')).toBeVisible();
+      expect(screen.queryByText(/Rollback complete/)).toBeNull();
+      await user.click(screen.getByText('Collapse'));
+      expect(screen.getByText('Rollback pending')).toBeVisible();
+    } else {
+      expect(
+        await screen.findByText('Rollback complete · Observe Only')
+      ).toBeVisible();
+      expect(screen.queryByText(/Rollback incomplete/)).toBeNull();
+    }
+  }
+);

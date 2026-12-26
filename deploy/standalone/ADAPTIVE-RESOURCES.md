@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15L.6
+# Bảo vệ tài nguyên Docker host · Phase 15A–15M.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -159,7 +159,7 @@ Với Static và Hybrid, trước khi dừng container, Server lưu ID gốc, t�
 
 Sau khi mất phản hồi Start, Server kiểm tra hai ID. Nếu bản mới đã chạy và bản gốc đã dừng, Server giữ bản mới. Chỉ chạy lại bản gốc sau khi xác minh an toàn và loại bỏ bản thay thế đã tạo. Các bước dọn dẹp dùng thời hạn riêng và không ép xóa container đang chạy.
 
-Khi thấy **Recreate recovery pending** trong **Monitoring → Resource management**, kiểm tra cả hai ID, trạng thái, tên, kết nối mạng và quy tắc nhận quản lý. Nếu giữ bản gốc, hãy khôi phục tên, quy tắc và trạng thái chạy ban đầu, đồng thời kiểm tra rằng bản thay thế không còn. Nếu giữ bản mới, xác minh dịch vụ và dữ liệu trước khi dọn bản gốc đã dừng. Chờ lần đo mới để xác nhận. Trong khi chưa xác định được kết quả, Static và Hybrid tạm giữ cấp phát cần kiểm tra và dừng tự điều chỉnh. Vòng giám sát không tự khởi động hay xóa container để giải quyết xung đột.
+Khi thấy **Recreate recovery pending** trong **Monitoring → Resource management**, kiểm tra cả hai ID, trạng thái, tên, kết nối mạng và quy tắc nhận quản lý. Nếu giữ bản gốc, hãy khôi phục tên, quy tắc và trạng thái chạy ban đầu, đồng thời kiểm tra rằng bản thay thế không còn. Nếu giữ bản mới, xác minh dịch vụ và dữ liệu trước khi dọn bản gốc đã dừng. Với thao tác chưa xác minh, chờ lần đối chiếu Docker mới theo 15M.3. Trong khi chưa xác định được kết quả, Static và Hybrid tạm giữ cấp phát cần kiểm tra và dừng tự điều chỉnh. Vòng giám sát không tự khởi động hay xóa container để giải quyết xung đột.
 
 ### 15L.3 · Dự phòng RAM để quay lại bản cũ
 
@@ -180,3 +180,41 @@ Server kiểm tra lại phiên bản chính sách, độ mới của mẫu và t
 Lệnh ở 15J.6 chạy hai bài trên daemon Docker Linux biệt lập có image Alpine đã gắn tag. Bài CPU thay đổi quota và hoàn tác trên cùng container, kiểm tra không có restart. Bài Recreate chủ động dùng tag không tồn tại để bước Create thất bại, sau đó kiểm tra ID, tên, mạng, CPU, RAM và phần RAM dự phòng của bản được phục hồi. Chỉ chạy trên host thử. Bài Recreate có dừng và chạy lại container tạm.
 
 Trên host cần review, giữ **Observe Only**, xác minh cùng daemon qua Local và Agent theo 15K.6. Chỉ cân nhắc Hybrid sau khi Docker hỗ trợ các trần cần thiết, số liệu ổn định, còn đủ dung lượng đĩa và đã kiểm tra độ trễ trên tải thực. Observe Only không áp thêm giới hạn của chính sách thích ứng và vẫn tôn trọng cấu hình giới hạn chung của Portainer.
+
+## 15M · Khôi phục dịch vụ và xác nhận kết quả Recreate
+
+### 15M.1 · Khi Stop trả về muộn
+
+Docker có thể tiếp tục dừng container sau khi proxy hoặc Agent hết thời gian chờ. Nếu kết quả Stop chưa rõ, Portainer theo dõi đúng ID cũ trong tối đa 25 giây, trong thời hạn khôi phục riêng 30 giây. Portainer không gửi lại Stop. Nếu Docker xác nhận tiến trình cũ đã dừng, Portainer có thể khởi động lại bản gốc sau các bước kiểm tra an toàn. Nếu hết thời gian hoặc mất kết nối, kiểm tra **Recreate recovery pending** và trạng thái Docker trước khi thao tác. Một lần thấy tiến trình cũ vẫn chạy chưa đủ xác nhận Stop đã kết thúc. Trong Static và Hybrid, Server ghi nhận tiến trình trước khi gửi Stop để vẫn kiểm tra được sau khi Server khởi động lại. Nếu bị gián đoạn ngay trước khi gửi Stop, cần xác minh thủ công trước khi khởi động lại dịch vụ trong cửa sổ bảo trì.
+
+### 15M.2 · Mất phản hồi Create hoặc mất kết nối mạng
+
+Mỗi lần tạo bản thay thế có một giá trị riêng cho nhãn `io.portainer.recreate.id`. Khi mất phản hồi Create, Portainer chỉ dọn bản vừa tạo nếu đối chiếu được nhãn, tên, ID và trạng thái. Portainer không ép xóa container đang chạy hoặc xóa theo tên đơn thuần. Nếu có thể đang tồn tại hai bản, kiểm tra cả hai trước khi quyết định bản nào phục vụ lưu lượng.
+
+Portainer thử khôi phục tên và các mạng gốc, đọc lại thông tin sau khi nối mạng. Khi đã xác nhận đúng bản gốc và loại trừ khả năng chạy song song, Portainer có thể khởi động lại tiến trình ngay cả khi một mạng chưa nối được. Cảnh báo vẫn còn cho đến khi các mạng gốc khớp cả tên và ID. Hãy kiểm tra health check, kết nối tới các dịch vụ phụ thuộc và lưu lượng thực. Recreate có thể gây gián đoạn.
+
+### 15M.3 · Xác nhận khôi phục và giữ ngân sách
+
+Khi đã xác nhận khôi phục hoặc chuyển sang bản mới, Server đóng đúng bản ghi của lần thao tác đó ngay khi kết thúc. Việc dừng container sau đó không mở lại bản ghi cũ. Phần dự phòng cho khởi động vẫn tuân theo 15K và 15L. Bản ghi của thao tác chưa rõ kết quả trong Static và Hybrid được giữ qua lần khởi động lại Server. Dự phòng khởi động tạm thời vẫn nằm trong bộ nhớ.
+
+Nếu chỉ còn việc dọn bản cũ đã dừng, một lần đối chiếu mới có thể thu hẹp tạm dừng cấp phát xuống hai ID liên quan. Điều kiện gồm đúng tên, ID, trạng thái và cả hai bản có nhãn phân bổ CPU, RAM hữu hạn phù hợp với trần thực tế. Ngân sách host vẫn tính cả hai. Khi thiếu bằng chứng, Static và Hybrid tạm dừng cấp phát trên host. Vòng giám sát chỉ đối chiếu trạng thái và liên kết trong Portainer. Người vận hành xác nhận bản phục vụ và dữ liệu trước khi tự dọn bản cũ.
+
+### 15M.4 · Rollback và Observe Only
+
+Rollback dùng thời điểm bắt đầu đọc danh sách Docker để kiểm tra kết quả Recreate. Việc tăng CPU vẫn cần mẫu tải đủ mới và ngân sách cho phép. Nếu thấy **Rollback incomplete**, xem **History**, xử lý nguyên nhân rồi thử Rollback lại. Trong **Observe Only**, Server cũng đối chiếu các bản ghi tạm khi giới hạn chung của Portainer đang bật. Bản ghi tạm không tồn tại qua lần khởi động lại Server. Observe Only không bật điều chỉnh tài nguyên tự động.
+
+### 15M.5 · Quyền truy cập, webhook và trạng thái trên UI
+
+Khi xác nhận bản mới đã chạy và bản gốc đã dừng hoặc được dọn, Portainer chuyển liên kết quyền truy cập và webhook của môi trường trong một giao dịch. Thao tác có thể lặp lại sau mất phản hồi. Nếu lần đọc chi tiết cuối cùng lỗi, API có thể trả HTTP 500 dù container đã chạy. Tải lại danh sách, đối chiếu ID và kiểm tra webhook trước khi thử lại.
+
+Mở **Monitoring → Resource management → Manage**. Khi có sự cố, **Pending recoveries** hiển thị nguyên nhân, liên kết tới các ID đã biết và phạm vi ảnh hưởng. **Host-wide** báo tạm dừng cấp phát mới trên host. **This workload only** chỉ ra thao tác cần kiểm tra riêng. API `GET /api/endpoints/{id}/resource-policy` trả `recoveries[]` với `name`, `originalId`, `replacementId` nếu có, `reason`, `blocksAdmissions`. Trường `rollbackPending` báo một lần hoàn tác chưa xong. `canRollback` cho biết còn thay đổi có thể hoàn tác.
+
+### 15M.6 · Kiểm thử trước khi bật Hybrid
+
+Chạy các ca Docker thật trên máy thử cách ly có CPU và memory controller. Docker CLI và SDK cần cùng trỏ tới Docker daemon thử nghiệm, với image Alpine có sẵn. Ca Stop mô phỏng proxy hết hạn sau 3 giây và tiến trình cần 16 giây để dừng. Hai ca còn lại kiểm tra quota, số lần khởi động và Rollback trên cgroup.
+
+```sh
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDockerDelayedStop|HybridDocker(Cgroup|Rollback))$' -v ./api/docker ./api/docker/adaptive
+```
+
+Trên host đang phục vụ, giữ **Observe Only**. Với Local và Agent cùng daemon, đối chiếu revision, đầu mối đo và thời điểm lấy mẫu sau ít nhất một chu kỳ. Kiểm tra CPU, RAM, dung lượng đĩa và các cảnh báo đang chờ trên cả hai màn hình. Không bật Hybrid khi Docker thiếu khả năng áp trần hoặc chưa xác minh được các lần khôi phục.

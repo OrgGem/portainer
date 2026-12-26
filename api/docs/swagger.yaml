@@ -39,6 +39,24 @@ definitions:
       nanoCPUs:
         type: integer
     type: object
+  adaptive.RecoveryStatus:
+    properties:
+      blocksAdmissions:
+        type: boolean
+      name:
+        type: string
+      originalId:
+        type: string
+      reason:
+        type: string
+      replacementId:
+        type: string
+    required:
+    - blocksAdmissions
+    - name
+    - originalId
+    - reason
+    type: object
   adaptive.Rollback:
     properties:
       revision:
@@ -79,8 +97,14 @@ definitions:
         type: integer
       policy:
         $ref: '#/definitions/runtimepolicy.AdaptivePolicy'
+      recoveries:
+        items:
+          $ref: '#/definitions/adaptive.RecoveryStatus'
+        type: array
       revision:
         type: integer
+      rollbackPending:
+        type: boolean
       sample:
         $ref: '#/definitions/adaptive.Sample'
       supported:

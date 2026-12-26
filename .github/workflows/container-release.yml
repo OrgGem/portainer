@@ -115,7 +115,9 @@ jobs:
         run: |
           docker pull "$PORTAINER_TEST_HYBRID_IMAGE"
           docker tag "$PORTAINER_TEST_HYBRID_IMAGE" portainer-hybrid-fixture:ci
-          PORTAINER_TEST_HYBRID_IMAGE=portainer-hybrid-fixture:ci go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive
+          export PORTAINER_TEST_HYBRID_IMAGE=portainer-hybrid-fixture:ci
+          go test -mod=readonly -count=1 -timeout=6m -run '^TestRecreateDockerDelayedStop$' -v ./api/docker
+          go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive
 
   companion-agent:
     name: Test and build Companion Agent

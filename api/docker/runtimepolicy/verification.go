@@ -2,33 +2,87 @@ package runtimepolicy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
+
+	"github.com/docker/docker/api/types/container"
 )
 
 // GateContext binds a deployment to the same daemon and policy that supplied
 // its sample. The callbacks never execute under the registry mutex.
 type GateContext struct {
 	Revision   int64
+	HeldIDs    map[string]bool                      // immutable IDs charged individually while cleanup is pending
 	ReadMemory func(context.Context) (int64, error) // uncached MemAvailable bytes
 	Record     func(Recovery) error
+	Settle     func(Recovery) error // remove only the matching durable journal entry
 }
 
 // Recovery is written before the first destructive step, so even a Server
 // restart cannot turn a renamed predecessor into an untracked running process.
 type Recovery struct {
-	OriginalID    string
-	ReplacementID string
-	Name          string
-	WasRunning    bool
-	Adopted       bool
-	Reason        string
-	At            time.Time
+	EndpointID       int
+	OriginalNetworks string
+	Operation        string
+	OriginalID       string
+	ReplacementID    string
+	Name             string
+	WasRunning       bool
+	Adopted          bool
+	Reason           string
+	CleanupPending   bool
+	StopPending      bool
+	StoppingSince    string
+	At               time.Time
+}
+
+// SetRecreateEndpoint remembers the initiating alias, which can differ
+// from the endpoint that monitors this daemon.
+func (a *Admission) SetRecreateEndpoint(id int) {
+	if a != nil {
+		a.endpointID = id
+	}
+}
+
+// SetOriginalNetworks retains only the expected name-to-ID bindings. The
+// canonical encoding keeps journal receipts immutable and comparable.
+func (a *Admission) SetOriginalNetworks(settings *container.NetworkSettings) {
+	if a == nil || settings == nil || len(settings.Networks) == 0 {
+		return
+	}
+	expected := make(map[string]string, len(settings.Networks))
+	for name, endpoint := range settings.Networks {
+		if endpoint != nil {
+			expected[name] = endpoint.NetworkID
+		}
+	}
+	encoded, _ := json.Marshal(expected)
+	a.originalNetworks = string(encoded)
+}
+
+// NetworksRestored requires every original attachment by ID. Additional
+// operator-provided networks do not invalidate the restored bindings.
+func (r Recovery) NetworksRestored(settings *container.NetworkSettings) bool {
+	if r.OriginalNetworks == "" {
+		return true
+	}
+	var expected map[string]string
+	if settings == nil || json.Unmarshal([]byte(r.OriginalNetworks), &expected) != nil || len(expected) == 0 {
+		return false
+	}
+	for key, id := range expected {
+		if v := settings.Networks[key]; v == nil || v.NetworkID != id || id == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *Admission) recovery() Recovery {
-	r := Recovery{
+	r := Recovery{OriginalNetworks: a.originalNetworks, EndpointID: a.endpointID, Operation: a.operation,
 		OriginalID: a.plan.containerID, Name: a.plan.name, At: time.Now().UTC(),
+		CleanupPending: a.cleanupPending, StopPending: a.stopPending, StoppingSince: a.stoppingSince,
 		WasRunning: a.wasRunning, Adopted: a.plan.predecessor != nil, Reason: a.recoveryReason,
 	}
 	if a.published != nil {
@@ -40,20 +94,38 @@ func (a *Admission) recovery() Recovery {
 	return r
 }
 
-// VerifyReplacement is called after releasing the daemon lock, immediately
-// before stopping the predecessor and again before starting its successor.
+// VerifyBeforeStop records the original process before Docker can accept
+// Stop. A Server restart can otherwise hide a Stop that is still in flight.
+func (a *Admission) VerifyBeforeStop(startedAt string) error {
+	return a.verifyAndRecordReplacement(true, startedAt)
+}
+
+// VerifyReplacement checks the handoff again before starting the new ID.
 func (a *Admission) VerifyReplacement() error {
+	return a.verifyAndRecordReplacement(false, "")
+}
+
+func (a *Admission) verifyAndRecordReplacement(beforeStop bool, startedAt string) error {
 	if a == nil || a.gate == nil {
 		return nil
 	}
 	if err := a.validateReplacement(); err != nil || a.gate.Record == nil {
 		return err
 	}
-	if err := a.gate.Record(a.recovery()); err != nil {
+	r := a.recovery()
+	if beforeStop && r.WasRunning {
+		r.StopPending, r.StoppingSince = true, startedAt
+	}
+	if err := a.gate.Record(r); err != nil {
 		return err
 	}
+	a.recorded = &r
 	// Lock contention or a slow journal write may outlive the host sample.
-	return a.validateReplacement()
+	err := a.validateReplacement()
+	if err != nil && r.ReplacementID == "" {
+		a.CompleteRestore() // still before Stop
+	}
+	return err
 }
 
 func (a *Admission) validateReplacement() error {
@@ -79,6 +151,70 @@ func (a *Admission) MarkRecoveryPending(replacementID, reason string) {
 	a.recoveryPending = true
 	a.recoveryReason = reason
 	a.uncertainID = replacementID
+}
+
+// CompleteRestore records that Docker has confirmed the original identity,
+// network attachments and running state, and the replacement is absent.
+func (a *Admission) CompleteRestore() {
+	if a != nil {
+		a.restored = true
+	}
+}
+
+// MarkCleanupPending records a verified running replacement whose stopped
+// predecessor could not be removed. Neither ID should be adjusted.
+func (a *Admission) MarkCleanupPending(replacementID, reason string) {
+	if a != nil {
+		a.MarkRecoveryPending(replacementID, reason)
+		a.cleanupPending = true
+	}
+}
+
+// MarkStopPending prevents an early Running observation from confirming
+// rollback when an outstanding Docker Stop may still terminate the process.
+func (a *Admission) MarkStopPending(startedAt, reason string) {
+	if a != nil {
+		a.MarkRecoveryPending("", reason)
+		a.stopPending, a.stoppingSince = true, startedAt
+	}
+}
+
+// Finish journal work before taking the registry mutex. Keep the deployment
+// reservation visible until both the journal and accounting are finalized.
+func (a *Admission) closeJournal() {
+	if a.gate == nil || a.gate.Record == nil {
+		return
+	}
+	if !a.recoveryPending && (a.restored || a.replaced) && a.recorded != nil && a.gate.Settle != nil {
+		if err := a.gate.Settle(*a.recorded); err != nil {
+			a.MarkRecoveryPending("", "Could not confirm the final journal update")
+		}
+	}
+	if a.recoveryPending {
+		// A pre-Stop record survives a failed final write. Block admissions
+		// until the sampler can reconcile the identity and save it again.
+		_ = a.gate.Record(a.recovery())
+	}
+}
+
+// AcknowledgeRecovery clears only a matching receipt from the inventory.
+// A later operation on the same original ID must survive a late response.
+// Accounting stays until the host measurement also covers this outcome.
+func AcknowledgeRecovery(daemon string, r Recovery) {
+	registry.Lock()
+	defer registry.Unlock()
+	outcomes := recreateOutcomes[daemon]
+	if v, ok := outcomes[r.OriginalID]; ok && v.record == r {
+		if v.restored == nil || registry.gates[daemon] == nil {
+			delete(outcomes, r.OriginalID)
+			if len(outcomes) == 0 {
+				delete(recreateOutcomes, daemon)
+			}
+		} else {
+			v.record = Recovery{}
+			outcomes[r.OriginalID] = v
+		}
+	}
 }
 
 // Replacing distinguishes an active operation from an unresolved one.

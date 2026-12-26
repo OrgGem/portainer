@@ -26,6 +26,14 @@ export type AdaptiveLimits = {
   nanoCPUs?: number;
 };
 
+export type AdaptiveRecoveryStatus = {
+  blocksAdmissions: boolean;
+  name: string;
+  originalId: string;
+  reason: string;
+  replacementId?: string;
+};
+
 export type AdaptiveRollback = {
   revision: number;
 };
@@ -49,7 +57,9 @@ export type AdaptiveStatus = {
   message?: string;
   ownerId?: number;
   policy?: RuntimepolicyAdaptivePolicy;
+  recoveries?: Array<AdaptiveRecoveryStatus>;
   revision?: number;
+  rollbackPending?: boolean;
   sample?: AdaptiveSample;
   supported?: boolean;
   workloads?: Array<AdaptiveWorkload>;

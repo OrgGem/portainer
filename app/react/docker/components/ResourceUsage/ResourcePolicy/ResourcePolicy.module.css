@@ -147,3 +147,29 @@
     grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   }
 }
+
+.recovery {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 12px;
+}
+
+.recoveryList {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.recoveryList li {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.recoveryList li + li {
+  border-top: 1px solid var(--line);
+}

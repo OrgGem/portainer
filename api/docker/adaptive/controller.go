@@ -55,6 +55,7 @@ func (cp checkpoint) recoveryCPU() int64 {
 }
 
 type saved struct {
+	RollbackPending    bool                              `json:",omitempty"`
 	Recoveries         map[string]runtimepolicy.Recovery `json:",omitempty"`
 	PreviouslyEnforced bool
 	Owner              portainer.EndpointID
@@ -65,7 +66,9 @@ type saved struct {
 }
 
 type host struct {
-	mu sync.Mutex
+	heldIDs map[string]bool // bounded, immutable allocation labels awaiting cleanup
+	heldMiB int64
+	mu      sync.Mutex
 	saved
 	lastFinished  time.Time
 	cursor        int
@@ -82,6 +85,7 @@ type host struct {
 
 type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
 type Controller struct {
+	handoff   func(portainer.EndpointID, string, string) error
 	hosts     sync.Map // Docker daemon ID -> *host. Never hold a global lock over I/O.
 	open      func(*portainer.Endpoint) (engine, error)
 	endpoint  func(portainer.EndpointID) (*portainer.Endpoint, error)
@@ -101,6 +105,9 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 		c.memory = memory[0]
 	}
 	c.endpoint = store.Endpoint().Endpoint
+	c.handoff = func(ep portainer.EndpointID, oldID, newID string) error {
+		return docker.TransferRecreatedContainer(store.Connection(), ep, oldID, newID)
+	}
 	c.open = func(ep *portainer.Endpoint) (engine, error) {
 		timeout := 10 * time.Second
 		return factory.CreateClient(ep, "", &timeout)
@@ -231,18 +238,15 @@ func (h *host) status(info system.Info) Status {
 	p := h.Policy
 	p.Rules = append([]runtimepolicy.Rule{}, p.Rules...)
 	msg := h.message
-	if !strings.Contains(msg, errRecovery.Error()) {
-		for _, r := range h.Recoveries {
-			if r.Reason != "" {
-				msg = fmt.Sprintf("%s for %s. %s. Waiting for Docker verification.", errRecovery, r.Name, r.Reason)
-				break
-			}
-		}
+	recoveries := h.recoveryStatus(info.ID)
+	if len(recoveries) > 0 && !strings.Contains(msg, errRecovery.Error()) {
+		r := recoveries[0]
+		msg = fmt.Sprintf("%s for %s. %s. %s", errRecovery, r.Name, r.Reason, msg)
 	}
 	if reason != "" {
 		msg = reason + " " + msg
 	}
-	return Status{Policy: p, Revision: h.Revision, OwnerID: int(h.Owner), Supported: reason == "", Message: msg, Sample: h.sample,
+	return Status{Recoveries: recoveries, RollbackPending: h.RollbackPending && len(h.Changes) > 0, Policy: p, Revision: h.Revision, OwnerID: int(h.Owner), Supported: reason == "", Message: msg, Sample: h.sample,
 		Workloads: append([]Workload{}, h.workloads...), History: append([]Event{}, h.History...), CanRollback: len(h.Changes) != 0}
 }
 
@@ -308,6 +312,7 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	}
 	old := h.saved
 	h.PreviouslyEnforced = h.PreviouslyEnforced || enforcing(p) || enforcing(h.Policy)
+	h.RollbackPending = rollback && len(h.Changes) > 0
 	h.Policy = p
 	h.Owner = ep.ID
 	h.Revision++
@@ -318,6 +323,7 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	}
 	h.streaks = [4]int{}
 	h.workloads = nil
+	h.heldIDs, h.heldMiB = nil, 0
 	h.message = ""
 	if p.Mode == "inherit" || old.Owner != ep.ID {
 		h.sourceAt = time.Time{}
@@ -364,6 +370,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		return
 	}
 	if err != nil {
+		h.heldIDs, h.heldMiB = nil, 0
 		h.sample = Sample{Pressure: "unavailable"}
 		h.streaks = [4]int{}
 		h.workloads = nil

@@ -81,6 +81,8 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 					if tc.pressure != "" {
 						assert.Equal(t, int64(80<<20), payload.HostConfig.MemoryReservation)
 					}
+					assert.NotEmpty(t, payload.Labels["io.portainer.recreate.id"])
+					delete(payload.Labels, "io.portainer.recreate.id")
 					assert.Equal(t, labels, payload.Labels)
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
@@ -173,8 +175,11 @@ func TestRecreateRestoresPredecessorOnEarlyFailure(t *testing.T) {
 					delete(connections, strings.Split(path, "/")[2])
 				case "/networks/a/connect", "/networks/b/connect":
 					reconnected++
+					key := strings.Split(path, "/")[2]
+					connections[key] = &network.EndpointSettings{NetworkID: key}
 				case "/containers/original/start":
 					restarted++
+					running = true
 				default:
 					t.Errorf("unexpected Docker request %s", path)
 				}
@@ -185,6 +190,7 @@ func TestRecreateRestoresPredecessorOnEarlyFailure(t *testing.T) {
 			_, err := svc.Recreate(t.Context(), ep, "app", false, "", "")
 			srv.Close()
 			require.Error(t, err)
+			require.NotContains(t, err.Error(), "recovery pending")
 			if tc.rename {
 				require.Equal(t, 1, renamed)
 				require.Zero(t, reconnected)

@@ -193,7 +193,10 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 	if err != nil {
 		return err
 	}
-	if err := checkRecoveries(h, info.ID, snapshot, h.sample.At); err != nil {
+	// The inventory was read now, while h.sample.At intentionally continues
+	// to govern whether the CPU can be increased.
+	snapshot.info, snapshot.handoff = info, c.handoff
+	if err := checkRecoveries(h, info.ID, snapshot, snapshot.listedAt); err != nil {
 		return err
 	}
 	_, budget, err := inventory(ctx, cli, h, snapshot, info, global, collector)
@@ -206,7 +209,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		if !changed {
 			continue
 		}
-		if snapshot.deployments.Covers(item) {
+		if snapshot.deployments.Covers(item) || h.heldIDs[item.ID] {
 			h.event(cp.Name, "rollback pending", "Deployment in progress. Retry rollback after the next sample.")
 			continue
 		}
@@ -281,6 +284,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 			h.event(cp.Name, "rollback", "Restored eligible settings. Hard memory and protective CPU ceilings were retained.")
 		}
 	}
+	h.RollbackPending = len(h.Changes) > 0
 	h.message = "Rollback switched the host to Observe Only."
 	if len(h.Changes) > 0 {
 		h.message += " Some settings are pending. Check History and retry rollback when safe."

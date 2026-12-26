@@ -13845,6 +13845,24 @@ components:
         nanoCPUs:
           type: integer
       type: object
+    adaptive.RecoveryStatus:
+      properties:
+        blocksAdmissions:
+          type: boolean
+        name:
+          type: string
+        originalId:
+          type: string
+        reason:
+          type: string
+        replacementId:
+          type: string
+      required:
+        - blocksAdmissions
+        - name
+        - originalId
+        - reason
+      type: object
     adaptive.Rollback:
       properties:
         revision:
@@ -13885,8 +13903,14 @@ components:
           type: integer
         policy:
           $ref: "#/components/schemas/runtimepolicy.AdaptivePolicy"
+        recoveries:
+          items:
+            $ref: "#/components/schemas/adaptive.RecoveryStatus"
+          type: array
         revision:
           type: integer
+        rollbackPending:
+          type: boolean
         sample:
           $ref: "#/components/schemas/adaptive.Sample"
         supported:

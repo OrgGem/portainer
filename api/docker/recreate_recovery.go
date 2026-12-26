@@ -16,14 +16,28 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+const recreateLabel = "io.portainer.recreate.id"
+
+// RecreateHandoffError indicates a confirmed Start and a removed or
+// confirmed stopped predecessor. The final response was unavailable, but
+// callers can still transfer the original container's metadata by ID.
+type RecreateHandoffError struct {
+	ReplacementID string
+	cause         error
+}
+
+func (e *RecreateHandoffError) Error() string { return e.cause.Error() }
+func (e *RecreateHandoffError) Unwrap() error { return e.cause }
+
 type recreateOperation struct {
-	cli             *client.Client
-	admission       *runtimepolicy.Admission
-	original        container.InspectResponse
-	detached        map[string]*network.EndpointSettings
-	createAttempted bool
-	newID           string
-	keepNew         bool
+	cli           *client.Client
+	admission     *runtimepolicy.Admission
+	original      container.InspectResponse
+	detached      map[string]*network.EndpointSettings
+	creationID    string
+	stopUncertain bool
+	newID         string
+	keepNew       bool
 }
 
 // A disconnect from the caller or Agent does not establish whether the
@@ -33,7 +47,9 @@ func recoveryContext(ctx context.Context) (context.Context, context.CancelFunc) 
 }
 
 func (op *recreateOperation) pending(reason string) error {
-	if op.admission != nil {
+	if op.stopUncertain {
+		op.admission.MarkStopPending(op.original.State.StartedAt, reason)
+	} else {
 		op.admission.MarkRecoveryPending(op.newID, reason)
 	}
 	target := op.newID
@@ -104,16 +120,32 @@ func (op *recreateOperation) complete(ctx context.Context) (*container.InspectRe
 			return nil, op.pending("cannot confirm the previous container stayed stopped after Start")
 		}
 	}
-	if !removed {
-		// The new container is the only running instance. Let the caller
-		// move resource control and webhook records to its confirmed ID.
-		log.Warn().Err(op.pending("previous container is stopped but removal failed")).Msg("Recreate cleanup incomplete")
-	} else if op.admission != nil {
+	if removed && op.admission != nil {
 		op.admission.CompleteReplacement()
 	}
 	item, _, err := op.cli.ContainerInspectWithRaw(ctx, op.newID, true)
 	if err != nil || item.ContainerJSONBase == nil || item.ID != op.newID || item.Config == nil {
-		return nil, errors.Join(err, op.pending("cannot read the replacement after Start"))
+		// A different ID or a confirmed deletion cannot be a handoff.
+		if errdefs.IsNotFound(err) || item.ContainerJSONBase != nil && item.ID != "" && item.ID != op.newID {
+			return nil, errors.Join(err, op.pending("cannot confirm the replacement identity after Start"))
+		}
+		if !removed {
+			op.admission.MarkRecoveryPending(op.newID, "previous container removal and replacement inspection incomplete")
+		}
+		return nil, &RecreateHandoffError{
+			ReplacementID: op.newID,
+			cause:         errors.Join(errors.New("replacement started but final inspection failed"), err),
+		}
+	}
+	if !removed {
+		// Only grant the narrow cleanup hold when both outcomes are known.
+		const reason = "previous container is stopped but removal failed"
+		if item.State != nil && item.State.Running && !item.State.Paused && !item.State.Restarting && !item.State.Dead {
+			op.admission.MarkCleanupPending(op.newID, reason)
+		} else {
+			op.admission.MarkRecoveryPending(op.newID, reason)
+		}
+		log.Warn().Str("original", op.original.ID).Str("replacement", op.newID).Msg(reason)
 	}
 	return &item, nil
 }
@@ -132,15 +164,25 @@ func (op *recreateOperation) rollbackOnError(ctx context.Context, cause *error) 
 // Never stop or remove a container identified by name alone. After a lost
 // Create response the name can already belong to a different operation.
 func (op *recreateOperation) releaseReplacement(ctx context.Context) error {
-	if !op.createAttempted {
+	if op.creationID == "" {
 		return nil
 	}
-	if op.newID == "" {
+	lostCreate := op.newID == ""
+	if lostCreate {
 		item, err := op.cli.ContainerInspect(ctx, strings.TrimPrefix(op.original.Name, "/"))
 		if errdefs.IsNotFound(err) || (err == nil && item.ContainerJSONBase != nil && item.ID == op.original.ID) {
 			return nil
 		}
-		return op.pending("cannot establish ownership of the container name after Create")
+		// Never remove a bystander, even if it is stopped. An exact
+		// marker lets us recover our own lost Create response by ID.
+		if err != nil || item.ContainerJSONBase == nil || item.ID == "" || item.Name != op.original.Name ||
+			item.Config == nil || item.Config.Labels[recreateLabel] != op.creationID {
+			return op.pending("cannot establish ownership of the container name after Create")
+		}
+		op.newID = item.ID
+		if item.State == nil || item.State.Status != "created" || item.State.Running {
+			return op.pending("replacement no longer in its original created state")
+		}
 	}
 	item, err := op.inspect(ctx, op.newID)
 	if errdefs.IsNotFound(err) {
@@ -148,6 +190,10 @@ func (op *recreateOperation) releaseReplacement(ctx context.Context) error {
 	}
 	if err != nil || item.State.Running {
 		return op.pending("replacement may still be active")
+	}
+	if lostCreate && (item.Name != op.original.Name || item.State.Status != "created" || item.Config == nil ||
+		item.Config.Labels[recreateLabel] != op.creationID) {
+		return op.pending("replacement identity changed after Create")
 	}
 	// Require removal even for a stopped replacement. A delayed Start can
 	// race the inspection. Non-force Remove fails if Start already succeeded.
@@ -160,44 +206,145 @@ func (op *recreateOperation) releaseReplacement(ctx context.Context) error {
 	return nil
 }
 
+// Docker can keep processing Stop after a client or proxy times out.
+// Explicit refusals need no wait. Treat transport and server failures as
+// inconclusive even if the first inspection still shows a running process.
+func uncertainStop(err error) bool {
+	return !(errdefs.IsInvalidArgument(err) || errdefs.IsNotFound(err) ||
+		errdefs.IsPermissionDenied(err) || errdefs.IsUnauthorized(err) || errdefs.IsConflict(err))
+}
+
+func (op *recreateOperation) waitForStop(ctx context.Context) error {
+	wait, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	for delay := 250 * time.Millisecond; ; delay = min(delay*2, 3*time.Second) {
+		old, err := op.inspect(wait, op.original.ID)
+		if err != nil && wait.Err() == nil && !errdefs.IsNotFound(err) {
+			// An Agent may lose both the Stop response and the first
+			// verification. Retry once, without ever replaying Stop.
+			select {
+			case <-wait.Done():
+				return op.pending("cannot confirm the previous container after Stop")
+			case <-time.After(250 * time.Millisecond):
+				old, err = op.inspect(wait, op.original.ID)
+			}
+		}
+		if err != nil || old.Name != op.original.Name {
+			return op.pending("cannot confirm the previous container after Stop")
+		}
+		if old.State.StartedAt != op.original.State.StartedAt {
+			// A newer process superseded the original. Do not start it again.
+			return op.pending("previous container restarted independently during Stop")
+		}
+		if !old.State.Running {
+			op.stopUncertain = false
+			return nil
+		}
+		select {
+		case <-wait.Done():
+			return op.pending("Stop may still be in progress")
+		case <-time.After(delay):
+		}
+	}
+}
+
 func (op *recreateOperation) restore(ctx context.Context) error {
 	if err := op.releaseReplacement(ctx); err != nil {
 		return err
+	}
+	if op.stopUncertain {
+		if err := op.waitForStop(ctx); err != nil {
+			return err
+		}
 	}
 	id, name := op.original.ID, op.original.Name
 	old, err := op.inspect(ctx, id)
 	if err != nil {
 		return op.pending("cannot confirm the previous container state")
 	}
+	if old.State.StartedAt != op.original.State.StartedAt {
+		return op.pending("previous container changed during recreation")
+	}
 	if old.Name != name {
 		if old.Name != name+"-old" {
 			return op.pending("previous container name changed during recreation")
 		}
-		if err := op.cli.ContainerRename(ctx, id, name); err != nil {
+		for range 2 {
+			rename, cancel := context.WithTimeout(ctx, 3*time.Second)
+			_ = op.cli.ContainerRename(rename, id, name)
+			cancel()
 			old, err = op.inspect(ctx, id)
-			if err != nil || old.Name != name {
-				return op.pending("cannot restore the previous container name")
+			if err != nil || old.Name != name+"-old" {
+				break
 			}
 		}
+		if err != nil || old.Name != name || old.State.StartedAt != op.original.State.StartedAt {
+			return op.pending("cannot restore the previous container name")
+		}
 	}
-	for key, net := range op.detached {
-		if old.NetworkSettings == nil {
-			return op.pending("cannot inspect the previous container networks")
-		}
-		if endpoint := old.NetworkSettings.Networks[key]; endpoint != nil && endpoint.NetworkID == net.NetworkID {
-			continue
-		}
-		if err := op.cli.NetworkConnect(ctx, net.NetworkID, id, net); err != nil {
-			return op.pending("cannot restore the previous container networks")
+	if len(op.detached) > 0 {
+		old, err = op.restoreNetworks(ctx, old)
+		if err != nil {
+			return err
 		}
 	}
 	if op.original.State.Running && !old.State.Running {
-		if err := op.cli.ContainerStart(ctx, id, container.StartOptions{}); err != nil {
-			old, err = op.inspect(ctx, id)
-			if err != nil || !old.State.Running {
-				return op.pending("cannot verify restart of the previous container")
-			}
+		// Verify the outcome even after success. A lost response could
+		// mean the process has already restarted; never issue a second Start.
+		_ = op.cli.ContainerStart(ctx, id, container.StartOptions{})
+		old, err = op.inspect(ctx, id)
+		if err != nil {
+			return op.pending("cannot verify restart of the previous container")
 		}
 	}
+	if old.Name != name || old.State.Running != op.original.State.Running {
+		return op.pending("cannot confirm the original name and running state")
+	}
+	for key, net := range op.original.NetworkSettings.Networks {
+		if !attached(old, key, net.NetworkID) {
+			return op.pending("cannot restore all previous container networks")
+		}
+	}
+	op.admission.CompleteRestore()
 	return nil
+}
+
+func attached(item container.InspectResponse, key, id string) bool {
+	if item.NetworkSettings == nil {
+		return false
+	}
+	endpoint := item.NetworkSettings.Networks[key]
+	return endpoint != nil && endpoint.NetworkID == id
+}
+
+// Repair as many attachments as possible before restarting the previous
+// process. A failed call can already have taken effect. Re-read the exact ID
+// before retrying; never disconnect another attachment to make room.
+func (op *recreateOperation) restoreNetworks(ctx context.Context, old container.InspectResponse) (container.InspectResponse, error) {
+	repair, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for range 2 {
+		attempted := false
+		for key, net := range op.detached {
+			if repair.Err() != nil || attached(old, key, net.NetworkID) {
+				continue
+			}
+			if old.NetworkSettings == nil || old.NetworkSettings.Networks[key] != nil {
+				return old, op.pending("cannot confirm the previous network identity")
+			}
+			child, done := context.WithTimeout(repair, 3*time.Second)
+			_ = op.cli.NetworkConnect(child, net.NetworkID, op.original.ID, net)
+			done()
+			attempted = true
+		}
+		if !attempted {
+			break
+		}
+		var err error
+		old, err = op.inspect(ctx, op.original.ID)
+		if err != nil || old.Name != op.original.Name || old.State.StartedAt != op.original.State.StartedAt {
+			return old, op.pending("cannot confirm the previous container after reconnecting networks")
+		}
+	}
+	return old, nil
 }

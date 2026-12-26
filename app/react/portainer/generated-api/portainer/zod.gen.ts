@@ -19,6 +19,14 @@ export const zAdaptiveLimits = z.object({
   nanoCPUs: z.int().optional(),
 });
 
+export const zAdaptiveRecoveryStatus = z.object({
+  blocksAdmissions: z.boolean(),
+  name: z.string(),
+  originalId: z.string(),
+  reason: z.string(),
+  replacementId: z.string().optional(),
+});
+
 export const zAdaptiveRollback = z.object({
   revision: z.int().gte(0),
 });
@@ -3103,7 +3111,9 @@ export const zAdaptiveStatus = z.object({
   message: z.string().optional(),
   ownerId: z.int().optional(),
   policy: zRuntimepolicyAdaptivePolicy.optional(),
+  recoveries: z.array(zAdaptiveRecoveryStatus).optional(),
   revision: z.int().optional(),
+  rollbackPending: z.boolean().optional(),
   sample: zAdaptiveSample.optional(),
   supported: z.boolean().optional(),
   workloads: z.array(zAdaptiveWorkload).optional(),

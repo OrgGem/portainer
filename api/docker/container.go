@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
@@ -16,6 +17,7 @@ import (
 	dockercontainer "github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/client"
+	"github.com/google/uuid"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
@@ -151,6 +153,8 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 		if admission != nil && !admission.TrackingOnly() {
 			admission.ReplaceContainer(container.ID, container.HostConfig)
+			admission.SetRecreateEndpoint(int(endpoint.ID))
+			admission.SetOriginalNetworks(container.NetworkSettings)
 			admission.ReserveRollbackMemory(container.State != nil && container.State.Running, container.HostConfig)
 			if baseline > 0 {
 				if err := admission.RestoreCPUForReplacement(container.HostConfig, container.Config.Labels, baseline); err != nil {
@@ -177,12 +181,13 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	// applied a change. Reconcile by ID before restarting either workload.
 	op := recreateOperation{cli: cli, admission: admission, original: container, detached: map[string]*network.EndpointSettings{}}
 	if admission != nil {
-		if err := admission.VerifyReplacement(); err != nil {
+		if err := admission.VerifyBeforeStop(container.State.StartedAt); err != nil {
 			return nil, err
 		}
 	}
 	defer op.rollbackOnError(ctx, &retErr)
 	if err := cli.ContainerStop(ctx, containerId, dockercontainer.StopOptions{}); err != nil {
+		op.stopUncertain = op.original.State.Running && uncertainStop(err)
 		return nil, errors.Wrap(err, "stop container error")
 	}
 
@@ -228,8 +233,16 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		return nil, err
 	}
 
-	op.createAttempted = true
-	create, err := cli.ContainerCreate(ctx, container.Config, container.HostConfig, &initialNetwork, nil, container.Name)
+	// An interrupted Create may never return its ID. Give only this
+	// replacement an immutable operation marker, including on re-recreate.
+	replacement := *container.Config
+	replacement.Labels = maps.Clone(container.Config.Labels)
+	if replacement.Labels == nil {
+		replacement.Labels = make(map[string]string)
+	}
+	op.creationID = uuid.NewString()
+	replacement.Labels[recreateLabel] = op.creationID
+	create, err := cli.ContainerCreate(ctx, &replacement, container.HostConfig, &initialNetwork, nil, container.Name)
 	if err != nil {
 		return nil, errors.Wrap(err, "create container error")
 	}
@@ -268,7 +281,20 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
-	return op.start(ctx)
+	item, startErr := op.start(ctx)
+	// Persist the handoff before Admission.Close settles the recovery journal.
+	// The daemon may have confirmed Start and removal even when the final
+	// inspect response is lost. Never transfer on an ambiguous Start.
+	var handoff *RecreateHandoffError
+	if startErr != nil && !errors.As(startErr, &handoff) {
+		return nil, startErr
+	}
+	if endpoint.ID > 0 && c.dataStore != nil {
+		if err := TransferRecreatedContainer(c.dataStore.Connection(), endpoint.ID, containerId, op.newID); err != nil {
+			return nil, errors.Wrap(err, op.pending("cannot transfer webhook and resource control").Error())
+		}
+	}
+	return item, startErr
 }
 
 // A pull or an admission wait can outlast a controller tick. Re-inspect under
