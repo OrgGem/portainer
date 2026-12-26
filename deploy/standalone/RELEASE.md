@@ -30,6 +30,13 @@ The workflow uses the repository's `GITHUB_TOKEN` with `packages: write`. The re
 
 For an existing Compose deployment, set `PORTAINER_IMAGE` to the published server image and run `docker compose -f deploy/standalone/compose.yaml pull` followed by `docker compose -f deploy/standalone/compose.yaml up -d --no-build`. Preserve the project name, data volume, settings, storage mounts and [Git credential encryption key](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục). Update the companion Agent on each remote host. The published server references the matching logsync image for [scheduled daily files](LOG-DAILY.md).
 
+## 2.45.5-custom.8
+
+- **S3 backups.** Before saving a new destination or enabling a schedule, mount a passphrase file in the Portainer Server container and set `PORTAINER_BACKUP_PASSWORD_FILE` to its path. Keep a copy of the passphrase off the server for restores. Existing schedules continue to upload unencrypted archives until a passphrase is configured. After saving settings or running a backup with a passphrase, Portainer requires encryption even after restoring that backup. Settings now distinguishes blocked uploads from unencrypted uploads.
+- **Git stacks.** API clients using inline authentication must supply the token again when changing repositories or disabling TLS verification. Equivalent URLs with a trailing slash or `.git` suffix keep the existing source.
+- **Docker roles.** Portainer checks privileged mode for Docker exec and Compose `post_start` and `pre_stop` hooks. Docker route classification now uses path positions so resource names do not affect permission checks.
+- **Release checks.** Pull requests targeting `codex/standalone-stack-controls` now run validation, including backup, stack validation and S3 settings form tests. Only release tags publish images.
+
 ## 2.45.5-custom.7
 
 - **Compose build policy (available host RAM basis):** Added `MemoryBasis` (`"total"` 1–50% or `"available"` 1–90% of live host `MemAvailable`) across Settings API, OpenAPI/Swagger, generated TypeScript/Zod schemas, and `BuildPolicyPanel`; fail-closed host memory probing via short-lived unprivileged BuildKit probe container across local and Agent Docker hosts, stopping orphaned or over-budget idle builders while preserving build caches.
