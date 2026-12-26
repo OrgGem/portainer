@@ -36,12 +36,20 @@ func (h *host) resolveIntent(id string, current Limits) {
 	if !ok || cp.Pending == nil {
 		return
 	}
-	switch current {
-	case *cp.Pending:
+	cpuConfirmed := !cp.Applied.sameCPU(*cp.Pending) && current.sameCPU(*cp.Pending)
+	switch {
+	case current == *cp.Pending || cpuConfirmed:
+		// Docker may have applied the throttle before an unrelated memory
+		// or shares edit. Confirm only an exact CPU match. Preserve the
+		// inspected fields and require explicit rollback for mixed changes.
+		if current != *cp.Pending {
+			cp.CPUOnly = true
+			h.event(cp.Name, "verified", "CPU adjustment confirmed. Other limits changed outside the controller. Rollback will preserve those edits.")
+		}
 		cp.Applied = current
 		cp.At = time.Now().UTC()
 		delete(h.retries, id)
-	case cp.Applied:
+	case current == cp.Applied:
 		// An untouched first write has nothing to roll back.
 		if cp.At.IsZero() {
 			delete(h.Changes, id)
@@ -80,6 +88,10 @@ func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string,
 	cp := old
 	if !hasOld {
 		cp = checkpoint{Name: work.Name, Original: base, Applied: current}
+	} else if current != cp.Applied {
+		// An explicit CPU-only rollback can itself be interrupted. Its
+		// retry must not restore original shares or memory reservations.
+		cp.CPUOnly = true
 	}
 	if cp.recoveryCPU() == 0 && cpuLimit(work.Current) == 0 && cpuLimit(work.Proposed) > 0 {
 		cp.ProtectedCPU = work.ProtectedCPU
@@ -203,6 +215,9 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		active = append(active, candidate{Workload: w, rule: r, cpu: cpu})
 	}
 	prioritizeRecovery(active)
+	// Observe Only permits deployments without a budget. Do not use a
+	// measurement that could have caught an old replica temporarily stopped.
+	canRecover := unsupported(info) == "" && !runtimepolicy.WaitingForDeployments(info.ID, h.sample.At)
 	for _, v := range active {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -216,14 +231,20 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		if !changed {
 			continue
 		}
-		if !ok || current != cp.Applied {
+		if !ok || !current.sameCPU(cp.Applied) {
 			h.event(cp.Name, "skipped", "Workload unavailable or changed outside the controller")
 			continue
 		}
 		maxCPU, _ := v.ceilings(info, global, h.Policy)
-		age := time.Since(h.sample.At)
-		healthy := h.sample.Pressure == "normal" && age >= -5*time.Second && age <= time.Duration(h.Policy.IntervalSeconds+15)*time.Second && unsupported(info) == ""
-		target, deferred := rollbackTarget(cp, maxCPU, healthy)
+		target, deferred := rollbackTarget(cp, maxCPU, canRecover && h.healthyForRecovery())
+		cpuOnly := cp.CPUOnly || current != cp.Applied
+		if cpuOnly {
+			// Roll back only the verified CPU throttle. Recheck the entire
+			// configuration immediately before writing, as for any update.
+			target.CPUShares = current.CPUShares
+			target.Memory, target.MemorySwap = current.Memory, current.MemorySwap
+			target.MemoryReservation = current.MemoryReservation
+		}
 		v.Current, v.Proposed = current, target
 		if budget.limitRecovery(&v.Workload) {
 			deferred = true
@@ -245,7 +266,11 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		}
 		delete(h.Changes, id)
 		delete(h.retries, id)
-		h.event(cp.Name, "rollback", "Restored eligible settings. Hard memory and protective CPU ceilings were retained.")
+		if cpuOnly {
+			h.event(cp.Name, "rollback", "Restored eligible CPU limits. Memory and CPU shares were preserved.")
+		} else {
+			h.event(cp.Name, "rollback", "Restored eligible settings. Hard memory and protective CPU ceilings were retained.")
+		}
 	}
 	h.message = "Rollback switched the host to Observe Only."
 	if len(h.Changes) > 0 {

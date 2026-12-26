@@ -7,6 +7,16 @@ import (
 	"github.com/docker/docker/api/types/container"
 )
 
+func (l Limits) sameCPU(other Limits) bool {
+	return l.NanoCPUs == other.NanoCPUs && l.CPUQuota == other.CPUQuota && l.CPUPeriod == other.CPUPeriod
+}
+
+func (h *host) healthyForRecovery() bool {
+	age := time.Since(h.sample.At)
+	return h.sample.At.After(h.enforcedSince) && h.sample.Pressure == "normal" &&
+		age >= -5*time.Second && age <= time.Duration(h.Policy.IntervalSeconds+15)*time.Second
+}
+
 // RecreateCPU recognizes only a confirmed, temporary adjustment on this
 // daemon. A label alone cannot distinguish an operator's smaller quota from
 // a temporary throttle. Zero means keep the inspected configuration.
@@ -33,7 +43,7 @@ func (c *Controller) RecreateCPU(daemon, id string, hostConfig *container.HostCo
 	// Shares and memory can change independently of the throttle. Compare
 	// Docker's exact CPU settings, even if a different quota and period
 	// would give the same effective limit.
-	if current.NanoCPUs != cp.Applied.NanoCPUs || current.CPUQuota != cp.Applied.CPUQuota || current.CPUPeriod != cp.Applied.CPUPeriod {
+	if !current.sameCPU(cp.Applied) {
 		return 0, nil
 	}
 	cpu := cpuLimit(current)
@@ -47,8 +57,7 @@ func (c *Controller) RecreateCPU(daemon, id string, hostConfig *container.HostCo
 	if target <= cpu {
 		return 0, nil
 	}
-	age := time.Since(h.sample.At)
-	if !enforcing(h.Policy) || h.sample.Pressure != "normal" || age < -5*time.Second || age > time.Duration(h.Policy.IntervalSeconds+15)*time.Second {
+	if !enforcing(h.Policy) || !h.healthyForRecovery() {
 		return 0, errors.New("CPU is temporarily reduced. Wait for a healthy host or finish rollback before recreating")
 	}
 	return target, nil

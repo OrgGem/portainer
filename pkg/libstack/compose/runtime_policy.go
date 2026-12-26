@@ -26,12 +26,9 @@ func (c *ComposeDeployer) admitRuntime(ctx context.Context, cli *command.DockerC
 	if err != nil {
 		return nil, fmt.Errorf("read container runtime policy: %w", err)
 	}
-	if !policy.Enabled && !runtimepolicy.HasGates() {
-		return nil, nil
-	}
 	admission, err := runtimepolicy.BeginReplacement(ctx, cli.Client(), policy)
-	if err != nil || admission == nil {
-		return nil, err
+	if err != nil || admission == nil || admission.TrackingOnly() {
+		return admission, err
 	}
 
 	// Remove all replaced reservations before checking the desired replicas.

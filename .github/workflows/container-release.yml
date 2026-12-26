@@ -95,6 +95,13 @@ jobs:
             ./api/http/handler/webhooks ./api/http/proxy/factory/docker
           # The JWT expiry tests use short deadlines: run without package contention.
           go test -mod=readonly -count=1 -timeout=5m ./api/http/security
+      - name: Check Hybrid with a disposable Docker cgroup
+        env:
+          CGO_ENABLED: '0'
+          PORTAINER_TEST_HYBRID_IMAGE: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+        run: |
+          docker pull "$PORTAINER_TEST_HYBRID_IMAGE"
+          go test -mod=readonly -count=1 -timeout=2m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
       - name: Test and build Companion Agent overlays
         env:
           CGO_ENABLED: '0'

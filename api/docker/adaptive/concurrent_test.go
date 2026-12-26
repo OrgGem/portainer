@@ -83,6 +83,7 @@ func TestConcurrentDeploymentsDuringOwnerHandoff(t *testing.T) {
 
 		// The old worker is still running. Recreating it needs no extra memory
 		// on this sample. A separate Compose deployment reserves another 512 MiB.
+		e.stats = `{"id":"worker","read":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","memory_stats":{"usage":536870912,"limit":536870912,"stats":{"anon":536870912}}}`
 		var global portainer.RuntimeResourcePolicy
 		recreate, err := runtimepolicy.BeginReplacement(ctx, e, global)
 		require.NoError(t, err)
@@ -152,13 +153,20 @@ func TestConcurrentDeploymentsDuringOwnerHandoff(t *testing.T) {
 		h.mu.Unlock()
 		recreate.Close() // Failed recreate restarts the original worker.
 		checkHeld()
-		// Only the following sample reflects both workloads. The admission
-		// must not continue charging the leases once that sample arrives.
+		// The next measurement clears the leases, but the worker can still
+		// be warming up. Keep the free-RAM ceiling until a later measurement.
 		time.Sleep(32 * time.Second)
 		synctest.Wait()
 		require.True(t, h.sample.At.After(viaLocal.Sample.At))
 		require.Zero(t, runtimepolicy.PendingMemory(e.info.ID, h.sample.At))
 		a, err := runtimepolicy.Begin(ctx, e, global)
+		require.NoError(t, err)
+		require.NotNil(t, a)
+		require.ErrorContains(t, a.Apply(&container.HostConfig{Resources: container.Resources{Memory: 256 << 20}}, map[string]string{}, 1), "minimum available")
+		a.Close()
+		time.Sleep(2 * time.Minute)
+		synctest.Wait()
+		a, err = runtimepolicy.Begin(ctx, e, global)
 		require.NoError(t, err)
 		require.NotNil(t, a)
 		require.NoError(t, a.Apply(&container.HostConfig{Resources: container.Resources{Memory: 256 << 20}}, map[string]string{}, 1))

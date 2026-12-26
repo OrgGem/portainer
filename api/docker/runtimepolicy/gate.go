@@ -34,6 +34,7 @@ type hostGate struct {
 	spent        int64
 	credited     int64 // portion at risk if an in-flight sample arrives after Close
 	lastCommit   time.Time
+	startup      startupBudget
 }
 
 type buildLease struct {
@@ -44,11 +45,19 @@ type buildLease struct {
 var registry = struct {
 	sync.Mutex
 	gates       map[string]*hostGate
+	observing   map[string]bool
+	unmetered   map[string]int
+	waitFor     map[string]time.Time
+	startup     map[string]startupBudget
 	builds      map[string]buildLease
 	deployments map[string]map[*deployment]struct{}
 }{
 	deployments: make(map[string]map[*deployment]struct{}),
 	gates:       make(map[string]*hostGate),
+	observing:   make(map[string]bool),
+	unmetered:   make(map[string]int),
+	waitFor:     make(map[string]time.Time),
+	startup:     make(map[string]startupBudget),
 	builds:      make(map[string]buildLease),
 }
 
@@ -91,7 +100,7 @@ func publish(daemonID string, g *hostGate) {
 		return
 	}
 	if g.policy.Mode != "static" && g.policy.Mode != "hybrid" {
-		RemoveGate(daemonID)
+		suspendGate(daemonID, g.policy.Mode == "observe")
 		return
 	}
 	g.policy.Rules = slices.Clone(g.policy.Rules)
@@ -99,6 +108,11 @@ func publish(daemonID string, g *hostGate) {
 	sampleAt := g.sampleAt
 	registry.Lock()
 	defer registry.Unlock()
+	delete(registry.observing, daemonID)
+	g.startup = registry.startup[daemonID]
+	if !sampleAt.Before(g.startup.committedAt.Add(startupWindow)) {
+		delete(registry.startup, daemonID)
+	}
 	if old := registry.gates[daemonID]; old != nil {
 		// The controller can collect counters before it acquires the
 		// admission lock. Do not discard allocations made since that read.
@@ -114,9 +128,18 @@ func publish(daemonID string, g *hostGate) {
 	registry.gates[daemonID] = g
 }
 
-func RemoveGate(daemonID string) {
+func RemoveGate(daemonID string) { suspendGate(daemonID, false) }
+
+func suspendGate(daemonID string, observe bool) {
 	registry.Lock()
 	defer registry.Unlock()
+	if observe {
+		registry.observing[daemonID] = true
+	} else {
+		delete(registry.observing, daemonID)
+		delete(registry.waitFor, daemonID)
+		delete(registry.startup, daemonID)
+	}
 	if old := registry.gates[daemonID]; old != nil {
 		close(old.changed)
 		delete(registry.gates, daemonID)
@@ -153,6 +176,9 @@ func ActiveBuildBudget(daemonID string) (cpuNano, memory int64) {
 // Use the server's accounting rather than comparing wall clocks with an
 // Agent host. Docker labels remain authoritative for aggregate quotas.
 func (a *Admission) Commit() {
+	if a.trackingOnly {
+		return
+	}
 	if a.published {
 		a.committed = true
 		return
@@ -197,6 +223,11 @@ func (a *Admission) debit(committed bool) {
 		}
 		g.spent += growth
 		g.lastCommit = time.Now()
+		// Real creates use ReserveDeployment. Manual growth holds a
+		// locked admission through the Docker response.
+		if a.published || a.gate == nil {
+			g.protectStartup(a.info.ID)
+		}
 	}
 	a.requested = 0
 }
@@ -324,7 +355,7 @@ func WaitBuild(ctx context.Context, daemonID string) error {
 // ReserveBuild is called at the head of the managed build queue. One shared
 // BuildKit container serves concurrent slots, so charge its limits only once.
 func ReserveBuild(ctx context.Context, cli Client, info system.Info, p portainer.RuntimeResourcePolicy, cpuNano, memory int64) (func(), error) {
-	a, err := beginOnHost(ctx, cli, info, p, true, false)
+	a, err := beginOnHost(ctx, cli, info, p, reserveBuilder)
 	if err != nil {
 		return nil, err
 	}

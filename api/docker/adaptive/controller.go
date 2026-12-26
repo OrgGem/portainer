@@ -20,6 +20,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+var errAwaitingDeployment = errors.New("waiting for an unmetered deployment to finish and a new host sample")
+
 var ErrConflict = errors.New("resource policy conflict")
 
 type engine interface {
@@ -36,6 +38,9 @@ type checkpoint struct {
 	// For an originally unlimited CPU, remember the finite protection
 	// ceiling (nanocores) separately from any temporary throttle.
 	ProtectedCPU int64
+	// CPUOnly records independent edits observed during an interrupted
+	// adjustment or a partial rollback. Never overwrite them on a retry.
+	CPUOnly bool
 	// Pending is durable across a crash between Docker update and read-back.
 	Pending *Limits
 	At      time.Time
@@ -60,11 +65,11 @@ type saved struct {
 type host struct {
 	mu sync.Mutex
 	saved
-	next          time.Time
+	lastFinished  time.Time
 	cursor        int
 	streaks       [4]int
 	sourceAt      time.Time
-	enforcedSince time.Time // ignore observations taken while there was no admission gate
+	enforcedSince time.Time // recovery and admission require a sample under the current policy
 	retries       map[string]retryState
 	needsSave     bool
 	oom           *uint64
@@ -179,7 +184,9 @@ func (c *Controller) Run(ctx context.Context) {
 			if !h.mu.TryLock() {
 				return true
 			}
-			if h.Policy.Mode == "inherit" || now.Before(h.next) {
+			// Use the current interval even if it changed since the previous
+			// sample. Policy edits do not restart the cooldown or skip it.
+			if h.Policy.Mode == "inherit" || now.Before(h.lastFinished.Add(time.Duration(h.Policy.IntervalSeconds)*time.Second)) {
 				h.mu.Unlock()
 				return true
 			}
@@ -190,7 +197,7 @@ func (c *Controller) Run(ctx context.Context) {
 					child, cancel := context.WithTimeout(ctx, 18*time.Second)
 					defer cancel()
 					c.tick(child, key.(string), h)
-					h.next = time.Now().Add(time.Duration(h.Policy.IntervalSeconds) * time.Second)
+					h.lastFinished = time.Now()
 				}()
 			default:
 				h.mu.Unlock()
@@ -297,12 +304,14 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		h.sourceAt = time.Time{}
 		h.sample = Sample{}
 		h.oom = nil
-		h.next = time.Time{}
+		h.lastFinished = time.Time{}
+	}
+	if !rollback {
+		// Keep the previous reading for display, but never increase CPU
+		// from a pressure band calculated under earlier thresholds.
+		h.enforcedSince = time.Now()
 	}
 	if enforcing(p) {
-		if !enforcing(old.Policy) {
-			h.enforcedSince = time.Now()
-		}
 		runtimepolicy.RememberManagedHost(info.ID)
 		h.message = "Waiting for the next sample. New admissions are held."
 	}
@@ -339,6 +348,9 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		h.streaks = [4]int{}
 		h.workloads = nil
 		h.message = "Host data unavailable. Automatic updates are paused."
+		if errors.Is(err, errAwaitingDeployment) {
+			h.message = "Waiting for deployments started in Observe Only to finish and a fresh RAM sample."
+		}
 		if enforcing(h.Policy) {
 			h.message += " New admissions are held."
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/system"
 	"github.com/docker/go-units"
+	portainer "github.com/portainer/portainer/api"
 )
 
 // Docker verifies mount options (including pquota) when it creates the layer.
@@ -30,8 +31,7 @@ func supportsSize(info system.Info) bool {
 	return false
 }
 
-func (a *Admission) limit(h *container.HostConfig, rule Rule) (allocation, error) {
-	p := a.policy
+func containerCeilings(info system.Info, p portainer.RuntimeResourcePolicy, rule Rule) (int64, int64) {
 	// A workload override can only tighten a host or global ceiling.
 	if rule.MaxCPUPercent > 0 {
 		p.CPUPercent = min(p.CPUPercent, rule.MaxCPUPercent)
@@ -39,7 +39,13 @@ func (a *Admission) limit(h *container.HostConfig, rule Rule) (allocation, error
 	if rule.MaxMemoryPercent > 0 {
 		p.MemoryPercent = min(p.MemoryPercent, rule.MaxMemoryPercent)
 	}
-	v := allocation{cpu: int64(a.info.NCPU) * (nano / 100) * int64(p.CPUPercent), memory: a.info.MemTotal / 100 * int64(p.MemoryPercent)}
+	return int64(info.NCPU) * (nano / 100) * int64(p.CPUPercent), info.MemTotal / 100 * int64(p.MemoryPercent)
+}
+
+func (a *Admission) limit(h *container.HostConfig, rule Rule) (allocation, error) {
+	p := a.policy
+	var v allocation
+	v.cpu, v.memory = containerCeilings(a.info, p, rule)
 	if h.NanoCPUs < 0 || h.CPUPeriod < 0 || h.CPUQuota < -1 || h.Memory < 0 || h.MemoryReservation < 0 || h.MemorySwap < -1 {
 		return allocation{}, errors.New("invalid negative Docker resource limit")
 	}
@@ -188,7 +194,14 @@ func BeginUpdate(ctx context.Context, daemonID string) (*Admission, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Admission{release: release}, nil
+	info := system.Info{ID: daemonID}
+	// An update started while observing may complete after activation.
+	// Register the operation without locking out unrelated work in Observe Only.
+	if tracking := registerUnmetered(info); tracking != nil {
+		release()
+		return tracking, nil
+	}
+	return &Admission{release: release, info: info}, nil
 }
 
 // CheckUpdate protects the reservation stored on a managed container. Docker
@@ -247,21 +260,32 @@ func checkUpdateLimits(host *container.HostConfig, update *container.Resources, 
 }
 
 // CheckHostUpdate returns whether this request updates a managed or adopted
-// workload. A manual change does not reserve additional host capacity.
+// workload. Call CheckManualUpdate on the admission before a Docker write.
 // Existing containers above their desired ceiling can still move down in
 // steps. Do not force an abrupt drop on an unrelated settings change.
 func CheckHostUpdate(daemonID string, current container.InspectResponse, update *container.Resources) (bool, error) {
+	return checkHostUpdate(daemonID, current, update, nil)
+}
+
+func checkHostUpdate(daemonID string, current container.InspectResponse, update *container.Resources, hold *Admission) (bool, error) {
 	if current.Config == nil || current.ContainerJSONBase == nil || current.HostConfig == nil {
 		return false, errors.New("Docker did not return the current container limits")
 	}
-	if _, managed := current.Config.Labels[Label]; managed {
-		return true, CheckUpdate(current, update)
-	}
 	g := currentGate(daemonID)
+	if hold.TrackingOnly() {
+		// Activation waits for this write. Only the retained label applied at entry.
+		g = nil
+	}
+	if _, managed := current.Config.Labels[Label]; managed {
+		if err := CheckUpdate(current, update); err != nil || g == nil {
+			return true, err
+		}
+		return true, g.checkManualGrowth(daemonID, current, update, hold)
+	}
 	if g == nil {
 		return false, nil
 	}
-	budget, adopted := AdoptedLimits(daemonID, current.ID)
+	budget, adopted := g.byContainer[current.ID]
 	labels := current.Config.Labels
 	if !adopted && !g.policy.RuleFor(current.Name, labels["com.docker.compose.project"], labels["com.docker.compose.service"]).Adopt {
 		return false, nil
@@ -292,7 +316,16 @@ func CheckHostUpdate(daemonID string, current container.InspectResponse, update 
 	if limit.memory == 0 && (update.Memory != 0 || update.MemorySwap != 0 || update.MemoryReservation != 0) {
 		return true, errors.New("recreate this adopted container with a finite RAM allocation before changing memory limits")
 	}
-	return true, checkUpdateLimits(host, update, limit)
+	if err := checkUpdateLimits(host, update, limit); err != nil {
+		return true, err
+	}
+	// A change in CFS period can increase an adopted quota by less than
+	// a nanocore and still pass the rounded ceiling check.
+	increased, err := increasingCPU(host, update)
+	if increased {
+		return true, errors.New("CPU quota exceeds the current adopted allocation")
+	}
+	return true, err
 }
 
 // RestoreCPUForReplacement sets the input to ApplyTo, which still enforces

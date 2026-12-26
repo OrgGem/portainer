@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/system"
 	portainer "github.com/portainer/portainer/api"
 	dockertypes "github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
@@ -22,8 +23,7 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, nil
 	}
 	path := httprequest.TrimDockerVersion(r.URL.Path)
-	hasGates := runtimepolicy.HasGates()
-	if path == "/build" && hasGates {
+	if path == "/build" && runtimepolicy.HasGates() {
 		cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
 		if err != nil {
 			return nil, err
@@ -40,15 +40,16 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, err
 	}
 	unconfigured := policy == (portainer.RuntimeResourcePolicy{})
-	if !hasGates && unconfigured && !runtimepolicy.HasManagedHistory() {
+	tracking := runtimepolicy.TracksDeployments()
+	if !tracking && unconfigured && !runtimepolicy.HasManagedHistory() {
 		return nil, nil
 	}
 	// Updates unrelated to quotas need neither Docker inspect nor a host
 	// lock. Retained hard limits are checked even when settings are off.
 	if update {
-		return t.prepareLimitUpdate(r, id, hasGates, unconfigured)
+		return t.prepareLimitUpdate(r, id, tracking, unconfigured, policy)
 	}
-	if !policy.Enabled && !hasGates {
+	if !policy.Enabled && !tracking {
 		return nil, clearCopiedReservation(r)
 	}
 	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
@@ -56,15 +57,20 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, err
 	}
 	defer cli.Close()
-	admission, err := runtimepolicy.Begin(r.Context(), cli, policy)
+	admission, err := runtimepolicy.BeginCreate(r.Context(), cli, policy)
 	if err != nil {
 		return nil, err
 	}
-	if admission == nil {
-		if !policy.Enabled {
-			return nil, clearCopiedReservation(r)
+	if admission == nil || admission.TrackingOnly() {
+		if !policy.Enabled && (!unconfigured || runtimepolicy.HasManagedHistory()) {
+			if err := clearCopiedReservation(r); err != nil {
+				if admission != nil {
+					admission.Close()
+				}
+				return nil, err
+			}
 		}
-		return nil, nil
+		return admission, nil
 	}
 	if err := limitCreate(r, admission); err != nil {
 		admission.Close()
@@ -207,7 +213,7 @@ func limitCreate(r *http.Request, admission *runtimepolicy.Admission) error {
 	return admission.ReserveDeployment()
 }
 
-func (t *Transport) prepareLimitUpdate(r *http.Request, id string, hasGates, unconfigured bool) (*runtimepolicy.Admission, error) {
+func (t *Transport) prepareLimitUpdate(r *http.Request, id string, tracking, unconfigured bool, policy portainer.RuntimeResourcePolicy) (*runtimepolicy.Admission, error) {
 	fields, err := readDockerFields(r)
 	if err != nil {
 		return nil, err
@@ -233,26 +239,26 @@ func (t *Transport) prepareLimitUpdate(r *http.Request, id string, hasGates, unc
 		return nil, err
 	}
 	defer cli.Close()
-	var daemonID string
+	var info system.Info
 	var hold *runtimepolicy.Admission
-	if hasGates || unconfigured {
-		info, err := cli.Info(r.Context())
+	if tracking || unconfigured {
+		info, err = cli.Info(r.Context())
 		if err != nil {
 			return nil, err
 		}
-		daemonID = info.ID
-		if daemonID == "" {
+		if info.ID == "" {
 			return nil, errors.New("unable to identify Docker host for update")
 		}
-		limited := runtimepolicy.HasHostLimits(daemonID)
-		if unconfigured && !limited {
-			return nil, nil
+		hold, err = runtimepolicy.BeginUpdate(r.Context(), info.ID)
+		if err != nil {
+			return nil, err
 		}
-		if limited {
-			hold, err = runtimepolicy.BeginUpdate(r.Context(), daemonID)
-			if err != nil {
-				return nil, err
+		if unconfigured && !runtimepolicy.HasHostLimits(info.ID) {
+			if hold.TrackingOnly() {
+				return hold, nil
 			}
+			hold.Close()
+			return nil, nil
 		}
 	}
 	// Keep the lock through the Docker response only for a protected
@@ -266,19 +272,21 @@ func (t *Transport) prepareLimitUpdate(r *http.Request, id string, hasGates, unc
 	if err != nil {
 		return nil, err
 	}
-	limited, err := runtimepolicy.CheckHostUpdate(daemonID, current, &u)
-	if err != nil || !limited {
+	limited, err := hold.CheckManualUpdate(info, policy, current, &u)
+	if err != nil || (!limited && !hold.TrackingOnly()) {
 		return nil, err
 	}
-	for key, amount := range resourceFields {
-		if *amount != 0 {
-			if err := fields.set(key, *amount); err != nil {
-				return nil, err
+	if limited {
+		for key, amount := range resourceFields {
+			if *amount != 0 {
+				if err := fields.set(key, *amount); err != nil {
+					return nil, err
+				}
 			}
 		}
-	}
-	if err := fields.write(r); err != nil {
-		return nil, err
+		if err := fields.write(r); err != nil {
+			return nil, err
+		}
 	}
 	admission := hold
 	hold = nil

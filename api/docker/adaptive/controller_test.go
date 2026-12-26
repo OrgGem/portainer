@@ -40,7 +40,14 @@ func (e *testEngine) ContainerList(context.Context, container.ListOptions) ([]co
 func (e *testEngine) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
 	for _, v := range e.items {
 		if v.ID == id {
-			return container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: v.Names[0], State: &container.State{Running: true}, HostConfig: &container.HostConfig{Resources: e.resources[id]}}, Config: &container.Config{Labels: v.Labels}}, nil
+			return container.InspectResponse{
+				ContainerJSONBase: &container.ContainerJSONBase{
+					ID: id, Name: v.Names[0],
+					State:      &container.State{Running: true, StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
+					HostConfig: &container.HostConfig{Resources: e.resources[id]},
+				},
+				Config: &container.Config{Labels: v.Labels},
+			}, nil
 		}
 	}
 	return container.InspectResponse{}, errors.New("not found")

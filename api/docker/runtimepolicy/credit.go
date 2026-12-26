@@ -1,0 +1,86 @@
+package runtimepolicy
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+)
+
+type memoryReader interface {
+	ContainerInspect(context.Context, string) (container.InspectResponse, error)
+	ContainerStatsOneShot(context.Context, string) (container.StatsResponseReader, error)
+}
+
+// A label reserves aggregate capacity. It does not tell us how much RAM
+// stopping a predecessor could release. Verify only selected running replicas
+// and bound the total work under the daemon lock across the entire project.
+// Unverified replicas receive zero credit, so the caller must have enough
+// available RAM for their full replacement before stopping any service.
+func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, total int64) func(*replica) {
+	reader, ok := cli.(memoryReader)
+	if !ok {
+		return nil
+	}
+	const maxReads = 48
+	remaining := maxReads
+	deadline := time.Now().Add(3 * time.Second)
+	return func(r *replica) {
+		// ApplyTo may be retried with a smaller request in this admission.
+		// A failed second read must not reuse any earlier credit.
+		r.hard, r.credit = 0, 0
+		if remaining == 0 || ctx.Err() != nil || !time.Now().Before(deadline) {
+			return
+		}
+		remaining--
+		child, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
+		details, err := reader.ContainerInspect(child, r.id)
+		if err != nil || child.Err() != nil || details.ContainerJSONBase == nil || details.ID != r.id || details.HostConfig == nil {
+			return
+		}
+		state := details.State
+		if state == nil || !state.Running || state.Paused || state.Restarting || state.Dead {
+			return
+		}
+		if details.HostConfig.Memory > total {
+			return
+		}
+		r.hard = details.HostConfig.Memory
+		started, err := time.Parse(time.RFC3339Nano, state.StartedAt)
+		if err != nil || started.IsZero() || r.hard <= 0 {
+			return
+		}
+		resp, err := reader.ContainerStatsOneShot(child, r.id)
+		if err != nil || resp.Body == nil {
+			return
+		}
+		defer resp.Body.Close()
+		var stats container.StatsResponse
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats) != nil || stats.ID != r.id || child.Err() != nil {
+			return
+		}
+		// StartedAt and Read use the daemon clock, which may differ from
+		// the Server's. Do not credit a process started after the RAM sample.
+		age := time.Since(sampledAt)
+		if age < 0 || stats.Read.Sub(started) <= age {
+			return
+		}
+		m := stats.MemoryStats
+		if m.Limit != uint64(r.hard) || m.Usage > m.Limit {
+			return
+		}
+		// Anonymous resident bytes only. File cache may already be included
+		// in MemAvailable. Prefer hierarchical counters for cgroup v1.
+		for _, key := range []string{"anon", "total_rss", "rss"} {
+			if bytes, found := m.Stats[key]; found {
+				if bytes <= m.Usage {
+					r.credit = min(r.memory, r.hard, int64(bytes))
+				}
+				return
+			}
+		}
+	}
+}

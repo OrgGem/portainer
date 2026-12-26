@@ -136,7 +136,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		if err != nil {
 			return nil, err
 		}
-		if admission != nil {
+		if admission != nil && !admission.TrackingOnly() {
 			admission.ReplaceContainer(container.ID, container.HostConfig)
 			if baseline > 0 {
 				if err := admission.RestoreCPUForReplacement(container.HostConfig, container.Config.Labels, baseline); err != nil {
@@ -320,7 +320,7 @@ func (c *ContainerService) replacementCPU(ctx context.Context, cli *client.Clien
 	}
 	old.HostConfig = latest.HostConfig
 	baseline, err := c.CPURecovery.RecreateCPU(daemon, old.ID, old.HostConfig)
-	if err == nil && baseline > 0 && admission == nil {
+	if err == nil && baseline > 0 && (admission == nil || admission.TrackingOnly()) {
 		return 0, errors.New("finish pending CPU recovery before recreating this container")
 	}
 	return baseline, err

@@ -72,14 +72,10 @@ func (a *Admission) inspectedLimits(h *container.HostConfig) *allocation {
 
 type replica struct {
 	allocation
+	id      string
 	running bool
-}
-
-func (r replica) credit() int64 {
-	if !r.running {
-		return 0
-	}
-	return r.memory
+	hard    int64 // inspected hard limit, independent of the reservation
+	credit  int64 // verified resident bytes attributable to this replica
 }
 
 type deployment struct {
@@ -187,6 +183,9 @@ func admissionSnapshot(id string) (*hostGate, []*deployment) {
 // Only the bookkeeping remains under the lock. The caller defers Close to
 // release the lease on every return path, including partial Up failures.
 func (a *Admission) ReserveDeployment() error {
+	if a.trackingOnly {
+		return nil
+	}
 	if a.published || a.release == nil {
 		return errors.New("deployment has no active admission")
 	}
@@ -217,13 +216,23 @@ func (a *Admission) ReserveDeployment() error {
 var errReplacement = errors.New("Docker host over budget")
 
 // Compose reconciles each replica by stopping its predecessor before starting
-// the new container. Credit only running reservations of this exact service.
-// On scale-down, assume the smallest preceding limits to avoid over-credit.
+// the new container. Credit only verified resident RAM of this exact service.
+// On scale-down, assume the smallest verified amounts to avoid over-credit.
 func (a *Admission) chargeReplacement(v allocation, copies int64, service string) error {
 	if a.plan.containerID != "" {
 		service = ""
 	}
 	old := a.credits[service]
+	if a.verifyMemory != nil && len(old) > 0 {
+		for i := range old {
+			if old[i].running && old[i].memory > 0 {
+				a.verifyMemory(&old[i])
+			}
+		}
+		if err := a.gate.validate(); err != nil {
+			return err
+		}
+	}
 	if a.gate != nil && a.gate.overBudget {
 		if copies > int64(len(old)) {
 			return fmt.Errorf("%w. Only replacement of existing running replicas is allowed", errReplacement)
@@ -232,7 +241,10 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 			if !prev.running {
 				return fmt.Errorf("%w: replacement must be running. Starting an exited service requires free capacity. Reduce running allocations first or deploy only the running services", errReplacement)
 			}
-			if prev.cpu > 0 && v.cpu > prev.cpu || prev.memory > 0 && v.memory > prev.memory || prev.disk > 0 && v.disk > prev.disk {
+			if prev.memory > 0 && prev.hard <= 0 {
+				return fmt.Errorf("%w. Cannot verify the existing memory limit", errReplacement)
+			}
+			if prev.cpu > 0 && v.cpu > prev.cpu || prev.memory > 0 && v.memory > min(prev.memory, prev.hard) || prev.disk > 0 && v.disk > prev.disk {
 				return fmt.Errorf("%w. A replacement must not increase existing limits", errReplacement)
 			}
 		}
@@ -243,9 +255,9 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 	}
 	growth := v.memory * copies
 	if a.gate != nil {
-		slices.SortFunc(old, func(x, y replica) int { return cmp.Compare(x.credit(), y.credit()) })
+		slices.SortFunc(old, func(x, y replica) int { return cmp.Compare(x.credit, y.credit) })
 		for _, prev := range old[:min(int64(len(old)), copies)] {
-			growth -= min(v.memory, prev.credit())
+			growth -= min(v.memory, prev.credit)
 		}
 		if growth > 0 && growth > a.freeBytes {
 			a.remaining = before
@@ -254,7 +266,11 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 		a.freeBytes -= growth
 	}
 	if a.plan.containerID != "" && len(old) == 1 {
-		a.plan.rollbackMemory = old[0].credit()
+		// Rollback can restart the original at full capacity, even when its
+		// resident footprint at admission was much smaller.
+		if old[0].running {
+			a.plan.rollbackMemory = max(old[0].memory, old[0].hard)
+		}
 		if a.repair != nil {
 			a.plan.rollbackMemory = a.repair.memory
 		}

@@ -62,6 +62,9 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 			return errHostBusy
 		}
 		defer release()
+		if runtimepolicy.WaitingForDeployments(id, s.At) {
+			return errAwaitingDeployment
+		}
 	}
 	snapshot, err := snapshotWorkloads(ctx, cli, id)
 	if err != nil {
@@ -149,6 +152,12 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	}
 	h.workloads = []Workload{}
 	available := h.sample.AvailableMiB
+	if enforcing(p) {
+		available = runtimepolicy.AvailableForGrowth(info.ID, h.sample.At, available)
+		if available < h.sample.AvailableMiB {
+			h.message += " RAM available for new allocations is temporarily capped during application startup."
+		}
+	}
 	held := heldMemory(info.ID, h.sample.At)
 	band, streak := h.decisionPressure()
 	reads, writes := 0, 0
@@ -190,7 +199,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			v.Proposed.MemoryReservation = min(v.Proposed.MemoryReservation, v.Current.MemoryReservation)
 		}
 		switch {
-		case changed && prev.Applied != v.Current:
+		case changed && (prev.CPUOnly || prev.Applied != v.Current):
 			v.Proposed = v.Current
 			v.Reason = "Limits changed outside the controller. Review manually."
 		case v.Proposed == v.Current:

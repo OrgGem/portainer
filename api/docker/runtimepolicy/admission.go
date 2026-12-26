@@ -64,35 +64,59 @@ var hostLocks sync.Map // Docker daemon ID, shared by all local and Agent endpoi
 // Admission owns the daemon lock until Close or ReserveDeployment.
 // All replacements must be declared before the first Apply.
 type Admission struct {
-	policy    portainer.RuntimeResourcePolicy
-	info      system.Info
-	remaining allocation
-	existing  []container.Summary
-	release   func()
-	gate      *hostGate
-	freeBytes int64
-	requested int64
-	plan      deployment
-	credits   map[string][]replica
-	repair    *allocation
-	charged   bool
-	published bool
-	committed bool
+	policy       portainer.RuntimeResourcePolicy
+	info         system.Info
+	remaining    allocation
+	existing     []container.Summary
+	release      func()
+	gate         *hostGate
+	freeBytes    int64
+	requested    int64
+	plan         deployment
+	credits      map[string][]replica
+	verifyMemory func(*replica)
+	repair       *allocation
+	charged      bool
+	published    bool
+	committed    bool
+	trackingOnly bool
 }
 
+type operation uint8
+
+const (
+	inspectCapacity operation = iota
+	createContainer
+	replaceWorkload
+	reserveBuilder
+)
+
+// Begin checks capacity without registering an Observe Only deployment.
 func Begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy) (*Admission, error) {
-	return begin(ctx, cli, policy, false)
+	return begin(ctx, cli, policy, inspectCapacity)
+}
+
+// BeginCreate tracks a real Docker request even in Observe Only. Call Close
+// after the round trip. Begin remains a non-tracking capacity probe.
+func BeginCreate(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy) (*Admission, error) {
+	return begin(ctx, cli, policy, createContainer)
 }
 
 // BeginReplacement admits only non-expanding recovery operations when over
 // budget. Callers must identify the exact replaced container or services.
 func BeginReplacement(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy) (*Admission, error) {
-	return begin(ctx, cli, policy, true)
+	return begin(ctx, cli, policy, replaceWorkload)
 }
 
-func begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy, replacement bool) (*Admission, error) {
-	if !policy.Enabled && !HasGates() {
-		return nil, nil
+func begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePolicy, op operation) (*Admission, error) {
+	if !policy.Enabled {
+		active := TracksDeployments
+		if op == inspectCapacity {
+			active = HasGates
+		}
+		if !active() {
+			return nil, nil
+		}
 	}
 	info, err := cli.Info(ctx)
 	if err != nil {
@@ -101,35 +125,42 @@ func begin(ctx context.Context, cli Client, policy portainer.RuntimeResourcePoli
 	if info.OSType == "windows" || (info.Swarm.LocalNodeState != "" && info.Swarm.LocalNodeState != "inactive") {
 		return nil, nil
 	}
-	return beginOnHost(ctx, cli, info, policy, false, replacement)
+	return beginOnHost(ctx, cli, info, policy, op)
 }
 
-func beginOnHost(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build, replacement bool) (*Admission, error) {
+func beginOnHost(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, op operation) (*Admission, error) {
 	if info.ID == "" {
 		return nil, errors.New("runtime limits require a Docker daemon ID")
 	}
-	if (build || !policy.Enabled) && currentGate(info.ID) == nil {
+	if op == reserveBuilder && currentGate(info.ID) == nil {
 		return nil, nil
 	}
 	release, err := LockHost(ctx, info.ID)
 	if err != nil {
 		return nil, err
 	}
-	a, err := prepare(ctx, cli, info, policy, build, replacement)
+	a, err := prepare(ctx, cli, info, policy, op)
 	if err != nil || a == nil {
+		if err == nil && (op == createContainer || op == replaceWorkload) {
+			a = registerUnmetered(info)
+		}
 		release()
-		return nil, err
+		return a, err
 	}
 	a.release = release
 	return a, nil
 }
 
-func prepare(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, build, replacement bool) (*Admission, error) {
+func prepare(ctx context.Context, cli Client, info system.Info, policy portainer.RuntimeResourcePolicy, op operation) (*Admission, error) {
+	build, replacement := op == reserveBuilder, op == replaceWorkload
 	// Re-read after waiting for a concurrent create or controller tick.
 	g, pending := admissionSnapshot(info.ID)
 	if g != nil {
 		if err := g.validate(); err != nil {
 			return nil, err
+		}
+		if WaitingForDeployments(info.ID, g.sampleAt) {
+			return nil, errors.New("wait for deployments started in Observe Only and a fresh RAM sample")
 		}
 		if g.overBudget && !replacement {
 			if g.diagnostic != "" {
@@ -164,7 +195,7 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 	if g != nil {
 		reserve := reserveMemory(info, g.policy)
 		a.remaining.cpu, a.remaining.memory = HostBudget(info, policy, g.policy)
-		a.freeBytes = min(g.availableMiB, info.MemTotal/mib)*mib - reserve - g.spent
+		a.freeBytes = min(g.usableMiB(), info.MemTotal/mib)*mib - reserve - g.spent
 		if err := a.charge(g.adopted, 1); err != nil {
 			return nil, fmt.Errorf("adopted containers exceed host %s budget", err)
 		}
@@ -191,6 +222,9 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 		if g != nil {
 			a.freeBytes -= d.heldMemory(g.sampleAt)
 		}
+	}
+	if g != nil && replacement {
+		a.verifyMemory = replacementReader(ctx, cli, g.sampleAt, info.MemTotal)
 	}
 	a.existing = items
 	return a, nil
@@ -323,7 +357,7 @@ func (a *Admission) chargeExisting() error {
 			// containers or unusable metadata.
 			if item.ID != "" {
 				key := composeService(item, a.plan.project)
-				a.credits[key] = append(a.credits[key], replica{allocation: v, running: item.State == "running"})
+				a.credits[key] = append(a.credits[key], replica{allocation: v, id: item.ID, running: item.State == "running"})
 			}
 			continue
 		}
@@ -375,6 +409,9 @@ func (a *Admission) Apply(host *container.HostConfig, labels map[string]string, 
 // ApplyTo also accepts the project and service known to Compose before it
 // populates the Docker labels, and the exact name for standalone creates.
 func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string, copies int, name, stack, service string) error {
+	if a.trackingOnly {
+		return nil
+	}
 	if copies < 1 || labels == nil || host == nil {
 		return errors.New("missing runtime resource configuration or replica count")
 	}

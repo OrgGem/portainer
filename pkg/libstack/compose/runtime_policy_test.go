@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,16 @@ import (
 // capturing the final project immediately before Docker Compose creates it.
 func runtimeTestDeployer(t *testing.T, existing ...container.Summary) (*ComposeDeployer, *vaultInjectionCompose, libstack.DeployOptions) {
 	t.Helper()
+	return runtimeTestDeployerWithMemory(t, nil, existing...)
+}
+
+type runtimeMemory struct {
+	hard int64
+	anon int64
+}
+
+func runtimeTestDeployerWithMemory(t *testing.T, live map[string]runtimeMemory, existing ...container.Summary) (*ComposeDeployer, *vaultInjectionCompose, libstack.DeployOptions) {
+	t.Helper()
 	info := system.Info{
 		ID: t.Name(), OSType: "linux", NCPU: 4, MemTotal: 8000 << 20,
 		MemoryLimit: true, SwapLimit: true, CPUCfsPeriod: true, CPUCfsQuota: true,
@@ -34,6 +45,8 @@ func runtimeTestDeployer(t *testing.T, existing ...container.Summary) (*ComposeD
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		id := path.Base(path.Dir(r.URL.Path))
+		memory, known := live[id]
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/_ping"):
 			w.Header().Set("Api-Version", "1.47")
@@ -42,6 +55,17 @@ func runtimeTestDeployer(t *testing.T, existing ...container.Summary) (*ComposeD
 			_ = json.NewEncoder(w).Encode(info)
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_ = json.NewEncoder(w).Encode(existing)
+		case known && strings.HasSuffix(r.URL.Path, "/containers/"+id+"/json"):
+			_ = json.NewEncoder(w).Encode(container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{
+				ID: id, State: &container.State{Running: true, StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
+				HostConfig: &container.HostConfig{Resources: container.Resources{Memory: memory.hard}},
+			}})
+		case known && strings.HasSuffix(r.URL.Path, "/containers/"+id+"/stats") && r.URL.Query().Get("one-shot") == "1":
+			_ = json.NewEncoder(w).Encode(container.StatsResponse{
+				ID: id, Read: time.Now().UTC(), MemoryStats: container.MemoryStats{
+					Usage: uint64(memory.hard), Limit: uint64(memory.hard), Stats: map[string]uint64{"anon": uint64(memory.anon)},
+				},
+			})
 		default:
 			http.NotFound(w, r)
 		}
@@ -306,7 +330,8 @@ func TestRuntimeDeploymentReleasesLockBeforeUp(t *testing.T) {
 		}}
 	}
 	current := []container.Summary{prev("first"), prev("second")}
-	deployer, _, opts := runtimeTestDeployer(t, current...)
+	resident := runtimeMemory{hard: 2000 << 20, anon: 2000 << 20}
+	deployer, _, opts := runtimeTestDeployerWithMemory(t, map[string]runtimeMemory{"first": resident, "second": resident}, current...)
 	path := createFile(t, t.TempDir(), "compose.yaml", `services:
   api:
     image: alpine
@@ -342,4 +367,73 @@ func TestRuntimeDeploymentReleasesLockBeforeUp(t *testing.T) {
 	require.Zero(t, cpu)
 	require.Zero(t, memory)
 	require.Zero(t, runtimepolicy.PendingMemory(id, when))
+}
+
+// Exercise the real Docker client and Compose admission with a 1000 MiB
+// immutable label. Only 100 MiB can actually be released in either case.
+func TestRuntimeComposeReservesActualReplacementGrowth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hard int64
+	}{
+		{"manual reduction", 100 << 20},
+		{"cold service with file cache", 1000 << 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := container.Summary{ID: "old", State: "running", Labels: map[string]string{
+				api.ProjectLabel: "runtime", api.ServiceLabel: "api", api.ConfigHashLabel: "previous",
+				runtimepolicy.Label: "1000000000:1048576000:268435456",
+			}}
+			live := map[string]runtimeMemory{"old": {hard: tc.hard, anon: 100 << 20}}
+			deployer, up, opts := runtimeTestDeployerWithMemory(t, live, item)
+			file := createFile(t, t.TempDir(), "compose.yaml", `services:
+  api:
+    image: alpine
+    mem_limit: 1000M
+`)
+			p := runtimepolicy.DefaultAdaptivePolicy()
+			p.Mode = "hybrid"
+			p.MinAvailableMiB = 2000
+			id := t.Name()
+			runtimepolicy.SetGate(id, p, time.Now().Add(-time.Second), "elevated", 2400)
+			t.Cleanup(func() { runtimepolicy.RemoveGate(id) })
+			require.ErrorContains(t, deployer.Deploy(t.Context(), []string{file}, opts), "minimum available")
+			require.Nil(t, up.project, "never call Up with just 400 MiB of headroom")
+			at := time.Now()
+			runtimepolicy.SetGate(id, p, at, "normal", 2900)
+			require.NoError(t, deployer.Deploy(t.Context(), []string{file}, opts))
+			require.EqualValues(t, 1000<<20, up.project.Services["api"].MemLimit)
+			require.EqualValues(t, 900<<20, runtimepolicy.PendingMemory(id, at))
+		})
+	}
+}
+
+func TestRuntimeObserveTracksComposeThroughPartialFailure(t *testing.T) {
+	id := t.Name()
+	p := runtimepolicy.DefaultAdaptivePolicy()
+	p.Mode = "observe"
+	runtimepolicy.SetGate(id, p, time.Now(), "normal", 3500)
+	t.Cleanup(func() { runtimepolicy.RemoveGate(id) })
+	deployer, _, opts := runtimeTestDeployer(t)
+	deployer.GetRuntimePolicy = func() (portainer.RuntimeResourcePolicy, error) {
+		return portainer.RuntimeResourcePolicy{}, nil
+	}
+	file := createFile(t, t.TempDir(), "compose.yaml", "services:\n  api:\n    image: alpine\n")
+	var during time.Time
+	deployer.createComposeServiceFn = func(command.Cli, ...dockercompose.Option) api.Compose {
+		return &runtimeLeaseProbe{check: func() {
+			release, ok := runtimepolicy.TryLockHost(id)
+			require.True(t, ok)
+			defer release()
+			during = time.Now()
+			require.True(t, runtimepolicy.WaitingForDeployments(id, during))
+			require.Zero(t, runtimepolicy.PendingMemory(id, during))
+			p.Mode = "hybrid"
+			runtimepolicy.SetGate(id, p, time.Time{}, "unavailable", 0)
+		}}
+	}
+	require.ErrorContains(t, deployer.Deploy(t.Context(), []string{file}, opts), "simulated partial deployment")
+	require.False(t, during.IsZero())
+	require.True(t, runtimepolicy.WaitingForDeployments(id, during))
+	require.False(t, runtimepolicy.WaitingForDeployments(id, time.Now().Add(time.Second)))
 }

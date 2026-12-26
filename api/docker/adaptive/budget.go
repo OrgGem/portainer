@@ -169,14 +169,16 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 		b.invalid = "Too many active adoptions to verify."
 	}
 	batch := adopted[:min(len(adopted), maxInspect)]
-	n := min(maxInspect-len(batch), len(others))
+	// At the exact adoption limit keep one extra inspection for the
+	// rotating pool. Every adoption must still be verified on every pass.
+	n := min(max(1, maxInspect-len(batch)), len(others))
 	for i := 0; i < n; i++ {
 		batch = append(batch, others[(h.cursor+i)%len(others)])
 	}
 	if len(others) > 0 {
 		h.cursor = (h.cursor + n) % len(others)
 	}
-	if len(adopted)+len(others) > maxInspect {
+	if n < len(others) {
 		h.message += " Showing a rotating batch of running workloads."
 	}
 	rows := batch[:0]

@@ -221,3 +221,47 @@ func TestRuntimeGateServerAndAgentWithoutGlobalPolicy(t *testing.T) {
 	runtimepolicy.SetGate(t.Name(), p, time.Now(), "critical", 9000)
 	request(portainer.DockerEnvironment, "/containers/create?name=app", 409, "critical")
 }
+
+func TestObserveTracksCreateWithoutChangingLimits(t *testing.T) {
+	_, store := datastore.MustNewTestStore(t, true, false)
+	require.NoError(t, store.Settings().UpdateSettings(&portainer.Settings{}))
+	id := t.Name()
+	p := runtimepolicy.DefaultAdaptivePolicy()
+	p.Mode = "observe"
+	runtimepolicy.SetGate(id, p, time.Now(), "normal", 3000)
+	t.Cleanup(func() { runtimepolicy.RemoveGate(id) })
+	const raw = `{"Image":"sample","HostConfig":{"Memory":104857600},"Labels":{"app":"web"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.TrimPrefix(r.URL.Path, "/v1.51") {
+		case "/_ping":
+			w.Header().Set("API-Version", "1.51")
+		case "/info":
+			_ = json.NewEncoder(w).Encode(system.Info{ID: id, OSType: "linux"})
+		case "/containers/create":
+			assert.True(t, runtimepolicy.WaitingForDeployments(id, time.Now()))
+			body, err := io.ReadAll(r.Body)
+			assert.NoError(t, err)
+			assert.JSONEq(t, raw, string(body))
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	sig := sigtest.NewSignatureService(t)
+	for _, kind := range []portainer.EndpointType{portainer.DockerEnvironment, portainer.AgentOnDockerEnvironment} {
+		ep := &portainer.Endpoint{Type: kind, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
+		tr := &Transport{endpoint: ep, dataStore: store, dockerClientFactory: dockerclient.NewClientFactory(sig, nil), signatureService: sig, HTTPTransport: &http.Transport{}}
+		r := httptest.NewRequest(http.MethodPost, srv.URL+"/v1.51/containers/create", strings.NewReader(raw))
+		r.RequestURI = ""
+		before := time.Now()
+		response, err := tr.executeDockerRequest(r)
+		require.NoError(t, err)
+		response.Body.Close()
+		require.Equal(t, http.StatusCreated, response.StatusCode)
+		require.True(t, runtimepolicy.WaitingForDeployments(id, before))
+		require.False(t, runtimepolicy.WaitingForDeployments(id, time.Now().Add(time.Second)))
+	}
+}

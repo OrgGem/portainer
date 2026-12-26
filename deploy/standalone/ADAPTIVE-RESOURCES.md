@@ -42,18 +42,18 @@ Với container cũ được chọn nhận quản lý, trần mặc định cho 
 
 Ngân sách bao gồm nhãn cấp phát của container đang chạy và đã dừng, các container được nhận quản lý và phần tài nguyên BuildKit đang chạy trên daemon. Mỗi builder dùng chung tính một lần. Các lần tạo cùng lượt đo khấu trừ tiếp phần RAM đã cam kết. Khi bật Static/Hybrid, dùng managed Compose builder. Docker build trực tiếp và legacy build bị từ chối vì không xác minh được trần chung. Hybrid trì hoãn build khi High/Critical tối đa 90 giây và từ chối tạo container khi Critical. Thiếu số liệu, không còn ngân sách hoặc chạm sàn RAM có thể khiến thao tác bị từ chối ngay. Compose và GitOps dùng chung bước kiểm tra trước khi tạo workload.
 
-Portainer giữ chỗ cho thao tác tạo và triển khai đang chạy rồi nhả khóa trước thao tác Docker chậm. Lần kiểm tra kế tiếp đối chiếu phần đã xuất hiện trên Docker để tránh tính hai lần. Với luồng thay thế dừng bản cũ trước khi chạy bản mới, chỉ tính thêm RAM vượt mức đã cấp cho đúng replica đang chạy. Replica mới, đã dừng hoặc sai service không được hưởng phần trừ này. Khi vượt ngân sách, Portainer chặn tải mới và chỉ xét thay thế có thể xác nhận không tăng hạn mức hay số replica. Các điều kiện về độ mới của mẫu, mức tải và RAM khả dụng vẫn áp dụng. Nếu nhãn cấp phát sai, kiểm tra tên hoặc ID trong thông báo và tạo lại workload với cấu hình hợp lệ.
+Portainer giữ chỗ cho thao tác tạo và triển khai đang chạy rồi nhả khóa trước thao tác Docker chậm. Lần kiểm tra kế tiếp đối chiếu phần đã xuất hiện trên Docker để tránh tính hai lần. Với luồng thay thế dừng bản cũ trước khi chạy bản mới, chỉ khấu trừ phần RAM có thể xác minh của đúng replica đang chạy theo mục 15J.2. Replica mới, đã dừng hoặc sai service không được hưởng phần trừ này. Khi vượt ngân sách, Portainer chặn tải mới và chỉ xét thay thế có thể xác nhận không tăng hạn mức hay số replica. Các điều kiện về độ mới của mẫu, mức tải và RAM khả dụng vẫn áp dụng. Nếu nhãn cấp phát sai, kiểm tra tên hoặc ID trong thông báo và tạo lại workload với cấu hình hợp lệ.
 
 Trần áp dụng cho luồng đi qua Portainer Server này. Docker CLI bên ngoài, server khác, tiến trình ngoài Docker và ứng dụng cũ chưa đưa vào quản lý không nằm trong ngân sách. Container hệ thống do Portainer quản lý được loại khỏi điều chỉnh. Giới hạn ổ đĩa tĩnh và xoay log tiếp tục theo [chính sách chung](RUNTIME-LIMITS.md). Không có thao tác tự thu nhỏ volume hay xóa dữ liệu.
 
 ## 15E · Theo dõi và hoàn tác
 
-Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đề xuất và 64 sự kiện gần nhất. Đổi sang Observe Only sẽ dừng điều chỉnh và gỡ kiểm tra bổ sung cho các lần tạo sau. Docker giữ nguyên giá trị đã áp dụng. **Rollback** chuyển sang Observe Only và thử khôi phục các giá trị an toàn. Bộ điều khiển kiểm tra Docker trước và sau cập nhật, bỏ qua container đã thay đổi thủ công. Luôn giữ trần RAM đã tăng và giới hạn CPU bảo vệ. Chỉ khôi phục CPU lên mức gốc trong ngân sách khi mẫu còn mới và host bình thường. Docker bỏ qua cập nhật bằng 0 nên giá trị mặc định được biểu diễn bằng 1024 shares và tối thiểu 6 MiB reservation nếu đã thay đổi. Nếu có phần chưa an toàn để khôi phục, Portainer giữ bản ghi và hiển thị trạng thái chờ. Khi host đã hồi phục và còn ngân sách, kiểm tra **History** rồi bấm **Rollback** lần nữa. Observe Only không tự thực hiện phần còn lại.
+Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đề xuất và 64 sự kiện gần nhất. Đổi sang Observe Only sẽ dừng điều chỉnh và gỡ kiểm tra bổ sung cho các lần tạo sau. Docker giữ nguyên giá trị đã áp dụng. **Rollback** chuyển sang Observe Only và thử khôi phục các giá trị an toàn. Bộ điều khiển kiểm tra Docker trước và sau cập nhật, giữ nguyên những trường người vận hành đã sửa và chỉ hoàn tác quota CPU đã xác minh khi các trường khác thay đổi. Luôn giữ trần RAM đã tăng và giới hạn CPU bảo vệ. Chỉ khôi phục CPU lên mức gốc trong ngân sách khi mẫu còn mới và host bình thường. Docker bỏ qua cập nhật bằng 0 nên giá trị mặc định được biểu diễn bằng 1024 shares và tối thiểu 6 MiB reservation nếu đã thay đổi. Nếu có phần chưa an toàn để khôi phục, Portainer giữ bản ghi và hiển thị trạng thái chờ. Khi host đã hồi phục và còn ngân sách, kiểm tra **History** rồi bấm **Rollback** lần nữa. Observe Only không tự thực hiện phần còn lại.
 
 ## 15F · Kiểm thử
 
 - Chạy `go test ./api/docker/adaptive ./api/docker/runtimepolicy ./api/docker/client ./api/docker/resourcemetrics ./api/http/handler/endpoints ./api/http/proxy/factory/docker` và các test Compose trong CI. Chạy `pnpm vitest run app/react/docker/components/ResourceUsage` cho giao diện.
-- Fixture mô phỏng 150 container. Bộ điều khiển kiểm tra tối đa 48 workload và cập nhật tối đa 6 mỗi lượt. Nếu có hơn 48 container cũ được chọn nhận quản lý cùng lúc, thu hẹp rule hoặc tạo lại các workload để có nhãn cấp phát.
+- Fixture mô phỏng 150 container. Mỗi lượt thường kiểm tra tối đa 48 workload và có thể cập nhật tối đa 6. Khi có đúng 48 container cũ được nhận quản lý, bộ điều khiển kiểm tra thêm một workload khác theo vòng luân phiên nếu có. Nếu có hơn 48 container cũ được chọn nhận quản lý cùng lúc, thu hẹp rule hoặc tạo lại các workload để có nhãn cấp phát.
 - Trên host thử nghiệm, so sánh ID, giới hạn CPU/RAM, restart count trước và sau Observe Only. Kiểm tra qua Local và Agent, giao quyền đo lần lượt, xem mẫu sau hơn 30 giây. Chỉ kiểm thử tải Hybrid thực trên host có cgroup phù hợp, tách khỏi production. Theo dõi độ trễ, OOM và tải nền trước khi mở rộng.
 
 ## 15G · Vận hành sau nâng cấp
@@ -77,3 +77,40 @@ Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đ
 - **15I.2 · Recreate.** Thay đổi RAM hoặc CPU shares không làm mất mức CPU trước khi bị giảm tạm thời. Portainer so sánh `NanoCPUs`, `CPUQuota` và `CPUPeriod` với lần áp dụng đã xác nhận. Thay đổi thủ công các trường này được giữ trong phạm vi trần hiện tại. Nếu cần phục hồi nhưng chưa đủ điều kiện, Portainer từ chối thao tác trước khi dừng container cũ. Chờ host trở lại Normal và kiểm tra lại ngân sách trước khi thử lại.
 - **15I.3 · Kiểm thử.** Job **Check resource policy concurrency** chạy trên GitHub Actions khi tạo PR vào nhánh này, đẩy code lên nhánh hoặc đẩy tag phát hành. Có thể chạy lại bằng `CGO_ENABLED=1 go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m ./api/docker/adaptive ./api/docker/runtimepolicy ./api/docker/resourcemetrics ./api/docker/client`. Test đọc mẫu Agent và kiểm tra Recreate trước bước dừng container nằm trong job backend.
 - **15I.4 · Chuyển Local và Agent.** Khi hai kết nối trỏ đến cùng Docker daemon, dùng **Observe Only** để chuyển đầu mối đo. Kiểm tra cả hai màn hình cho cùng revision và thời điểm mẫu. Đợi lần đo tiếp theo theo chu kỳ đã chọn, tối thiểu 30 giây. Khi Rollback và Recreate cùng xử lý một container, Recreate có thể yêu cầu thử lại sau khi Rollback hoàn tất. Kiểm tra **History** và trạng thái hiện tại trước khi thử lại.
+
+## 15J · Bảo vệ host khi chuyển chế độ và thay workload
+
+### 15J.1 · Chờ triển khai hoàn tất
+
+Ở **Observe Only**, Server theo dõi thời gian thực hiện Compose, Recreate, tạo container và cập nhật hạn mức qua Docker proxy theo daemon. Local và Agent cùng daemon dùng chung thông tin này. Khi giới hạn chung tắt, bước theo dõi giữ nguyên cấu hình tài nguyên của workload. Nếu bật Static hoặc Hybrid trong lúc các thao tác chưa có ngân sách đang chạy, Portainer tạm dừng điều chỉnh và cấp phát mới. Sau khi thao tác cuối kết thúc, kể cả thất bại, cần mẫu RAM lấy sau thời điểm đó. Các lượt đã có giữ chỗ hợp lệ tiếp tục được tính vào ngân sách.
+
+Nên chờ dịch vụ khởi động ổn định và hoàn tất mọi lần deploy trước khi đổi chế độ. Trạng thái các thao tác và ngân sách khởi động nằm trong bộ nhớ của Server. Khi khởi động lại, Server chờ mẫu mới nhưng không thể khôi phục tiến độ các thao tác bên ngoài hoặc đã mất kết nối từ lần chạy trước.
+
+### 15J.2 · RAM khi thay thế và khởi động
+
+- Nhãn cấp phát giữ ngân sách tổng. Khi thay replica, phần RAM được khấu trừ tối đa bằng giá trị nhỏ nhất giữa nhãn hoặc ngân sách đã nhận quản lý, trần RAM Docker hiện tại và số byte bộ nhớ ẩn danh đang cư trú trong RAM. File cache có thể thu hồi đã góp vào MemAvailable nên bị loại khỏi phần trừ.
+- Portainer dùng Docker Inspect và thống kê một lần cho tối đa 48 replica liên quan, với thời hạn chung 3 giây. Nếu thiếu số liệu hoặc replica vừa khởi động sau mẫu RAM thì cần đủ dung lượng cho phần thay mới chưa xác minh. Khi đã vượt ngân sách, Portainer còn phải xác nhận trần cũ trước khi cho thay thế. Kiểm tra diễn ra trước khi dừng container.
+- Trong hai phút sau khi hoàn tất triển khai hoặc tăng trần RAM thủ công, hệ thống giới hạn dung lượng dành cho cấp phát mới theo phần còn lại sau cam kết. Nếu RAM đo được thấp hơn thì lấy số thấp hơn. Một mẫu mới sau khoảng thời gian này mới gỡ trần tạm. Ví dụ, nếu trước khi thay thế còn 2.400 MiB, đã khấu trừ đầy đủ replica cũ và cần dự phòng 2.000 MiB, hệ thống chỉ cho cấp thêm 400 MiB dù lúc khởi động ứng dụng báo trống 3.300 MiB.
+- Ứng dụng có thể tăng tải lâu hơn hai phút. Cần tính dự phòng cho bộ nhớ hệ điều hành, ứng dụng chưa quản lý và tải nền. Theo dõi MemAvailable, PSI, OOM và thời gian phản hồi khi thử tải.
+
+### 15J.3 · Điều chỉnh thủ công
+
+Với Static hoặc Hybrid, tăng trần CPU hay RAM của container có nhãn yêu cầu mẫu Normal đủ mới, đúng trần hiện tại và còn dung lượng sau khi trừ dự phòng, các lượt deploy và builder. Khi đang thay chính workload đó, chờ hết lượt triển khai rồi thử lại. Giảm giới hạn, đặt trần CPU hữu hạn đầu tiên hợp lệ và sửa reservation không làm tăng trần cứng vẫn được kiểm tra riêng. Tránh hạ trần RAM dưới mức sử dụng. Các cơ chế này áp dụng cho yêu cầu đi qua Portainer Server này.
+
+### 15J.4 · Phục hồi CPU khi mất phản hồi
+
+Nếu Docker đã áp quota nhưng mất phản hồi, Server so sánh chính xác ba trường CPU với thao tác đang chờ. Nếu người vận hành đã sửa RAM hoặc CPU shares, Server giữ nguyên các chỉnh sửa đó và chờ **Rollback** rõ ràng để phục hồi CPU trong ngân sách. Recreate vẫn đối chiếu quota và điều kiện hiện hành trước khi dừng workload. Kiểm tra **History** và trần Docker thực tế sau khi hoàn tác.
+
+### 15J.5 · Chu kỳ đo và phạm vi kiểm tra
+
+Đổi interval trên cùng đầu mối sẽ tính lần đo kế tiếp từ thời điểm hoàn tất lượt trước với interval mới, tối thiểu 30 giây. Sau khi lưu chính sách, việc nâng CPU khi Rollback cần mẫu Normal theo cấu hình mới. Khi có đúng 48 container được nhận quản lý, một vị trí bổ sung dành cho workload còn lại theo vòng luân phiên. Giới hạn 6 cập nhật trong một lượt được giữ nguyên.
+
+### 15J.6 · Kiểm thử trên Docker Linux biệt lập
+
+CI dùng một container Alpine tạm, giới hạn 0,1 CPU và 64 MiB, tắt mạng và mô phỏng tín hiệu tải trong bộ điều khiển kiểm thử. Kiểm tra thay đổi quota xuống 0,09 CPU rồi Rollback, thời điểm khởi động và số lần restart. Trên cgroup v2 còn đối chiếu trực tiếp cpu.max và memory.max. Trên host thử riêng đã có image Alpine, chạy từ thư mục gốc của repo với Docker CLI và Docker SDK trỏ cùng daemon.
+
+```sh
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=2m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+```
+
+Bài kiểm tra bỏ qua nếu thiếu biến môi trường hoặc Docker local không hỗ trợ áp trần. CI yêu cầu daemon hỗ trợ. Bài kiểm tra không thay đổi chế độ của Portainer Server đang chạy.
