@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,17 @@ import (
 // Use an isolated Docker host. The proxy cancels the Stop call while
 // Docker continues shutting down the disposable Alpine process.
 func TestRecreateDockerDelayedStop(t *testing.T) {
+	testRecreateEngine(t, false)
+}
+
+// The proxy delivers the first Inspect only after a real restart of the
+// disposable container. Recreate must detect drift without sending Stop.
+func TestRecreateDockerRestartBeforeStop(t *testing.T) {
+	testRecreateEngine(t, true)
+}
+
+func testRecreateEngine(t *testing.T, restart bool) {
+	t.Helper()
 	image := os.Getenv("PORTAINER_TEST_HYBRID_IMAGE")
 	if image == "" {
 		t.Skip("requires an isolated Docker host with an Alpine test image")
@@ -43,6 +55,10 @@ func TestRecreateDockerDelayedStop(t *testing.T) {
 	cfg := &container.Config{
 		Image: image, User: "65534:65534", StopTimeout: &stop,
 		Cmd: []string{"sh", "-c", "trap 'sleep 16; exit 0' TERM; echo ready; while true; do sleep 1; done"},
+	}
+	if restart {
+		cfg.Cmd = []string{"sh", "-c", "echo ready; exec sleep 480"}
+		stop = 1
 	}
 	h := &container.HostConfig{NetworkMode: "none", ReadonlyRootfs: true, Resources: container.Resources{Memory: 64 << 20, NanoCPUs: 500000000}}
 	old, err := engine.ContainerCreate(ctx, cfg, h, nil, nil, "stop-"+uuid.NewString())
@@ -78,7 +94,21 @@ func TestRecreateDockerDelayedStop(t *testing.T) {
 		w.WriteHeader(http.StatusGatewayTimeout)
 		_, _ = w.Write([]byte(`{"message":"Stop timed out at proxy"}`))
 	}
+	var injected, mutation atomic.Bool
+	if restart {
+		proxy.ModifyResponse = func(res *http.Response) error {
+			if res.StatusCode == http.StatusOK && strings.HasSuffix(res.Request.URL.Path, "/containers/"+old.ID+"/json") && injected.CompareAndSwap(false, true) {
+				return engine.ContainerRestart(ctx, old.ID, container.StopOptions{Timeout: &stop})
+			}
+			return nil
+		}
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if restart && r.Method != http.MethodGet && r.Method != http.MethodHead {
+			mutation.Store(true)
+			http.Error(w, "unexpected Recreate mutation", http.StatusConflict)
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/stop") {
 			short, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
@@ -91,15 +121,25 @@ func TestRecreateDockerDelayedStop(t *testing.T) {
 	ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 	started := time.Now()
 	_, err = svc.Recreate(ctx, ep, old.ID, false, "", "")
-	require.ErrorContains(t, err, "stop container error")
-	require.ErrorContains(t, err, "Stop timed out at proxy")
+	if restart {
+		require.True(t, injected.Load())
+		require.False(t, mutation.Load())
+		require.ErrorContains(t, err, "changed before Stop")
+	} else {
+		require.ErrorContains(t, err, "stop container error")
+		require.ErrorContains(t, err, "Stop timed out at proxy")
+	}
 	require.NotContains(t, err.Error(), "recovery pending")
 	after, err := engine.ContainerInspect(ctx, old.ID)
 	require.NoError(t, err)
 	require.True(t, after.State.Running)
 	require.Equal(t, before.ID, after.ID)
 	require.Equal(t, before.Name, after.Name)
-	require.NotEqual(t, before.State.StartedAt, after.State.StartedAt, "must observe the delayed stop and restart the original")
+	require.NotEqual(t, before.State.StartedAt, after.State.StartedAt)
 	require.Equal(t, before.HostConfig.Resources, after.HostConfig.Resources)
+	if restart {
+		t.Log("Detected restart before Stop. Zero Recreate mutations, original name, ID and limits preserved")
+		return
+	}
 	t.Logf("Confirmed delayed Stop and restored the original ID after %s", time.Since(started))
 }

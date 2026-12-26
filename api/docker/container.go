@@ -29,6 +29,7 @@ type CPURecovery interface {
 }
 
 type ContainerService struct {
+	linksReady  chan struct{}
 	CPURecovery CPURecovery
 	factory     *dockerclient.ClientFactory
 	dataStore   dataservices.DataStore
@@ -36,8 +37,9 @@ type ContainerService struct {
 
 func NewContainerService(factory *dockerclient.ClientFactory, dataStore dataservices.DataStore) *ContainerService {
 	return &ContainerService{
-		factory:   factory,
-		dataStore: dataStore,
+		linksReady: make(chan struct{}, 1),
+		factory:    factory,
+		dataStore:  dataStore,
 	}
 }
 
@@ -99,12 +101,18 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	if container.ContainerJSONBase == nil || container.ID == "" || container.Name == "" || container.State == nil || container.Config == nil || container.HostConfig == nil || container.NetworkSettings == nil {
 		return nil, errors.New("cannot verify the container identity and network configuration before recreation")
 	}
+	// Docker deletes --rm containers on Stop, making rollback impossible.
+	if container.HostConfig.AutoRemove {
+		return nil, errors.New("cannot recreate an auto-remove container safely. Aborted before Stop")
+	}
 	for _, net := range container.NetworkSettings.Networks {
 		if net == nil {
 			return nil, errors.New("cannot verify the attached networks before recreation")
 		}
 	}
 	containerId = container.ID
+	original := container
+	container = recreateInput(original)
 
 	log.Debug().Str("image", container.Config.Image).Msg("starting to parse image")
 	img, err := images.ParseImage(images.ParseImageOptions{
@@ -153,7 +161,7 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 		if admission != nil && !admission.TrackingOnly() {
 			admission.ReplaceContainer(container.ID, container.HostConfig)
-			admission.SetRecreateEndpoint(int(endpoint.ID))
+			admission.SetRecreateEndpoint(endpoint.ID)
 			admission.SetOriginalNetworks(container.NetworkSettings)
 			admission.ReserveRollbackMemory(container.State != nil && container.State.Running, container.HostConfig)
 			if baseline > 0 {
@@ -177,18 +185,25 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
-	// Install recovery before Stop. A lost response may still mean Docker
-	// applied a change. Reconcile by ID before restarting either workload.
-	op := recreateOperation{cli: cli, admission: admission, original: container, detached: map[string]*network.EndpointSettings{}}
-	if admission != nil {
-		if err := admission.VerifyBeforeStop(container.State.StartedAt); err != nil {
-			return nil, err
-		}
+	op := recreateOperation{cli: cli, admission: admission, original: original, detached: map[string]*network.EndpointSettings{}}
+	if err := op.beforeStop(ctx); err != nil {
+		admission.CompleteRestore()
+		return nil, err
+	}
+	stopErr := cli.ContainerStop(ctx, containerId, dockercontainer.StopOptions{})
+	if stopErr != nil && !uncertainStop(stopErr) {
+		// An explicit refusal cannot stop the workload. Do not run rollback
+		// against a container an operator might have stopped independently.
+		admission.CompleteRestore()
+		return nil, errors.Wrap(stopErr, "stop container error")
 	}
 	defer op.rollbackOnError(ctx, &retErr)
-	if err := cli.ContainerStop(ctx, containerId, dockercontainer.StopOptions{}); err != nil {
-		op.stopUncertain = op.original.State.Running && uncertainStop(err)
-		return nil, errors.Wrap(err, "stop container error")
+	if stopErr != nil {
+		op.stopUncertain = op.original.State.Running
+		return nil, errors.Wrap(stopErr, "stop container error")
+	}
+	if err := op.confirmStop(ctx); err != nil {
+		return nil, err
 	}
 
 	// 3. rename the current container
@@ -281,19 +296,29 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 	}
 
-	item, startErr := op.start(ctx)
+	item, startErr := op.start(ctx, container.HostConfig)
 	// Persist the handoff before Admission.Close settles the recovery journal.
 	// The daemon may have confirmed Start and removal even when the final
 	// inspect response is lost. Never transfer on an ambiguous Start.
 	var handoff *RecreateHandoffError
 	if startErr != nil && !errors.As(startErr, &handoff) {
+		if op.started {
+			if queueErr := c.retryRecreateHandoff(endpoint, nodeName, &op); queueErr != nil {
+				return nil, errors.Wrap(queueErr, startErr.Error())
+			}
+		}
 		return nil, startErr
 	}
 	if endpoint.ID > 0 && c.dataStore != nil {
 		if err := TransferRecreatedContainer(c.dataStore.Connection(), endpoint.ID, containerId, op.newID); err != nil {
-			return nil, errors.Wrap(err, op.pending("cannot transfer webhook and resource control").Error())
+			pending := op.pending("cannot transfer webhook and resource control")
+			if queueErr := c.retryRecreateHandoff(endpoint, nodeName, &op); queueErr != nil {
+				return nil, errors.Wrap(queueErr, pending.Error())
+			}
+			return nil, errors.Wrap(err, pending.Error())
 		}
 	}
+	admission.CompleteHandoff()
 	return item, startErr
 }
 

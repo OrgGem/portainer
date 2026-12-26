@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
+	portainer "github.com/portainer/portainer/api"
 )
 
 // GateContext binds a deployment to the same daemon and policy that supplied
@@ -22,7 +23,7 @@ type GateContext struct {
 // Recovery is written before the first destructive step, so even a Server
 // restart cannot turn a renamed predecessor into an untracked running process.
 type Recovery struct {
-	EndpointID       int
+	EndpointID       portainer.EndpointID
 	OriginalNetworks string
 	Operation        string
 	OriginalID       string
@@ -32,6 +33,7 @@ type Recovery struct {
 	Adopted          bool
 	Reason           string
 	CleanupPending   bool
+	HandoffPending   bool
 	StopPending      bool
 	StoppingSince    string
 	At               time.Time
@@ -39,7 +41,7 @@ type Recovery struct {
 
 // SetRecreateEndpoint remembers the initiating alias, which can differ
 // from the endpoint that monitors this daemon.
-func (a *Admission) SetRecreateEndpoint(id int) {
+func (a *Admission) SetRecreateEndpoint(id portainer.EndpointID) {
 	if a != nil {
 		a.endpointID = id
 	}
@@ -82,7 +84,7 @@ func (r Recovery) NetworksRestored(settings *container.NetworkSettings) bool {
 func (a *Admission) recovery() Recovery {
 	r := Recovery{OriginalNetworks: a.originalNetworks, EndpointID: a.endpointID, Operation: a.operation,
 		OriginalID: a.plan.containerID, Name: a.plan.name, At: time.Now().UTC(),
-		CleanupPending: a.cleanupPending, StopPending: a.stopPending, StoppingSince: a.stoppingSince,
+		CleanupPending: a.cleanupPending, HandoffPending: a.handoffPending, StopPending: a.stopPending, StoppingSince: a.stoppingSince,
 		WasRunning: a.wasRunning, Adopted: a.plan.predecessor != nil, Reason: a.recoveryReason,
 	}
 	if a.published != nil {
@@ -97,7 +99,26 @@ func (a *Admission) recovery() Recovery {
 // VerifyBeforeStop records the original process before Docker can accept
 // Stop. A Server restart can otherwise hide a Stop that is still in flight.
 func (a *Admission) VerifyBeforeStop(startedAt string) error {
-	return a.verifyAndRecordReplacement(true, startedAt)
+	err := a.verifyAndRecordReplacement(true, startedAt)
+	if err != nil {
+		// No Stop request was sent. Keep the original allocation, but do
+		// not make a later independent exit look like a failed rollback.
+		a.CompleteRestore()
+	}
+	return err
+}
+
+// VerifyStopReady checks the host again after the final Docker read but
+// before dispatching Stop. The durable pre-Stop intent is already recorded.
+func (a *Admission) VerifyStopReady() error {
+	if a == nil || a.gate == nil {
+		return nil
+	}
+	if err := a.validateReplacement(); err != nil {
+		a.CompleteRestore()
+		return err
+	}
+	return nil
 }
 
 // VerifyReplacement checks the handoff again before starting the new ID.
@@ -121,11 +142,7 @@ func (a *Admission) verifyAndRecordReplacement(beforeStop bool, startedAt string
 	}
 	a.recorded = &r
 	// Lock contention or a slow journal write may outlive the host sample.
-	err := a.validateReplacement()
-	if err != nil && r.ReplacementID == "" {
-		a.CompleteRestore() // still before Stop
-	}
-	return err
+	return a.validateReplacement()
 }
 
 func (a *Admission) validateReplacement() error {
@@ -149,6 +166,7 @@ func (a *Admission) MarkRecoveryPending(replacementID, reason string) {
 		return
 	}
 	a.recoveryPending = true
+	a.cleanupPending = false
 	a.recoveryReason = reason
 	a.uncertainID = replacementID
 }
@@ -159,6 +177,35 @@ func (a *Admission) CompleteRestore() {
 	if a != nil {
 		a.restored = true
 	}
+}
+
+// MarkHandoffPending records a confirmed Start. Ambiguous starts must not
+// authorize moving metadata while the predecessor still exists.
+func (a *Admission) MarkHandoffPending() {
+	if a != nil {
+		a.handoffPending = true
+	}
+}
+
+func (a *Admission) CompleteHandoff() {
+	if a != nil {
+		a.handoffPending = false
+	}
+}
+
+// ProcessRestarted requires a new process after the ambiguous outcome. A
+// restart between the last inspection and Stop is not proof of completion.
+// StoppingSince is the old process start, retained for persisted records.
+func (r Recovery) ProcessRestarted(startedAt string) bool {
+	current, err := time.Parse(time.RFC3339Nano, startedAt)
+	if err != nil || r.At.IsZero() || !current.After(r.At) {
+		return false
+	}
+	if r.StoppingSince == "" {
+		return true
+	}
+	previous, err := time.Parse(time.RFC3339Nano, r.StoppingSince)
+	return err == nil && current.After(previous)
 }
 
 // MarkCleanupPending records a verified running replacement whose stopped
@@ -252,4 +299,10 @@ func ReplacementRevision(daemon, oldID, newID string) (int64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// JournalsRecreate reports whether a policy-owned durable journal will
+// reconcile this operation on a later inventory.
+func (a *Admission) JournalsRecreate() bool {
+	return a != nil && a.recorded != nil && a.gate != nil && a.gate.Record != nil
 }

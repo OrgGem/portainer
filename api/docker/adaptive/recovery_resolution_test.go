@@ -45,15 +45,20 @@ func simulateRecreate(t *testing.T, e *testEngine, h *host, outcome string) {
 		e.items[i].Names = []string{"/job"}
 		e.items[i].State = "running"
 		a.CompleteRestore()
-	case "replaced", "cleanup", "unknown":
+	case "replaced", "cleanup", "unknown", "handoff":
 		a.CommitReplacement("new")
 		require.NoError(t, a.VerifyReplacement())
 		require.False(t, h.Recoveries["job"].StopPending)
 		e.resources["new"] = cfg.Resources
 		newItem := container.Summary{ID: "new", Names: []string{"/job"}, State: "running", Labels: labels}
-		if outcome == "cleanup" {
+		if outcome == "cleanup" || outcome == "handoff" {
 			e.items = append(e.items, newItem)
-			a.MarkCleanupPending("new", "previous container is stopped but removal failed")
+			if outcome == "handoff" {
+				a.MarkHandoffPending()
+				a.MarkRecoveryPending("new", "cannot verify the original after Start")
+			} else {
+				a.MarkCleanupPending("new", "previous container is stopped but removal failed")
+			}
 		} else {
 			e.items[i] = newItem
 			if outcome == "unknown" {

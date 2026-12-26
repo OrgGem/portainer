@@ -65,8 +65,9 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
       )}
       {status.rollbackPending && (
         <p role="alert">
-          <strong>Rollback incomplete.</strong> Review History. Retry the
-          remaining adjustments after the next healthy host sample.
+          <strong>Rollback incomplete.</strong> Other workloads may already have
+          their limits restored. Check History for skipped workloads, resolve
+          pending recoveries and retry after a healthy host sample.
         </p>
       )}
       {available && (
@@ -120,10 +121,10 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
             container.
           </p>
           <p>
-            <strong>Before Recreate</strong> Portainer checks available RAM and
-            reserves capacity for rollback. If the policy changes before the
-            final check, retry with the latest settings. A policy save may need
-            to wait while the replacement starts.
+            <strong>Before Recreate</strong> Portainer checks the original
+            container again before stopping it. If its state or policy changes,
+            refresh and review the latest settings before retrying. Static and
+            Hybrid also check available RAM and reserve capacity for rollback.
           </p>
           <div className={styles.log}>
             <table className={common.table}>

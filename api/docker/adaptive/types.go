@@ -46,6 +46,8 @@ type Event struct {
 	Message string    `json:"message"`
 }
 type RecoveryStatus struct {
+	StopPending      bool   `json:"stopPending,omitempty"`
+	HandoffPending   bool   `json:"handoffPending,omitempty"`
 	Name             string `json:"name" binding:"required"`
 	OriginalID       string `json:"originalId" binding:"required"`
 	ReplacementID    string `json:"replacementId,omitempty"`

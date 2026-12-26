@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15M.6
+# Bảo vệ tài nguyên Docker host · Phase 15A–15N.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -218,3 +218,43 @@ PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -tim
 ```
 
 Trên host đang phục vụ, giữ **Observe Only**. Với Local và Agent cùng daemon, đối chiếu revision, đầu mối đo và thời điểm lấy mẫu sau ít nhất một chu kỳ. Kiểm tra CPU, RAM, dung lượng đĩa và các cảnh báo đang chờ trên cả hai màn hình. Không bật Hybrid khi Docker thiếu khả năng áp trần hoặc chưa xác minh được các lần khôi phục.
+
+## 15N · Giảm gián đoạn khi Recreate và giữ trần tài nguyên host
+
+### 15N.1 · Kiểm tra lại ngay trước Stop (R13)
+
+Recreate có thể mất thời gian pull image hoặc chờ cấp phát. Portainer giữ riêng dữ liệu ban đầu, ghi ý định dừng khi có nhật ký chính sách rồi đọc lại đúng ID Docker. Nếu tên, tiến trình, trạng thái, mạng, nhãn hoặc cấu hình tài nguyên đã thay đổi, thao tác kết thúc trước Stop. Hãy làm mới thông tin container và xem nguyên nhân trước khi thử lại. Container tự xóa khi dừng (`--rm`) bị từ chối vì không còn bản gốc để phục hồi.
+
+Docker xử lý Inspect và Stop thành hai lệnh riêng. Khi Stop thành công, Portainer kiểm tra lại ID, tên, trần tài nguyên và trạng thái đã dừng trước khi đổi tên. Nếu tiến trình vừa khởi động lại trong khoảng giữa hai lệnh, mốc tiến trình đã dừng được dùng khi khôi phục. Với cấp phát đang được kiểm soát, Portainer còn xác minh ID, tên, mã thao tác và giới hạn CPU/RAM thực tế của bản mới trước Start.
+
+### 15N.2 · Khi Docker còn giữ tên (R14)
+
+Nếu mất phản hồi Create, Portainer tra cứu tên rồi đối chiếu ID và mã thao tác. Chỉ dọn bản tạo dở được xác minh, không ép xóa container đang chạy. Khi tên tạm thời chưa dùng được, Portainer thử đổi tên lại tối đa 5 lần trong 8 giây, kiểm tra lại quyền sở hữu tên giữa các lần. Nếu tên thuộc container khác hoặc không xác nhận được mạng, hệ thống giữ trạng thái chờ. Không tự chạy bản gốc dưới tên tạm `-old`. Kiểm tra cả hai ID trước khi xử lý xung đột bằng tay.
+
+### 15N.3 · Stop bị từ chối và Stop chưa rõ kết quả (R15, R16)
+
+Nếu chưa gửi Stop hoặc Docker từ chối rõ ràng, Portainer kết thúc thao tác mà không tự Start. Một lần thoát độc lập về sau không tạo yêu cầu khôi phục giả. Với mất kết nối, lỗi máy chủ hay proxy hết hạn, Docker có thể vẫn đang dừng container. Portainer dành tối đa 25 giây để xác minh trong tổng thời gian khôi phục 30 giây. Hết thời gian vẫn chưa rõ kết quả thì giữ cảnh báo **Stop unconfirmed**.
+
+Trong nhật ký chính sách, `StoppingSince` là thời điểm bắt đầu tiến trình cũ. Khi xác minh một lần khởi động lại, `StartedAt` phải mới hơn cả mốc cũ nếu có và mốc ghi nhận kết quả chưa rõ. Cần đối chiếu cả trạng thái, tên, ID và mạng. Chỉ thấy tiến trình vẫn chạy hoặc đã chờ đủ lâu chưa chứng minh Stop kết thúc. Giữ đồng hồ Server và host Docker đồng bộ.
+
+### 15N.4 · Giữ ngân sách theo workload
+
+- **This workload only** giữ nguyên toàn bộ phần CPU và RAM đã cấp, kể cả khi container đang dừng hoặc khởi động lại liên tục. Nếu hai ID cùng tồn tại, bản cũ phải dừng đúng tên tạm và bản mới phải chạy đúng tên. Tính cả hai phần cấp phát. Không tự điều chỉnh những ID này.
+- **Host-wide** chặn cấp phát khi thiếu bằng chứng. Ví dụ gồm ID hoặc trạng thái không khớp, chưa xác minh mạng gốc, thiếu nhãn cấp phát cố định, trần CPU/RAM bằng 0 hoặc vượt phần đã cấp. Quy tắc Adopt đơn thuần không chứng minh được một trần cố định.
+- Trước khi cho workload khác tăng CPU, hệ thống xét mẫu tải mới, dung lượng dự phòng, RAM đang giữ và phần RAM vừa cam kết chưa phản ánh trong mẫu đo. Khoản cam kết này được tính cả khi rollback vừa chuyển sang Observe Only.
+
+### 15N.5 · Rollback từng phần và chuyển liên kết (R9, R12)
+
+Rollback chuyển chính sách về Observe Only trước. Các workload khác có thể phục hồi CPU trong ngân sách khi đủ bằng chứng. Nếu còn thay đổi chưa hoàn tất, kiểm tra **Rollback incomplete**, chờ mẫu mới, xử lý nguyên nhân rồi thử Rollback lại. Cờ khôi phục Recreate và kết quả Rollback là hai trạng thái riêng.
+
+Khi Start đã được xác nhận nhưng chưa chuyển xong quyền truy cập hoặc webhook, Portainer đối chiếu cặp ID ở lần đọc Docker tiếp theo. Bản cũ có thể đã mất hoặc còn dừng đúng tên tạm. Nếu cả hai đang chạy hoặc chưa rõ bản mới, hệ thống giữ nguyên liên kết. Chuyển liên kết không tự xóa bản cũ. Nếu không có nhật ký chính sách, Server lưu riêng tối đa 128 yêu cầu, xử lý luân phiên tối đa 3 yêu cầu mỗi lượt và nghỉ 30 giây sau lượt còn việc. Luồng này chỉ đọc Docker và cập nhật dữ liệu Portainer, có thể tiếp tục sau khi Server khởi động lại.
+
+### 15N.6 · Kiểm tra trên Local và Agent
+
+Mở **Monitoring → Resource management**. Đối chiếu **Pending recoveries**, phạm vi chặn, hai ID, trạng thái Stop và chuyển liên kết. API có thêm hai trường tùy chọn `stopPending` và `handoffPending` trên bản ghi phục hồi. Nếu Local và Agent cùng trỏ tới một Docker daemon, cần đối chiếu cùng revision và đầu mối đo sau ít nhất một chu kỳ. **Observe Only** không tự áp giới hạn. Người vận hành bấm Recreate vẫn có thể làm dịch vụ gián đoạn.
+
+Chỉ chạy nhóm kiểm thử Docker dưới đây trên daemon Linux cách ly có cgroup v2 và image thử đã tải sẵn. Các ca này dừng, khởi động lại và điều chỉnh CPU của container thử. CI kiểm tra cả trường hợp khởi động lại xen giữa hai lượt Inspect.
+
+```sh
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDocker(DelayedStop|RestartBeforeStop)|HybridDocker(Cgroup|Rollback))$' -v ./api/docker ./api/docker/adaptive
+```

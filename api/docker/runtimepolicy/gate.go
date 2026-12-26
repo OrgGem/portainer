@@ -451,9 +451,10 @@ func PendingMemory(daemonID string, sample time.Time) int64 {
 	for d := range registry.deployments[daemonID] {
 		held += d.heldMemory(sample)
 	}
-	g := registry.gates[daemonID]
-	if g != nil {
-		held += g.debt(sample)
+	// Rollback checks the last sample after suspending the admission gate.
+	// Keep metered charges until that sample reflects the committed work.
+	if account := accountFor(daemonID); account != nil {
+		held += account.debt(sample)
 	}
 	return held
 }

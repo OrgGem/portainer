@@ -214,6 +214,7 @@ func (server *Server) Start(ctx context.Context) error {
 
 	containerService := docker.NewContainerService(server.DockerClientFactory, server.DataStore)
 	containerService.CPURecovery = endpointHandler.Adaptive
+	go containerService.RunRecreateHandoffs(ctx)
 
 	var dockerHandler = dockerhandler.NewHandler(requestBouncer, server.AuthorizationService, server.DataStore, server.DockerClientFactory, containerService)
 

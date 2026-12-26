@@ -25,6 +25,9 @@ func (c *Controller) gateContext(id string, h *host, total int64) runtimepolicy.
 	revision, owner := h.Revision, h.Owner
 	meta := runtimepolicy.GateContext{Revision: revision, HeldIDs: h.heldIDs}
 	if c.memory != nil {
+		// A fresh read can reduce the planning balance, but cannot spend
+		// the amount set aside for an unresolved workload.
+		reserved := h.heldMiB << 20
 		meta.ReadMemory = func(ctx context.Context) (int64, error) {
 			ep, err := c.endpoint(owner)
 			if err != nil || !runtimepolicy.Eligible(ep) {
@@ -34,7 +37,7 @@ func (c *Controller) gateContext(id string, h *host, total int64) runtimepolicy.
 			if err != nil || m.Total <= 0 || m.Available < 0 || m.Available > m.Total || m.Total < total-total/20 || m.Total > total+total/20 {
 				return 0, errors.New("cannot verify host memory")
 			}
-			return m.Available, nil
+			return max(0, m.Available-reserved), nil
 		}
 	}
 	meta.Record = func(r runtimepolicy.Recovery) error {
@@ -105,7 +108,10 @@ func (h *host) recoveryStatus(daemon string) []RecoveryStatus {
 		if reason == "" {
 			reason = "Waiting for Docker to confirm the previous container identity"
 		}
-		result = append(result, RecoveryStatus{Name: r.Name, OriginalID: id, ReplacementID: r.ReplacementID, Reason: reason, BlocksAdmissions: enforcing(h.Policy) && !h.heldIDs[id]})
+		result = append(result, RecoveryStatus{
+			Name: r.Name, OriginalID: id, ReplacementID: r.ReplacementID, Reason: reason,
+			StopPending: r.StopPending, HandoffPending: r.HandoffPending, BlocksAdmissions: enforcing(h.Policy) && !h.heldIDs[id],
+		})
 	}
 	return result
 }
@@ -148,50 +154,73 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 			unresolved = fmt.Errorf("%w for %s. Waiting for a fresh Docker inventory", errRecovery, r.Name)
 			continue
 		}
+		if receipt, ok := volatile[id]; r.OriginalID != id || ok && receipt.Operation != r.Operation {
+			unresolved = fmt.Errorf("%w for %s. Recovery records do not match", errRecovery, r.Name)
+			continue
+		}
 		old, exists := items[id]
 		replacement, other := items[r.ReplacementID]
-		if exists {
-			if r.CleanupPending && other && names[r.Name] == r.ReplacementID && names[r.Name+"-old"] == id && old.State == "exited" && replacement.State == "running" {
-				// Both immutable labels are charged by inventory, even for
-				// the stopped ID. Hold both RAM ceilings against MemAvailable
-				// as well. With no finite proof, leave the host gate closed.
-				memory, ok := snapshot.cleanupCost(old, replacement, inspect)
-				if ok && memory <= snapshot.info.MemTotal>>20-heldMiB {
-					held[id], held[r.ReplacementID] = true, true
-					heldMiB += memory
-					continue
-				}
+		switch {
+		case exists && other:
+			if (!r.CleanupPending && !r.HandoffPending) || id == r.ReplacementID ||
+				names[r.Name] != r.ReplacementID || names[r.Name+"-old"] != id ||
+				old.State != "exited" || replacement.State != "running" {
+				unresolved = fmt.Errorf("%w for %s. Check both container IDs and running states", errRecovery, r.Name)
+				continue
+			}
+			previous, oldErr := inspect(id)
+			next, newErr := inspect(r.ReplacementID)
+			if oldErr != nil || newErr != nil || !matchesContainer(previous, id, "/"+r.Name+"-old", false) ||
+				!matchesContainer(next, r.ReplacementID, "/"+r.Name, true) {
+				unresolved = fmt.Errorf("%w for %s. Cannot verify both container identities", errRecovery, r.Name)
+				continue
+			}
+			if r.HandoffPending && !snapshot.linkPair(h, r) {
+				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
+				continue
+			}
+			oldMiB, newMiB := snapshot.reservedMiB(old, previous), snapshot.reservedMiB(replacement, next)
+			if oldMiB == 0 || newMiB == 0 || oldMiB+newMiB > snapshot.info.MemTotal>>20-heldMiB {
+				unresolved = fmt.Errorf("%w for %s. Cannot confirm finite allocations for both IDs", errRecovery, r.Name)
+				continue
+			}
+			held[id], held[r.ReplacementID] = true, true
+			heldMiB += oldMiB + newMiB
+			continue
+		case exists:
+			if names[r.Name] != id {
+				unresolved = fmt.Errorf("%w for %s (%s). Check both container IDs and restore the original name", errRecovery, r.Name, id[:min(12, len(id))])
+				continue
 			}
 			if r.Adopted && enforcing(h.Policy) && old.State == "running" && !h.Policy.RuleFor(r.Name, old.Labels["com.docker.compose.project"], old.Labels["com.docker.compose.service"]).Adopt {
 				unresolved = fmt.Errorf("%w for %s. Restore the adoption rule for the original container before resuming", errRecovery, r.Name)
 				continue
 			}
-			if names[r.Name] != id || other || r.WasRunning && old.State != "running" {
-				unresolved = fmt.Errorf("%w for %s (%s). Check both container IDs, restore the original name or finish removing the old container", errRecovery, r.Name, id[:min(12, len(id))])
-				continue
-			}
-			if r.StopPending || r.OriginalNetworks != "" {
-				// Docker continues Stop even after a client disconnect.
-				// Seeing the same process running cannot confirm rollback.
+			if r.StopPending || r.OriginalNetworks != "" || r.WasRunning && old.State != "running" {
 				item, err := inspect(id)
-				if err != nil || !matchesContainer(item, id, "/"+r.Name, r.WasRunning) || !r.NetworksRestored(item.NetworkSettings) {
+				if err != nil || !matchesOriginal(old, item, r) {
 					unresolved = fmt.Errorf("%w for %s. Verify the original container state and network attachments", errRecovery, r.Name)
 					continue
 				}
-				if r.StopPending && !restarted(r, item.State.StartedAt) {
-					unresolved = fmt.Errorf("%w for %s. Confirm that the previous stop completed and restart the original when safe", errRecovery, r.Name)
+				if old.State != "running" && r.WasRunning || r.StopPending && !r.ProcessRestarted(item.State.StartedAt) {
+					// Do not acknowledge the receipt. A Stop can still complete
+					// after a timeout. Hold the full immutable allocation even
+					// while the workload is stopped or repeatedly restarting.
+					memory := snapshot.reservedMiB(old, item)
+					if r.Adopted || memory == 0 || memory > snapshot.info.MemTotal>>20-heldMiB {
+						unresolved = fmt.Errorf("%w for %s. Cannot confirm a bounded original workload. Verify the previous stop and restart when safe", errRecovery, r.Name)
+						continue
+					}
+					held[id] = true
+					heldMiB += memory
 					continue
 				}
 			}
-		} else if other {
-			owner := h.Owner
-			if r.EndpointID > 0 {
-				owner = portainer.EndpointID(r.EndpointID)
-			}
+		case other:
 			item, err := inspect(r.ReplacementID)
 			if replacement.State != "running" || names[r.Name] != r.ReplacementID || err != nil ||
 				!matchesContainer(item, r.ReplacementID, "/"+r.Name, true) ||
-				snapshot.handoff != nil && snapshot.handoff(owner, id, r.ReplacementID) != nil {
+				(!r.CleanupPending || r.HandoffPending) && !snapshot.transfer(h.Owner, r) {
 				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
 				continue
 			}
@@ -211,46 +240,72 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 }
 
 func matchesContainer(item container.InspectResponse, id, name string, wantRunning bool) bool {
+	state := "exited"
+	if wantRunning {
+		state = "running"
+	}
 	return item.ContainerJSONBase != nil && item.ID == id && item.Name == name &&
-		item.State != nil && !item.State.Dead && !item.State.Restarting && !item.State.Paused && item.State.Running == wantRunning
+		item.State != nil && !item.State.Dead && !item.State.Restarting && !item.State.Paused && item.State.Running == wantRunning &&
+		(item.State.Status == "" || item.State.Status == state)
 }
 
-func restarted(r runtimepolicy.Recovery, now string) bool {
-	before := r.StoppingSince
-	if before == "" && !r.At.IsZero() {
-		// Without the pre-Stop timestamp, require a process demonstrably
-		// newer than the pending receipt. A running flag alone is unsafe.
-		before = r.At.Format(time.RFC3339Nano)
+// A restarting container can be accounted for without being considered
+// restored. Require the same state in List and Inspect, including the flags.
+func matchesOriginal(old container.Summary, item container.InspectResponse, r runtimepolicy.Recovery) bool {
+	if item.ContainerJSONBase == nil || item.ID != r.OriginalID || item.Name != "/"+r.Name ||
+		item.State == nil || item.State.Paused || item.State.Dead || !r.NetworksRestored(item.NetworkSettings) ||
+		item.State.Status != "" && item.State.Status != old.State {
+		return false
 	}
-	prev, err := time.Parse(time.RFC3339Nano, before)
-	next, nextErr := time.Parse(time.RFC3339Nano, now)
-	return err == nil && nextErr == nil && next.After(prev)
+	switch old.State {
+	case "running":
+		return r.WasRunning && item.State.Running && !item.State.Restarting
+	case "restarting":
+		return r.WasRunning && item.State.Restarting && item.State.Running
+	case "exited", "created":
+		return !item.State.Restarting && !item.State.Running
+	}
+	return false
 }
 
-// Only narrow a cleanup hold if both identities, names, states and
-// effective ceilings agree with the immutable reservations. A failed or
-// conflicting read never releases host capacity.
-func (s workloadSnapshot) cleanupCost(old, replacement container.Summary, inspect func(string) (container.InspectResponse, error)) (int64, bool) {
-	var total int64
-	for _, item := range []container.Summary{old, replacement} {
-		cpu, mem, err := runtimepolicy.ReadAllocation(item, s.info)
-		if err != nil || cpu <= 0 || mem <= 0 {
-			return 0, false
-		}
-		data, err := inspect(item.ID)
-		if err != nil || len(item.Names) == 0 ||
-			!matchesContainer(data, item.ID, item.Names[0], item.ID == replacement.ID) ||
-			data.HostConfig == nil || data.Config == nil || data.Config.Labels[runtimepolicy.Label] != item.Labels[runtimepolicy.Label] {
-			return 0, false
-		}
-		limits := LimitsFrom(data.HostConfig)
-		actual, err := runtimepolicy.CPUCeiling(limits.NanoCPUs, limits.CPUQuota, limits.CPUPeriod)
-		if err != nil || actual <= 0 || actual > cpu || limits.Memory <= 0 || limits.Memory > mem {
-			return 0, false
-		}
-		total += toMiB(mem)
+// Persist a verified transfer separately from cleanup. A datastore error
+// leaves HandoffPending set so that the next fresh inventory can retry.
+func (s workloadSnapshot) linkPair(h *host, r runtimepolicy.Recovery) bool {
+	if !s.transfer(h.Owner, r) {
+		return false
 	}
-	return total, true
+	r.HandoffPending, r.CleanupPending = false, true
+	r.Reason = "Resource links transferred. Verify the replacement before removing the stopped original"
+	if h.Recoveries == nil {
+		h.Recoveries = make(map[string]runtimepolicy.Recovery)
+	}
+	h.Recoveries[r.OriginalID] = r
+	h.event(r.Name, "linked", r.Reason)
+	return true
+}
+
+func (s workloadSnapshot) transfer(owner portainer.EndpointID, r runtimepolicy.Recovery) bool {
+	if r.EndpointID > 0 {
+		owner = portainer.EndpointID(r.EndpointID)
+	}
+	return s.handoff != nil && s.handoff(owner, r.OriginalID, r.ReplacementID) == nil
+}
+
+// Inventory charges every immutable allocation, including stopped IDs. Its
+// full RAM amount must also fit within the free-memory hold. Zero means that
+// labels or effective limits cannot prove safe isolation from other workloads.
+func (s workloadSnapshot) reservedMiB(item container.Summary, data container.InspectResponse) int64 {
+	cpu, mem, err := runtimepolicy.ReadAllocation(item, s.info)
+	if err != nil || cpu <= 0 || mem <= 0 || data.HostConfig == nil || data.Config == nil ||
+		data.Config.Labels[runtimepolicy.Label] != item.Labels[runtimepolicy.Label] {
+		return 0
+	}
+	limits := LimitsFrom(data.HostConfig)
+	actual, err := runtimepolicy.CPUCeiling(limits.NanoCPUs, limits.CPUQuota, limits.CPUPeriod)
+	if err != nil || actual <= 0 || actual > cpu || limits.Memory <= 0 || limits.Memory > mem {
+		return 0
+	}
+	return toMiB(mem)
 }
 
 // The final pre-Start check records both IDs while holding h.mu. Until

@@ -85,6 +85,9 @@ async function setup(status: Partial<Status> = {}) {
 test('preselects the linked project, allows explicit service rules in Observe Only and saves one revision', async () => {
   const { user, writes, save } = await setup();
   expect(screen.getByRole('radio', { name: 'Observe Only' })).toBeChecked();
+  expect(
+    screen.getByText(/Recreate can still stop a container in Observe Only/)
+  ).toBeVisible();
   expect(screen.getByRole('combobox', { name: 'Workload' })).toHaveValue(
     'store'
   );
@@ -395,6 +398,11 @@ test('shows recovery scope and immutable container links from structured records
   const notice = screen.getByRole('region', { name: 'Recreate recovery' });
   expect(notice).toHaveTextContent('Host-wide · New allocations paused');
   expect(notice).toHaveTextContent('This workload only');
+  expect(notice).toHaveTextContent(
+    'Pausing new allocations does not stop running services.'
+  );
+  expect(notice).not.toHaveTextContent('Stop unconfirmed.');
+  expect(notice).not.toHaveTextContent('Access and webhook transfer pending.');
   expect(notice).toHaveTextContent('Previous state unknown');
   expect(notice).toHaveTextContent('Waiting for network confirmation');
   expect(screen.getByText('Original · 0123456789ab')).toHaveAttribute(
@@ -423,36 +431,76 @@ test('does not infer a recovery warning from old message text when records are e
   expect(screen.queryByText(/Keep only one running/)).toBeNull();
 });
 
-test.each([true, false])(
-  'uses the explicit rollback outcome after HTTP success with rollbackPending=%s',
-  async (rollbackPending) => {
-    const { user } = await setup({
-      policy: { ...mockStatus.policy, mode: 'hybrid' },
-      canRollback: true,
-    });
-    const updated = {
-      ...mockStatus,
-      revision: 8,
-      rollbackPending,
-      recoveries: [],
-    };
-    server.use(
-      http.post(`${url}/rollback`, () => HttpResponse.json(updated)),
-      http.get(url, () => HttpResponse.json(updated))
-    );
-    vi.mocked(confirm).mockResolvedValueOnce(true);
-    await user.click(screen.getByText('Roll back adjustments'));
-    expect(await screen.findByText('Revision 8')).toBeVisible();
-    if (rollbackPending) {
-      expect(await screen.findByText('Rollback incomplete.')).toBeVisible();
-      expect(screen.queryByText(/Rollback complete/)).toBeNull();
-      await user.click(screen.getByText('Collapse'));
-      expect(screen.getByText('Rollback pending')).toBeVisible();
-    } else {
-      expect(
-        await screen.findByText('Rollback complete · Observe Only')
-      ).toBeVisible();
-      expect(screen.queryByText(/Rollback incomplete/)).toBeNull();
-    }
-  }
-);
+test('explains unconfirmed stops and delayed transfers on the affected workloads without making changes', async () => {
+  const { writes } = await setup({
+    recoveries: [
+      {
+        name: 'worker',
+        originalId: '1111',
+        reason: 'Checking original process',
+        blocksAdmissions: false,
+        stopPending: true,
+      },
+      {
+        name: 'queue',
+        originalId: '2222',
+        replacementId: '3333',
+        reason: 'Waiting for verification',
+        blocksAdmissions: false,
+        handoffPending: true,
+      },
+    ],
+  });
+
+  const [worker, queue] = screen.getAllByRole('listitem');
+  expect(worker).toHaveTextContent('worker');
+  expect(worker).toHaveTextContent('Stop unconfirmed.');
+  expect(worker).toHaveTextContent(/process start time/);
+  expect(worker).not.toHaveTextContent('Access and webhook transfer pending.');
+  expect(queue).toHaveTextContent('queue');
+  expect(queue).toHaveTextContent('Access and webhook transfer pending.');
+  expect(queue).toHaveTextContent(/replacement is healthy/);
+  expect(queue).not.toHaveTextContent('Stop unconfirmed.');
+  expect(screen.queryByText(/Pausing new allocations/)).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+async function submitRollback(rollbackPending: boolean) {
+  const { user } = await setup({
+    policy: { ...mockStatus.policy, mode: 'hybrid' },
+    canRollback: true,
+  });
+  const updated = {
+    ...mockStatus,
+    revision: 8,
+    rollbackPending,
+    canRollback: rollbackPending,
+    recoveries: [],
+  };
+  server.use(
+    http.post(`${url}/rollback`, () => HttpResponse.json(updated)),
+    http.get(url, () => HttpResponse.json(updated))
+  );
+  vi.mocked(confirm).mockResolvedValueOnce(true);
+  await user.click(screen.getByText('Roll back adjustments'));
+  expect(await screen.findByText('Revision 8')).toBeVisible();
+  return user;
+}
+
+test('shows a partial rollback after HTTP success and keeps remaining work visible when collapsed', async () => {
+  const user = await submitRollback(true);
+  expect(await screen.findByText('Rollback incomplete.')).toBeVisible();
+  expect(screen.getByText(/Other workloads may already/)).toBeVisible();
+  expect(screen.queryByText(/Rollback complete/)).toBeNull();
+  await user.click(screen.getByText('Collapse'));
+  expect(screen.getByText('Rollback pending')).toBeVisible();
+});
+
+test('shows a completed rollback when the server confirms no pending work', async () => {
+  await submitRollback(false);
+  expect(
+    await screen.findByText('Rollback complete · Observe Only')
+  ).toBeVisible();
+  expect(screen.queryByText(/Rollback incomplete/)).toBeNull();
+  expect(screen.queryByText('Roll back adjustments')).toBeNull();
+});

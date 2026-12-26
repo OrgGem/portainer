@@ -16,9 +16,12 @@ export function RecoveryNotice({ recoveries, endpointId }: Props) {
       <p role="alert">
         <strong>Recreate recovery pending</strong>
         <br />
-        Check the container IDs, running state and network connections before
-        retrying. Verify which instance should serve traffic to avoid running
-        two copies.
+        Before retrying, check both container IDs, network connections and
+        service health. Confirm which instance should serve traffic to avoid
+        running two copies.
+        {recoveries.some((item) => item.blocksAdmissions) && (
+          <> Pausing new allocations does not stop running services.</>
+        )}
       </p>
       <ul className={styles.recoveryList}>
         {recoveries.map((item) => (
@@ -32,6 +35,20 @@ export function RecoveryNotice({ recoveries, endpointId }: Props) {
               </span>
             </div>
             <div>{item.reason}</div>
+            {item.stopPending && (
+              <div>
+                <strong>Stop unconfirmed.</strong> Docker may still stop the
+                original container. Check Docker events and the process start
+                time before attempting a restart.
+              </div>
+            )}
+            {item.handoffPending && (
+              <div>
+                <strong>Access and webhook transfer pending.</strong> Verify the
+                original has stopped and the replacement is healthy. Check
+                permissions and the webhook target before redeploying.
+              </div>
+            )}
             <div className={common.tools}>
               <ContainerLink
                 endpointId={endpointId}

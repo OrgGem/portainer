@@ -38,6 +38,7 @@ type recreateOperation struct {
 	stopUncertain bool
 	newID         string
 	keepNew       bool
+	started       bool
 }
 
 // A disconnect from the caller or Agent does not establish whether the
@@ -72,7 +73,7 @@ func (op *recreateOperation) inspect(ctx context.Context, id string) (container.
 	return item, nil
 }
 
-func (op *recreateOperation) start(ctx context.Context) (*container.InspectResponse, error) {
+func (op *recreateOperation) start(ctx context.Context, planned *container.HostConfig) (*container.InspectResponse, error) {
 	// An operator or restart policy may have brought the original back.
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	old, err := op.inspect(check, op.original.ID)
@@ -81,6 +82,18 @@ func (op *recreateOperation) start(ctx context.Context) (*container.InspectRespo
 		return nil, errors.New("cannot confirm the previous container is stopped")
 	}
 	if op.admission != nil {
+		// Network attachment can outlast an external update to the new ID.
+		// Never start a replacement outside the reservation we made for it.
+		if !op.admission.TrackingOnly() {
+			check, cancel := context.WithTimeout(ctx, 10*time.Second)
+			next, err := op.inspect(check, op.newID)
+			cancel()
+			if err != nil || next.State.Running || next.State.Status != "created" ||
+				next.Name != op.original.Name || next.Config == nil || next.Config.Labels[recreateLabel] != op.creationID ||
+				!sameReservation(next.HostConfig, planned) {
+				return nil, errors.New("cannot verify the replacement identity and resource limits before Start")
+			}
+		}
 		if err := op.admission.VerifyReplacement(); err != nil {
 			return nil, err
 		}
@@ -105,6 +118,8 @@ func (op *recreateOperation) start(ctx context.Context) (*container.InspectRespo
 		}
 	}
 	op.keepNew = true
+	op.started = true
+	op.admission.MarkHandoffPending()
 	return op.complete(finish)
 }
 
@@ -262,24 +277,13 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 	if err != nil {
 		return op.pending("cannot confirm the previous container state")
 	}
-	if old.State.StartedAt != op.original.State.StartedAt {
+	if !op.sameOriginal(old) {
 		return op.pending("previous container changed during recreation")
 	}
 	if old.Name != name {
-		if old.Name != name+"-old" {
-			return op.pending("previous container name changed during recreation")
-		}
-		for range 2 {
-			rename, cancel := context.WithTimeout(ctx, 3*time.Second)
-			_ = op.cli.ContainerRename(rename, id, name)
-			cancel()
-			old, err = op.inspect(ctx, id)
-			if err != nil || old.Name != name+"-old" {
-				break
-			}
-		}
-		if err != nil || old.Name != name || old.State.StartedAt != op.original.State.StartedAt {
-			return op.pending("cannot restore the previous container name")
+		old, err = op.restoreName(ctx, old)
+		if err != nil {
+			return err
 		}
 	}
 	if len(op.detached) > 0 {
@@ -307,6 +311,52 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 	}
 	op.admission.CompleteRestore()
 	return nil
+}
+
+// Docker can reserve the name before a Create is visible to Inspect. Let the
+// reservation resolve, then check the operation marker again. Never fall back
+// to starting under "-old": another process may now own the service name.
+func (op *recreateOperation) restoreName(ctx context.Context, old container.InspectResponse) (container.InspectResponse, error) {
+	repair, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	id, name := op.original.ID, op.original.Name
+	for attempt := range 5 {
+		var err error
+		if attempt > 0 {
+			select {
+			case <-repair.Done():
+				return old, op.pending("cannot restore the previous container name")
+			case <-time.After(125 * time.Millisecond << (attempt - 1)):
+			}
+			if op.creationID != "" && op.newID == "" {
+				if err := op.releaseReplacement(repair); err != nil {
+					return old, err
+				}
+			}
+			// An operator may have resolved the conflict during backoff.
+			old, err = op.inspect(repair, id)
+			if err != nil || !op.sameOriginal(old) {
+				return old, op.pending("cannot verify the original container before retrying Rename")
+			}
+			if old.Name == name {
+				return old, nil
+			}
+		}
+		if old.Name != name+"-old" || old.State.Running {
+			return old, op.pending("previous container changed while restoring its name")
+		}
+		rename, done := context.WithTimeout(repair, 2*time.Second)
+		_ = op.cli.ContainerRename(rename, id, name)
+		done()
+		old, err = op.inspect(repair, id)
+		if err != nil || !op.sameOriginal(old) {
+			return old, op.pending("cannot verify the original container after Rename")
+		}
+		if old.Name == name {
+			return old, nil
+		}
+	}
+	return old, op.pending("cannot restore the previous container name")
 }
 
 func attached(item container.InspectResponse, key, id string) bool {
@@ -342,7 +392,7 @@ func (op *recreateOperation) restoreNetworks(ctx context.Context, old container.
 		}
 		var err error
 		old, err = op.inspect(ctx, op.original.ID)
-		if err != nil || old.Name != op.original.Name || old.State.StartedAt != op.original.State.StartedAt {
+		if err != nil || old.Name != op.original.Name || !op.sameOriginal(old) {
 			return old, op.pending("cannot confirm the previous container after reconnecting networks")
 		}
 	}

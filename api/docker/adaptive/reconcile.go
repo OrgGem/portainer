@@ -66,12 +66,8 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 			return errAwaitingDeployment
 		}
 	}
-	snapshot, err := snapshotWorkloads(ctx, cli, id)
+	snapshot, err := c.snapshotWorkloads(ctx, cli, h, info)
 	if err != nil {
-		return err
-	}
-	snapshot.info, snapshot.handoff = info, c.handoff
-	if err := checkRecoveries(h, id, snapshot, snapshot.listedAt); err != nil {
 		return err
 	}
 	if h.sample.Pressure != s.Pressure {
@@ -149,9 +145,10 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	h.workloads = []Workload{}
 	available := h.sample.AvailableMiB
 	if enforcing(p) {
-		available = runtimepolicy.AvailableForGrowth(info.ID, h.sample.At, available)
-		available = min(available, max(0, h.sample.AvailableMiB-h.heldMiB))
-		if available < h.sample.AvailableMiB {
+		available = h.availableForGrowth(info.ID)
+		if h.heldMiB > 0 {
+			h.message += fmt.Sprintf(" %d MiB of RAM reserved for pending Recreate verification.", h.heldMiB)
+		} else if available < h.sample.AvailableMiB {
 			h.message += " RAM available for new allocations is temporarily capped during application startup."
 		}
 	}
@@ -198,7 +195,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 		switch {
 		case h.heldIDs[v.ID]:
 			v.Proposed = v.Current
-			v.Reason = "Waiting for Recreate cleanup. Both allocations are reserved."
+			v.Reason = "Waiting for Recreate verification. Capacity for this workload is reserved."
 		case v.deploying:
 			v.Proposed = v.Current
 			v.Reason = "Deployment in progress. Waiting for a fresh inventory."

@@ -2,9 +2,11 @@ package docker_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,7 +41,12 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 			p.HostCPUPercent = p.CPUPercent
 			require.NoError(t, store.Settings().UpdateSettings(&portainer.Settings{RuntimeResourcePolicy: &p}))
 			labels := map[string]string{runtimepolicy.Label: "200000000:167772160:0"}
+			var mu sync.Mutex
+			var payload createdReplacement
+			started := false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/_ping" {
 					w.Header().Set("Api-Version", "1.51")
@@ -50,14 +57,13 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 					assert.Equal(t, http.MethodGet, r.Method, "a rejected recreate should not stop or change the old container")
 				}
 				switch path {
-				case "/containers/old/json", "/containers/new/json":
-					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", State: &container.State{Running: path == "/containers/new/json"}, HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
-					if tc.pressure != "" && path == "/containers/old/json" {
+				case "/containers/new/json":
+					_ = json.NewEncoder(w).Encode(payload.inspect("/app", started))
+				case "/containers/old/json":
+					item := container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "old", Name: "/app", State: &container.State{}, HostConfig: &container.HostConfig{}}, Config: &container.Config{Image: "alpine:3.20", Labels: labels}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}}}
+					if tc.pressure != "" {
 						item.HostConfig.NanoCPUs = 50000000
 						item.HostConfig.MemoryReservation = 80 << 20
-					}
-					if path == "/containers/new/json" {
-						item.ID = "new"
 					}
 					_ = json.NewEncoder(w).Encode(item)
 				case "/info":
@@ -68,13 +74,12 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 						items = append(items, container.Summary{ID: "other", Labels: labels})
 					}
 					_ = json.NewEncoder(w).Encode(items)
-				case "/containers/old/stop", "/containers/old/rename", "/containers/new/start", "/containers/old":
+				case "/containers/new/start":
+					started = true
+					w.WriteHeader(http.StatusNoContent)
+				case "/containers/old/stop", "/containers/old/rename", "/containers/old":
 					w.WriteHeader(http.StatusNoContent)
 				case "/containers/create":
-					var payload struct {
-						HostConfig container.HostConfig
-						Labels     map[string]string
-					}
 					assert.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 					assert.Equal(t, int64(200000000), payload.HostConfig.NanoCPUs)
 					assert.Equal(t, int64(160<<20), payload.HostConfig.Memory)
@@ -82,8 +87,9 @@ func TestRuntimePolicyRecreate(t *testing.T) {
 						assert.Equal(t, int64(80<<20), payload.HostConfig.MemoryReservation)
 					}
 					assert.NotEmpty(t, payload.Labels["io.portainer.recreate.id"])
-					delete(payload.Labels, "io.portainer.recreate.id")
-					assert.Equal(t, labels, payload.Labels)
+					otherLabels := maps.Clone(payload.Labels)
+					delete(otherLabels, "io.portainer.recreate.id")
+					assert.Equal(t, labels, otherLabels)
 					w.WriteHeader(http.StatusCreated)
 					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
 				default:

@@ -43,6 +43,8 @@ definitions:
     properties:
       blocksAdmissions:
         type: boolean
+      handoffPending:
+        type: boolean
       name:
         type: string
       originalId:
@@ -51,6 +53,8 @@ definitions:
         type: string
       replacementId:
         type: string
+      stopPending:
+        type: boolean
     required:
     - blocksAdmissions
     - name

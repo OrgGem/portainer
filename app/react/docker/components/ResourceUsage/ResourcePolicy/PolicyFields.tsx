@@ -78,6 +78,7 @@ export function PolicyFields({
         </Link>{' '}
         even if global limits are off. Stricter limits apply. Inherit and
         Observe Only leave global enforcement and existing limits in place.
+        Recreate can still stop a container in Observe Only.
       </p>
       {!supported && (
         <p role="status">

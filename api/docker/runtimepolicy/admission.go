@@ -66,7 +66,7 @@ var hostLocks sync.Map // Docker daemon ID, shared by all local and Agent endpoi
 // Admission owns the daemon lock until Close or ReserveDeployment.
 // All replacements must be declared before the first Apply.
 type Admission struct {
-	endpointID       int
+	endpointID       portainer.EndpointID
 	originalNetworks string
 	policy           portainer.RuntimeResourcePolicy
 	info             system.Info
@@ -92,6 +92,7 @@ type Admission struct {
 	recoveryPending  bool
 	restored         bool
 	cleanupPending   bool
+	handoffPending   bool
 	stopPending      bool
 	stoppingSince    string
 	recorded         *Recovery

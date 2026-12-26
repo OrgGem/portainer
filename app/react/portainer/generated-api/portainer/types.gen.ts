@@ -28,10 +28,12 @@ export type AdaptiveLimits = {
 
 export type AdaptiveRecoveryStatus = {
   blocksAdmissions: boolean;
+  handoffPending?: boolean;
   name: string;
   originalId: string;
   reason: string;
   replacementId?: string;
+  stopPending?: boolean;
 };
 
 export type AdaptiveRollback = {

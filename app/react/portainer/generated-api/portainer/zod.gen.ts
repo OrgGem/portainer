@@ -21,10 +21,12 @@ export const zAdaptiveLimits = z.object({
 
 export const zAdaptiveRecoveryStatus = z.object({
   blocksAdmissions: z.boolean(),
+  handoffPending: z.boolean().optional(),
   name: z.string(),
   originalId: z.string(),
   reason: z.string(),
   replacementId: z.string().optional(),
+  stopPending: z.boolean().optional(),
 });
 
 export const zAdaptiveRollback = z.object({

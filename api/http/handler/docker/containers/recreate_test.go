@@ -1,6 +1,7 @@
 package containers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
@@ -32,6 +34,7 @@ const (
 )
 
 type recreateFault struct {
+	deferred     *linkRetryFixture
 	finalInspect int
 	stopCleanup  bool
 	lostStart    bool
@@ -44,7 +47,8 @@ type recreateFault struct {
 func fakeRecreateDaemon(t *testing.T, inspectStatus int, fault recreateFault) string {
 	t.Helper()
 
-	var stopped atomic.Bool
+	var stopped, removedAttempt atomic.Bool
+	var marker atomic.Value
 	container := func(id string) map[string]any {
 		return map[string]any{
 			"Id":              id,
@@ -65,7 +69,28 @@ func fakeRecreateDaemon(t *testing.T, inspectStatus int, fault recreateFault) st
 		switch {
 		case fault.lostStart && strings.HasSuffix(r.URL.Path, "/containers/"+recreateNewContainerID+"/start"):
 			fail(http.StatusGatewayTimeout)
+		case fault.deferred != nil && removedAttempt.Load() && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/json"):
+			retry := fault.deferred
+			if !retry.ready.Load() {
+				fail(503)
+				return
+			}
+			id := path.Base(strings.TrimSuffix(r.URL.Path, "/json"))
+			data := container(id)
+			if id == recreateOldContainerID {
+				data["Name"] = "/" + recreateContainerName + "-old"
+				data["State"] = map[string]any{"Running": retry.oldRunning, "Status": "exited"}
+			} else {
+				label := marker.Load().(string)
+				if retry.wrongMarker {
+					label = "other-recreate"
+				}
+				data["Config"] = map[string]any{"Labels": map[string]string{"io.portainer.recreate.id": label}}
+			}
+			_ = json.NewEncoder(w).Encode(data)
+			retry.reads.Add(1)
 		case fault.stopCleanup && r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/containers/"+recreateOldContainerID):
+			removedAttempt.Store(true)
 			fail(http.StatusConflict)
 		case fault.finalInspect != 0 && strings.HasSuffix(r.URL.Path, "/containers/"+recreateNewContainerID+"/json"):
 			fail(fault.finalInspect)
@@ -89,6 +114,13 @@ func fakeRecreateDaemon(t *testing.T, inspectStatus int, fault recreateFault) st
 
 			_ = json.NewEncoder(w).Encode(container(id))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/create"):
+			if fault.deferred != nil {
+				var payload struct{ Labels map[string]string }
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				marker.Store(payload.Labels["io.portainer.recreate.id"])
+			}
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": recreateNewContainerID, "Warnings": []string{}})
 		case (r.Method == http.MethodPost || r.Method == http.MethodDelete) && strings.Contains(r.URL.Path, "/"+recreateContainerName+"/"):
@@ -293,4 +325,59 @@ func TestRecreateHandoffPreservesParentControl(t *testing.T) {
 	require.Len(t, controls, 1)
 	require.Equal(t, "stack", controls[0].ResourceID)
 	require.ElementsMatch(t, []string{"old", "other", "new"}, controls[0].SubResourceIDs)
+}
+
+type linkRetryFixture struct {
+	ready                   atomic.Bool
+	reads                   atomic.Int32
+	oldRunning, wrongMarker bool
+}
+
+// The first server instance loses Inspect of the original after Start and
+// Remove. A new instance has only the datastore, with no active policy.
+func TestRecreateLinksAfterServerRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		running, wrongMarker bool
+	}{
+		{"stopped predecessor", false, false},
+		{"both active", true, false},
+		{"wrong operation", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			probe := &linkRetryFixture{oldRunning: tc.running, wrongMarker: tc.wrongMarker}
+			router, store := recreateRouterWithFault(t, 200, recreateOwnerID, recreateFault{stopCleanup: true, deferred: probe})
+			rr := serveRecreate(router, recreateOldContainerID, "{}")
+			require.Equal(t, 500, rr.Code)
+			require.Contains(t, rr.Body.String(), "previous container stayed stopped")
+			wh, err := store.Webhook().WebhookByResourceID(recreateOldContainerID)
+			require.NoError(t, err)
+			require.Equal(t, recreateOldContainerID, wh.ResourceID)
+			probe.ready.Store(true)
+			svc := docker.NewContainerService(dockerclient.NewClientFactory(nil, nil), store)
+			ctx, cancel := context.WithCancel(t.Context())
+			done := make(chan struct{})
+			go func() { defer close(done); svc.RunRecreateHandoffs(ctx) }()
+			defer func() { cancel(); <-done }()
+			want := recreateNewContainerID
+			if tc.running || tc.wrongMarker {
+				want = recreateOldContainerID
+			}
+			require.Eventually(t, func() bool {
+				if probe.reads.Load() < 1 || !tc.wrongMarker && probe.reads.Load() < 2 {
+					return false
+				}
+				hook, err := store.Webhook().WebhookByResourceID(want)
+				return err == nil && hook != nil && hook.ResourceID == want
+			}, 5*time.Second, 10*time.Millisecond)
+			cancel()
+			<-done
+			control, err := store.ResourceControl().ResourceControlByResourceIDAndType(recreateNewContainerID, portainer.ContainerResourceControl)
+			require.NoError(t, err)
+			require.Equal(t, want == recreateNewContainerID, control != nil)
+			var pending []any
+			require.NoError(t, store.Connection().GetObject("settings", []byte("docker-recreate-links-v1"), &pending))
+			require.Equal(t, want == recreateOldContainerID, len(pending) == 1)
+		})
+	}
 }

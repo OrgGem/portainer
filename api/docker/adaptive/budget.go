@@ -21,6 +21,7 @@ type hostBudget struct {
 	cpu, memory         int64
 	hostCPU, spareCPU   int64
 	liveOver            bool
+	recoveryMemoryLow   bool
 	cpuFull, memoryFull bool
 	unboundedCPU        bool
 	unboundedName       string
@@ -113,7 +114,6 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 }
 
 type workloadSnapshot struct {
-	listedAt    time.Time
 	inspect     func(string) (container.InspectResponse, error)
 	info        system.Info
 	handoff     func(portainer.EndpointID, string, string) error
@@ -124,13 +124,19 @@ type workloadSnapshot struct {
 // The admission lock prevents a new deployment from starting while planning.
 // An existing one may finish during the Docker list request. Capture its
 // reservation first so it cannot disappear from both accounting sources.
-func snapshotWorkloads(ctx context.Context, cli engine, daemon string) (workloadSnapshot, error) {
+func (c *Controller) snapshotWorkloads(ctx context.Context, cli engine, h *host, info system.Info) (workloadSnapshot, error) {
 	listedAt := time.Now()
-	pending := runtimepolicy.SnapshotDeployments(daemon)
+	pending := runtimepolicy.SnapshotDeployments(info.ID)
 	items, err := cli.ContainerList(ctx, container.ListOptions{All: true})
-	return workloadSnapshot{items: items, deployments: pending, listedAt: listedAt,
+	if err != nil {
+		return workloadSnapshot{}, err
+	}
+	snapshot := workloadSnapshot{items: items, deployments: pending, info: info, handoff: c.handoff,
 		inspect: func(id string) (container.InspectResponse, error) { return cli.ContainerInspect(ctx, id) },
-	}, err
+	}
+	// Recovery proof uses the beginning of this list request. CPU increases
+	// still require a recent healthy sample from the current policy owner.
+	return snapshot, checkRecoveries(h, info.ID, snapshot, listedAt)
 }
 
 // Count all immutable allocations, including stopped containers, and inspect
@@ -139,6 +145,11 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 	cpu, mem := runtimepolicy.HostBudget(info, limits, h.Policy)
 	b := hostBudget{cpu: cpu, hostCPU: cpu, memory: mem, adopted: map[string]runtimepolicy.Adopted{}}
 	b.charge(runtimepolicy.ActiveBuildBudget(info.ID))
+	if h.heldMiB > 0 {
+		// Do not raise CPU when the remaining RAM cannot cover host reserves.
+		reserve := max(int64(h.Policy.MinAvailableMiB), toMiB(part(info.MemTotal, h.Policy.ReserveMemory)))
+		b.recoveryMemoryLow = h.availableForGrowth(info.ID)-heldMemory(info.ID, h.sample.At) <= reserve
+	}
 	var adopted, others []candidate
 	seen := map[string]bool{}
 	for _, v := range snapshot.items {
@@ -254,6 +265,13 @@ func (v candidate) ceilings(info system.Info, limits portainer.RuntimeResourcePo
 	return cpu, max(1, min(v.mem, mem, part(info.MemTotal, limits.MemoryPercent)))
 }
 
+// Rollback and the periodic planner both respect the lower of the startup
+// ceiling and free RAM after reserving unresolved workloads.
+func (h *host) availableForGrowth(id string) int64 {
+	available := runtimepolicy.AvailableForGrowth(id, h.sample.At, h.sample.AvailableMiB)
+	return min(available, max(0, h.sample.AvailableMiB-h.heldMiB))
+}
+
 // Return a conservative MiB estimate, reserving space for pending operations.
 func heldMemory(id string, at time.Time) int64 {
 	_, build := runtimepolicy.ActiveBuildBudget(id)
@@ -280,6 +298,9 @@ func prioritizeRecovery(rows []candidate) {
 }
 
 func (b hostBudget) recoveryReason(managed bool) string {
+	if b.recoveryMemoryLow {
+		return "CPU recovery paused while RAM is reserved for pending Recreate operations."
+	}
 	if b.invalid != "" {
 		return "CPU recovery paused. Repair invalid workload allocations first."
 	}
@@ -297,7 +318,7 @@ func (b hostBudget) limitRecovery(w *Workload) bool {
 	if current == 0 || target <= current {
 		return false
 	}
-	if b.invalid != "" || b.liveOver || b.unboundedCPU && !w.Managed {
+	if b.invalid != "" || b.liveOver || b.recoveryMemoryLow || b.unboundedCPU && !w.Managed {
 		w.Proposed.NanoCPUs = w.Current.NanoCPUs
 		w.Proposed.CPUQuota = w.Current.CPUQuota
 		return true

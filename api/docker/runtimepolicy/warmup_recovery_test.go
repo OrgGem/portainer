@@ -127,6 +127,36 @@ func TestStartupRecoveryPreservesReplacementCredit(t *testing.T) {
 	}
 }
 
+func TestRollbackKeepsMeteredDebtInObserveOnly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, p := host(t), DefaultAdaptivePolicy()
+		id := t.TempDir()
+		d.info.ID, p.Mode = id, "hybrid"
+		defer RemoveGate(id)
+		sample := time.Now()
+		SetGate(id, p, sample, "normal", 5000)
+		a, err := BeginCreate(t.Context(), d, enabled())
+		require.NoError(t, err)
+		defer a.Close()
+		require.NoError(t, a.Apply(&container.HostConfig{}, map[string]string{}, 1))
+		require.NoError(t, a.ReserveDeployment())
+		time.Sleep(time.Second)
+		a.Commit()
+		a.Close()
+
+		// Rollback switches to Observe Only before checking RAM headroom
+		// against the last healthy sample, taken before Docker committed.
+		p.Mode = "observe"
+		SetGate(id, p, time.Time{}, "unavailable", 0)
+		require.Nil(t, currentGate(id))
+		require.EqualValues(t, 5000, AvailableForGrowth(id, sample, 5000))
+		require.EqualValues(t, 1000*mib, PendingMemory(id, sample))
+		time.Sleep(time.Second)
+		require.Zero(t, PendingMemory(id, time.Now()))
+		require.EqualValues(t, 4000, AvailableForGrowth(id, time.Now(), 5000))
+	})
+}
+
 func TestGlobalDeploymentClosesBeforeFirstEnforcingSample(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d, p := host(t), DefaultAdaptivePolicy()

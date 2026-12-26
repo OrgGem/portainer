@@ -24,6 +24,12 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 		remove, pending    bool
 	}{
 		{"delayed stop", 1, 0, false, false},
+		{"bridge operational data cleared", 1, 1, false, false},
+		{"restart just as Stop succeeds", 1, 1, false, false},
+		{"Stop explicitly rejected", 0, 0, false, false},
+		{"late created ID", 1, 1, true, false},
+		{"late foreign ID", 0, 0, false, true},
+		{"late running ID", 0, 0, false, true},
 		{"lost first inspection", 1, 0, false, false},
 		{"independent restart", 0, 0, false, true},
 		{"stop unknown", 0, 0, false, true},
@@ -51,8 +57,22 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(map[string]string{"message": "simulated error"})
 				}
 				inspect := func(id, name, op string, state *container.State) {
+					h := &container.HostConfig{}
+					if tc.step == "bridge operational data cleared" {
+						h.NetworkMode = "bridge"
+						h.Links = []string{"/one:/db/one", "/two:/db/two"}
+						if !stopRequested {
+							attached["back"].EndpointID = "live"
+							attached["back"].IPAddress = "172.17.0.2"
+						} else {
+							h.Links[0], h.Links[1] = h.Links[1], h.Links[0]
+							if e := attached["back"]; e != nil {
+								e.EndpointID, e.IPAddress = "", ""
+							}
+						}
+					}
 					_ = json.NewEncoder(w).Encode(container.InspectResponse{
-						ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: name, State: state, HostConfig: &container.HostConfig{}},
+						ContainerJSONBase: &container.ContainerJSONBase{ID: id, Name: name, State: state, HostConfig: h},
 						Config:            &container.Config{Image: "alpine:3.20", Labels: map[string]string{key: op}},
 						NetworkSettings:   &container.NetworkSettings{Networks: attached},
 					})
@@ -88,6 +108,16 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					return
 				case "/containers/old/stop":
 					stopRequested = true
+					switch tc.step {
+					case "restart just as Stop succeeds":
+						started = "2026-01-01T00:01:00Z"
+					case "Stop explicitly rejected":
+						// Simulate a manual stop right after Docker's refusal. No
+						// caller-owned Stop, so no automatic restart is allowed.
+						running = false
+						fail(409)
+						return
+					}
 					if tc.step == "delayed stop" || tc.step == "lost first inspection" || tc.step == "independent restart" || tc.step == "stop unknown" {
 						fail(504)
 						return
@@ -96,6 +126,10 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 				case "/containers/old/rename":
 					if name == "/db-old" {
 						restores++
+						if strings.HasPrefix(tc.step, "late ") && !removed {
+							fail(409)
+							return
+						}
 						if tc.step == "transient rename failure" && restores == 1 {
 							fail(500)
 							return
@@ -132,7 +166,7 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 						t.Error("missing fresh replacement marker")
 					}
 					switch tc.step {
-					case "lost create reply", "other name owner", "running replacement", "name owner changed after lookup":
+					case "lost create reply", "other name owner", "running replacement", "name owner changed after lookup", "late created ID", "late foreign ID", "late running ID":
 						created = true
 						fail(504)
 					default:
@@ -140,15 +174,17 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					}
 					return
 				case "/containers/db/json", "/containers/new/json":
-					if !created || removed {
+					// A delayed Create can hold the name without yet exposing
+					// the container to Inspect when the first Rename conflicts.
+					if !created || removed || strings.HasPrefix(tc.step, "late ") && restores == 0 {
 						fail(404)
 						return
 					}
 					op := marker
-					if tc.step == "other name owner" || tc.step == "name owner changed after lookup" && path == "/containers/new/json" {
+					if tc.step == "other name owner" || tc.step == "late foreign ID" || tc.step == "name owner changed after lookup" && path == "/containers/new/json" {
 						op = "unrelated"
 					}
-					inspect("new", "/db", op, &container.State{Running: tc.step == "running replacement", Status: "created"})
+					inspect("new", "/db", op, &container.State{Running: tc.step == "running replacement" || tc.step == "late running ID", Status: "created"})
 					return
 				case "/containers/new":
 					if !tc.remove || r.Method != http.MethodDelete || r.URL.Query().Get("force") == "1" {
@@ -175,6 +211,15 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, tc.pending, strings.Contains(err.Error(), "recovery pending"), err.Error())
 			require.Equal(t, tc.remove, removed)
+			if tc.step == "late created ID" {
+				require.Equal(t, 2, restores)
+			}
+			if tc.step == "late foreign ID" || tc.step == "late running ID" {
+				require.Equal(t, 1, restores)
+			}
+			if tc.step == "Stop explicitly rejected" {
+				require.Zero(t, stopReads)
+			}
 			require.Equal(t, tc.starts, starts)
 			require.Equal(t, tc.reconnects, connects)
 			if starts > 0 {

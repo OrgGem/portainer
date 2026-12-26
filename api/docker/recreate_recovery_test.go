@@ -20,6 +20,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Mirror Docker's Inspect response between Create and Start. Faults
+// injected after Start must not fire during the pre-Start resource check.
+type createdReplacement struct {
+	HostConfig *container.HostConfig
+	Labels     map[string]string
+}
+
+func (p createdReplacement) inspect(name string, running bool) container.InspectResponse {
+	state := &container.State{Status: "created"}
+	if running {
+		state.Running, state.Status = true, "running"
+	}
+	return container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "new", Name: name, State: state, HostConfig: p.HostConfig},
+		Config:            &container.Config{Image: "alpine:3.20", Labels: p.Labels}, NetworkSettings: &container.NetworkSettings{},
+	}
+}
+
 // Exercise the real Docker SDK and rollback path with a lost response at
 // each handoff. No case may start a second copy or remove a running one.
 func TestRecreateReconcilesPartialOperations(t *testing.T) {
@@ -49,6 +67,8 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		{"old removal failed running", pending},
 		{"old restart timeout accepted", restored},
 		{"policy changed before Start", restored},
+		{"CPU changed before Start", restored},
+		{"RAM changed before Start", restored},
 		{"final inspection failed", handoff},
 		{"old removal failed then final inspection failed", handoff},
 		{"final inspection different ID", pending},
@@ -66,6 +86,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			name := "/job-0"
 			oldRunning, newRunning := true, false
 			var oldStarts, newStarts int
+			var created createdReplacement
 			removed := false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
@@ -95,6 +116,10 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 					inspect("old", name, oldRunning)
 					return
 				case "/containers/new/json":
+					if newStarts == 0 && !removed {
+						_ = json.NewEncoder(w).Encode(created.inspect("/job-0", false))
+						return
+					}
 					switch {
 					case removed || tc.step == "final inspection missing":
 						fail(404)
@@ -145,6 +170,17 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						changed := p
 						changed.Mode = "static"
 						runtimepolicy.SetGate(daemon, changed, time.Now(), "normal", 9000)
+					}
+					if err := json.NewDecoder(r.Body).Decode(&created); err != nil || created.HostConfig == nil {
+						t.Error("invalid Create request")
+						fail(400)
+						return
+					}
+					switch tc.step {
+					case "CPU changed before Start":
+						created.HostConfig.NanoCPUs += 100000000
+					case "RAM changed before Start":
+						created.HostConfig.Memory = 0
 					}
 					w.WriteHeader(201)
 					_ = json.NewEncoder(w).Encode(container.CreateResponse{ID: "new"})
@@ -236,6 +272,11 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "recovery pending")
 				require.Equal(t, 1, oldStarts)
+				if tc.step == "CPU changed before Start" || tc.step == "RAM changed before Start" {
+					require.ErrorContains(t, err, "resource limits before Start")
+					require.Zero(t, newStarts)
+					require.True(t, removed)
+				}
 				if tc.step == "policy changed before Start" {
 					require.ErrorContains(t, err, "policy changed")
 					require.Zero(t, newStarts)
