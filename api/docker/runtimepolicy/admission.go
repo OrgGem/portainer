@@ -76,9 +76,12 @@ type Admission struct {
 	credits      map[string][]replica
 	verifyMemory func(*replica)
 	repair       *allocation
+	liveCPU      int64 // verified finite limit at direct Recreate
+	deferredCPU  int64 // recovery ceiling carried across IDs during overcommit
 	charged      bool
-	published    bool
+	published    *deployment
 	committed    bool
+	replaced     bool
 	trackingOnly bool
 }
 
@@ -224,21 +227,22 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 		}
 	}
 	if g != nil && replacement {
-		a.verifyMemory = replacementReader(ctx, cli, g.sampleAt, info.MemTotal)
+		a.verifyMemory = replacementReader(ctx, cli, g.sampleAt, info.MemTotal, g.pageSize)
 	}
 	a.existing = items
 	return a, nil
 }
 
 func (a *Admission) Close() {
-	if a.published {
+	if a.published != nil {
 		registry.Lock()
 		a.debit(a.committed)
-		delete(registry.deployments[a.info.ID], &a.plan)
+		a.finishRecreate()
+		delete(registry.deployments[a.info.ID], a.published)
 		if len(registry.deployments[a.info.ID]) == 0 {
 			delete(registry.deployments, a.info.ID)
 		}
-		a.published = false
+		a.published = nil
 		registry.Unlock()
 	}
 	if a.release != nil {
@@ -254,12 +258,15 @@ func (a *Admission) DaemonID() string { return a.info.ID }
 // copy. A malformed label must not be used to infer a previous ceiling.
 func (a *Admission) ReplaceContainer(id string, inspected ...*container.HostConfig) {
 	a.plan.containerID = id
+	a.liveCPU, a.deferredCPU = 0, 0
+	a.reservePredecessor(id, inspected...)
 	a.repair = nil
 	if len(inspected) != 1 || inspected[0] == nil || id == "" {
 		return
 	}
 	for _, item := range a.existing {
 		if item.ID == id && item.State == "running" {
+			a.liveCPU = a.inspectedCPU(inspected[0])
 			if _, err := readAllocation(item, a.info); err != nil {
 				a.repair = a.inspectedLimits(inspected[0])
 			}
@@ -422,9 +429,31 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 	if a.gate != nil {
 		rule = a.gate.policy.RuleFor(strings.TrimPrefix(name, "/"), stack, service)
 	}
+	if source := a.plan.predecessor; source != nil {
+		// Only an unlabelled adoption needs an extra rollback reservation.
+		// Existing immutable labels are counted even for stopped containers.
+		_, managed := labels[Label]
+		_, observed := a.gate.byContainer[a.plan.containerID]
+		if managed || (!observed && !rule.Adopt) {
+			a.plan.predecessor = nil
+		}
+	}
 	v, err := a.limit(host, rule)
 	if err != nil {
 		return err
+	}
+	if a.deferredCPU > 0 {
+		// Preserve the verified reservation on the label while starting at
+		// the current or a lower quota. Never spend a temporary CPU cut.
+		if copies != 1 || v.cpu > a.liveCPU || a.plan.containerID == "" {
+			return errors.New("cannot increase the running quota during overcommitted recreation")
+		}
+		capCPU, _ := containerCeilings(a.info, a.policy, rule)
+		target := min(capCPU, a.deferredCPU)
+		if host.CPUQuota > 0 {
+			target = nanoForQuota(quotaForCPU(target, host.CPUPeriod), host.CPUPeriod)
+		}
+		v.cpu = max(v.cpu, target)
 	}
 	if a.repair != nil && (copies != 1 || v.cpu > a.repair.cpu || v.memory > a.repair.memory || v.disk > a.repair.disk) {
 		return errors.New("repair must not increase the inspected CPU, memory or writable layer ceiling")

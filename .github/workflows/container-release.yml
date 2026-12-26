@@ -95,13 +95,39 @@ jobs:
             ./api/http/handler/webhooks ./api/http/proxy/factory/docker
           # The JWT expiry tests use short deadlines: run without package contention.
           go test -mod=readonly -count=1 -timeout=5m ./api/http/security
+
+  hybrid-cgroup:
+    name: Verify resource ceilings on Docker Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Check Hybrid with a disposable Docker cgroup
         env:
           CGO_ENABLED: '0'
           PORTAINER_TEST_HYBRID_IMAGE: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
         run: |
           docker pull "$PORTAINER_TEST_HYBRID_IMAGE"
-          go test -mod=readonly -count=1 -timeout=2m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+          go test -mod=readonly -count=1 -timeout=4m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+
+  companion-agent:
+    name: Test and build Companion Agent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: true
       - name: Test and build Companion Agent overlays
         env:
           CGO_ENABLED: '0'
@@ -194,7 +220,7 @@ jobs:
   publish:
     name: Publish ${{ matrix.component }} (linux/amd64)
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [backend, frontend, policy-race]
+    needs: [backend, frontend, policy-race, hybrid-cgroup, companion-agent]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

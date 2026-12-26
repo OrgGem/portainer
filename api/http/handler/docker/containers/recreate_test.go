@@ -42,6 +42,7 @@ func fakeRecreateDaemon(t *testing.T, inspectStatus int) string {
 			"Id":              id,
 			"Name":            "/" + recreateContainerName,
 			"Config":          map[string]any{"Image": "nginx:latest", "Labels": map[string]string{}},
+			"HostConfig":      map[string]any{},
 			"NetworkSettings": map[string]any{"Networks": map[string]any{}},
 			"State":           map[string]any{"Running": true},
 		}

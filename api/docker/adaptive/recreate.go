@@ -62,3 +62,39 @@ func (c *Controller) RecreateCPU(daemon, id string, hostConfig *container.HostCo
 	}
 	return target, nil
 }
+
+// CarryRecreateCPU preserves a temporary reduction across a direct Recreate
+// when the host is overcommitted. Admission has already released the daemon
+// lock. Retain the old checkpoint until Docker confirms which ID survived.
+func (c *Controller) CarryRecreateCPU(daemon, oldID, newID string, current *container.HostConfig, ceiling int64) error {
+	entry, ok := c.hosts.Load(daemon)
+	if !ok || oldID == "" || newID == "" || oldID == newID {
+		return errors.New("cannot identify the CPU recovery record")
+	}
+	h := entry.(*host)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cp, found := h.Changes[oldID]
+	applied := LimitsFrom(current)
+	_, duplicate := h.Changes[newID]
+	// ApplyTo writes Docker's default CFS period explicitly. The original
+	// was already matched exactly under the admission lock by RecreateCPU.
+	prior := cp.Applied
+	if prior.CPUQuota > 0 && prior.CPUPeriod == 0 && applied.CPUPeriod == defaultPeriod {
+		prior.CPUPeriod = defaultPeriod
+	}
+	if !found || duplicate || cp.Pending != nil || h.needsSave || !enforcing(h.Policy) ||
+		cpuLimit(applied) <= 0 || cpuLimit(applied) >= ceiling || ceiling > cp.recoveryCPU() || !prior.sameCPU(applied) {
+		return errors.New("CPU settings changed during recreation. Retry after the next measurement")
+	}
+	// Never copy the predecessor's old RAM, shares or retry state.
+	original := applied
+	original.setCPU(ceiling)
+	h.Changes[newID] = checkpoint{Name: cp.Name, Original: original, Applied: applied, At: time.Now().UTC()}
+	if err := c.save(daemon, h.saved); err != nil {
+		delete(h.Changes, newID)
+		return err
+	}
+	h.event(cp.Name, "recreated", "Starting at the current CPU limit. Recovery is deferred until the host has capacity.")
+	return nil
+}

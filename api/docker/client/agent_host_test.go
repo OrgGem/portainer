@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const hostMetricsResponse = `{"version":1,"host":{"state":"host","sampledAt":"2026-01-02T03:04:05Z","cpu":{"used":1.5,"total":4},"memory":{"used":512,"total":2048},"memoryPSI":0.75,"oomKills":7}}`
+const hostMetricsResponse = `{"version":1,"host":{"state":"host","sampledAt":"2026-01-02T03:04:05Z","cpu":{"used":1.5,"total":4},"memory":{"used":512,"total":2048},"pageSize":65536,"memoryPSI":0.75,"oomKills":7}}`
 
 func agentMetricsEndpoint(srv *httptest.Server) *portainer.Endpoint {
 	return &portainer.Endpoint{Type: portainer.AgentOnDockerEnvironment, URL: "tcp://" + srv.Listener.Addr().String()}
@@ -68,6 +68,7 @@ func TestAgentHostMetrics(t *testing.T) {
 			require.False(t, got.SampledAt.IsZero())
 			require.Equal(t, resourcemetrics.Number(1.5), got.CPU.Used)
 			require.Equal(t, resourcemetrics.Number(2048), got.Memory.Total)
+			require.Equal(t, 64<<10, got.PageSize)
 			require.Equal(t, resourcemetrics.Number(0.75), got.MemoryPSI)
 			require.NotNil(t, got.OOMKills)
 			require.Equal(t, uint64(7), *got.OOMKills)

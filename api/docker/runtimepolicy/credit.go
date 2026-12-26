@@ -14,12 +14,31 @@ type memoryReader interface {
 	ContainerStatsOneShot(context.Context, string) (container.StatsResponseReader, error)
 }
 
+// MatchesMemoryLimit checks an inspect value against the effective cgroup
+// limit in stats. Linux can truncate the configured bytes to whole pages.
+// Legacy Agents omit the page size, so accept only exact floors at known
+// Linux base page sizes. Never use an arbitrary byte tolerance.
+func MatchesMemoryLimit(configured int64, effective uint64, pageSize int) bool {
+	if configured <= 0 || effective == 0 || effective > uint64(configured) {
+		return false
+	}
+	if effective == uint64(configured) {
+		return true
+	}
+	for _, size := range [...]int64{4096, 8192, 16384, 32768, 65536} {
+		if (pageSize == 0 || int64(pageSize) == size) && configured-configured%size == int64(effective) {
+			return true
+		}
+	}
+	return false
+}
+
 // A label reserves aggregate capacity. It does not tell us how much RAM
 // stopping a predecessor could release. Verify only selected running replicas
 // and bound the total work under the daemon lock across the entire project.
 // Unverified replicas receive zero credit, so the caller must have enough
 // available RAM for their full replacement before stopping any service.
-func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, total int64) func(*replica) {
+func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, total int64, pageSize int) func(*replica) {
 	reader, ok := cli.(memoryReader)
 	if !ok {
 		return nil
@@ -69,7 +88,7 @@ func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, tot
 			return
 		}
 		m := stats.MemoryStats
-		if m.Limit != uint64(r.hard) || m.Usage > m.Limit {
+		if !MatchesMemoryLimit(r.hard, m.Limit, pageSize) || m.Usage > m.Limit {
 			return
 		}
 		// Anonymous resident bytes only. File cache may already be included

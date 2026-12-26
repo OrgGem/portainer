@@ -122,8 +122,9 @@ func running(v container.InspectResponse) bool {
 
 type candidate struct {
 	Workload
-	rule     runtimepolicy.Rule
-	cpu, mem int64
+	rule      runtimepolicy.Rule
+	cpu, mem  int64
+	deploying bool
 }
 
 func cpuLimit(l Limits) int64 {
@@ -185,7 +186,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 		}
 		v.Proposed, v.Reason = Plan(options, v.rule, s, info, v.Current, base, maxCPU, maxMem, v.Managed)
 		if v.Proposed.Memory > v.Current.Memory {
-			if reads >= maxUpdates || !needsMemory(ctx, cli, v.ID, v.Current.Memory) {
+			if reads >= maxUpdates || !needsMemory(ctx, cli, v.ID, v.Current.Memory, h.sample.pageSize) {
 				options.MemoryGrowth = false
 				v.Proposed, v.Reason = Plan(options, v.rule, s, info, v.Current, base, maxCPU, maxMem, v.Managed)
 				v.Reason += ". Growth needs a verified working set of at least 80%."
@@ -193,12 +194,15 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			reads++
 		}
 		if budget.limitRecovery(&v.Workload) {
-			v.Reason = "CPU recovery limited by the remaining host budget"
+			v.Reason = budget.recoveryReason(v.Managed)
 		}
 		if budget.memoryFull || budget.invalid != "" {
 			v.Proposed.MemoryReservation = min(v.Proposed.MemoryReservation, v.Current.MemoryReservation)
 		}
 		switch {
+		case v.deploying:
+			v.Proposed = v.Current
+			v.Reason = "Deployment in progress. Waiting for a fresh inventory."
 		case changed && (prev.CPUOnly || prev.Applied != v.Current):
 			v.Proposed = v.Current
 			v.Reason = "Limits changed outside the controller. Review manually."
@@ -228,13 +232,13 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	runtimepolicy.SetHostGate(info.ID, p, h.sample.At, h.sample.Pressure, available, budget.adopted, budget.over(), budget.invalid)
+	runtimepolicy.SetMeasuredHostGate(info.ID, p, h.sample.At, h.sample.Pressure, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid)
 	return nil
 }
 
 // Consult workload stats only for a proposed hard-memory increase. Exclude
 // reclaimable file cache before deciding that the application needs more RAM.
-func needsMemory(ctx context.Context, cli engine, id string, limit int64) bool {
+func needsMemory(ctx context.Context, cli engine, id string, limit int64, pageSize int) bool {
 	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	resp, err := cli.ContainerStatsOneShot(ctx, id)
@@ -243,13 +247,17 @@ func needsMemory(ctx context.Context, cli engine, id string, limit int64) bool {
 	}
 	defer resp.Body.Close()
 	var stats container.StatsResponse
-	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats) != nil {
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats) != nil || ctx.Err() != nil || (stats.ID != "" && stats.ID != id) {
 		return false
 	}
 	m := stats.MemoryStats
+	if !runtimepolicy.MatchesMemoryLimit(limit, m.Limit, pageSize) || m.Usage > m.Limit {
+		return false
+	}
 	cache, ok := m.Stats["total_inactive_file"]
 	if !ok {
 		cache = m.Stats["inactive_file"]
 	}
-	return limit > 0 && m.Limit == uint64(limit) && m.Usage >= cache && m.Usage-cache >= uint64(part(limit, 80))
+	// ceil(80% of the effective limit), without overflowing on large limits.
+	return m.Usage >= cache && m.Usage-cache >= m.Limit-m.Limit/5
 }

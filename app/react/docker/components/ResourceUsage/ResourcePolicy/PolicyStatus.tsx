@@ -36,6 +36,10 @@ function workloadType(row: Status['workloads'][number]) {
 
 export function PolicyStatus({ status, id }: { status: Status; id: number }) {
   const { sample, history, workloads } = status;
+  const unbounded = workloads?.filter(
+    ({ adopted, current }) =>
+      adopted && current.nanoCPUs <= 0 && current.cpuQuota <= 0
+  );
   const available = sample?.pressure && sample.pressure !== 'unavailable';
   return (
     <>
@@ -54,6 +58,27 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
           <small>Sampled {new Date(sample.at).toLocaleString()}</small>
         </div>
       )}
+      {!!unbounded?.length && (
+        <p role="alert">
+          <strong>Adopted containers with unlimited CPU</strong>
+          {' · '}
+          {unbounded.map((row, index) => (
+            <span key={row.id}>
+              {index > 0 && ', '}
+              <Link
+                to="docker.containers.container"
+                params={{ id: row.id, endpointId: id }}
+                data-cy={`unbounded-cpu-${row.id}`}
+              >
+                {row.name}
+              </Link>
+            </span>
+          ))}
+          <br />
+          Set a finite CPU limit for each container. Recovery for other adopted
+          containers waits for a sample that confirms those limits.
+        </p>
+      )}
       {!!workloads?.length && (
         <details className={styles.group}>
           <summary>Recommendations ({workloads.length})</summary>
@@ -61,6 +86,13 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
             Based on the latest sample and saved policy. A proposed limit may
             still be waiting for consecutive samples or cooldown. Recovery
             depends on available host capacity and workload priority.
+          </p>
+          <p>
+            <strong>Recreate while over budget</strong> keeps a verified
+            temporary CPU limit or lowers it to match a tighter rule. Recovery
+            waits for a healthy host and available capacity. If Portainer cannot
+            verify the limits, it stops the operation before stopping the
+            container.
           </p>
           <div className={styles.log}>
             <table className={common.table}>

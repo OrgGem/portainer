@@ -4,6 +4,7 @@ package adaptive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func TestHybridDockerCgroup(t *testing.T) {
 	if image == "" {
 		t.Skip("set PORTAINER_TEST_HYBRID_IMAGE to a local Alpine image on an isolated Docker host")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
 	defer cancel()
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	require.NoError(t, err)
@@ -60,9 +61,10 @@ func TestHybridDockerCgroup(t *testing.T) {
 		t.Skip(reason)
 	}
 	const initial = 100_000_000
-	const ram = 64 << 20
+	// Docker keeps the requested bytes. Linux enforces a page-aligned limit.
+	const ram = (64 << 20) + 2862
 	cfg := &container.Config{
-		Image: image, Cmd: []string{"sleep", "120"}, User: "65534:65534",
+		Image: image, Cmd: []string{"sleep", "180"}, User: "65534:65534",
 		Labels: map[string]string{runtimepolicy.Label: fmt.Sprintf("%d:%d:0", initial, ram)},
 	}
 	host := &container.HostConfig{
@@ -85,17 +87,27 @@ func TestHybridDockerCgroup(t *testing.T) {
 		return item
 	}
 	before := inspect()
+	stats, err := cli.ContainerStatsOneShot(ctx, tmp.ID)
+	require.NoError(t, err)
+	var counters container.StatsResponse
+	err = json.NewDecoder(stats.Body).Decode(&counters)
+	stats.Body.Close()
+	require.NoError(t, err)
+	actual := counters.MemoryStats.Limit
+	require.True(t, runtimepolicy.MatchesMemoryLimit(ram, actual, 0), "configured=%d stats=%d", ram, actual)
+	t.Logf("Docker configured %d bytes, stats reported %d", ram, actual)
 	check := func(want int64) {
 		t.Helper()
 		item := inspect()
 		require.Equal(t, before.State.StartedAt, item.State.StartedAt)
 		require.Equal(t, before.RestartCount, item.RestartCount)
 		require.Equal(t, want, item.HostConfig.NanoCPUs)
+		t.Logf("Observed %d nanoCPUs, unchanged start time and restart count", want)
 		if info.CgroupVersion == "2" {
 			// Read the kernel control, not only the daemon's saved config.
 			out, err := exec.CommandContext(ctx, "docker", "exec", tmp.ID, "cat", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/memory.max").CombinedOutput()
 			require.NoError(t, err, string(out))
-			require.Equal(t, fmt.Sprintf("%d 100000\n%d", want/10000, ram), strings.TrimSpace(string(out)))
+			require.Equal(t, fmt.Sprintf("%d 100000\n%d", want/10000, actual), strings.TrimSpace(string(out)))
 		}
 	}
 	c, e, ep, p := fixture(t)

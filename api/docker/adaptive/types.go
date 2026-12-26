@@ -7,6 +7,7 @@ import (
 )
 
 type Sample struct {
+	pageSize     int       // Base page size in bytes on the sampled Linux kernel.
 	MemoryPSI    *float64  `json:"memoryPSI,omitempty"`
 	OOMKills     uint64    `json:"oomKills,omitempty"`
 	At           time.Time `json:"at"`

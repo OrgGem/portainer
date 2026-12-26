@@ -332,7 +332,7 @@ func checkHostUpdate(daemonID string, current container.InspectResponse, update 
 // current policy, service rules and the aggregate budget. An exact existing
 // reservation is a hard upper bound, never permission to raise a manual cap.
 func (a *Admission) RestoreCPUForReplacement(h *container.HostConfig, labels map[string]string, baseline int64) error {
-	if a == nil || a.gate == nil || a.gate.overBudget || a.gate.pressure != "normal" {
+	if a == nil || a.gate == nil || a.gate.pressure != "normal" {
 		return errors.New("cannot restore a temporary CPU reduction until the host is healthy and within budget")
 	}
 	if _, managed := labels[Label]; managed {
@@ -351,6 +351,20 @@ func (a *Admission) RestoreCPUForReplacement(h *container.HostConfig, labels map
 	if baseline <= 0 || baseline > int64(a.info.NCPU)*nano {
 		return errors.New("invalid CPU baseline for recreation")
 	}
+	if a.gate.overBudget {
+		// A verified, running predecessor can be replaced at its existing
+		// throttle. Only its reservation is transferred, never a live increase.
+		if a.liveCPU <= 0 || a.inspectedCPU(h) != a.liveCPU || a.gate.diagnostic != "" || a.repair != nil {
+			return errors.New("CPU recovery requires a verified running container with finite limits and valid allocations")
+		}
+		for _, v := range a.gate.byContainer {
+			if v.CPU <= 0 || v.Memory <= 0 {
+				return errors.New("set finite limits on adopted containers before recreating a throttled workload")
+			}
+		}
+		a.deferredCPU = baseline
+		return nil
+	}
 	if h.NanoCPUs > 0 {
 		h.NanoCPUs = baseline
 		return nil
@@ -364,4 +378,13 @@ func (a *Admission) RestoreCPUForReplacement(h *container.HostConfig, labels map
 	}
 	h.CPUQuota = quotaForCPU(baseline, period)
 	return nil
+}
+
+// DeferredCPU returns the label ceiling only when a direct replacement
+// starts below its recovery target. A tighter operator rule takes precedence.
+func (a *Admission) DeferredCPU() int64 {
+	if a.deferredCPU > 0 && a.plan.desired.cpu > a.liveCPU {
+		return a.plan.desired.cpu
+	}
+	return 0
 }

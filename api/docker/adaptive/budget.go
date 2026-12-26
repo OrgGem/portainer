@@ -23,6 +23,7 @@ type hostBudget struct {
 	liveOver            bool
 	cpuFull, memoryFull bool
 	unboundedCPU        bool
+	unboundedName       string
 	adopted             map[string]runtimepolicy.Adopted
 	invalid             string
 }
@@ -60,14 +61,18 @@ func (b *hostBudget) charge(cpu, memory int64) {
 	}
 }
 
-func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
-	cpu := cpuLimit(v.Current)
+func (b *hostBudget) chargeLiveCPU(cpu int64) {
 	if cpu > b.spareCPU {
 		b.liveOver = true
 		b.spareCPU = 0
 	} else {
 		b.spareCPU -= cpu
 	}
+}
+
+func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
+	cpu := cpuLimit(v.Current)
+	b.chargeLiveCPU(cpu)
 	total := int64(info.NCPU) * nanoPerCPU
 	if previous, ok := h.Changes[v.ID]; ok && cpu > 0 {
 		// Older checkpoints may not have recorded the protective ceiling.
@@ -97,6 +102,9 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 		// Block new commitments while this workload is unbounded. A
 		// previously reserved CPU share may still recover on a healthy host.
 		b.unboundedCPU = true
+		if b.unboundedName == "" || v.Name < b.unboundedName {
+			b.unboundedName = v.Name
+		}
 	}
 	if mem <= 0 {
 		b.memoryFull = true
@@ -124,7 +132,6 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 	cpu, mem := runtimepolicy.HostBudget(info, limits, h.Policy)
 	b := hostBudget{cpu: cpu, hostCPU: cpu, memory: mem, adopted: map[string]runtimepolicy.Adopted{}}
 	b.charge(runtimepolicy.ActiveBuildBudget(info.ID))
-	b.charge(snapshot.deployments.Pending(snapshot.items))
 	var adopted, others []candidate
 	seen := map[string]bool{}
 	for _, v := range snapshot.items {
@@ -141,7 +148,7 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			continue
 		}
 		w, r := workload(v, h.Policy)
-		row := candidate{Workload: w, rule: r, cpu: c, mem: m}
+		row := candidate{Workload: w, rule: r, cpu: c, mem: m, deploying: snapshot.deployments.Covers(v)}
 		if !w.Managed && r.Adopt {
 			adopted = append(adopted, row)
 		} else {
@@ -195,12 +202,31 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 		if !v.Managed && v.rule.Adopt {
 			b.adopt(v, h, info)
 			a := b.adopted[v.ID]
+			if v.deploying {
+				// The predecessor may still be throttled. Hold the full
+				// baseline before discounting its share of the pending plan.
+				b.chargeLiveCPU(max(0, a.CPU-cpuLimit(v.Current)))
+			}
 			v.cpu = a.MaxCPU
 			v.mem = a.MaxMemory
 		}
 		rows = append(rows, v)
 	}
-	if b.cpuFull && h.sample.Pressure == "normal" {
+	// Only now do we know which adopted originals are still running.
+	pendingCPU, pendingMemory := snapshot.deployments.PendingWithAdoptions(snapshot.items, b.adopted)
+	b.charge(pendingCPU, pendingMemory)
+	b.chargeLiveCPU(pendingCPU)
+	if b.unboundedCPU && h.sample.Pressure == "normal" {
+		// Apply explicitly configured first ceilings before discretionary
+		// adjustments. Verify them in a later inventory before reusing capacity.
+		priority := func(v candidate) int {
+			if !v.Managed && v.rule.Adopt && v.rule.MaxCPUPercent > 0 && cpuLimit(v.Current) == 0 {
+				return 0
+			}
+			return 1
+		}
+		slices.SortStableFunc(rows, func(a, b candidate) int { return cmp.Compare(priority(a), priority(b)) })
+	} else if b.cpuFull && h.sample.Pressure == "normal" {
 		prioritizeRecovery(rows)
 	}
 	return rows, b, ctx.Err()
@@ -239,6 +265,16 @@ func prioritizeRecovery(rows []candidate) {
 	slices.SortStableFunc(rows, func(a, b candidate) int {
 		return cmp.Compare(profiles[b.Priority].shares, profiles[a.Priority].shares)
 	})
+}
+
+func (b hostBudget) recoveryReason(managed bool) string {
+	if b.invalid != "" {
+		return "CPU recovery paused. Repair invalid workload allocations first."
+	}
+	if b.unboundedCPU && !managed {
+		return "CPU recovery is waiting for a verified finite limit on adopted container " + b.unboundedName + ". Set a maximum CPU rule or a manual limit, then wait for a fresh sample."
+	}
+	return "CPU recovery limited by the remaining host budget"
 }
 
 // Restrict a proposed increase without undoing other independent adjustments.

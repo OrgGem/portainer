@@ -203,6 +203,10 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		if !changed {
 			continue
 		}
+		if snapshot.deployments.Covers(item) {
+			h.event(cp.Name, "rollback pending", "Deployment in progress. Retry rollback after the next sample.")
+			continue
+		}
 		if item.State != "running" || infrastructure(item, collector) {
 			h.event(cp.Name, "skipped", "Workload stopped or no longer eligible")
 			continue
@@ -246,7 +250,9 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 			target.MemoryReservation = current.MemoryReservation
 		}
 		v.Current, v.Proposed = current, target
+		reason := "CPU restoration requires a healthy sample and sufficient CPU budget. Retry rollback."
 		if budget.limitRecovery(&v.Workload) {
+			reason = budget.recoveryReason(v.Managed) + " Retry rollback after a fresh measurement."
 			deferred = true
 		}
 		if v.Proposed != current {
@@ -261,7 +267,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 			}
 		}
 		if deferred {
-			h.event(cp.Name, "rollback pending", "CPU restoration requires a healthy sample and sufficient CPU budget. Retry rollback.")
+			h.event(cp.Name, "rollback pending", reason)
 			continue
 		}
 		delete(h.Changes, id)

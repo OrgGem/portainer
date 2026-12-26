@@ -191,6 +191,10 @@ test('shows the proposed limit and history then confirms rollback and returns to
   });
   vi.mocked(confirm).mockResolvedValueOnce(true);
   await user.click(screen.getByText('Recommendations (1)'));
+  expect(screen.getByText('Recreate while over budget')).toBeVisible();
+  expect(
+    screen.queryByText('Adopted containers with unlimited CPU')
+  ).not.toBeInTheDocument();
   expect(screen.getByText(/0.60 cores/)).toBeVisible();
   expect(screen.getByText('Original CPU · 1.00 cores')).toBeVisible();
   expect(screen.getByText('Recovery ceiling · 0.80 cores')).toBeVisible();
@@ -317,3 +321,43 @@ test.each([200, 502])(
     }
   }
 );
+
+test('names only adopted containers still waiting for a finite CPU limit', async () => {
+  const limits = {
+    nanoCPUs: 0,
+    cpuPeriod: 100000,
+    cpuQuota: -1,
+    cpuShares: 512,
+    memory: 268435456,
+    memoryReservation: 0,
+    memorySwap: 268435456,
+  };
+  const row = {
+    id: '123',
+    name: 'worker-1',
+    stack: 'store',
+    service: 'worker',
+    priority: 'low',
+    managed: false,
+    adopted: true,
+    originalCPU: 0,
+    protectedCPU: 800000000,
+    current: limits,
+    proposed: { ...limits, cpuQuota: 80000 },
+    reason: 'Waiting for confirmation',
+  };
+  const { writes } = await setup({
+    workloads: [
+      row,
+      { ...row, id: '124', name: 'unmanaged', adopted: false },
+      { ...row, id: '125', name: 'bounded', current: row.proposed },
+    ],
+  });
+  const notice = screen
+    .getByText('Adopted containers with unlimited CPU')
+    .closest('p');
+  expect(notice).toHaveTextContent('worker-1');
+  expect(notice).not.toHaveTextContent('unmanaged');
+  expect(notice).not.toHaveTextContent('bounded');
+  expect(writes).toEqual([]);
+});

@@ -65,6 +65,7 @@ func TestHostMemorySamplePrecedesSlowStorage(t *testing.T) {
 			return nil, os.ErrNotExist
 		})
 		require.NotNil(t, u.Memory.Used)
+		require.Equal(t, os.Getpagesize(), u.PageSize)
 		require.EqualValues(t, 3400<<20, *u.Memory.Total-*u.Memory.Used)
 		require.Equal(t, readMemory, u.SampledAt)
 		require.True(t, u.SampledAt.Before(handoff))

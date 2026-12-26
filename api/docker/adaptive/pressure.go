@@ -31,7 +31,7 @@ func pressure(p runtimepolicy.AdaptivePolicy, u resourcemetrics.Usage, previous 
 	if *u.CPU.Total != float64(info.NCPU) || *u.Memory.Total > float64(info.MemTotal)*1.05 || *u.Memory.Total < float64(info.MemTotal)*0.95 {
 		return bad
 	}
-	s := Sample{At: u.SampledAt, CPU: *u.CPU.Used / *u.CPU.Total * 100, Memory: *u.Memory.Used / *u.Memory.Total * 100,
+	s := Sample{At: u.SampledAt, pageSize: u.PageSize, CPU: *u.CPU.Used / *u.CPU.Total * 100, Memory: *u.Memory.Used / *u.Memory.Total * 100,
 		AvailableMiB: int64(*u.Memory.Total-*u.Memory.Used) >> 20, Pressure: "normal", MemoryPSI: u.MemoryPSI}
 	if u.OOMKills != nil && previous != nil && *u.OOMKills > *previous {
 		s.OOMKills = *u.OOMKills - *previous

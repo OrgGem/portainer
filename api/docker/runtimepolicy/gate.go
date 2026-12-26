@@ -26,15 +26,13 @@ type hostGate struct {
 	sampleAt     time.Time
 	pressure     string
 	availableMiB int64
+	pageSize     int
 	adopted      allocation
 	byContainer  map[string]Adopted
 	overBudget   bool
 	diagnostic   string
 	changed      chan struct{}
-	spent        int64
-	credited     int64 // portion at risk if an in-flight sample arrives after Close
-	lastCommit   time.Time
-	startup      startupBudget
+	memoryAccount
 }
 
 type buildLease struct {
@@ -48,7 +46,7 @@ var registry = struct {
 	observing   map[string]bool
 	unmetered   map[string]int
 	waitFor     map[string]time.Time
-	startup     map[string]startupBudget
+	suspended   map[string]*memoryAccount
 	builds      map[string]buildLease
 	deployments map[string]map[*deployment]struct{}
 }{
@@ -57,7 +55,7 @@ var registry = struct {
 	observing:   make(map[string]bool),
 	unmetered:   make(map[string]int),
 	waitFor:     make(map[string]time.Time),
-	startup:     make(map[string]startupBudget),
+	suspended:   make(map[string]*memoryAccount),
 	builds:      make(map[string]buildLease),
 }
 
@@ -78,13 +76,19 @@ func SetHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pre
 	if len(diagnostic) > 0 {
 		reason = diagnostic[0]
 	}
+	SetMeasuredHostGate(daemonID, policy, sampleAt, pressure, availableMiB, 0, adopted, overBudget, reason)
+}
+
+// SetMeasuredHostGate publishes the page size with the same host measurement
+// used to verify any replacement memory credits.
+func SetMeasuredHostGate(daemonID string, policy AdaptivePolicy, sampleAt time.Time, pressure string, availableMiB int64, pageSize int, adopted map[string]Adopted, overBudget bool, diagnostic string) {
 	for _, entry := range adopted {
 		if entry.CPU <= 0 || entry.Memory <= 0 {
 			overBudget = true
 		}
 	}
 	publish(daemonID, &hostGate{policy: policy, sampleAt: sampleAt, pressure: pressure, availableMiB: availableMiB,
-		byContainer: maps.Clone(adopted), overBudget: overBudget, diagnostic: reason})
+		pageSize: pageSize, byContainer: maps.Clone(adopted), overBudget: overBudget, diagnostic: diagnostic})
 }
 
 func AdoptedLimits(daemonID, id string) (Adopted, bool) {
@@ -105,24 +109,21 @@ func publish(daemonID string, g *hostGate) {
 	}
 	g.policy.Rules = slices.Clone(g.policy.Rules)
 	g.changed = make(chan struct{})
-	sampleAt := g.sampleAt
+	valid := g.validate() == nil
 	registry.Lock()
 	defer registry.Unlock()
 	delete(registry.observing, daemonID)
-	g.startup = registry.startup[daemonID]
-	if !sampleAt.Before(g.startup.committedAt.Add(startupWindow)) {
-		delete(registry.startup, daemonID)
+	if account := accountFor(daemonID); account != nil {
+		g.memoryAccount = *account
+	}
+	delete(registry.suspended, daemonID)
+	// An unavailable gate still rejects admissions. Deployments already
+	// approved can finish while closed and must debit the last real sample.
+	if valid {
+		g.recordSample(g.sampleAt, g.availableMiB)
+		applyRecreateOutcomes(daemonID, g)
 	}
 	if old := registry.gates[daemonID]; old != nil {
-		// The controller can collect counters before it acquires the
-		// admission lock. Do not discard allocations made since that read.
-		if !sampleAt.After(old.sampleAt) || !sampleAt.After(old.lastCommit) {
-			g.spent = old.debt(sampleAt)
-			if !sampleAt.After(old.sampleAt) {
-				g.credited = old.credited
-			}
-			g.lastCommit = old.lastCommit
-		}
 		close(old.changed)
 	}
 	registry.gates[daemonID] = g
@@ -135,10 +136,17 @@ func suspendGate(daemonID string, observe bool) {
 	defer registry.Unlock()
 	if observe {
 		registry.observing[daemonID] = true
+		// Observe Only has no admission gate. Keep the accounting separately
+		// so a metered lease closing here cannot be forgotten on reactivation.
+		if old := registry.gates[daemonID]; old != nil {
+			account := old.memoryAccount
+			registry.suspended[daemonID] = &account
+		}
 	} else {
 		delete(registry.observing, daemonID)
 		delete(registry.waitFor, daemonID)
-		delete(registry.startup, daemonID)
+		delete(registry.suspended, daemonID)
+		delete(recreateOutcomes, daemonID)
 	}
 	if old := registry.gates[daemonID]; old != nil {
 		close(old.changed)
@@ -179,7 +187,7 @@ func (a *Admission) Commit() {
 	if a.trackingOnly {
 		return
 	}
-	if a.published {
+	if a.published != nil {
 		a.committed = true
 		return
 	}
@@ -191,8 +199,8 @@ func (a *Admission) Commit() {
 // debt is the completed work not known to be reflected in a sample. The
 // sampler may read counters while a replacement is running and publish them
 // after it closes. At that point the deployment lease has already gone.
-func (g *hostGate) debt(sample time.Time) int64 {
-	if !sample.After(g.sampleAt) {
+func (g *memoryAccount) debt(sample time.Time) int64 {
+	if !sample.After(g.measuredAt) {
 		return g.spent
 	}
 	if !sample.After(g.lastCommit) {
@@ -209,24 +217,30 @@ func (a *Admission) debit(committed bool) {
 	if committed {
 		growth = a.requested
 	}
-	if a.published {
+	if a.published != nil {
 		credit = max(a.plan.desired.memory, a.plan.rollbackMemory) - a.plan.growth
 		if !committed {
 			credit = max(credit, a.plan.rollbackMemory)
 		}
 	}
-	if g := registry.gates[a.info.ID]; g != nil && (growth > 0 || credit > 0) {
-		if g.sampleAt.After(a.plan.creditedAt) {
-			g.spent += credit
+	// Account if the host was enforcing at admission or at completion.
+	// Global-only traffic entirely within Observe Only stays unmetered.
+	var account *memoryAccount
+	if a.gate != nil || registry.gates[a.info.ID] != nil {
+		account = accountFor(a.info.ID)
+	}
+	if account != nil && (growth > 0 || credit > 0) {
+		if account.measuredAt.After(a.plan.creditedAt) {
+			account.spent += credit
 		} else {
-			g.credited += credit
+			account.credited += credit
 		}
-		g.spent += growth
-		g.lastCommit = time.Now()
+		account.spent += growth
+		account.lastCommit = time.Now()
 		// Real creates use ReserveDeployment. Manual growth holds a
 		// locked admission through the Docker response.
-		if a.published || a.gate == nil {
-			g.protectStartup(a.info.ID)
+		if a.published != nil || a.gate == nil {
+			account.protectStartup()
 		}
 	}
 	a.requested = 0

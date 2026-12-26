@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15I.4
+# Bảo vệ tài nguyên Docker host · Phase 15A–15K.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -74,7 +74,7 @@ Trong **Resource management** xem mức áp lực, giới hạn hiện tại, đ
 ## 15I · Kiểm tra khi thay container và chuyển đầu mối lấy mẫu
 
 - **15I.1 · RAM dự phòng.** Local và Agent ghi thời điểm lấy mẫu trước khi đọc RAM, rồi ghi thời điểm hoàn tất đo disk riêng. Một lượt quét disk chậm có thể kết thúc sau khi Docker đã chạy lại container. Trong trường hợp đó, Portainer vẫn giữ phần RAM cần cho lần thay thế cho đến khi có số đo RAM mới. Khi bật lại Static hoặc Hybrid, kể cả sau khi khởi động lại Server, Portainer đợi mẫu được lấy sau lúc bật bảo vệ trước khi cho phép cấp phát.
-- **15I.2 · Recreate.** Thay đổi RAM hoặc CPU shares không làm mất mức CPU trước khi bị giảm tạm thời. Portainer so sánh `NanoCPUs`, `CPUQuota` và `CPUPeriod` với lần áp dụng đã xác nhận. Thay đổi thủ công các trường này được giữ trong phạm vi trần hiện tại. Nếu cần phục hồi nhưng chưa đủ điều kiện, Portainer từ chối thao tác trước khi dừng container cũ. Chờ host trở lại Normal và kiểm tra lại ngân sách trước khi thử lại.
+- **15I.2 · Recreate.** Thay đổi RAM hoặc CPU shares không làm mất mức CPU trước khi bị giảm tạm thời. Portainer so sánh `NanoCPUs`, `CPUQuota` và `CPUPeriod` với lần áp dụng đã xác nhận. Thay đổi thủ công các trường này được giữ trong phạm vi trần hiện tại. Nếu cần phục hồi nhưng chưa đủ điều kiện, Portainer chỉ tiếp tục khi có thể giữ trần tạm an toàn theo mục 15K.5. Nếu không, thao tác dừng trước khi tắt container cũ. Chờ host trở lại Normal và kiểm tra lại ngân sách trước khi thử lại.
 - **15I.3 · Kiểm thử.** Job **Check resource policy concurrency** chạy trên GitHub Actions khi tạo PR vào nhánh này, đẩy code lên nhánh hoặc đẩy tag phát hành. Có thể chạy lại bằng `CGO_ENABLED=1 go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m ./api/docker/adaptive ./api/docker/runtimepolicy ./api/docker/resourcemetrics ./api/docker/client`. Test đọc mẫu Agent và kiểm tra Recreate trước bước dừng container nằm trong job backend.
 - **15I.4 · Chuyển Local và Agent.** Khi hai kết nối trỏ đến cùng Docker daemon, dùng **Observe Only** để chuyển đầu mối đo. Kiểm tra cả hai màn hình cho cùng revision và thời điểm mẫu. Đợi lần đo tiếp theo theo chu kỳ đã chọn, tối thiểu 30 giây. Khi Rollback và Recreate cùng xử lý một container, Recreate có thể yêu cầu thử lại sau khi Rollback hoàn tất. Kiểm tra **History** và trạng thái hiện tại trước khi thử lại.
 
@@ -107,10 +107,44 @@ Nếu Docker đã áp quota nhưng mất phản hồi, Server so sánh chính x�
 
 ### 15J.6 · Kiểm thử trên Docker Linux biệt lập
 
-CI dùng một container Alpine tạm, giới hạn 0,1 CPU và 64 MiB, tắt mạng và mô phỏng tín hiệu tải trong bộ điều khiển kiểm thử. Kiểm tra thay đổi quota xuống 0,09 CPU rồi Rollback, thời điểm khởi động và số lần restart. Trên cgroup v2 còn đối chiếu trực tiếp cpu.max và memory.max. Trên host thử riêng đã có image Alpine, chạy từ thư mục gốc của repo với Docker CLI và Docker SDK trỏ cùng daemon.
+CI dùng một container Alpine tạm, giới hạn 0,1 CPU và 64 MiB cộng 2.862 byte để kiểm tra cách kernel làm tròn, tắt mạng và mô phỏng tín hiệu tải trong bộ điều khiển kiểm thử. Kiểm tra thay đổi quota xuống 0,09 CPU rồi Rollback, thời điểm khởi động và số lần restart. Trên cgroup v2 còn đối chiếu trực tiếp cpu.max và memory.max. Trên host thử riêng đã có image Alpine, chạy từ thư mục gốc của repo với Docker CLI và Docker SDK trỏ cùng daemon.
 
 ```sh
-PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=2m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=4m -run '^TestHybridDockerCgroup$' -v ./api/docker/adaptive
 ```
 
 Bài kiểm tra bỏ qua nếu thiếu biến môi trường hoặc Docker local không hỗ trợ áp trần. CI yêu cầu daemon hỗ trợ. Bài kiểm tra không thay đổi chế độ của Portainer Server đang chạy.
+
+## 15K · Giữ ngân sách qua Recreate và khi thiếu số liệu
+
+### 15K.1 · Kiểm tra trước khi phát hành
+
+Workflow `container-release.yml` chạy kiểm thử Docker cgroup và kiểm thử, build Companion Agent ở hai job độc lập. Bước phát hành cần cả hai job này cùng backend, frontend và kiểm thử race thành công. Bài kiểm thử cgroup dùng daemon riêng trên runner Linux theo mục 15J.6.
+
+### 15K.2 · Giữ CPU cho đường lui khi Recreate
+
+Khi thay trực tiếp một container đã nhận quản lý, Portainer giữ đủ chỗ cho mức lớn hơn giữa trần cần để chạy lại bản cũ và ngân sách bản mới. Trong khi thay thế, bộ điều khiển bỏ qua việc điều chỉnh hai ID liên quan. Khi xóa bản cũ thành công, nhãn của bản mới tiếp quản ngân sách. Nếu thao tác thất bại hoặc chưa xác nhận được việc xóa, hệ thống tiếp tục tính phần dành cho bản cũ cho tới khi có mẫu sau thao tác.
+
+Recreate vẫn có gián đoạn vì Docker phải dừng container cũ. Nếu đổi tên, ngắt mạng hoặc khởi động bản mới thất bại, Portainer thử phục hồi tên, các kết nối đã ngắt và trạng thái chạy ban đầu. Nếu daemon mất kết nối, hãy kiểm tra cả hai ID, mạng và log Server trước khi thử lại.
+
+### 15K.3 · Xác minh trần RAM
+
+Local và Companion Agent trả về kích thước trang nhớ của host. Portainer chỉ chấp nhận số byte Docker đã cấu hình hoặc đúng giá trị làm tròn xuống theo trang nhớ. Với Agent cũ thiếu trường này, hệ thống đối chiếu các kích thước trang Linux 4, 8, 16, 32 và 64 KiB. Việc tính ngưỡng tăng RAM dùng trần có hiệu lực. Nếu không khớp, hệ thống bỏ qua đề xuất tăng và không khấu trừ RAM của replica chưa xác minh khi thay thế.
+
+### 15K.4 · Bảo lưu RAM khi mất mẫu
+
+Trong Static và Hybrid, khi không lấy được số liệu hợp lệ, hệ thống chặn cấp phát mới cần kiểm tra ngân sách. Lần triển khai đã được duyệt và hoàn tất trong thời gian đó vẫn tính vào lần đo hợp lệ gần nhất. Mẫu bị thiếu và mẫu đo được 0 MiB có ý nghĩa khác nhau. Việc chuyển tạm qua Observe Only giữ lại các cam kết trong bộ nhớ của Server.
+
+Ví dụ, nếu cam kết khởi động chỉ còn cho phép cấp 8.000 MiB, mẫu mới báo trống 9.000 MiB vẫn chỉ cho dùng tối đa 8.000 MiB. Cần có mẫu mới sau hai phút để bỏ giới hạn tạm. Nếu chưa từng có mẫu, hệ thống tính cam kết vào mẫu hợp lệ đầu tiên. Khởi động lại Server hoặc chuyển sang Inherit sẽ mất thông tin tạm này. Nên đợi các dịch vụ khởi động ổn định và kiểm tra số liệu mới trước khi bật lại giới hạn.
+
+### 15K.5 · Phục hồi CPU khi tổng trần vượt ngân sách
+
+- Trong **Resource management**, cảnh báo **Adopted containers with unlimited CPU** liên kết tới từng container cần đặt trần. Trong Hybrid, lúc tải Normal, hệ thống ưu tiên áp dụng trần CPU đã khai báo rõ ràng cho các container đó. Các container nhận quản lý khác phải đợi mẫu xác nhận trần hữu hạn để được tăng CPU.
+- Với **Recreate** trực tiếp, nếu tải Normal nhưng tổng trần đã vượt ngân sách, Portainer có thể khởi động bản thay thế ở mức CPU tạm đã xác minh hoặc thấp hơn nếu quy tắc mới chặt hơn. Ví dụ, trần phục hồi là 0,8 CPU và mức đang dùng là 0,5 CPU thì bản mới khởi động ở 0,5 CPU. Mức phục hồi được lưu theo ID mới trước khi chạy. Việc tăng sau đó còn phụ thuộc vào ngân sách, thời gian chờ và chính sách.
+- Nếu không xác minh được cấu hình hoặc không đủ RAM, yêu cầu bị từ chối trước khi dừng container. Khi chuyển trạng thái giữa lúc Recreate hoặc lưu mức phục hồi thất bại, hệ thống thử đưa bản cũ trở lại. Không tự động sao chép các thay đổi RAM hay CPU shares cũ vào bản ghi phục hồi CPU mới.
+
+### 15K.6 · Kiểm tra trên host thử nghiệm
+
+Mở **Monitoring → Resource management** ở Local và Agent. Nếu cùng daemon, xác nhận chế độ **Observe Only**, cùng revision, cùng thời điểm đo và có mẫu tiếp theo sau ít nhất 30 giây. So sánh ID, thời điểm khởi chạy, số lần restart, quota CPU và giới hạn RAM của ứng dụng trước và sau khi cập nhật Server và Agent.
+
+Giữ Observe Only nếu Docker báo không hỗ trợ giới hạn CPU hoặc RAM. Trước khi bật Hybrid trên host khác, thử mục 15J.6 trên daemon biệt lập có cgroup hoạt động, theo dõi độ trễ và mức dùng RAM trong một chu kỳ tải đại diện. Bài kiểm thử mô phỏng áp lực chỉ xác minh đường điều chỉnh và hoàn tác trên Docker, không đánh giá được độ trễ thực tế của ứng dụng.

@@ -119,3 +119,74 @@ func (c *recreateBaseline) RecreateCPU(daemon, id string, h *container.HostConfi
 	require.EqualValues(c.t, 50000000, h.NanoCPUs)
 	return 200000000, nil
 }
+
+func (c *recreateBaseline) CarryRecreateCPU(daemon, oldID, newID string, current *container.HostConfig, ceiling int64) error {
+	c.t.Fatal("unexpected deferred recovery")
+	return nil
+}
+
+func TestRecreateRestoresPredecessorOnEarlyFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		running bool
+		rename  bool
+	}{
+		{"rename", true, true}, {"network", true, false}, {"previously stopped", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, store := datastore.MustNewTestStore(t, true, false)
+			var renamed, restarted, disconnected, reconnected int
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch path := strings.TrimPrefix(r.URL.Path, "/v1.51"); path {
+				case "/_ping":
+					w.Header().Set("Api-Version", "1.51")
+					return
+				case "/containers/app/json":
+					_ = json.NewEncoder(w).Encode(container.InspectResponse{
+						ContainerJSONBase: &container.ContainerJSONBase{ID: "original", Name: "/app", HostConfig: &container.HostConfig{}, State: &container.State{Running: tc.running}},
+						Config:            &container.Config{Image: "alpine:3.20"},
+						NetworkSettings:   &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"a": {NetworkID: "a"}, "b": {NetworkID: "b"}}},
+					})
+					return
+				case "/info":
+					_ = json.NewEncoder(w).Encode(system.Info{ID: t.Name(), OSType: "linux"})
+					return
+				case "/containers/original/stop":
+				case "/containers/original/rename":
+					renamed++
+					if tc.rename {
+						http.Error(w, "rename failed", 500)
+						return
+					}
+				case "/networks/a/disconnect", "/networks/b/disconnect":
+					disconnected++
+					if disconnected == 2 {
+						http.Error(w, "network failed", 500)
+						return
+					}
+				case "/networks/a/connect", "/networks/b/connect":
+					reconnected++
+				case "/containers/original/start":
+					restarted++
+				default:
+					t.Errorf("unexpected Docker request %s", path)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			svc := docker.NewContainerService(client.NewClientFactory(nil, nil), store)
+			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
+			_, err := svc.Recreate(t.Context(), ep, "app", false, "", "")
+			srv.Close()
+			require.Error(t, err)
+			if tc.rename {
+				require.Equal(t, 1, renamed)
+				require.Zero(t, reconnected)
+			} else {
+				require.Equal(t, 2, renamed)
+				require.Equal(t, 1, reconnected)
+			}
+			require.Equal(t, tc.running, restarted == 1)
+		})
+	}
+}

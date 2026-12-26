@@ -140,6 +140,9 @@ func sampleHost(ctx context.Context, root string, info Info, read func(string, s
 	// Admission compares this timestamp with completed deployments. A
 	// replacement can finish while we are still reading pressure or mounts.
 	u.SampledAt = time.Now().UTC()
+	// Read on the host that supplies the counters. An Agent can have a
+	// different kernel page size from the Portainer Server.
+	u.PageSize = os.Getpagesize()
 	mem, err := read(root, "proc/meminfo")
 	if err == nil {
 		values := map[string]float64{}

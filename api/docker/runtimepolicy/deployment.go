@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -39,25 +40,34 @@ func readAllocation(item container.Summary, info system.Info) (allocation, error
 	return v, nil
 }
 
-// Only a finite, verifiable Docker configuration permits one-at-a-time
-// repair while other allocation labels on the same daemon are unreadable.
-// This bound is for comparison only. It never credits available memory.
-func (a *Admission) inspectedLimits(h *container.HostConfig) *allocation {
-	v := allocation{cpu: h.NanoCPUs, memory: h.Memory}
-	if h.CPUQuota > 0 && v.cpu != 0 {
-		return nil
+// A missing or ambiguous CPU setting cannot prove a finite reservation.
+func (a *Admission) inspectedCPU(h *container.HostConfig) int64 {
+	if h == nil || h.NanoCPUs < 0 || h.CPUPeriod < 0 || h.CPUQuota < -1 {
+		return 0
 	}
-	if v.cpu == 0 && h.CPUQuota > 0 {
+	cpu := h.NanoCPUs
+	if h.CPUQuota > 0 {
 		period := h.CPUPeriod
 		if period == 0 {
 			period = 100000
 		}
-		if period < 1000 || period > 1000000 || h.CPUQuota > int64(a.info.NCPU)*period {
-			return nil
+		if cpu != 0 || period < 1000 || period > 1000000 || h.CPUQuota > int64(a.info.NCPU)*period {
+			return 0
 		}
-		v.cpu = nanoForQuota(h.CPUQuota, period)
+		cpu = nanoForQuota(h.CPUQuota, period)
 	}
-	if v.cpu <= 0 || v.cpu > int64(a.info.NCPU)*nano || v.memory <= 0 || v.memory > a.info.MemTotal {
+	if cpu > int64(a.info.NCPU)*nano {
+		return 0
+	}
+	return cpu
+}
+
+// Only a finite, verifiable Docker configuration permits one-at-a-time
+// repair while other allocation labels on the same daemon are unreadable.
+// This bound is for comparison only. It never credits available memory.
+func (a *Admission) inspectedLimits(h *container.HostConfig) *allocation {
+	v := allocation{cpu: a.inspectedCPU(h), memory: h.Memory}
+	if v.cpu <= 0 || v.memory <= 0 || v.memory > a.info.MemTotal {
 		return nil
 	}
 	if a.policy.DiskLimitMiB > 0 {
@@ -80,6 +90,8 @@ type replica struct {
 
 type deployment struct {
 	desired        allocation
+	predecessor    *recreateReservation
+	replacementID  string
 	growth         int64
 	creditedAt     time.Time
 	rollbackMemory int64 // a failed direct recreate can restart a larger predecessor
@@ -115,8 +127,20 @@ func SnapshotDeployments(daemonID string) DeploymentSnapshot {
 
 // Pending excludes reservations already counted in the same inventory.
 func (s DeploymentSnapshot) Pending(items []container.Summary) (cpu, memory int64) {
+	return s.PendingWithAdoptions(items, nil)
+}
+
+// PendingWithAdoptions excludes the CPU and RAM of the original container
+// only when the same inventory already charges that exact adopted ID.
+func (s DeploymentSnapshot) PendingWithAdoptions(items []container.Summary, adopted map[string]Adopted) (cpu, memory int64) {
 	for _, d := range s.plans {
 		v := d.pending(items)
+		if d.predecessor != nil {
+			if prior, ok := adopted[d.containerID]; ok {
+				v.cpu = max(0, v.cpu-prior.CPU)
+				v.memory = max(0, v.memory-prior.Memory)
+			}
+		}
 		cpu += v.cpu
 		memory += v.memory
 	}
@@ -136,8 +160,18 @@ func PendingDeployments(daemonID string, inventory ...[]container.Summary) (cpu,
 // is already counted in the Engine inventory exactly once.
 func (d *deployment) pending(items []container.Summary) allocation {
 	v := d.desired
+	if d.predecessor != nil {
+		v.cpu = max(v.cpu, d.predecessor.cpu)
+		v.memory = max(v.memory, d.rollbackMemory)
+	}
 	for _, item := range items {
-		if !d.includes(item) {
+		if d.predecessor != nil {
+			// Another container can take the original name while Docker
+			// renames the predecessor. Only offset the verified target.
+			if d.replacementID == "" || item.ID != d.replacementID {
+				continue
+			}
+		} else if !d.includes(item) {
 			continue
 		}
 		reserved, err := parseAllocation(item.Labels[Label])
@@ -153,7 +187,7 @@ func (d *deployment) pending(items []container.Summary) allocation {
 
 func (d *deployment) includes(item container.Summary) bool {
 	if d.containerID != "" {
-		if item.ID == d.containerID {
+		if item.ID == d.containerID || d.replacementID != "" && item.ID == d.replacementID {
 			return true
 		}
 		return d.name != "" && len(item.Names) > 0 && strings.TrimPrefix(item.Names[0], "/") == d.name
@@ -173,8 +207,18 @@ func admissionSnapshot(id string) (*hostGate, []*deployment) {
 		g = &copy
 	}
 	var pending []*deployment
+	cloned := false
 	for d := range registry.deployments[id] {
 		pending = append(pending, d)
+		if g != nil && d.predecessor != nil {
+			// The pending plan already covers the source. Suppress even a
+			// stale adoption so the new label cannot be charged on top of it.
+			if !cloned {
+				g.byContainer = maps.Clone(g.byContainer)
+				cloned = true
+			}
+			delete(g.byContainer, d.containerID)
+		}
 	}
 	return g, pending
 }
@@ -186,7 +230,7 @@ func (a *Admission) ReserveDeployment() error {
 	if a.trackingOnly {
 		return nil
 	}
-	if a.published || a.release == nil {
+	if a.published != nil || a.release == nil {
 		return errors.New("deployment has no active admission")
 	}
 	registry.Lock()
@@ -202,12 +246,15 @@ func (a *Admission) ReserveDeployment() error {
 		active = make(map[*deployment]struct{})
 		registry.deployments[a.info.ID] = active
 	}
+	if source := a.plan.predecessor; source != nil {
+		a.plan.rollbackMemory = max(a.plan.rollbackMemory, source.original.Memory)
+	}
 	a.plan.growth = a.requested
 	if a.gate != nil {
 		a.plan.creditedAt = a.gate.sampleAt
 	}
 	active[&a.plan] = struct{}{}
-	a.published = true
+	a.published = &a.plan
 	a.release()
 	a.release = nil
 	return nil

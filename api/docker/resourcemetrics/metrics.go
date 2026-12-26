@@ -33,6 +33,7 @@ type Usage struct {
 	// SourceSampledAt identifies a cached Agent measurement independently
 	// of the local timestamp used by admission and cooldown decisions.
 	SourceSampledAt  time.Time  `json:"-"`
+	PageSize         int        `json:"pageSize,omitempty"` // Kernel base page in bytes. Older Agents omit it.
 	MemoryPSI        *float64   `json:"memoryPSI,omitempty"`
 	OOMKills         *uint64    `json:"oomKills,omitempty"`
 	SampledAt        time.Time  `json:"sampledAt"`

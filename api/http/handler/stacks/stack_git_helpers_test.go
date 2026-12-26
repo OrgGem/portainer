@@ -269,7 +269,7 @@ func TestStackUpdate_KubernetesFileStack_PreservesNameWhenOmitted(t *testing.T) 
 	jsonPayload, err := json.Marshal(payload)
 	require.NoError(t, err)
 
-	req := mockUpdateKubernetesStackFileContentRequest(stack.ID, endpoint.ID, jsonPayload)
+	req := mockUpdateKubernetesStackRequest(stack.ID, endpoint.ID, jsonPayload)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 
