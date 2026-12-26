@@ -1,6 +1,9 @@
 name: Release custom containers
 
 on:
+  pull_request:
+    branches:
+      - codex/standalone-stack-controls
   push:
     branches:
       - codex/standalone-stack-controls
@@ -147,6 +150,7 @@ jobs:
             app/react/docker/volumes/BrowseView \
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
+            app/react/portainer/settings/SettingsView/BackupSettingsView \
             app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/portainer/traffic \
             app/react/portainer/network-map \
