@@ -50,7 +50,7 @@ func (h *Handler) trafficAPI(w http.ResponseWriter, r *http.Request) *httperror.
 		switch path {
 		case "gateway/actions":
 			switch req.Action {
-			case "install", "preflight", "stop", "start", "restart", "remove", "repair", "change-images", "reject":
+			case "install", "preflight", "stop", "start", "restart", "remove", "repair", "change-images", "reject", "forget":
 			default:
 				return httperror.BadRequest("Invalid gateway action", nil)
 			}

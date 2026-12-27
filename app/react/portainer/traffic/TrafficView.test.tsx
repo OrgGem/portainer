@@ -730,3 +730,48 @@ test('gates route proposals while proxies are edited and honors empty DraftProxi
     screen.getByText(/No inbound\/outbound proxy rules configured/)
   ).toBeVisible();
 });
+
+test('forgets the gateway of a lost Docker host only after confirmation', async () => {
+  const user = userEvent.setup();
+  const calls: unknown[] = [];
+  server.use(
+    http.get(base + '/gateway', () => {
+      // The lost host stays unreachable once its record is gone.
+      if (calls.length)
+        return HttpResponse.json(
+          { message: 'Docker host unavailable' },
+          { status: 409 }
+        );
+      return HttpResponse.json({
+        HostID: 'old-host',
+        Generation: 4,
+        Pair: {},
+        Applied: {},
+        Status: 'Unknown',
+        Forgettable: true,
+      });
+    }),
+    http.get(base + '/images', () => HttpResponse.json({ Images: [] })),
+    http.post(base + '/gateway/actions', async ({ request }) => {
+      calls.push(await request.json());
+      return HttpResponse.json({ Pair: {}, Applied: {} });
+    })
+  );
+  renderPanel();
+  await user.click(
+    await screen.findByRole('button', { name: 'Forget gateway record' })
+  );
+  expect(calls).toEqual([]);
+  expect(screen.getByText(/Docker host old-host/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Confirm' }));
+  expect(calls).toEqual([
+    expect.objectContaining({
+      Action: 'forget',
+      HostID: 'old-host',
+      Generation: 4,
+    }),
+  ]);
+  expect(
+    screen.queryByRole('button', { name: 'Forget gateway record' })
+  ).toBeNull();
+});

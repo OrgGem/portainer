@@ -112,6 +112,7 @@ type Status = {
   Generation: number;
   Status: string;
   Problem: string;
+  Forgettable?: boolean;
   Running: boolean;
   Version: number;
   Reload: string;
@@ -515,6 +516,8 @@ export function TrafficPanel({
         notify('Image pair passed validation and reload.');
         return;
       }
+      // The host may stay unreachable, so a refresh cannot replace the old view.
+      if (action === 'forget') setData(v);
       reset();
       maintain(false);
       update(defaults);
@@ -613,6 +616,15 @@ export function TrafficPanel({
           </p>
         )}
         {data.Problem && <p role="alert">{data.Problem}</p>}
+        {data.Forgettable && !stackId && (
+          <div className={styles.bar}>
+            {action('Forget gateway record', 'forget')}
+            <small>
+              Use only when the Docker host is lost or was reinstalled. Nothing
+              is removed from Docker.
+            </small>
+          </div>
+        )}
         {installed && !stackId && (
           <div className={styles.bar}>
             {data.Running ? (
@@ -1335,8 +1347,9 @@ export function TrafficPanel({
         {pending && (
           <div className={styles.bar}>
             <b>
-              Confirm {pending.action} {pending.revision} on this host? Traffic
-              may be interrupted.
+              {pending.action === 'forget'
+                ? `Forget the gateway registered on Docker host ${data.HostID}? A gateway still running there keeps serving traffic, unmanaged.`
+                : `Confirm ${pending.action} ${pending.revision ?? ''} on this host? Traffic may be interrupted.`}
             </b>
             <button type="button" onClick={() => ask(undefined)}>
               Cancel

@@ -265,6 +265,13 @@ func TestValidateProxiesRejectsInvalidSecurityAndConflictingRules(t *testing.T) 
 	badDNSZone.DNSServers = "fe80::1%eth0"
 	require.Error(t, validateProxies(badDNSZone))
 
+	// Numeric forms resolve to addresses that the IP checks never see.
+	for _, addr := range []string{"2852039166", "0xa9fea9fe", "169.254.43518", "0251.0376.0251.0376", "169.254.169.254."} {
+		numeric := hostBase
+		numeric.Proxies = []ProxyRoute{{ID: "n", Kind: ProxyKindHTTPShared, Host: "a.test", Targets: []ProxyTarget{{Address: addr, Port: 80}}}}
+		require.ErrorContains(t, validateProxies(numeric), "valid outbound IP address", addr)
+	}
+
 	// Verify/SNI rejected when SSL is false; verify=required on IP target requires SNI.
 	badVerifyNoSSL := hostBase
 	badVerifyNoSSL.Proxies = []ProxyRoute{{

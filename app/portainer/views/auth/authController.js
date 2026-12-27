@@ -262,7 +262,8 @@ class AuthenticationController {
   async onInit() {
     try {
       const settings = await this.SettingsService.publicSettings();
-      this.state.showOAuthLogin = settings.AuthenticationMethod === 3;
+      // #!/internal-auth keeps password login reachable when the identity provider is down.
+      this.state.showOAuthLogin = settings.AuthenticationMethod === 3 && this.$state.current.name !== 'portainer.internal-auth';
       this.state.showStandardLogin = !this.state.showOAuthLogin;
       this.state.OAuthLoginURI = settings.OAuthLoginURI;
       this.state.OAuthProvider = this.determineOauthProvider(settings.OAuthLoginURI);
@@ -294,6 +295,11 @@ class AuthenticationController {
       if (error) {
         this.state.AuthenticationError = error;
         this.LocalStorage.cleanLogoutReason();
+      }
+
+      // Redirecting again would loop on a provider that keeps refusing the sign-in.
+      if (this.state.showOAuthLogin && this.URLHelper.getParameter('error')) {
+        this.state.AuthenticationError = 'OAuth sign-in failed';
       }
 
       // always clear the kubernetes cache on login

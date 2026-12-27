@@ -87,6 +87,16 @@ Không cấp `edit` cho người chỉ vận hành cấu hình. Docker socket/SS
 Portainer và container đã có đặc quyền host không nằm dưới RBAC của Portainer.
 Nên dùng environment dành riêng cho các stack cần chính sách này.
 
+Người không phải admin và không phải Environment Admin chỉ được tạo container
+mang nhãn `com.docker.compose.project` của một stack Portainer (kể cả nhãn kế
+thừa từ image) khi có quyền trên stack đó. Quyền truy cập và xuất log dựa vào
+nhãn này. Container đã tạo trước đó cần được rà bằng tay. Biến môi trường của
+container hạ tầng do Portainer quản lý và Vector ngoài chỉ hiển thị cho admin
+toàn cục.
+
+Khi bật OAuth và ẩn form đăng nhập nội bộ, admin đầu tiên vẫn đăng nhập bằng mật
+khẩu tại `#!/internal-auth` nếu nhà cung cấp danh tính gặp sự cố.
+
 Đã bật policy thì không chuyển stack sang Git hoặc migrate qua API. Những đường
 này cần thiết kế riêng để bảo toàn lịch sử file và kiểm tra quyền.
 

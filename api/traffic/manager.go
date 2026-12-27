@@ -90,6 +90,8 @@ type View struct {
 	Health           map[string]protocol.Backend
 	Preview, Problem string
 	Running          bool
+	// Forgettable marks a record whose registered Docker host is unavailable.
+	Forgettable bool `json:",omitempty"`
 }
 
 var locks sync.Map
@@ -389,6 +391,25 @@ func Execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 	return v, err
 }
 
+// forget drops the record of a gateway whose registered Docker host is gone, so
+// the environment can be changed or removed. It never touches Docker.
+func (e engine) forget(v View, req Request, hostPresent bool) (View, error) {
+	if v.HostID == "" {
+		return v, errors.New("no gateway is registered")
+	}
+	if hostPresent {
+		return v, errors.New("the registered Docker host is available, use Uninstall instead")
+	}
+	if req.HostID != v.HostID || req.Generation != v.Generation {
+		return v, errors.New("host or gateway changed, refresh first")
+	}
+	if err := e.store(&v.State, true); err != nil {
+		return v, err
+	}
+	samples.Delete(v.Pair.Token)
+	return View{State: State{Status: "Not installed"}}, nil
+}
+
 func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpoint, d *client.Client, req Request, actor int) (View, error) {
 	unlock := Lock(ep.ID)
 	defer unlock()
@@ -399,18 +420,31 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 	}
 	e := engine{d, ctx, ds, ep}
 	info, err := d.Info(ctx)
-	if err != nil || info.ID == "" {
-		if (req.Action == "status" || req.Action == "summary") && s.Pair.Token != "" {
+	reachable := err == nil && info.ID != ""
+	replaced := reachable && s.HostID != "" && s.HostID != info.ID
+	if req.Action == "forget" {
+		return e.forget(v, req, reachable && !replaced)
+	}
+	view := req.Action == "status" || req.Action == "summary"
+	if !reachable {
+		if view && s.HostID != "" {
 			v.Status = "Unknown"
 			v.Problem = "Docker host unavailable. Traffic may still be running."
+			v.Forgettable = true
 			return v, nil
 		}
 		return v, errors.New("Docker host unavailable")
 	}
+	if replaced && view {
+		v.Status = "Unknown"
+		v.Problem = "Registered Docker host changed. Traffic on the previous host may still be running."
+		v.Forgettable = true
+		return v, nil
+	}
 	if info.OSType != "linux" || info.Swarm.LocalNodeState != "inactive" {
 		return v, errors.New("Linux Docker Standalone required")
 	}
-	if s.HostID != "" && s.HostID != info.ID {
+	if replaced {
 		return v, errors.New("registered Docker host changed")
 	}
 	v.HostID = info.ID
@@ -464,6 +498,9 @@ func execute(ctx context.Context, ds dataservices.DataStore, ep *portainer.Endpo
 			return v, err
 		}
 		req.Proxies = slices.Clone(s.Applied.Proxies)
+	}
+	if req.Action == "draft" || req.Action == "preview" || req.Action == "apply" {
+		defaultUpstreamVerify(req.Proxies)
 	}
 	rev := hydrateRevision(Revision{
 		Marker:  v.OperationID,
