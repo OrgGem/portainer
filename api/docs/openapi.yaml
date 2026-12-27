@@ -2437,6 +2437,50 @@ paths:
       summary: De-association an edge environment(endpoint)
       tags:
         - endpoints
+  "/endpoints/{id}/containers/metrics":
+    get:
+      description: >-
+        Return CPU, memory and storage usage of every running container the user
+        can see, in one request.
+
+        Volume and writable layer sizes are computed in the background: storagePending is set until they are known.
+
+        Shared filesystem capacity is only returned by the single container operation.
+
+        **Access policy**: restricted
+      operationId: EndpointContainersMetrics
+      parameters:
+        - description: Environment identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: Usage by container identifier
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/resourcemetrics.ContainerUsages"
+        "400":
+          description: Invalid environment
+        "403":
+          description: Access denied
+        "404":
+          description: Environment not found
+        "500":
+          description: Server error
+        "502":
+          description: Docker metrics source unavailable
+        "504":
+          description: Docker did not answer in time
+      security:
+        - ApiKeyAuth: []
+        - jwt: []
+      summary: Get resource usage of all running containers
+      tags:
+        - endpoints
   "/endpoints/{id}/docker/v2/browse/mkdir":
     post:
       description: Requires the same volume access as uploading files and an Agent
@@ -22100,6 +22144,23 @@ components:
           items:
             type: integer
           type: array
+      type: object
+    resourcemetrics.ContainerUsages:
+      properties:
+        containers:
+          additionalProperties:
+            $ref: "#/components/schemas/resourcemetrics.Usage"
+          type: object
+        sampledAt:
+          type: string
+        storagePending:
+          description: StoragePending is set while Docker is still computing volume and
+            layer sizes.
+          type: boolean
+      required:
+        - containers
+        - sampledAt
+        - storagePending
       type: object
     resourcemetrics.Metric:
       properties:

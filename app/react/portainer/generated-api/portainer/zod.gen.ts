@@ -3203,6 +3203,12 @@ export const zResourcemetricsUsage = z.object({
   writableLayer: zResourcemetricsMetric.optional(),
 });
 
+export const zResourcemetricsContainerUsages = z.object({
+  containers: z.record(z.string(), zResourcemetricsUsage),
+  sampledAt: z.string(),
+  storagePending: z.boolean(),
+});
+
 export const zRoarRoarPortainerEndpointId = z.record(z.string(), z.unknown());
 
 export const zPortainerEdgeGroup = z.object({
@@ -7353,6 +7359,16 @@ export const zEndpointAssociationDeletePath = z.object({
  * Success
  */
 export const zEndpointAssociationDeleteResponse = z.void();
+
+export const zEndpointContainersMetricsPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * Usage by container identifier
+ */
+export const zEndpointContainersMetricsResponse =
+  zResourcemetricsContainerUsages;
 
 export const zPostEndpointsByIdDockerV2BrowseMkdirHeaders = z.object({
   'X-PortainerAgent-Target': z.string().optional(),

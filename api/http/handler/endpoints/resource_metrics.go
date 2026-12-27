@@ -183,6 +183,10 @@ func (h *Handler) metricsReader(r *http.Request) (*portainer.Endpoint, *metricsR
 	}
 	// User scope also prevents reuse if Docker changes filtering of system/df.
 	key := fmt.Sprintf("%d:%s:%d:%s:", ep.ID, ep.URL, token.ID, target)
+	// What was read under one role must not answer after it changed.
+	if rc, err := security.RetrieveRestrictedRequestContext(r); err == nil && rc.Access != nil && rc.Access.Domain != nil {
+		key += fmt.Sprintf("%d.%d:", rc.Access.Decision.Revision, rc.Access.Decision.SelectedTeamID)
+	}
 	return ep, &metricsReader{r: r, proxy: p, cache: h.resourceMetrics, key: key, target: target}, nil
 }
 
@@ -249,12 +253,7 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 		// slow semaphore + stale-while-revalidate + 60s failure cooldown.
 		diskCtx, diskCancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 		defer diskCancel()
-		diskAt, diskErr = m.readWithOpts(diskCtx, "/system/df?type=container&type=volume", &disk, resourcemetrics.GetOptions{
-			TTL:      60 * time.Second,
-			StaleTTL: 5 * time.Minute,
-			NegTTL:   60 * time.Second,
-			Slow:     true,
-		}, 45*time.Second)
+		diskAt, diskErr = m.readWithOpts(diskCtx, diskUsagePath, &disk, diskUsageCache, diskUsageTimeout)
 	}()
 	if inspect.State.Running {
 		wg.Add(1)
@@ -277,18 +276,13 @@ func (h *Handler) containerMetrics(w http.ResponseWriter, r *http.Request) *http
 	if infoErr != nil && diskErr != nil && (!inspect.State.Running || stats == nil) {
 		return &httperror.HandlerError{StatusCode: http.StatusBadGateway, Message: "Container metrics source unavailable", Err: infoErr}
 	}
-	u := resourcemetrics.Container(inspect, info, stats, nil)
+	var diskData *resourcemetrics.DiskUsage
 	if diskErr == nil {
-		u = resourcemetrics.Container(inspect, info, stats, &disk)
-		u.StorageSampledAt = &diskAt
-	} else {
+		diskData = &disk
+	}
+	u := containerUsage(inspect, info, infoErr, stats, diskData, diskAt)
+	if diskErr != nil {
 		u.Notes = append(u.Notes, "Storage data unavailable")
-	}
-	if infoErr != nil {
-		u.Notes = append(u.Notes, "Host capacity unavailable")
-	}
-	if inspect.State.Running && stats == nil {
-		u.Notes = append(u.Notes, "Live container statistics unavailable")
 	}
 	if root := localMetricsRoot(ep); root != "" && len(inspect.Mounts) > 0 {
 		sources := make([]string, len(inspect.Mounts))

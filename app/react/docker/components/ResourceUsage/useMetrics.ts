@@ -90,17 +90,15 @@ export function useMetrics<T = ResourceUsage>(
   node?: string,
   view?:
     | 'inventory'
+    | 'containers'
     | 'workloads'
     | MetricReader<T>
     | `/stacks/log-mappings/${string}`
 ) {
   const user = useContext(UserContext)?.user?.Id;
-  const path =
-    view === 'workloads'
-      ? '/monitoring/metrics?view=workloads'
-      : containerId
-        ? `/containers/${containerId}/metrics`
-        : '/metrics';
+  let path = containerId ? `/containers/${containerId}/metrics` : '/metrics';
+  if (view === 'containers') path = '/containers/metrics';
+  if (view === 'workloads') path = '/monitoring/metrics?view=workloads';
   const url =
     typeof view === 'object'
       ? view.url
@@ -196,11 +194,30 @@ export function useMetrics<T = ResourceUsage>(
         );
     const timer = setTimeout(
       () => {
-        if (!document.hidden) refetch({ cancelRefetch: false });
+        // Another reader of this query may have just refreshed it, before
+        // this one was rendered again and could reschedule.
+        const state = client.getQueryState(queryKey);
+        const latest = Math.max(
+          state?.dataUpdatedAt || 0,
+          state?.errorUpdatedAt || 0
+        );
+        if (latest <= end && !document.hidden) {
+          refetch({ cancelRefetch: false });
+        }
       },
       Math.max(0, end + wait - Date.now())
     );
     return () => clearTimeout(timer);
-  }, [enabled, visible, isFetching, end, interval, refetch, refresh]);
+  }, [
+    enabled,
+    visible,
+    isFetching,
+    end,
+    interval,
+    refetch,
+    refresh,
+    client,
+    queryKey,
+  ]);
   return { ...query, queryKey, refresh: () => setRefresh(Date.now()) };
 }

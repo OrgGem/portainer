@@ -5665,6 +5665,17 @@ export type ResourcecontrolsResourceControlUpdatePayload = {
   Users?: Array<number>;
 };
 
+export type ResourcemetricsContainerUsages = {
+  containers: {
+    [key: string]: ResourcemetricsUsage;
+  };
+  sampledAt: string;
+  /**
+   * StoragePending is set while Docker is still computing volume and layer sizes.
+   */
+  storagePending: boolean;
+};
+
 export type ResourcemetricsMetric = {
   basis: string;
   total: number | null;
@@ -17603,6 +17614,55 @@ export type EndpointAssociationDeleteResponses = {
 
 export type EndpointAssociationDeleteResponse =
   EndpointAssociationDeleteResponses[keyof EndpointAssociationDeleteResponses];
+
+export type EndpointContainersMetricsData = {
+  body?: never;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/containers/metrics';
+};
+
+export type EndpointContainersMetricsErrors = {
+  /**
+   * Invalid environment
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Environment not found
+   */
+  404: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+  /**
+   * Docker metrics source unavailable
+   */
+  502: unknown;
+  /**
+   * Docker did not answer in time
+   */
+  504: unknown;
+};
+
+export type EndpointContainersMetricsResponses = {
+  /**
+   * Usage by container identifier
+   */
+  200: ResourcemetricsContainerUsages;
+};
+
+export type EndpointContainersMetricsResponse =
+  EndpointContainersMetricsResponses[keyof EndpointContainersMetricsResponses];
 
 export type PostEndpointsByIdDockerV2BrowseMkdirData = {
   body?: never;

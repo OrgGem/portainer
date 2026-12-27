@@ -47,6 +47,14 @@ type Usage struct {
 	Notes            []string   `json:"notes" binding:"required"`
 }
 
+// ContainerUsages is the usage of every running container of an environment.
+type ContainerUsages struct {
+	SampledAt  time.Time        `json:"sampledAt" binding:"required"`
+	Containers map[string]Usage `json:"containers" binding:"required"`
+	// StoragePending is set while Docker is still computing volume and layer sizes.
+	StoragePending bool `json:"storagePending" binding:"required"`
+}
+
 type Info struct {
 	Swarm         struct{ LocalNodeState string }
 	CgroupDriver  string
@@ -169,7 +177,9 @@ func Container(inspect Inspect, info Info, stats *Stats, disk *DiskUsage) Usage 
 		if n == 0 && info.NCPU > 0 {
 			n = uint64(info.NCPU)
 		}
-		if u.CPU.Used == nil && cur.SystemCPUUsage > prev.SystemCPUUsage && cur.CPUUsage.TotalUsage >= prev.CPUUsage.TotalUsage && n > 0 {
+		// A single reading has no previous one; comparing with zero would report
+		// the average since the host booted.
+		if u.CPU.Used == nil && prev.SystemCPUUsage > 0 && cur.SystemCPUUsage > prev.SystemCPUUsage && cur.CPUUsage.TotalUsage >= prev.CPUUsage.TotalUsage && n > 0 {
 			u.CPU.Used = Number(float64(cur.CPUUsage.TotalUsage-prev.CPUUsage.TotalUsage) / float64(cur.SystemCPUUsage-prev.SystemCPUUsage) * float64(n))
 		}
 		if stats.Memory.Limit > 0 {

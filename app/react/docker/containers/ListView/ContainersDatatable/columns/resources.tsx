@@ -1,7 +1,7 @@
 import { CellContext } from '@tanstack/react-table';
 
 import { ContainerListViewModel } from '@/react/docker/containers/types';
-import { ResourceUsagePanel } from '@/react/docker/components/ResourceUsage/ResourceUsage';
+import { ContainerUsagePanel } from '@/react/docker/components/ResourceUsage/ContainerUsagePanel';
 
 import { useRowContext } from '../RowContext';
 
@@ -19,11 +19,10 @@ function ResourcesCell({
   const { environment } = useRowContext();
   if (original.State !== 'running') return null;
   return (
-    <ResourceUsagePanel
+    <ContainerUsagePanel
       key={original.Id}
       environment={environment}
       containerId={original.Id}
-      nodeName={original.NodeName}
     />
   );
 }

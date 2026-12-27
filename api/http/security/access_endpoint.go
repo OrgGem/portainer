@@ -28,7 +28,7 @@ func CheckAccessEndpointFeature(r *http.Request, a *authorization.StandaloneAcce
 		if tail == "metrics" {
 			return a.AllowsFeature("metrics.view")
 		}
-		if tail == "monitoring/metrics" || (strings.HasPrefix(tail, "containers/") && strings.HasSuffix(tail, "/metrics") && strings.Count(tail, "/") == 2) {
+		if tail == "monitoring/metrics" || tail == "containers/metrics" || (strings.HasPrefix(tail, "containers/") && strings.HasSuffix(tail, "/metrics") && strings.Count(tail, "/") == 2) {
 			return a.AllowsFeature("metrics.view") && a.AllowsFeature("containers.view")
 		}
 	}
