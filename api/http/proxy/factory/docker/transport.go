@@ -64,6 +64,7 @@ type (
 	restrictedDockerOperationContext struct {
 		standaloneAccess *roleauth.StandaloneAccess
 		isAdmin          bool
+		isGlobalAdmin    bool
 		userID           portainer.UserID
 		userTeamIDs      []portainer.TeamID
 		resourceControls []portainer.ResourceControl
@@ -437,6 +438,8 @@ func (transport *Transport) proxyContainerRequest(request *http.Request, unversi
 		switch action {
 		case "json":
 			return transport.rewriteOperation(request, transport.containerInspectOperation)
+		case "top":
+			return transport.containerTopOperation(request, containerID)
 		case "update":
 			return transport.decorateContainerUpdateOperation(request, containerID)
 		case "exec":
@@ -1256,6 +1259,7 @@ func (transport *Transport) createOperationContext(request *http.Request) (*rest
 	}
 
 	if tokenData.Role == portainer.AdministratorRole {
+		operationContext.isGlobalAdmin = true
 		return operationContext, nil
 	}
 

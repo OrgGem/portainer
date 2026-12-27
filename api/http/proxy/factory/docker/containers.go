@@ -241,6 +241,12 @@ func (transport *Transport) containerInspectOperation(response *http.Response, e
 
 	responseObject, _ = transport.applyPortainerContainer(responseObject)
 
+	if !executor.operationContext.isGlobalAdmin {
+		if err := transport.hideInfrastructureEnv(responseObject); err != nil {
+			return err
+		}
+	}
+
 	return transport.applyAccessControlOnResource(resourceOperationParameters, responseObject, response, executor)
 }
 
@@ -489,6 +495,14 @@ func (transport *Transport) decorateContainerCreationOperation(request *http.Req
 
 				return nil, err
 			}
+		}
+
+		if err := transport.authorizeComposeProject(request, tokenData.ID, body, getClient); err != nil {
+			if errors.Is(err, ErrComposeProjectForbidden) {
+				return forbiddenResponse, err
+			}
+
+			return nil, err
 		}
 
 		networkNames := ReferencedContainerNetworkNames(partialContainer.HostConfig.NetworkMode, partialContainer.NetworkingConfig.EndpointsConfig)
