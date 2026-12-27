@@ -61,6 +61,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		{step: "start timeout unverified", outcome: pending},
 		{step: "start timeout wrong ID", outcome: pending},
 		{step: "start rejected", outcome: restored},
+		{step: "start rejected and slow rename", outcome: restored},
 		{step: "start rejected and cleanup failed", outcome: pending},
 		{step: "start rejected and cleanup timeout", outcome: restored},
 		{step: "both IDs running after timeout", outcome: pending},
@@ -89,7 +90,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			var mu sync.Mutex
 			name := "/job-0"
 			oldRunning, newRunning := true, false
-			var oldStarts, newStarts int
+			var oldStarts, newStarts, restoreAttempts int
 			var created createdReplacement
 			removed := false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -158,6 +159,16 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 				case "/containers/old/rename":
+					if tc.step == "start rejected and slow rename" && name == "/job-0-old" {
+						// The replacement ID is known and has already been removed.
+						// Four slow failures leave time for a fifth attempt.
+						restoreAttempts++
+						if restoreAttempts < 5 {
+							time.Sleep(1300 * time.Millisecond)
+							fail(500)
+							return
+						}
+					}
 					if tc.step == "failed to restore name" && name == "/job-0-old" {
 						fail(409)
 						return
@@ -285,6 +296,10 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "recovery pending")
 				require.Equal(t, 1, oldStarts)
+				if tc.step == "start rejected and slow rename" {
+					require.Equal(t, 5, restoreAttempts)
+					require.True(t, removed)
+				}
 				if tc.step == "CPU changed before Start" || tc.step == "RAM changed before Start" {
 					require.ErrorContains(t, err, "resource limits before Start")
 					require.Zero(t, newStarts)

@@ -315,16 +315,17 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 	start := time.Now()
 	repair, cancel := context.WithDeadline(ctx, start.Add(8*time.Second))
 	defer cancel()
-	// Reserve the last second for a read after Rename, even when the
-	// daemon applied the rename but its reply was lost.
+	// Only the reserved-name schedule needs to set aside its last
+	// second for Inspect. Other rollbacks keep their full retry window.
 	deadline, _ := repair.Deadline()
-	retry, stopRetries := context.WithDeadline(repair, deadline.Add(-time.Second))
+	reservedRetry, stopRetries := context.WithDeadline(repair, deadline.Add(-time.Second))
 	defer stopRetries()
 
 	id, name := op.original.ID, op.original.Name
 	reserved := false
 	slots := [...]time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second, 6 * time.Second}
 	for attempt, offset := range slots {
+		retry := repair
 		var err error
 		if attempt > 0 {
 			// Only a conflict after a lost Create merits a longer wait.
@@ -332,6 +333,7 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 			// toward the interval instead of extending it.
 			delay := 125 * time.Millisecond << (attempt - 1)
 			if reserved {
+				retry = reservedRetry
 				delay = time.Until(start.Add(offset))
 			}
 			select {
