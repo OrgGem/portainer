@@ -462,6 +462,9 @@ func (a *Admission) Apply(host *container.HostConfig, labels map[string]string, 
 // ApplyTo also accepts the project and service known to Compose before it
 // populates the Docker labels, and the exact name for standalone creates.
 func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string, copies int, name, stack, service string) error {
+	if err := CheckQuarantine(a.info.ID, Quarantine{ID: a.plan.containerID, Name: name, Stack: stack, Service: service}); err != nil {
+		return err
+	}
 	if a.trackingOnly {
 		return nil
 	}

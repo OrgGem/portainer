@@ -1,0 +1,111 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/docker/docker/api/types/system"
+	"github.com/portainer/agent"
+	agentdocker "github.com/portainer/agent/docker"
+	"github.com/portainer/agent/http/security"
+	"github.com/portainer/portainer/pkg/agentsign"
+	httperror "github.com/portainer/portainer/pkg/libhttp/error"
+	"github.com/portainer/portainer/pkg/libhttp/response"
+	"github.com/portainer/portainer/pkg/memorypriority/wire"
+)
+
+// Only the Server holds the daemon admission lock and executes stop decisions.
+// No autonomous loop survives a disconnect. A restart requires a full resync.
+type memoryPriorityState struct {
+	notary *security.NotaryService
+	info   func(context.Context) (system.Info, error)
+
+	mu     sync.Mutex
+	active wire.Update
+}
+
+func localDaemonInfo(ctx context.Context) (system.Info, error) {
+	cli, err := agentdocker.NewClient()
+	if err != nil {
+		return system.Info{}, err
+	}
+	defer cli.Close()
+	return cli.Info(ctx)
+}
+
+func (s *memoryPriorityState) sync(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" || r.Header.Get(agent.HTTPTargetHeaderName) != "" {
+		return httperror.BadRequest("Memory protection requires a direct standalone Agent", nil)
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, wire.MaxBody))
+	if err != nil {
+		return httperror.BadRequest("Cannot read memory protection policy", nil)
+	}
+	// The normal Agent identity alone is insufficient. Only the controller
+	// signs the body, path and method for this operation.
+	reason, err := s.notary.VerifyRequestSignature(r, body)
+	if err != nil || reason != agentsign.ReasonPortainer {
+		return httperror.Forbidden("A signed memory policy request is required", nil)
+	}
+	var req wire.Update
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&req) != nil || dec.Decode(new(any)) != io.EOF || req.Validate() != nil {
+		return httperror.BadRequest("Invalid memory protection policy", nil)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+	defer cancel()
+	info, err := s.info(ctx)
+	if err != nil || ctx.Err() != nil {
+		return httperror.InternalServerError("Docker daemon unavailable", nil)
+	}
+	if info.ID != req.DaemonID || info.OSType != "linux" ||
+		info.Swarm.LocalNodeState != "" && info.Swarm.LocalNodeState != "inactive" {
+		return httperror.Conflict("Memory policy requires the same standalone Linux daemon", nil)
+	}
+	if req.Policy.Mode == "enforce" && (!info.CPUCfsQuota || !info.CPUCfsPeriod || !info.MemoryLimit) {
+		return httperror.Conflict("Docker cannot enforce resource limits on this host", nil)
+	}
+	if req.Policy.Mode != "disabled" && req.Policy.ValidateHost(info.MemTotal>>20) != nil {
+		return httperror.BadRequest("Invalid memory protection thresholds for this host", nil)
+	}
+
+	ack, failure := s.apply(req)
+	if failure != nil {
+		return failure
+	}
+	return response.JSON(w, ack)
+}
+
+// Permit retries with a fresh nonce but never replace the rules in place at
+// the same revision. In particular a disabled revision revokes older policies.
+func (s *memoryPriorityState) apply(req wire.Update) (wire.Receipt, *httperror.HandlerError) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.active.Revision != 0 {
+		if s.active.DaemonID != req.DaemonID || req.Revision < s.active.Revision {
+			return wire.Receipt{}, httperror.Conflict("Memory protection revision is stale", nil)
+		}
+		if s.active.Revision == req.Revision {
+			current, err := s.active.Receipt()
+			next, nextErr := req.Receipt()
+			if err != nil || nextErr != nil || current.Digest != next.Digest {
+				return wire.Receipt{}, httperror.Conflict("Memory protection revision has different rules", nil)
+			}
+		}
+	}
+	s.active = req
+	ack, err := s.active.Receipt()
+	if err != nil {
+		return wire.Receipt{}, httperror.InternalServerError("Cannot acknowledge memory protection", nil)
+	}
+	return ack, nil
+}

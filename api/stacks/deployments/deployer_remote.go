@@ -13,6 +13,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/docker/images"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/gitops/workflows"
 	"github.com/portainer/portainer/api/logs"
@@ -232,7 +233,11 @@ func (d *stackDeployer) remoteStack(ctx context.Context, userID portainer.UserID
 		}
 	}
 
-	cli, err := d.createDockerClient(ctx, endpoint)
+	project := ""
+	if (operation == OperationDeploy || operation == OperationComposeStart) && runtimepolicy.Eligible(endpoint) {
+		project = stack.Name
+	}
+	cli, err := d.createDockerClient(ctx, endpoint, project)
 	if err != nil {
 		return errors.WithMessage(err, "unable to create docker client")
 	}
@@ -251,6 +256,15 @@ func (d *stackDeployer) remoteStack(ctx context.Context, userID portainer.UserID
 	info, err := cli.Info(ctx)
 	if err != nil {
 		return errors.Wrap(err, "unable to get agent info")
+	}
+	// The remote unpacker runs Compose outside the regular admission path.
+	// It can reconcile any replica, including a stopped one.
+	if project != "" && runtimepolicy.HasQuarantineGuard() {
+		hold, err := runtimepolicy.BeginLifecycle(ctx, info.ID, runtimepolicy.Quarantine{Stack: project})
+		if err != nil {
+			return err
+		}
+		defer hold.Close()
 	}
 	// ensure the targetSocketBindHost is changed to podman for podman environments
 	targetSocketBindHost := getTargetSocketBindHost(info.OSType, endpoint.ContainerEngine)
@@ -349,7 +363,7 @@ func (d *stackDeployer) remoteStack(ctx context.Context, userID portainer.UserID
 }
 
 // Creates a docker client with 1 hour timeout
-func (d *stackDeployer) createDockerClient(ctx context.Context, endpoint *portainer.Endpoint) (*dockerclient.Client, error) {
+func (d *stackDeployer) createDockerClient(ctx context.Context, endpoint *portainer.Endpoint, project string) (*dockerclient.Client, error) {
 	timeout := 3600 * time.Second
 	cli, err := d.ClientFactory.CreateClient(endpoint, "", &timeout)
 	if err != nil {
@@ -362,6 +376,14 @@ func (d *stackDeployer) createDockerClient(ctx context.Context, endpoint *portai
 	}
 
 	if isNotInASwarm(&info) {
+		// Avoid pulling the unpacker for a stack already under quarantine.
+		// Recheck at admission in case the incident started during the pull.
+		if project != "" {
+			if err := runtimepolicy.CheckQuarantine(info.ID, runtimepolicy.Quarantine{Stack: project}); err != nil {
+				logs.CloseAndLogErr(cli)
+				return nil, err
+			}
+		}
 		return cli, nil
 	}
 	defer logs.CloseAndLogErr(cli)

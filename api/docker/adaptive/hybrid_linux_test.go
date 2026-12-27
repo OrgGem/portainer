@@ -29,6 +29,12 @@ type isolatedEngine struct {
 	id string
 }
 
+func (e isolatedEngine) ContainerKill(ctx context.Context, id, signal string) error {
+	if e.id != id || signal != "SIGTERM" {
+		return fmt.Errorf("signal outside isolated test")
+	}
+	return e.Client.ContainerKill(ctx, id, signal)
+}
 func (e isolatedEngine) Close() error { return nil }
 
 func (e isolatedEngine) ContainerList(ctx context.Context, opts container.ListOptions) ([]container.Summary, error) {
@@ -43,7 +49,7 @@ func (e isolatedEngine) ContainerUpdate(ctx context.Context, id string, update c
 	return e.Client.ContainerUpdate(ctx, id, update)
 }
 
-func startIsolatedWorkload(t *testing.T, ctx context.Context, cpu, ram int64) (isolatedEngine, system.Info) {
+func startIsolatedWorkload(t *testing.T, ctx context.Context, cpu, ram int64, command ...string) (isolatedEngine, system.Info) {
 	t.Helper()
 	image := os.Getenv("PORTAINER_TEST_HYBRID_IMAGE")
 	if image == "" {
@@ -72,6 +78,10 @@ func startIsolatedWorkload(t *testing.T, ctx context.Context, cpu, ram int64) (i
 	host := &container.HostConfig{
 		NetworkMode: "none", ReadonlyRootfs: true,
 		Resources: container.Resources{NanoCPUs: cpu, Memory: ram},
+	}
+	if len(command) > 0 {
+		cfg.Cmd = command
+		host.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyAlways}
 	}
 	tmp, err := cli.ContainerCreate(ctx, cfg, host, nil, nil, "")
 	require.NoError(t, err)

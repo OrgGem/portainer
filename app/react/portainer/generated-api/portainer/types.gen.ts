@@ -5,7 +5,9 @@ export type ClientOptions = {
 };
 
 export type AdaptiveChange = {
-  policy: RuntimepolicyAdaptivePolicy;
+  memoryInventoryToken?: string;
+  policy?: RuntimepolicyAdaptivePolicy;
+  releaseId?: string;
   revision: number;
 };
 
@@ -24,6 +26,38 @@ export type AdaptiveLimits = {
   memoryReservation?: number;
   memorySwap?: number;
   nanoCPUs?: number;
+};
+
+export type AdaptiveMemoryItem = {
+  collector?: boolean;
+  healthy?: boolean;
+  id?: string;
+  name?: string;
+  protected?: boolean;
+  reason?: string;
+  service?: string;
+  stack?: string;
+  state?: string;
+};
+
+export type AdaptiveMemoryStatus = {
+  appliedRevision?: number;
+  incident?: boolean;
+  inventory?: Array<AdaptiveMemoryItem>;
+  inventoryToken?: string;
+  message?: string;
+  nextId?: string;
+  quarantines?: Array<AdaptiveQuarantineStatus>;
+  sync?: string;
+};
+
+export type AdaptiveQuarantineStatus = {
+  at?: string;
+  id?: string;
+  name?: string;
+  phase?: string;
+  reason?: string;
+  restartPolicy?: string;
 };
 
 export type AdaptiveRecoveryStatus = {
@@ -56,6 +90,7 @@ export type AdaptiveSample = {
 export type AdaptiveStatus = {
   canRollback?: boolean;
   history?: Array<AdaptiveEvent>;
+  memoryProtection?: AdaptiveMemoryStatus;
   message?: string;
   ownerId?: number;
   policy?: RuntimepolicyAdaptivePolicy;
@@ -73,9 +108,15 @@ export type AdaptiveWorkload = {
   id?: string;
   managed?: boolean;
   name?: string;
+  /**
+   * Nanocores before the first adjustment, zero if unlimited.
+   */
   originalCPU?: number;
   priority?: string;
   proposed?: AdaptiveLimits;
+  /**
+   * Finite CPU ceiling for recovery, in nanocores.
+   */
   protectedCPU?: number;
   reason?: string;
   service?: string;
@@ -2529,6 +2570,31 @@ export type LogsyncTrim = {
   Mode?: string;
 };
 
+export type MemorypriorityPolicy = {
+  keepOrder: Array<MemorypriorityRule>;
+  mode: string;
+  recoveryStableSeconds: number;
+  thresholdsMiB: MemorypriorityThresholds;
+};
+
+export type MemorypriorityRule = {
+  minRunning: number;
+  target: MemorypriorityTarget;
+  tier: string;
+};
+
+export type MemorypriorityTarget = {
+  scope: string;
+  value: string;
+};
+
+export type MemorypriorityThresholds = {
+  lastResort: number;
+  priority: number;
+  recoverAbove: number;
+  standard: number;
+};
+
 export type MotdMotd = {
   ContentLayout?: {
     [key: string]: string;
@@ -2807,12 +2873,25 @@ export type PortainerAzureCredentials = {
   TenantID: string;
 };
 
+export const PortainerComposeBuildMemoryBasis = {
+  /**
+   * ComposeBuildMemoryBasisTotal
+   */
+  COMPOSE_BUILD_MEMORY_BASIS_TOTAL: 'total' /**
+   * ComposeBuildMemoryBasisAvailable
+   */,
+  COMPOSE_BUILD_MEMORY_BASIS_AVAILABLE: 'available',
+} as const;
+
+export type PortainerComposeBuildMemoryBasis =
+  (typeof PortainerComposeBuildMemoryBasis)[keyof typeof PortainerComposeBuildMemoryBasis];
+
 export type PortainerComposeBuildPolicy = {
   AllowHostNetwork?: boolean;
   AutoConfigureBuilderCgroup?: boolean;
   CPUPercent?: number;
   MaxConcurrentBuilds?: number;
-  MemoryBasis?: 'total' | 'available';
+  MemoryBasis?: PortainerComposeBuildMemoryBasis;
   MemoryPercent?: number;
   UseLegacyBuild?: boolean;
 };
@@ -5507,6 +5586,7 @@ export type RuntimepolicyAdaptivePolicy = {
   cpuWeights?: boolean;
   intervalSeconds?: number;
   memoryGrowth?: boolean;
+  memoryProtection?: MemorypriorityPolicy;
   memoryReservation?: boolean;
   memoryThresholds?: Array<number>;
   minAvailableMiB?: number;

@@ -12,6 +12,7 @@ This fork builds on Portainer CE 2.45.6. The `codex/standalone-stack-controls` b
 | [Stacks → Deployments](deploy/standalone/gitops/README.md) | Review changes, enable approval per stack and track deployments on Local and Agent. |
 | [Network map](deploy/standalone/NETWORK-MAP.md) | Explore services, containers, networks and volumes across environments. Share infrastructure diagrams and compare configured routes with traffic observed by [HAProxy](deploy/standalone/traffic/README.md). |
 | [Global Monitoring](deploy/standalone/METRICS.md) | Check host health and rank services by resource usage. Automatic refresh waits at least 30 seconds after the previous request finishes. |
+| [Monitoring → Resource management → Memory protection](deploy/standalone/MEMORY-PROTECTION.md) | Rank workloads to keep running when host memory is low. Preview the stop order in Observe Only and set a minimum number of healthy replicas per service. |
 | [Log mappings](deploy/standalone/LOG-MAPPINGS.md) | Search collected Host logs by time and container, preview raw or structured logs, and export with [managed](deploy/standalone/LOG-AGENT.md) or [external Vector](deploy/standalone/LOG-EXTERNAL-VECTOR.md). See [daily files](deploy/standalone/LOG-DAILY.md), [S3](deploy/standalone/LOG-S3.md), [Loki](deploy/standalone/observability/README.md) and [Elasticsearch](deploy/standalone/LOG-ELASTICSEARCH.md). |
 | [Stacks and volumes](deploy/standalone/VOLUME-TEXT-EDITOR.md) | Find volumes by stack or container. In the volume browser, edit text, create nested directories and upload multiple files. |
 
@@ -32,13 +33,21 @@ Open [https://localhost:9445](https://localhost:9445) on the Docker host. On a f
 Build the matching components from the same checkout when you need them.
 
 ```sh
-# Companion Agent for remote host metrics, volume writes and managed builds
+# Companion Agent for remote host metrics, memory protection, volume writes and managed builds
 docker build -t orggem/portainer-agent:local -f deploy/standalone/agent/Dockerfile .
 # Worker for scheduled daily log files
 docker build -t orggem/portainer-logsync:local -f deploy/standalone/logsync/Dockerfile .
 ```
 
 Install the appropriate images on each target Docker host. Building an image on the server does not update running Agents. A [branch push](.github/workflows/container-release.yml) runs validation. [Publishing images to GHCR](deploy/standalone/RELEASE.md) requires a matching release tag.
+
+### Try memory protection on Linux
+
+1. Open **Monitoring → Resource management → Manage** as a global administrator. Save **Observe Only**, wait for a fresh reading and choose **Configure memory protection**. Local and Agent connections to the same Docker daemon share one policy.
+2. Put remote access services in **Always keep**. The Server and Companion Agent images in this branch carry a protection label. A separate Vector container can have its own priority. Use **Pressure simulator** to check the order without changing Docker.
+3. Automatic stops require both **Hybrid** and **Allow automatic stops in Hybrid**. Portainer checks available host memory and the selected container again before disabling automatic restart and sending a single `SIGTERM`. A quarantined workload stays stopped until an operator releases it and starts it manually.
+
+Keep a memory reserve for the operating system and remote access. **Always keep** excludes a workload from Portainer's stop order. The Linux OOM killer can still terminate it. See [thresholds, Agent synchronization and recovery](deploy/standalone/MEMORY-PROTECTION.md).
 
 ### Reuse Git credentials
 

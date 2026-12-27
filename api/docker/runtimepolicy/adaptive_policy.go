@@ -4,26 +4,29 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/portainer/portainer/pkg/memorypriority"
 )
 
 // AdaptivePolicy is scoped to a Docker daemon. Percentages are relative to
 // the Docker host, except stepPercent, which is relative to the CPU ceiling.
 type AdaptivePolicy struct {
-	Mode              string `json:"mode"` // inherit, observe, static, hybrid
-	ReserveCPU        int    `json:"reserveCPU"`
-	ReserveMemory     int    `json:"reserveMemory"`
-	MinAvailableMiB   int    `json:"minAvailableMiB"`
-	IntervalSeconds   int    `json:"intervalSeconds"`
-	CooldownSeconds   int    `json:"cooldownSeconds"`
-	StepPercent       int    `json:"stepPercent"`
-	Samples           int    `json:"samples"`
-	CPUWeights        bool   `json:"cpuWeights"`
-	CPUQuota          bool   `json:"cpuQuota"`
-	MemoryReservation bool   `json:"memoryReservation"`
-	MemoryGrowth      bool   `json:"memoryGrowth"`
-	CPUThresholds     [3]int `json:"cpuThresholds"`
-	MemoryThresholds  [3]int `json:"memoryThresholds"`
-	Rules             []Rule `json:"rules"`
+	MemoryProtection  *memorypriority.Policy `json:"memoryProtection,omitempty"`
+	Mode              string                 `json:"mode"` // inherit, observe, static, hybrid
+	ReserveCPU        int                    `json:"reserveCPU"`
+	ReserveMemory     int                    `json:"reserveMemory"`
+	MinAvailableMiB   int                    `json:"minAvailableMiB"`
+	IntervalSeconds   int                    `json:"intervalSeconds"`
+	CooldownSeconds   int                    `json:"cooldownSeconds"`
+	StepPercent       int                    `json:"stepPercent"`
+	Samples           int                    `json:"samples"`
+	CPUWeights        bool                   `json:"cpuWeights"`
+	CPUQuota          bool                   `json:"cpuQuota"`
+	MemoryReservation bool                   `json:"memoryReservation"`
+	MemoryGrowth      bool                   `json:"memoryGrowth"`
+	CPUThresholds     [3]int                 `json:"cpuThresholds"`
+	MemoryThresholds  [3]int                 `json:"memoryThresholds"`
+	Rules             []Rule                 `json:"rules"`
 }
 
 type Rule struct {
@@ -48,6 +51,14 @@ func DefaultAdaptivePolicy() AdaptivePolicy {
 var resourceTarget = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 func (p AdaptivePolicy) Validate() error {
+	if m := p.MemoryProtection; m != nil {
+		if err := m.Validate(); err != nil {
+			return err
+		}
+		if m.Mode == "enforce" && p.Mode != "hybrid" {
+			return errors.New("memory protection requires monitoring, and automatic stops require Hybrid")
+		}
+	}
 	switch p.Mode {
 	case "inherit", "observe", "static", "hybrid":
 	default:

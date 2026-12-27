@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/stacks/logexport"
 )
 
@@ -531,6 +532,13 @@ func (t *dockerApply) activate(ctx context.Context, reload bool) error {
 		}
 		t.verifyChild = true
 		return externalVectorProcess(ctx, t.d, t.reg.ContainerID, true)
+	}
+	if runtimepolicy.GuardsHost(t.reg.HostID) {
+		hold, err := runtimepolicy.BeginLifecycle(ctx, t.reg.HostID, runtimepolicy.Quarantine{ID: t.reg.ContainerID, Name: collectorName})
+		if err != nil {
+			return err
+		}
+		defer hold.Close()
 	}
 	if reload {
 		return t.d.ContainerKill(ctx, t.reg.ContainerID, "SIGHUP")

@@ -112,7 +112,7 @@ func fixture(t *testing.T) (*Controller, *testEngine, *portainer.Endpoint, runti
 		limits: func(*portainer.Endpoint) (portainer.RuntimeResourcePolicy, error) {
 			return portainer.DefaultRuntimeResourcePolicy(), nil
 		},
-		collector: func(portainer.EndpointID) (string, error) { return "collector", nil },
+		collector: func(portainer.EndpointID, string) (string, error) { return "collector", nil },
 	}
 	t.Cleanup(func() { runtimepolicy.RemoveGate(info.ID) })
 	return c, e, ep, p

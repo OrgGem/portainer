@@ -198,7 +198,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		return err
 	}
 	global = global.Normalized()
-	collector, err := c.collector(h.Owner)
+	collector, err := c.collector(h.Owner, info.ID)
 	if err != nil {
 		return err
 	}
@@ -214,6 +214,10 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 	for _, item := range snapshot.items {
 		cp, changed := h.Changes[item.ID]
 		if !changed {
+			continue
+		}
+		if runtimepolicy.IsQuarantined(info.ID, item.ID) {
+			h.event(cp.Name, "rollback pending", "Release the memory quarantine before retrying rollback.")
 			continue
 		}
 		if h.heldIDs[item.ID] {

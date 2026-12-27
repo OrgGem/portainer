@@ -9,6 +9,8 @@ COPY deploy/standalone/agent/local_upgrade_test.go.overlay /src/agent/http/proxy
 COPY deploy/standalone/agent/host_handler.go.overlay /src/agent/http/handler/host/handler.go
 COPY deploy/standalone/agent/host_metrics.go.overlay /src/agent/http/handler/host/host_metrics.go
 COPY deploy/standalone/agent/host_memory_test.go.overlay /src/agent/http/handler/host/host_memory_test.go
+COPY deploy/standalone/agent/host_memory_priority.go.overlay /src/agent/http/handler/host/host_memory_priority.go
+COPY deploy/standalone/agent/host_memory_priority_test.go.overlay /src/agent/http/handler/host/host_memory_priority_test.go
 COPY deploy/standalone/agent/browse_handler.go.overlay /src/agent/http/handler/browse/handler.go
 COPY deploy/standalone/agent/browse_volume.go.overlay /src/agent/http/handler/browse/browse_volume.go
 COPY deploy/standalone/agent/browse_volume_test.go.overlay /src/agent/http/handler/browse/browse_volume_test.go
@@ -19,4 +21,5 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM portainer/agent:2.45.6
 COPY --from=agent-build /out/agent /app/agent
+LABEL io.portainer.memory.protected="true"
 LABEL org.opencontainers.image.title="Portainer Agent CE 2.45.6 with bidirectional Docker upgrades for managed builds"

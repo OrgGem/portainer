@@ -43,6 +43,8 @@ type buildLease struct {
 
 var registry = struct {
 	sync.Mutex
+	lifecycles  map[string]map[*Quarantine]struct{}
+	quarantines map[string][]Quarantine
 	gates       map[string]*hostGate
 	observing   map[string]bool
 	unmetered   map[string]int
@@ -52,6 +54,8 @@ var registry = struct {
 	deployments map[string]map[*deployment]struct{}
 }{
 	deployments: make(map[string]map[*deployment]struct{}),
+	lifecycles:  make(map[string]map[*Quarantine]struct{}),
+	quarantines: make(map[string][]Quarantine),
 	gates:       make(map[string]*hostGate),
 	observing:   make(map[string]bool),
 	unmetered:   make(map[string]int),

@@ -11,6 +11,7 @@ import (
 	"github.com/portainer/agent/http/proxy"
 	"github.com/portainer/agent/http/security"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
+	"github.com/portainer/portainer/pkg/memorypriority/wire"
 )
 
 // Handler represents an HTTP API Handler for host specific actions
@@ -19,6 +20,7 @@ type Handler struct {
 	systemService        agent.SystemService
 	cleanupClientFactory agentdocker.CleanupClientFactory
 	diskPath             string
+	memoryPriority       memoryPriorityState
 }
 
 // NewHandler returns a new instance of Handler
@@ -28,6 +30,7 @@ func NewHandler(systemService agent.SystemService, agentProxy *proxy.AgentProxy,
 		systemService:        systemService,
 		cleanupClientFactory: agentdocker.NewCleanupClient,
 		diskPath:             constants.SystemVolumePath,
+		memoryPriority:       memoryPriorityState{notary: notaryService, info: localDaemonInfo},
 	}
 
 	h.Handle("/host/info",
@@ -35,6 +38,10 @@ func NewHandler(systemService agent.SystemService, agentProxy *proxy.AgentProxy,
 
 	h.Handle("/host/metrics",
 		agentProxy.Redirect(notaryService.DigitalSignatureVerification(httperror.LoggerHandler(h.hostMetrics)))).Methods(http.MethodGet)
+
+	// A standalone policy is bound to this daemon, never redirected to a peer.
+	h.Handle(wire.Path,
+		notaryService.DigitalSignatureVerification(httperror.LoggerHandler(h.memoryPriority.sync))).Methods(http.MethodPut)
 
 	h.Handle("/host/docker-storage",
 		agentProxy.Redirect(notaryService.DigitalSignatureVerification(httperror.LoggerHandler(h.dockerStorage)))).Methods(http.MethodGet)

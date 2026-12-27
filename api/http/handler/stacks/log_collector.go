@@ -26,6 +26,7 @@ import (
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/docker/images"
 	"github.com/portainer/portainer/api/docker/runtimeoptions"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -529,6 +530,14 @@ func (h *Handler) manageCollectorAction(ctx context.Context, ep *portainer.Endpo
 	if reg.External != nil {
 		return h.manageExternal(ctx, d, ep, status, action)
 	}
+	// Quarantine belongs only to the registered Vector container. Do not
+	// alter the registration, restart the collector or stop its Agent.
+	target := runtimepolicy.Quarantine{ID: reg.ContainerID, Name: collectorName}
+	if action != "status" && action != "stop" && action != "remove" {
+		if err := runtimepolicy.CheckQuarantine(info.ID, target); err != nil {
+			return fail(err.Error())
+		}
+	}
 	if reg.ImageChange != nil {
 		if action != "reconcile" {
 			return fail("Image maintenance is pending. Wait for host reconciliation")
@@ -641,6 +650,9 @@ func (h *Handler) manageCollectorAction(ctx context.Context, ep *portainer.Endpo
 		}
 		if status.LastError != "" {
 			status.Problem = status.LastError
+		}
+		if err := runtimepolicy.CheckQuarantine(info.ID, target); err != nil {
+			status.Problem = err.Error()
 		}
 		if runtimeDrift {
 			status.Problem = "Vector container settings changed. Check the container mounts, environment and network"

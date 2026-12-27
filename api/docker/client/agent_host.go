@@ -71,33 +71,11 @@ func (f *ClientFactory) AgentHostMemory(ctx context.Context, ep *portainer.Endpo
 }
 
 func (f *ClientFactory) readAgentHost(ctx context.Context, ep *portainer.Endpoint, query string, target any) (http.Header, error) {
-	u, err := url.Parse(ep.URL)
-	if err != nil || ep.Type != portainer.AgentOnDockerEnvironment || u.Host == "" || u.User != nil {
-		return nil, errors.New("invalid Agent address")
-	}
-	scheme := "http"
-	if ep.TLSConfig.TLS {
-		scheme = "https"
-	}
-	address := url.URL{Scheme: scheme, Host: u.Host, Path: "/host/metrics", RawQuery: query}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	headers, err := agentClientHeaders(f.signatureService, "", fips.FIPSMode())
-	if err != nil {
-		return nil, err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	cli, err := httpClient(ep, nil)
+	req, cli, err := f.agentHostRequest(ctx, ep, http.MethodGet, "/host/metrics", query, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer cli.CloseIdleConnections()
-	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -107,4 +85,38 @@ func (f *ClientFactory) readAgentHost(ctx context.Context, ep *portainer.Endpoin
 		return nil, errors.New("Agent host metrics unavailable")
 	}
 	return resp.Header, nil
+}
+
+// Use the same destination validation, TLS, and Agent identity for host
+// metrics and policy sync. Never redirect a signed request to another host.
+func (f *ClientFactory) agentHostRequest(ctx context.Context, ep *portainer.Endpoint, method, path, query string, body io.Reader) (*http.Request, *http.Client, error) {
+	if ep == nil {
+		return nil, nil, errors.New("invalid Agent address")
+	}
+	u, err := url.Parse(ep.URL)
+	if err != nil || ep.Type != portainer.AgentOnDockerEnvironment || u.Host == "" || u.User != nil {
+		return nil, nil, errors.New("invalid Agent address")
+	}
+	scheme := "http"
+	if ep.TLSConfig.TLS {
+		scheme = "https"
+	}
+	address := url.URL{Scheme: scheme, Host: u.Host, Path: path, RawQuery: query}
+	req, err := http.NewRequestWithContext(ctx, method, address.String(), body)
+	if err != nil {
+		return nil, nil, err
+	}
+	headers, err := agentClientHeaders(f.signatureService, "", fips.FIPSMode())
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	cli, err := httpClient(ep, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	cli.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return req, cli, nil
 }

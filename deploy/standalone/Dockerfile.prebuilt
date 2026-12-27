@@ -1,4 +1,5 @@
 FROM portainer/portainer-ce:2.45.6
+LABEL io.portainer.memory.protected="true"
 ARG LOGSYNC_IMAGE=orggem/portainer-logsync:local
 ENV PORTAINER_LOG_SYNC_IMAGE=$LOGSYNC_IMAGE
 COPY dist/portainer /portainer

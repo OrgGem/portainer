@@ -19,6 +19,8 @@ import { Policy, Status } from './types';
 interface Request {
   revision: number;
   policy?: Policy;
+  releaseId?: string;
+  memoryInventoryToken?: string;
 }
 
 function statusFrom(data: AdaptiveStatus): Status {
@@ -67,16 +69,28 @@ export function useResourcePolicy(
     Request
   >({
     mutationKey,
-    mutationFn: async ({ revision, policy }) => {
-      const { data } = policy
-        ? await endpointResourcePolicyUpdate({
-            path: { id },
-            body: { revision, policy },
-          })
-        : await endpointResourcePolicyRollback({
-            path: { id },
-            body: { revision },
-          });
+    mutationFn: async ({
+      revision,
+      policy,
+      releaseId,
+      memoryInventoryToken,
+    }) => {
+      const { data } =
+        policy || releaseId
+          ? await endpointResourcePolicyUpdate({
+              path: { id },
+              body: policy
+                ? {
+                    revision,
+                    policy,
+                    ...(memoryInventoryToken && { memoryInventoryToken }),
+                  }
+                : { revision, releaseId },
+            })
+          : await endpointResourcePolicyRollback({
+              path: { id },
+              body: { revision },
+            });
       return statusFrom(data);
     },
     retry: false,

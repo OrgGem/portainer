@@ -108,13 +108,20 @@ func (d *deployment) heldMemory(sample time.Time) int64 {
 // Docker started listing containers. A lease can close during that call.
 // Retain the plans until their labels have been reconciled with the list.
 type DeploymentSnapshot struct {
-	plans []*deployment
+	lifecycles []Quarantine
+	plans      []*deployment
 }
 
 // SnapshotDeployments must precede ContainerList under the host lock.
 func SnapshotDeployments(daemonID string) DeploymentSnapshot {
 	_, pending := admissionSnapshot(daemonID)
-	return DeploymentSnapshot{plans: pending}
+	s := DeploymentSnapshot{plans: pending}
+	registry.Lock()
+	defer registry.Unlock()
+	for target := range registry.lifecycles[daemonID] {
+		s.lifecycles = append(s.lifecycles, *target)
+	}
+	return s
 }
 
 // Pending excludes reservations already counted in the same inventory.

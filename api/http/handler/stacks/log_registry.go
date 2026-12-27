@@ -18,7 +18,7 @@ import (
 )
 
 func collectorKey(id portainer.EndpointID) []byte { return portainer.LogCollectorKey(id) }
-func hostKey(host string) []byte                  { return []byte("collector-host/" + host) }
+func hostKey(host string) []byte                  { return portainer.LogCollectorHostKey(host) }
 
 // Opt-in is for adoption only. Removing a pilot ID never silently reactivates
 // the legacy reader or takes management away from an existing installation.

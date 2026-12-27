@@ -56,22 +56,25 @@ type RecoveryStatus struct {
 }
 
 type Status struct {
-	Recoveries      []RecoveryStatus             `json:"recoveries"`
-	RollbackPending bool                         `json:"rollbackPending"`
-	Policy          runtimepolicy.AdaptivePolicy `json:"policy"`
-	Revision        int64                        `json:"revision"`
-	OwnerID         int                          `json:"ownerId"`
-	Supported       bool                         `json:"supported"`
-	Message         string                       `json:"message"`
-	Sample          Sample                       `json:"sample"`
-	Workloads       []Workload                   `json:"workloads"`
-	History         []Event                      `json:"history"`
-	CanRollback     bool                         `json:"canRollback"`
+	MemoryProtection *MemoryStatus                `json:"memoryProtection,omitempty"`
+	Recoveries       []RecoveryStatus             `json:"recoveries"`
+	RollbackPending  bool                         `json:"rollbackPending"`
+	Policy           runtimepolicy.AdaptivePolicy `json:"policy"`
+	Revision         int64                        `json:"revision"`
+	OwnerID          int                          `json:"ownerId"`
+	Supported        bool                         `json:"supported"`
+	Message          string                       `json:"message"`
+	Sample           Sample                       `json:"sample"`
+	Workloads        []Workload                   `json:"workloads"`
+	History          []Event                      `json:"history"`
+	CanRollback      bool                         `json:"canRollback"`
 }
 
 type Change struct {
-	Revision int64                        `json:"revision" binding:"required" minimum:"0"`
-	Policy   runtimepolicy.AdaptivePolicy `json:"policy" binding:"required"`
+	MemoryInventoryToken string                       `json:"memoryInventoryToken,omitempty"`
+	ReleaseID            string                       `json:"releaseId,omitempty"`
+	Revision             int64                        `json:"revision" binding:"required" minimum:"0"`
+	Policy               runtimepolicy.AdaptivePolicy `json:"policy,omitempty"`
 }
 
 type Rollback struct {

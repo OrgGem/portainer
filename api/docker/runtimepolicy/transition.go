@@ -12,7 +12,7 @@ import (
 func TracksDeployments() bool {
 	registry.Lock()
 	defer registry.Unlock()
-	return len(registry.gates) != 0 || len(registry.observing) != 0
+	return len(registry.gates) != 0 || len(registry.observing) != 0 || len(registry.quarantines) != 0
 }
 
 // registerUnmetered is called under LockHost, after checking the active gate.
@@ -22,7 +22,7 @@ func registerUnmetered(info system.Info) *Admission {
 	id := info.ID
 	registry.Lock()
 	defer registry.Unlock()
-	if !registry.observing[id] {
+	if !registry.observing[id] && (registry.gates[id] != nil || len(registry.quarantines[id]) == 0) {
 		return nil
 	}
 	registry.unmetered[id]++
@@ -40,7 +40,8 @@ func registerUnmetered(info system.Info) *Admission {
 }
 
 // TrackingOnly means the caller must still Close, including on failures, but
-// must not alter the manifest, add a label or impose a deployment restriction.
+// must not alter the manifest, add a label or impose resource limits. Durable
+// quarantine restrictions still apply, including after policy deactivation.
 func (a *Admission) TrackingOnly() bool { return a != nil && a.trackingOnly }
 
 // WaitingForDeployments is checked while the sampler owns LockHost. After

@@ -14,6 +14,7 @@ import (
 	"github.com/portainer/portainer/api/docker/adaptive"
 	"github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/portainer/portainer/pkg/memorypriority"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,7 @@ func TestResourcePolicyAuthorizationAndValidation(t *testing.T) {
 			require.Equal(t, 403, h.resourcePolicy(httptest.NewRecorder(), r).StatusCode)
 		}
 	}
-	for _, raw := range []string{`{}`, `{"revision":0,"policy":{}}`, `{"revision":-1}`, `{"revision":0}{}`, strings.Repeat(" ", 65536) + `{}`} {
+	for _, raw := range []string{`{}`, `{"revision":0,"policy":{}}`, `{"revision":-1}`, `{"revision":0}{}`, strings.Repeat(" ", 64<<10) + `{}`, `{"revision":1,"policy":{},"releaseId":"a"}`, `{"revision":1,"releaseId":""}`, `{"revision":2,"memoryInventoryToken":"a","releaseId":"a"}`, `{"revision":1,"releaseId":"a","force":true}`} {
 		r := topologyRequest("1", "", admin, admin, 1)
 		r.Method = "PUT"
 		r.Body = io.NopCloser(strings.NewReader(raw))
@@ -63,18 +64,24 @@ func TestResourcePolicyPersistsAcrossServerRestart(t *testing.T) {
 	h.DockerClientFactory = client.NewClientFactory(nil, nil)
 	p := runtimepolicy.DefaultAdaptivePolicy()
 	p.Mode = "observe"
+	p.MemoryProtection = &memorypriority.Policy{Mode: "observe", RecoveryStableSeconds: 60,
+		ThresholdsMiB: memorypriority.Thresholds{Standard: 2048, Priority: 1024, LastResort: 512, RecoverAbove: 3072},
+		KeepOrder:     []memorypriority.Rule{{Target: memorypriority.Target{Scope: "service", Value: "app/api"}, Tier: "standard", MinRunning: 1}}}
 	input, err := json.Marshal(adaptive.Change{Policy: p})
 	require.NoError(t, err)
-	for i, method := range []string{"PUT", "GET", "PUT"} {
+	for i, method := range []string{"PUT", "GET", "PUT", "PUT"} {
 		// Load the persisted controller, without starting its background loop.
 		h.Adaptive, err = adaptive.New(h.DataStore, h.DockerClientFactory, h.policyMetrics)
 		require.NoError(t, err)
 		r := topologyRequest("1", "", portainer.AdministratorRole, portainer.AdministratorRole, 1)
 		r.Method = method
 		r.Body = io.NopCloser(strings.NewReader(string(input)))
+		if i == 3 {
+			r.Body = io.NopCloser(strings.NewReader(`{"revision":1,"releaseId":"missing"}`))
+		}
 		w := httptest.NewRecorder()
 		he := h.resourcePolicy(w, r.WithContext(context.WithoutCancel(r.Context())))
-		if i == 2 {
+		if i >= 2 {
 			require.NotNil(t, he)
 			require.Equal(t, 409, he.StatusCode)
 			continue
@@ -84,8 +91,31 @@ func TestResourcePolicyPersistsAcrossServerRestart(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
 		require.Equal(t, int64(1), s.Revision)
 		require.Equal(t, "observe", s.Policy.Mode)
+		require.Equal(t, p.MemoryProtection, s.Policy.MemoryProtection)
+		require.Equal(t, "pending", s.MemoryProtection.Sync)
 		require.False(t, s.Supported)
 		require.Len(t, s.History, 1)
 		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 	}
+}
+
+// Before any Docker connection or Agent recovery, the persistent incident
+// must prevent the first background deployment from starting a held service.
+func TestResourcePolicyRestoresQuarantineBeforeJobs(t *testing.T) {
+	h := setupTopology(t)
+	daemon := t.Name()
+	t.Cleanup(func() { runtimepolicy.SetQuarantines(daemon, nil); runtimepolicy.RemoveGate(daemon) })
+	p := runtimepolicy.DefaultAdaptivePolicy()
+	p.Mode = "observe"
+	state := map[string]any{
+		daemon: map[string]any{
+			"Owner": 1, "Revision": 8, "Policy": p,
+			"MemoryState": map[string]any{"Quarantined": map[string]any{"id-1": map[string]any{"id": "id-1", "name": "worker-1", "phase": "uncertain", "Stack": "lab", "Service": "worker"}}},
+		},
+	}
+	require.NoError(t, h.DataStore.Connection().UpdateObject("settings", []byte("docker-resource-policies-v1"), state))
+	require.NoError(t, adaptive.PrimeGates(h.DataStore))
+	require.True(t, runtimepolicy.IsQuarantined(daemon, "id-1"))
+	require.ErrorIs(t, runtimepolicy.CheckQuarantine(daemon, runtimepolicy.Quarantine{Stack: "lab", Service: "worker"}), runtimepolicy.ErrQuarantined)
+	require.NoError(t, runtimepolicy.CheckQuarantine(daemon, runtimepolicy.Quarantine{Stack: "lab", Service: "web"}))
 }

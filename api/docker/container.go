@@ -132,8 +132,18 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		container.Config.Image = img.FullName()
 	}
 
+	target := runtimepolicy.Quarantine{ID: container.ID, Name: container.Name}
 	// 1. pull image if you need force pull
 	if forcePullImage {
+		if runtimepolicy.Eligible(endpoint) && runtimepolicy.HasAnyQuarantines() {
+			info, err := cli.Info(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if err := runtimepolicy.CheckQuarantine(info.ID, target); err != nil {
+				return nil, err
+			}
+		}
 		puller := images.NewPuller(cli, images.NewRegistryClient(c.dataStore), c.dataStore)
 		if err := puller.Pull(ctx, img); err != nil {
 			return nil, errors.Wrapf(err, "pull image error %s", img.FullName())
@@ -143,7 +153,21 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	// Reserve the replacement before stopping a healthy container. A failed
 	// admission must leave the running workload untouched.
 	var admission *runtimepolicy.Admission
-	if runtimepolicy.Eligible(endpoint) && !IsManagedInfrastructureContainer(container) {
+	managed := IsManagedInfrastructureContainer(container)
+	if runtimepolicy.Eligible(endpoint) && managed && runtimepolicy.HasQuarantineGuard() {
+		// Infrastructure bypasses ordinary resource limits. Its independent
+		// memory quarantine still applies to a direct recreate.
+		info, err := cli.Info(ctx)
+		if err != nil {
+			return nil, err
+		}
+		hold, err := runtimepolicy.BeginLifecycle(ctx, info.ID, target)
+		if err != nil {
+			return nil, err
+		}
+		defer hold.Close()
+	}
+	if runtimepolicy.Eligible(endpoint) && !managed {
 		policy, err := RuntimePolicy(c.dataStore, endpoint)
 		if err != nil {
 			return nil, errors.Wrap(err, "read runtime resource policy")
@@ -154,6 +178,9 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 		}
 		if admission != nil {
 			defer admission.Close()
+			if err := runtimepolicy.CheckQuarantine(admission.DaemonID(), target); err != nil {
+				return nil, err
+			}
 		}
 		baseline, err := c.replacementCPU(ctx, cli, admission, &container)
 		if err != nil {

@@ -1,3 +1,4 @@
+import { validateMemory } from './memoryPriority';
 import { Rule, Policy } from './types';
 
 export const modes = {
@@ -43,7 +44,13 @@ function valid(value: number, min: number, max: number) {
   return Number.isInteger(value) && value >= min && value <= max;
 }
 
-export function validate(policy: Policy) {
+export function validate(policy: Policy, totalMiB?: number) {
+  if (policy.memoryProtection) {
+    if (policy.mode !== 'hybrid' && policy.memoryProtection.mode === 'enforce')
+      return 'Automatic stops require Hybrid mode.';
+    const message = validateMemory(policy.memoryProtection, totalMiB);
+    if (message) return message;
+  }
   for (const field of Object.keys(ranges) as (keyof typeof ranges)[]) {
     const [label, min, max] = ranges[field];
     if (!valid(policy[field], min, max))

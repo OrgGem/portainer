@@ -1,0 +1,137 @@
+.panel,
+.columns,
+.order,
+.sidebar,
+.targets {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+.panel {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.panel > button,
+.sidebar > button {
+  justify-self: start;
+}
+.columns {
+  grid-template-columns: minmax(0, 1fr) minmax(265px, 28%);
+  align-items: start;
+  gap: 18px;
+}
+.protected {
+  border-radius: 6px;
+  padding: 10px;
+  background: rgba(18, 165, 126, 0.13);
+  font-weight: 600;
+  font-size: 13px;
+}
+.buttons,
+.name,
+.grip,
+.protected {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.grip {
+  cursor: grab;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.name {
+  min-width: 0;
+  gap: 12px;
+  font-size: 13px;
+}
+.name > div {
+  min-width: 0;
+}
+.item,
+.picker {
+  display: grid;
+  grid-template-columns: minmax(155px, 1fr) 140px 96px auto;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.picker {
+  grid-template-columns: 1fr 1.45fr auto;
+  align-items: end;
+}
+.item select,
+.item input {
+  max-width: 100%;
+}
+.sidebar > div {
+  padding: 12px;
+  border-radius: 8px;
+  background: rgba(22, 132, 197, 0.06);
+  font-size: 13px;
+}
+.sidebar > div > label {
+  margin: 7px 0 0;
+  width: 100%;
+}
+.sidebar > div:first-child > label {
+  display: grid;
+  grid-template-columns: 1fr minmax(95px, 40%);
+  gap: 8px;
+  align-items: baseline;
+}
+.sidebar button {
+  margin: 8px 3px 0 0;
+}
+.simulation p[role='status'] {
+  padding: 10px;
+  margin-top: 8px;
+  background: rgba(22, 132, 197, 0.09);
+  border-left: 2px solid var(--accent);
+  font-weight: 600;
+}
+.buttons {
+  flex-wrap: wrap;
+}
+.order summary,
+.panel small {
+  display: block;
+  font-size: 12px;
+  margin-top: 2px;
+}
+.panel summary {
+  cursor: pointer;
+}
+.order summary {
+  display: list-item;
+}
+.targets,
+.item details[open] {
+  overflow: auto;
+  max-height: 200px;
+}
+.targets {
+  margin: 10px 0;
+  padding-left: 18px;
+  gap: 4px;
+  font-size: 13px;
+}
+@media (max-width: 1270px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar {
+    grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  }
+}
+@media (max-width: 990px) {
+  .item,
+  .picker {
+    grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
+  }
+  .name {
+    grid-column: 1/-1;
+  }
+}

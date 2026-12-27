@@ -1,0 +1,142 @@
+package host
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/docker/docker/api/types/system"
+	"github.com/portainer/agent"
+	agentcrypto "github.com/portainer/agent/crypto"
+	"github.com/portainer/agent/http/proxy"
+	"github.com/portainer/agent/http/security"
+	portainer "github.com/portainer/portainer/api"
+	cecrypto "github.com/portainer/portainer/api/crypto"
+	"github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/pkg/agentsign"
+	"github.com/portainer/portainer/pkg/fips"
+	"github.com/portainer/portainer/pkg/memorypriority"
+	"github.com/portainer/portainer/pkg/memorypriority/wire"
+	"github.com/stretchr/testify/require"
+)
+
+func testPriorityHandler(t *testing.T) (*Handler, *cecrypto.ECDSAService, memorypriority.Policy) {
+	t.Helper()
+	fips.InitFIPS(false)
+	signer := cecrypto.NewECDSAService("test-secret")
+	_, _, err := signer.GenerateKeyPair()
+	require.NoError(t, err)
+	notary := security.NewNotaryService(agentcrypto.NewECDSAService("test-secret"), true)
+	h := NewHandler(nil, proxy.NewAgentProxy(nil, nil, false), notary)
+	h.memoryPriority.info = func(context.Context) (system.Info, error) {
+		return system.Info{ID: "host-1", OSType: "linux", MemTotal: 32 << 30, MemoryLimit: true, CPUCfsQuota: true, CPUCfsPeriod: true}, nil
+	}
+	p := memorypriority.Policy{
+		Mode: "enforce", ThresholdsMiB: memorypriority.Thresholds{Standard: 4096, Priority: 2048, LastResort: 1024, RecoverAbove: 5120},
+		RecoveryStableSeconds: 60,
+		KeepOrder: []memorypriority.Rule{
+			{Target: memorypriority.Target{Scope: "container", Value: "portainer-vector"}, Tier: "lastResort"},
+			{Target: memorypriority.Target{Scope: "service", Value: "shop/api"}, Tier: "priority", MinRunning: 1},
+			{Target: memorypriority.Target{Scope: "stack", Value: "shop"}, Tier: "standard"},
+		},
+	}
+	return h, signer, p
+}
+
+// This goes through the real Server transport and the Agent's authentication
+// middleware. Only the Docker daemon info is substituted.
+func TestHostMemoryPrioritySync(t *testing.T) {
+	h, signer, p := testPriorityHandler(t)
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	snapshot := func() wire.Update {
+		h.memoryPriority.mu.Lock()
+		defer h.memoryPriority.mu.Unlock()
+		return h.memoryPriority.active
+	}
+	ep := &portainer.Endpoint{Type: portainer.AgentOnDockerEnvironment, URL: "tcp://" + srv.Listener.Addr().String()}
+	c := client.NewClientFactory(signer, nil)
+	send := func(rev int64, p memorypriority.Policy) error {
+		return c.SyncMemoryPriority(t.Context(), ep, "host-1", rev, p)
+	}
+	require.NoError(t, send(11, p))
+	active := snapshot()
+	require.Equal(t, p, active.Policy)
+	service, rank, ok := active.Policy.Match("api-1", "shop", "api")
+	require.True(t, ok)
+	require.Equal(t, 1, rank)
+	require.Equal(t, 1, service.MinRunning)
+	require.NoError(t, send(11, p))
+	require.NotEqual(t, active.Nonce, snapshot().Nonce)
+	require.Error(t, send(10, p))
+	changed := p
+	changed.Mode = "observe"
+	require.Error(t, send(11, changed))
+	require.Equal(t, p, snapshot().Policy)
+	require.Error(t, c.SyncMemoryPriority(t.Context(), ep, "other-host", 15, p))
+	require.NoError(t, send(12, memorypriority.Policy{Mode: "disabled"}))
+	require.Error(t, send(11, p))
+	require.Equal(t, "disabled", snapshot().Policy.Mode)
+	require.NoError(t, send(13, p))
+
+	// After a restart the Agent must be able to rebuild its in-memory
+	// order from the full policy on the next round trip, at the same revision.
+	restarted, _, _ := testPriorityHandler(t)
+	require.Zero(t, restarted.memoryPriority.active.Revision)
+	next := httptest.NewServer(restarted)
+	defer next.Close()
+	ep.URL = "tcp://" + next.Listener.Addr().String()
+	require.NoError(t, send(13, p))
+	restarted.memoryPriority.mu.Lock()
+	defer restarted.memoryPriority.mu.Unlock()
+	require.Equal(t, p, restarted.memoryPriority.active.Policy)
+	require.EqualValues(t, 13, restarted.memoryPriority.active.Revision)
+	require.NotEqual(t, snapshot().Nonce, restarted.memoryPriority.active.Nonce)
+}
+
+func TestHostMemoryPriorityRejectsUnverifiedRequests(t *testing.T) {
+	h, signer, p := testPriorityHandler(t)
+	body, err := json.Marshal(wire.Update{Version: 1, DaemonID: "host-1", Revision: 17, Nonce: strings.Repeat("a", 32), Policy: p})
+	require.NoError(t, err)
+	request := func(sent, signed []byte, reason agentsign.Reason) int {
+		r := httptest.NewRequest(http.MethodPut, wire.Path, bytes.NewReader(sent))
+		signature, err := signer.CreateSignature(agent.PortainerAgentSignatureMessage)
+		require.NoError(t, err)
+		r.Header.Set(agent.HTTPPublicKeyHeaderName, signer.EncodedPublicKey())
+		r.Header.Set(agent.HTTPSignatureHeaderName, signature)
+		if signed != nil {
+			require.NoError(t, signer.SignRequest(r, signed, reason))
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	require.Equal(t, http.StatusForbidden, request(body, nil, ""))
+	require.Equal(t, http.StatusForbidden, request(body, body, agentsign.ReasonAdmin))
+	require.Equal(t, http.StatusForbidden, request([]byte("{}"), body, agentsign.ReasonPortainer))
+	bad := [][]byte{
+		append(bytes.Clone(body), '0'),
+		bytes.Replace(body, []byte("host-1"), []byte(""), 1),
+		bytes.Replace(body, []byte("shop/api"), []byte("shop/*"), 1),
+		bytes.Replace(body, []byte(`,"minRunning":1`), nil, 1),
+		bytes.Replace(body, []byte("{"), []byte(`{"unknown":true,`), 1),
+		bytes.Repeat([]byte{'x'}, wire.MaxBody+1),
+	}
+	for _, data := range bad {
+		require.Equal(t, http.StatusBadRequest, request(data, data, agentsign.ReasonPortainer))
+	}
+	h.memoryPriority.info = func(context.Context) (system.Info, error) { return system.Info{}, errors.New("offline") }
+	require.Equal(t, http.StatusInternalServerError, request(body, body, agentsign.ReasonPortainer))
+	h.memoryPriority.info = func(context.Context) (system.Info, error) {
+		return system.Info{ID: "host-1", OSType: "linux", MemTotal: 16 << 30}, nil
+	}
+	require.Equal(t, http.StatusConflict, request(body, body, agentsign.ReasonPortainer))
+	require.Zero(t, h.memoryPriority.active.Revision)
+	observe := bytes.Replace(body, []byte("enforce"), []byte("observe"), 1)
+	require.Equal(t, http.StatusOK, request(observe, observe, agentsign.ReasonPortainer))
+}

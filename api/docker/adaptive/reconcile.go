@@ -52,7 +52,7 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) (err error)
 	if err != nil {
 		return err
 	}
-	collector, err := c.collector(ep.ID)
+	collector, err := c.collector(ep.ID, info.ID)
 	if err != nil {
 		return err
 	}
@@ -81,6 +81,9 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) (err error)
 		h.event("Host", "pressure", fmt.Sprintf("%s · CPU %.1f%% · RAM %.1f%% · %d MiB available", s.Pressure, s.CPU, s.Memory, s.AvailableMiB))
 	}
 	h.oom = u.OOMKills
+	if s.At.Sub(h.sample.At) > time.Duration(h.Policy.IntervalSeconds+45)*time.Second {
+		h.healthySince = time.Time{}
+	}
 	h.sample = s
 	h.sourceAt = u.SourceSampledAt
 	h.recordPressure(s.Pressure)
@@ -94,6 +97,13 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) (err error)
 	}
 	if h.Policy.Mode == "observe" {
 		h.message += "Observe Only. No Docker updates or additional admission restrictions."
+	}
+	if c.protectMemory(ctx, ep, cli, info, h, snapshot, collector) {
+		// Do not publish a pre-stop inventory or allow growth during an incident.
+		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
+		h.workloads = nil
+		h.message += " " + h.protection.Message
+		return nil
 	}
 	return c.reconcile(ctx, cli, info, h, snapshot, limits.Normalized(), collector)
 }
@@ -147,6 +157,15 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	if err != nil {
 		return err
 	}
+	// A pending Recreate or resource write still needs an inventory to
+	// settle its intent. While memory is low it must never open admission or
+	// permit a growth update based on the previous sample.
+	if h.MemoryState.Incident && p.Mode == "hybrid" && p.MemoryProtection != nil && p.MemoryProtection.Mode == "enforce" {
+		h.workloads = nil
+		runtimepolicy.SetGate(info.ID, p, time.Time{}, "unavailable", 0)
+		h.message += " " + h.protection.Message
+		return c.finishRecoveries(info.ID, h, snapshot)
+	}
 	if budget.over() {
 		h.message += " " + budget.describe()
 		h.event("Host", "budget", budget.describe())
@@ -165,6 +184,12 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	band, streak := h.decisionPressure()
 	reads, writes := 0, 0
 	for _, v := range rows {
+		if runtimepolicy.IsQuarantined(info.ID, v.ID) {
+			v.Proposed = v.Current
+			v.Reason = "Quarantined. Manual release required."
+			h.workloads = append(h.workloads, v.Workload)
+			continue
+		}
 		if v.Managed && h.managed[v.ID].problem != "" {
 			v.Proposed = v.Current
 			v.Reason = "Docker limits do not match the managed allocation. Review the limits before adding capacity."

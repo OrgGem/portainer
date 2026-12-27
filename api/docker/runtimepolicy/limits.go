@@ -271,6 +271,9 @@ func checkHostUpdate(daemonID string, current container.InspectResponse, update 
 	if current.Config == nil || current.ContainerJSONBase == nil || current.HostConfig == nil {
 		return false, errors.New("Docker did not return the current container limits")
 	}
+	if err := CheckQuarantine(daemonID, Quarantine{ID: current.ID, Name: current.Name}); err != nil {
+		return true, err
+	}
 	g := currentGate(daemonID)
 	if hold.TrackingOnly() {
 		// Activation waits for this write. Only the retained label applied at entry.

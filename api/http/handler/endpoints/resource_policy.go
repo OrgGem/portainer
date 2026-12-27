@@ -1,6 +1,7 @@
 package endpoints
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,20 +84,30 @@ func (h *Handler) resourcePolicy(w http.ResponseWriter, r *http.Request) *httper
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 		dec.DisallowUnknownFields()
 		var input struct {
-			Revision *int64           `json:"revision"`
-			Policy   *json.RawMessage `json:"policy"`
+			MemoryInventoryToken string           `json:"memoryInventoryToken"`
+			ReleaseID            *string          `json:"releaseId"`
+			Revision             *int64           `json:"revision"`
+			Policy               *json.RawMessage `json:"policy"`
 		}
-		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Revision == nil || *input.Revision < 0 || (input.Policy == nil) != rollback {
+		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF || input.Revision == nil || *input.Revision < 0 || (input.Policy == nil) != (rollback || input.ReleaseID != nil) || input.ReleaseID != nil && (rollback || *input.ReleaseID == "" || len(*input.ReleaseID) > 128) {
 			return httperror.BadRequest("Provide a valid revision and policy request", nil)
 		}
-		change = &adaptive.Change{Revision: *input.Revision}
-		if !rollback {
-			if err := json.Unmarshal(*input.Policy, &change.Policy); err != nil {
+		change = &adaptive.Change{Revision: *input.Revision, MemoryInventoryToken: input.MemoryInventoryToken}
+		if input.ReleaseID != nil {
+			change.ReleaseID = *input.ReleaseID
+		} else if !rollback {
+			policyDecoder := json.NewDecoder(bytes.NewReader(*input.Policy))
+			policyDecoder.DisallowUnknownFields()
+			if err := policyDecoder.Decode(&change.Policy); err != nil {
 				return httperror.BadRequest("Invalid resource policy", nil)
 			}
 			if err := change.Policy.Validate(); err != nil {
 				return httperror.BadRequest(err.Error(), nil)
 			}
+		}
+		armed := change.Policy.MemoryProtection != nil && change.Policy.MemoryProtection.Mode == "enforce"
+		if armed != (input.MemoryInventoryToken != "") || armed && len(input.MemoryInventoryToken) != 64 {
+			return httperror.BadRequest("Only automatic stops require a reviewed container inventory", nil)
 		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)

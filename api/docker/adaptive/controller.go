@@ -18,6 +18,7 @@ import (
 	"github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/portainer/portainer/pkg/memorypriority"
 	"github.com/rs/zerolog/log"
 )
 
@@ -57,6 +58,7 @@ func (cp checkpoint) recoveryCPU() int64 {
 }
 
 type saved struct {
+	MemoryState        memoryJournal                     `json:",omitempty"`
 	RollbackPending    bool                              `json:",omitempty"`
 	Recoveries         map[string]runtimepolicy.Recovery `json:",omitempty"`
 	PreviouslyEnforced bool
@@ -68,10 +70,12 @@ type saved struct {
 }
 
 type host struct {
-	managed map[string]managedCheck // verified limits for this daemon and policy revision
-	heldIDs map[string]bool         // bounded, immutable allocation labels awaiting cleanup
-	heldMiB int64
-	mu      sync.Mutex
+	protection   MemoryStatus
+	healthySince time.Time
+	managed      map[string]managedCheck // verified limits for this daemon and policy revision
+	heldIDs      map[string]bool         // bounded, immutable allocation labels awaiting cleanup
+	heldMiB      int64
+	mu           sync.Mutex
 	saved
 	lastFinished  time.Time
 	cursor        int
@@ -88,16 +92,17 @@ type host struct {
 
 type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
 type Controller struct {
-	handoff   func(portainer.EndpointID, string, string) error
-	hosts     sync.Map // Docker daemon ID -> *host. Never hold a global lock over I/O.
-	open      func(*portainer.Endpoint) (engine, error)
-	endpoint  func(portainer.EndpointID) (*portainer.Endpoint, error)
-	read      Reader
-	memory    MemoryReader
-	save      func(string, saved) error
-	limits    func(*portainer.Endpoint) (portainer.RuntimeResourcePolicy, error)
-	collector func(portainer.EndpointID) (string, error)
-	wake      chan struct{}
+	syncMemory func(context.Context, *portainer.Endpoint, string, int64, memorypriority.Policy) error
+	handoff    func(portainer.EndpointID, string, string) error
+	hosts      sync.Map // Docker daemon ID -> *host. Never hold a global lock over I/O.
+	open       func(*portainer.Endpoint) (engine, error)
+	endpoint   func(portainer.EndpointID) (*portainer.Endpoint, error)
+	read       Reader
+	memory     MemoryReader
+	save       func(string, saved) error
+	limits     func(*portainer.Endpoint) (portainer.RuntimeResourcePolicy, error)
+	collector  func(portainer.EndpointID, string) (string, error)
+	wake       chan struct{}
 }
 
 const stateKey = "docker-resource-policies-v1"
@@ -108,6 +113,7 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 		c.memory = memory[0]
 	}
 	c.endpoint = store.Endpoint().Endpoint
+	c.syncMemory = factory.SyncMemoryPriority
 	c.handoff = func(ep portainer.EndpointID, oldID, newID string) error {
 		return docker.TransferRecreatedContainer(store.Connection(), ep, oldID, newID)
 	}
@@ -118,13 +124,31 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 	c.limits = func(ep *portainer.Endpoint) (portainer.RuntimeResourcePolicy, error) {
 		return docker.RuntimePolicy(store, ep)
 	}
-	c.collector = func(id portainer.EndpointID) (string, error) {
-		var reg struct{ ContainerID string }
-		err := store.Connection().GetObject(portainer.LogExportBucket, portainer.LogCollectorKey(id), &reg)
-		if dataservices.IsErrObjectNotFound(err) {
-			return "", nil
-		}
-		return reg.ContainerID, err
+	c.collector = func(id portainer.EndpointID, daemon string) (string, error) {
+		var containerID string
+		err := store.Connection().ViewTx(func(tx portainer.Transaction) error {
+			var owner portainer.EndpointID
+			err := tx.GetObject(portainer.LogExportBucket, portainer.LogCollectorHostKey(daemon), &owner)
+			if dataservices.IsErrObjectNotFound(err) {
+				owner = id
+			} else if err != nil {
+				return err
+			}
+			var reg struct{ ContainerID, HostID string }
+			err = tx.GetObject(portainer.LogExportBucket, portainer.LogCollectorKey(owner), &reg)
+			if dataservices.IsErrObjectNotFound(err) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if reg.ContainerID != "" && reg.HostID != daemon {
+				return errors.New("collector host identity mismatch")
+			}
+			containerID = reg.ContainerID
+			return nil
+		})
+		return containerID, err
 	}
 	c.save = func(id string, v saved) error {
 		return store.Connection().UpdateTx(func(tx portainer.Transaction) error {
@@ -142,10 +166,12 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 		return nil, err
 	}
 	for id, v := range states {
+		v.MemoryState.publish(id)
 		if v.Changes == nil {
 			v.Changes = map[string]checkpoint{}
 		}
 		h := &host{saved: v}
+		h.protection.Incident = v.MemoryState.Incident
 		if enforcing(v.Policy) {
 			// A cached Agent observation can predate the server restart.
 			h.enforcedSince = time.Now()
@@ -181,6 +207,7 @@ func PrimeGates(store dataservices.DataStore) error {
 		return err
 	}
 	for id, v := range states {
+		v.MemoryState.publish(id)
 		if v.PreviouslyEnforced || enforcing(v.Policy) {
 			runtimepolicy.RememberManagedHost(id)
 		}
@@ -236,10 +263,19 @@ func (h *host) event(name, action, message string) {
 	h.History = append([]Event{{At: time.Now().UTC(), Name: name, Action: action, Message: message}}, h.History[:min(63, len(h.History))]...)
 }
 
+func clonePolicy(p runtimepolicy.AdaptivePolicy) runtimepolicy.AdaptivePolicy {
+	p.Rules = append([]runtimepolicy.Rule{}, p.Rules...)
+	if p.MemoryProtection != nil {
+		m := *p.MemoryProtection
+		m.KeepOrder = append([]memorypriority.Rule{}, m.KeepOrder...)
+		p.MemoryProtection = &m
+	}
+	return p
+}
+
 func (h *host) status(info system.Info) Status {
 	reason := unsupported(info)
-	p := h.Policy
-	p.Rules = append([]runtimepolicy.Rule{}, p.Rules...)
+	p := clonePolicy(h.Policy)
 	msg := h.message
 	recoveries := h.recoveryStatus(info.ID)
 	if len(recoveries) > 0 && !strings.Contains(msg, errRecovery.Error()) {
@@ -249,7 +285,7 @@ func (h *host) status(info system.Info) Status {
 	if reason != "" {
 		msg = reason + " " + msg
 	}
-	return Status{Recoveries: recoveries, RollbackPending: h.RollbackPending && len(h.Changes) > 0, Policy: p, Revision: h.Revision, OwnerID: int(h.Owner), Supported: reason == "", Message: msg, Sample: h.sample,
+	return Status{MemoryProtection: h.memoryStatus(), Recoveries: recoveries, RollbackPending: h.RollbackPending && len(h.Changes) > 0, Policy: p, Revision: h.Revision, OwnerID: int(h.Owner), Supported: reason == "", Message: msg, Sample: h.sample,
 		Workloads: append([]Workload{}, h.workloads...), History: append([]Event{}, h.History...), CanRollback: len(h.Changes) != 0}
 }
 
@@ -283,10 +319,23 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	if change.Revision != h.Revision {
 		return Status{}, fmt.Errorf("%w: reload the latest policy before saving", ErrConflict)
 	}
-	p := change.Policy
+	p := clonePolicy(change.Policy)
 	if rollback {
 		p = h.Policy
 		p.Mode = "observe"
+		if p.MemoryProtection != nil {
+			m := *p.MemoryProtection
+			m.Mode = "observe"
+			p.MemoryProtection = &m
+		}
+	}
+	if change.ReleaseID != "" {
+		return c.releaseMemory(ctx, cli, h, info, change.ReleaseID)
+	}
+	if m := p.MemoryProtection; m != nil && p.Mode != "inherit" {
+		if err := m.ValidateHost(info.MemTotal >> 20); err != nil {
+			return Status{}, fmt.Errorf("%w: %s", ErrConflict, err)
+		}
 	}
 	if err := p.Validate(); err != nil {
 		return Status{}, err
@@ -314,8 +363,14 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		return Status{}, fmt.Errorf("%w: Recreate in progress. Retry saving after the operation finishes", ErrConflict)
 	}
 	old := h.saved
+	if err := c.bindMemory(ctx, cli, ep, h, p, change.MemoryInventoryToken, info.ID); err != nil {
+		return Status{}, fmt.Errorf("%w: %s", ErrConflict, err)
+	}
 	h.PreviouslyEnforced = h.PreviouslyEnforced || enforcing(p) || enforcing(h.Policy)
 	h.RollbackPending = rollback && len(h.Changes) > 0
+	if p.MemoryProtection == nil || p.MemoryProtection.Mode != "enforce" {
+		h.MemoryState.Incident = false
+	}
 	h.Policy = p
 	h.Owner = ep.ID
 	h.Revision++
@@ -323,6 +378,18 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	if err := c.save(info.ID, h.saved); err != nil {
 		h.saved = old
 		return Status{}, err
+	}
+	h.protection = MemoryStatus{Sync: "disabled", Inventory: h.protection.Inventory, InventoryToken: h.protection.InventoryToken, Incident: h.MemoryState.Incident}
+	h.healthySince = time.Time{}
+	if p.MemoryProtection != nil && p.Mode != "inherit" {
+		h.protection.Sync = "pending"
+	}
+	// The Agent never initiates a stop. Revoke its preview on explicit disable.
+	if (p.MemoryProtection == nil || p.Mode == "inherit") && old.Policy.MemoryProtection != nil && ep.Type == portainer.AgentOnDockerEnvironment && c.syncMemory != nil {
+		if err := c.syncMemory(ctx, ep, info.ID, h.Revision, memorypriority.Policy{Mode: "disabled"}); err != nil {
+			h.protection.Sync = "disconnected"
+			h.protection.Message = "Disabled locally. Agent revocation could not be confirmed."
+		}
 	}
 	h.streaks = [4]int{}
 	// A rollback retry on the same daemon and endpoint must continue
@@ -373,6 +440,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	original.Recoveries = maps.Clone(h.Recoveries)
 	err := c.sample(ctx, id, h)
 	if errors.Is(err, errHostBusy) {
+		h.healthySince = time.Time{}
 		// Contention is not a failed measurement. Existing samples expire
 		// normally. Do not manufacture a newer timestamp or a pressure band.
 		h.message = "Host operation in progress. Keeping the last measurement until it expires."
@@ -380,6 +448,12 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	}
 	if err != nil {
 		h.heldIDs, h.heldMiB = nil, 0
+		h.healthySince = time.Time{}
+		if h.Policy.MemoryProtection != nil {
+			h.protection.NextID = ""
+			h.protection.Sync = "disconnected"
+			h.protection.Message = "Cannot verify a fresh host sample. Stops are paused."
+		}
 		// A failed Docker write check invalidates capacity, not the
 		// freshly measured host pressure. Report them separately.
 		if !errors.Is(err, errUnverifiedLimits) {
@@ -401,7 +475,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
 		log.Debug().Err(err).Int("endpoint", int(h.Owner)).Msg("Docker resource sample unavailable")
 	}
-	if h.needsSave || !maps.Equal(h.Recoveries, original.Recoveries) || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
+	if h.needsSave || original.MemoryState.Incident != h.MemoryState.Incident || !maps.Equal(h.Recoveries, original.Recoveries) || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
 		err := c.save(id, h.saved)
 		h.needsSave = err != nil
 		if err != nil {

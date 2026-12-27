@@ -81,7 +81,7 @@ jobs:
             ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
             ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
-            ./pkg/volumebrowser \
+            ./pkg/volumebrowser ./pkg/memorypriority/... \
             ./api/stacks/stackconfig ./api/stacks/stackutils \
             ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/deployments ./api/uac \
             ./api/backup ./api/backup/s3backup ./api/http/handler/backup \
@@ -119,9 +119,9 @@ jobs:
           export PORTAINER_TEST_HYBRID_IMAGE=portainer-hybrid-fixture:ci
           # A skipped integration test or an empty -run selection must fail this job.
           go test -mod=readonly -count=1 -timeout=6m -run '^TestRecreateDocker(DelayedStop|RestartBeforeStop|NetworkHandoff)$' -v ./api/docker | tee "$RUNNER_TEMP/recreate.log"
-          go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|ManagedDrift|Rollback)$' -v ./api/docker/adaptive | tee "$RUNNER_TEMP/hybrid.log"
+          go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|ManagedDrift|Rollback|MemoryPriority|ProtectedPressure)$' -v ./api/docker/adaptive | tee "$RUNNER_TEMP/hybrid.log"
           for test in TestRecreateDockerDelayedStop TestRecreateDockerRestartBeforeStop TestRecreateDockerNetworkHandoff \
-                      TestHybridDockerCgroup TestHybridDockerManagedDrift TestHybridDockerRollback; do
+                      TestHybridDockerCgroup TestHybridDockerManagedDrift TestHybridDockerRollback TestHybridDockerMemoryPriority TestHybridDockerProtectedPressure; do
             grep -q "^--- PASS: $test " "$RUNNER_TEMP/recreate.log" "$RUNNER_TEMP/hybrid.log"
           done
 
@@ -154,6 +154,8 @@ jobs:
           cp deploy/standalone/agent/local_upgrade_test.go.overlay "$work/agent/http/proxy/local_upgrade_test.go"
           cp deploy/standalone/agent/host_handler.go.overlay "$work/agent/http/handler/host/handler.go"
           cp deploy/standalone/agent/host_metrics.go.overlay "$work/agent/http/handler/host/host_metrics.go"
+          cp deploy/standalone/agent/host_memory_priority.go.overlay "$work/agent/http/handler/host/host_memory_priority.go"
+          cp deploy/standalone/agent/host_memory_priority_test.go.overlay "$work/agent/http/handler/host/host_memory_priority_test.go"
           cp deploy/standalone/agent/host_memory_test.go.overlay "$work/agent/http/handler/host/host_memory_test.go"
           cp deploy/standalone/agent/browse_handler.go.overlay "$work/agent/http/handler/browse/handler.go"
           cp deploy/standalone/agent/browse_volume.go.overlay "$work/agent/http/handler/browse/browse_volume.go"
@@ -180,7 +182,7 @@ jobs:
         run: |
           # Keep all activation, rotating inventory and final recovery checks under the race detector.
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
-            ./api/docker/adaptive ./api/docker/runtimepolicy \
+            ./pkg/memorypriority/... ./api/docker/adaptive ./api/docker/runtimepolicy \
             ./api/docker/resourcemetrics ./api/docker/client
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
             -run '^(TestRecreate|TestRuntimeComposeOverBudget)' \

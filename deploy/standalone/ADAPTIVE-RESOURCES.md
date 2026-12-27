@@ -1,5 +1,7 @@
 # Bảo vệ tài nguyên Docker host · Phase 15A–15P.6
 
+Xem [Phase 16 · Thứ tự dừng container khi host thiếu bộ nhớ](MEMORY-PROTECTION.md) để thiết lập thứ tự giữ và cách ly độc lập với ưu tiên CPU.
+
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
 ## 15A · Cấu hình và phạm vi
@@ -9,7 +11,7 @@
 | Inherit (mặc định) | Dùng [Container resource limits](RUNTIME-LIMITS.md) và [Compose build policy](BUILD-POLICY.md) hiện hành | Không có lượt đo tự động của bộ điều khiển |
 | Observe Only | Giữ nguyên chính sách hiện hành | Đo, tính đề xuất, hiển thị cảnh báo và lịch sử. Không gửi Docker Update |
 | Static | Áp trần và ngân sách chung, dừng nhận tải mới nếu thiếu số liệu hoặc thiếu RAM dự phòng | Giữ nguyên giới hạn |
-| Hybrid | Như Static, thêm kiểm soát theo mức áp lực của host | Điều chỉnh có giới hạn khi đủ mẫu liên tiếp |
+| Hybrid | Như Static, thêm kiểm soát theo mức áp lực của host | Điều chỉnh có giới hạn khi đủ mẫu liên tiếp. Có thể bật riêng quyền dừng khi thiếu RAM |
 
 1. Chọn **Observe Only** và lưu. Kiểm tra số đo CPU, RAM, thời điểm lấy mẫu, các dòng workload và lý do đề xuất. Cần ít nhất một mẫu hợp lệ từ environment này trước khi bật Static hoặc Hybrid.
 2. Chừa tài nguyên cho hệ điều hành, Portainer, Agent, Vector, HAProxy, các tiến trình ngoài Docker và tải đột biến. Mặc định giữ lại 20% CPU và ít nhất giá trị lớn hơn giữa 20% RAM và 1.024 MiB. Có thể đặt mức dự phòng từ 10 đến 90%. Mặc định mỗi container mới dùng tối đa 20% CPU và 10% RAM của host. Trần trong Settings và từng rule chỉ có thể thu hẹp ngân sách.
@@ -34,7 +36,7 @@ Local và Agent trỏ tới cùng Docker daemon dùng chung một chính sách, 
 | Low | 512 | 100 / 75 / 50 | 20 |
 | Background | 256 | 75 / 50 / 25 | 10 |
 
-CPU quota thay đổi từng bước, mặc định 10% trần. Chỉ khôi phục khi tải trở lại Normal. Shares là trọng số tương đối khi tranh chấp CPU. Reservation là ưu tiên bộ nhớ mềm, phần tăng thêm có thể giảm theo mức áp lực, không giảm dưới reservation ban đầu. Mặc định tắt tăng RAM cứng. Khi bật, tăng từng bước chỉ trên container có nhãn cấp phát, có trần RAM hữu hạn thấp hơn mức đã cấp, swap giới hạn bằng RAM, host bình thường, đủ dự phòng và working set đạt ít nhất 80% trần hiện tại sau khi trừ cache file có thể thu hồi. Không tự động thu hẹp trần RAM hay stop/restart container. Thay đổi quota CPU có thể làm tăng độ trễ.
+CPU quota thay đổi từng bước, mặc định 10% trần. Chỉ khôi phục khi tải trở lại Normal. Shares là trọng số tương đối khi tranh chấp CPU. Reservation là ưu tiên bộ nhớ mềm, phần tăng thêm có thể giảm theo mức áp lực, không giảm dưới reservation ban đầu. Mặc định tắt tăng RAM cứng. Khi bật, tăng từng bước chỉ trên container có nhãn cấp phát, có trần RAM hữu hạn thấp hơn mức đã cấp, swap giới hạn bằng RAM, host bình thường, đủ dự phòng và working set đạt ít nhất 80% trần hiện tại sau khi trừ cache file có thể thu hồi. Bộ điều chỉnh giới hạn không tự hạ trần RAM. Dừng do thiếu RAM cần bật riêng Memory protection trong Hybrid. Portainer không tự khởi động lại container bị cách ly. Thay đổi quota CPU có thể làm tăng độ trễ.
 
 Với container cũ được chọn nhận quản lý, trần mặc định cho container mới không ép giảm CPU đang chạy. Khi tải Normal, Portainer giữ quota hữu hạn đã có, kể cả khi cao hơn đích mới. Khi có áp lực, mỗi lần giảm vẫn theo bước cấu hình. Nếu CPU chưa giới hạn, cần đặt rõ CPU tối đa trong rule trước khi áp quota. Với RAM chưa giới hạn, hãy đặt trần bằng redeploy có kế hoạch. CPU và RAM được xét riêng khi khôi phục. Ví dụ RAM chưa giới hạn của một ứng dụng có thể chặn cấp phát mới nhưng vẫn cho phép worker khác phục hồi CPU đã dành sẵn.
 
@@ -314,4 +316,10 @@ Với container có mạng, Recreate kiểm tra tên và ID từng mạng gốc,
 
 ### 15P.6 · Điều kiện kiểm thử
 
-Dùng lệnh ở 15N.6 trên daemon cách ly. CI yêu cầu sáu ca thực thi thành công, gồm thay đổi giới hạn RAM ngoài Portainer trước và sau kích hoạt, kiểm tra CPU bằng cgroup, rollback, Stop chậm, khởi động lại trước Stop và chuyển giao mạng. Ca bị bỏ qua cũng làm bước kiểm tra thất bại. Các trường hợp mất phản hồi, sai mạng, độ trễ bất đối xứng và luân phiên 144 ID được kiểm tra riêng bằng mô phỏng. Trước khi bật Hybrid trên host phục vụ, thử trên môi trường cách ly có cấu hình Agent và mạng tương ứng.
+Dùng lệnh ở 15N.6 trên daemon cách ly. Nhóm 15P gồm sáu ca bắt buộc kiểm tra thay đổi giới hạn RAM ngoài Portainer trước và sau kích hoạt, kiểm tra CPU bằng cgroup, rollback, Stop chậm, khởi động lại trước Stop và chuyển giao mạng. Ca bị bỏ qua cũng làm bước kiểm tra thất bại. Các trường hợp mất phản hồi, sai mạng, độ trễ bất đối xứng và luân phiên 144 ID được kiểm tra riêng bằng mô phỏng. Trước khi bật Hybrid trên host phục vụ, thử trên môi trường cách ly có cấu hình Agent và mạng tương ứng.
+
+[Phase 16](MEMORY-PROTECTION.md) bổ sung hai ca Docker cho thứ tự dừng và service được bảo vệ khi tăng tải RAM. Workflow hiện xác minh cả tám ca. Để chạy thêm hai ca trên cùng daemon thử nghiệm, dùng lệnh sau.
+
+```sh
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 CGO_ENABLED=0 go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(MemoryPriority|ProtectedPressure)$' -v ./api/docker/adaptive
+```

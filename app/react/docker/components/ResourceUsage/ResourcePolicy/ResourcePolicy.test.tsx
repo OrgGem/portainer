@@ -1,4 +1,10 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import {
+  render,
+  screen,
+  waitFor,
+  fireEvent,
+  act,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse } from 'msw';
 import { vi } from 'vitest';
@@ -12,6 +18,7 @@ import { confirm } from '@@/modals/confirm';
 
 import { ResourcePolicy } from './ResourcePolicy';
 import { useResourcePolicy } from './useResourcePolicy';
+import { defaultProtection } from './memoryPriority';
 import { mockStatus } from './mockStatus';
 import { validate } from './policy';
 import { Status } from './types';
@@ -27,20 +34,25 @@ const url = '/api/endpoints/1/resource-policy';
 function Panel() {
   const source = useResourcePolicy(1, true, 30000);
   return (
-    <ResourcePolicy
-      id={1}
-      source={source}
-      workloads={[
-        {
-          id: '123',
-          name: 'db-1',
-          project: 'store',
-          service: 'db',
-          state: 'running',
-          usage: null,
-        },
-      ]}
-    />
+    <>
+      <button type="button" onClick={() => source.query.refetch()}>
+        Refresh host fixture
+      </button>
+      <ResourcePolicy
+        id={1}
+        source={source}
+        workloads={[
+          {
+            id: '123',
+            name: 'db-1',
+            project: 'store',
+            service: 'db',
+            state: 'running',
+            usage: null,
+          },
+        ]}
+      />
+    </>
   );
 }
 
@@ -61,9 +73,23 @@ async function setup(status: Partial<Status> = {}) {
     ),
     http.get(url, () => HttpResponse.json(current)),
     http.put(url, async ({ request }) => {
-      const change = (await request.json()) as { policy: Status['policy'] };
+      const change = (await request.json()) as {
+        policy: Status['policy'];
+        releaseId?: string;
+      };
       writes.push(change);
-      current = { ...current, ...change, revision: 8 };
+      if (change.releaseId && current.memoryProtection) {
+        current = {
+          ...current,
+          revision: 8,
+          memoryProtection: {
+            ...current.memoryProtection,
+            quarantines: current.memoryProtection.quarantines.filter(
+              (q) => q.id !== change.releaseId
+            ),
+          },
+        };
+      } else current = { ...current, ...change, revision: 8 };
       return HttpResponse.json(current);
     }),
     http.post(`${url}/rollback`, async ({ request }) => {
@@ -506,4 +532,361 @@ test('shows a completed rollback when the server confirms no pending work', asyn
   ).toBeVisible();
   expect(screen.queryByText(/Rollback incomplete/)).toBeNull();
   expect(screen.queryByText('Roll back adjustments')).toBeNull();
+});
+
+function memoryScenario(): Partial<Status> {
+  const inventory = [
+    'portainer-agent',
+    'vector',
+    'api-1',
+    'api-2',
+    'worker',
+  ].map((name) => ({
+    id: name + '-id',
+    name,
+    stack: 'store',
+    service: name.startsWith('api') ? 'api' : name,
+    state: 'running',
+    protected: name === 'portainer-agent',
+    reason: '',
+    collector: name === 'vector',
+    healthy: true,
+  }));
+  return {
+    memoryProtection: {
+      sync: 'applied',
+      appliedRevision: 7,
+      message: '',
+      incident: false,
+      nextId: 'worker-id',
+      inventory,
+      inventoryToken: 'reviewed-inventory',
+      quarantines: [],
+    },
+    policy: {
+      ...mockStatus.policy,
+      memoryProtection: {
+        ...defaultProtection(),
+        keepOrder: [
+          {
+            tier: 'lastResort',
+            minRunning: 0,
+            target: { scope: 'container', value: 'vector' },
+          },
+          {
+            tier: 'priority',
+            minRunning: 1,
+            target: { scope: 'service', value: 'store/api' },
+          },
+          {
+            tier: 'priority',
+            minRunning: 0,
+            target: { scope: 'container', value: 'worker' },
+          },
+        ],
+      },
+    },
+  };
+}
+
+test('configures memory protection in preview mode with explicit stop rules and ordered thresholds', async () => {
+  const { user, save, writes } = await setup();
+  await user.click(screen.getByText('Configure memory protection'));
+  expect(
+    screen.getByLabelText('Allow automatic stops in Hybrid')
+  ).toBeDisabled();
+  await user.type(screen.getByLabelText('Workload name'), 'vector');
+  await user.click(screen.getByText('Add to keep order'));
+  const tier = screen.getByRole('combobox', { name: 'Protection for vector' });
+  expect(tier).toHaveValue('locked');
+  expect(screen.getByLabelText('Min running for vector')).toBeDisabled();
+  await user.selectOptions(tier, 'lastResort');
+  const recovery = screen.getByLabelText('Recover above (MiB)');
+  fireEvent.change(recovery, { target: { value: '4096' } });
+  expect(save).toBeDisabled();
+  expect(screen.getByText(/Use increasing positive/)).toBeVisible();
+  fireEvent.change(recovery, { target: { value: '5120' } });
+  await user.click(save);
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        revision: 7,
+        policy: {
+          ...mockStatus.policy,
+          memoryProtection: {
+            ...defaultProtection(),
+            keepOrder: [
+              {
+                tier: 'lastResort',
+                minRunning: 0,
+                target: { scope: 'container', value: 'vector' },
+              },
+            ],
+          },
+        },
+      },
+    ])
+  );
+});
+
+test('uses the full inventory for ordered simulation, preserves the service floor and keeps the Agent independent of Vector', async () => {
+  const { user, writes } = await setup(memoryScenario());
+  expect(screen.getByText(/Server candidate · worker/)).toBeVisible();
+  expect(screen.getByText('Next to stop · worker')).toBeVisible();
+  expect(screen.getByLabelText('Move store/api up')).toBeDisabled();
+  await user.click(screen.getByLabelText('Move worker up'));
+  expect(screen.getByText('Next to stop · api-1')).toBeVisible();
+  await user.click(screen.getByText('Simulate one stop'));
+  await user.click(screen.getByText('Confirm new sample'));
+  expect(screen.getByText('Next to stop · worker')).toBeVisible();
+  await user.click(screen.getByText('Simulate one stop'));
+  await user.click(screen.getByText('Confirm new sample'));
+  expect(
+    screen.getByText('No eligible replica at this threshold.')
+  ).toBeVisible();
+  fireEvent.change(screen.getByRole('slider'), { target: { value: '900' } });
+  expect(screen.getByText('Next to stop · vector')).toBeVisible();
+  await user.click(screen.getByLabelText('Simulate Vector outage'));
+  expect(
+    screen.getByText('Vector offline · Agent still connected')
+  ).toBeVisible();
+  expect(screen.getByText('Simulate one stop')).toBeDisabled();
+  await user.click(screen.getByLabelText('Simulate Agent disconnect'));
+  expect(screen.getByText(/Actions paused/)).toBeVisible();
+  await user.click(screen.getByText('Reset simulation'));
+  expect(screen.getByText('Simulated stops · 0')).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test('requires a current acknowledged revision, Hybrid and explicit confirmation before enabling stops', async () => {
+  const { user, save, writes } = await setup(memoryScenario());
+  const checkbox = screen.getByLabelText('Allow automatic stops in Hybrid');
+  expect(checkbox).toBeDisabled();
+  await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+  expect(checkbox).not.toBeChecked();
+  await user.click(checkbox);
+  await user.click(screen.getByRole('radio', { name: 'Observe Only' }));
+  expect(checkbox).not.toBeChecked();
+  await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+  await user.click(checkbox);
+  expect(screen.getByText(/Automatic stops interrupt services/)).toBeVisible();
+  vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await user.click(save);
+  expect(writes).toEqual([]);
+  await user.click(save);
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({
+    revision: 7,
+    memoryInventoryToken: 'reviewed-inventory',
+    policy: { mode: 'hybrid', memoryProtection: { mode: 'enforce' } },
+  });
+  expect(await screen.findByText('Memory protection · pending')).toBeVisible();
+});
+
+test.each(['pending', 'disconnected', 'rejected', 'applied'])(
+  'blocks arming while the latest revision lacks an acknowledgment (%s)',
+  async (sync) => {
+    const data = memoryScenario();
+    const { user, writes } = await setup({
+      ...data,
+      memoryProtection: { ...data.memoryProtection!, sync, appliedRevision: 6 },
+    });
+    await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+    expect(
+      screen.getByLabelText('Allow automatic stops in Hybrid')
+    ).toBeDisabled();
+    expect(writes).toEqual([]);
+  }
+);
+
+test('requires confirmation and sends only the server revision and Docker ID to release a quarantine', async () => {
+  const data = memoryScenario();
+  const quarantine = {
+    id: 'worker-id',
+    name: 'worker',
+    phase: 'stopped',
+    at: mockStatus.sample.at,
+    restartPolicy: 'always',
+    reason: 'Host memory pressure',
+  };
+  const { user, writes } = await setup({
+    ...data,
+    memoryProtection: { ...data.memoryProtection!, quarantines: [quarantine] },
+  });
+  vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await user.click(screen.getByText('Release worker'));
+  expect(writes).toEqual([]);
+  await user.click(screen.getByText('Release worker'));
+  expect(await screen.findByText(/Workload released/)).toBeVisible();
+  expect(writes).toEqual([{ revision: 7, releaseId: 'worker-id' }]);
+  expect(screen.queryByText('Release worker')).toBeNull();
+});
+
+test('blocks an unconfirmed quarantine release until automatic stops are disabled on the saved policy', async () => {
+  const scenario = memoryScenario();
+  const { user, writes } = await setup({
+    policy: {
+      ...scenario.policy!,
+      mode: 'hybrid',
+      memoryProtection: {
+        ...scenario.policy!.memoryProtection!,
+        mode: 'enforce',
+      },
+    },
+    memoryProtection: {
+      ...scenario.memoryProtection!,
+      quarantines: [
+        {
+          id: 'worker-id',
+          name: 'worker',
+          phase: 'uncertain',
+          at: mockStatus.sample.at,
+          restartPolicy: 'always',
+          reason: 'No response',
+        },
+      ],
+    },
+  });
+  expect(screen.getByText('Release worker')).toBeDisabled();
+  await user.click(screen.getByLabelText('Allow automatic stops in Hybrid'));
+  expect(screen.getByText('Release worker')).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test('does not let an armed rule cover the active Agent or a collector by project name', async () => {
+  const { user, writes, save } = await setup(memoryScenario());
+  await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+  await user.click(screen.getByLabelText('Allow automatic stops in Hybrid'));
+  await user.selectOptions(screen.getByLabelText('Target type'), 'stack');
+  await user.type(screen.getByLabelText('Workload name'), 'store');
+  await user.click(screen.getByText('Add to keep order'));
+  await user.selectOptions(
+    screen.getByLabelText('Protection for store'),
+    'standard'
+  );
+  expect(screen.getByText(/Lock or exclude portainer-agent/)).toBeVisible();
+  expect(save).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+test('rebinding requires explicit consent and sends only the token for the reviewed inventory', async () => {
+  const data = memoryScenario();
+  const memoryProtection = {
+    ...data.memoryProtection!,
+    inventoryToken: 'updated-inventory',
+    inventory: [
+      ...data.memoryProtection!.inventory,
+      {
+        ...data.memoryProtection!.inventory[1],
+        name: 'other',
+        id: 'zzz',
+        state: 'exited',
+      },
+    ],
+  };
+  const policy = {
+    ...data.policy!,
+    mode: 'hybrid' as const,
+    memoryProtection: {
+      ...data.policy!.memoryProtection!,
+      mode: 'enforce' as const,
+    },
+  };
+  const { user, save, writes } = await setup({ memoryProtection, policy });
+  expect(save).toBeDisabled();
+  vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  await user.click(screen.getByText('Review and rebind targets'));
+  expect(writes).toEqual([]);
+  await user.click(screen.getByText('Review and rebind targets'));
+  await waitFor(() =>
+    expect(writes).toEqual([
+      {
+        revision: 7,
+        policy,
+        memoryInventoryToken: 'updated-inventory',
+      },
+    ])
+  );
+});
+
+test.each([undefined, '', '   '])(
+  'requires a valid inventory token to enable stops (%s)',
+  async (inventoryToken) => {
+    const data = memoryScenario();
+    const { user, writes } = await setup({
+      ...data,
+      memoryProtection: { ...data.memoryProtection!, inventoryToken },
+    });
+    await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+    expect(
+      screen.getByLabelText('Allow automatic stops in Hybrid')
+    ).toBeDisabled();
+    expect(writes).toEqual([]);
+  }
+);
+
+test.each(['id', 'token'])(
+  'rejects confirmation if the inventory %s changes while the dialog is open',
+  async (change) => {
+    const data = memoryScenario();
+    const { user, save, writes } = await setup(data);
+    await user.click(screen.getByRole('radio', { name: 'Hybrid' }));
+    await user.click(screen.getByLabelText('Allow automatic stops in Hybrid'));
+    let finishConfirm!: (answer: boolean) => void;
+    const response = new Promise<boolean>((resolve) => {
+      finishConfirm = resolve;
+    });
+    vi.mocked(confirm).mockReturnValueOnce(response);
+    await user.click(save);
+    const memoryProtection = {
+      ...data.memoryProtection!,
+      message: 'Host inventory refreshed',
+      inventoryToken:
+        change === 'token'
+          ? 'renewed-token'
+          : data.memoryProtection!.inventoryToken,
+      inventory: data.memoryProtection!.inventory.map((item) =>
+        change === 'id' && item.name === 'worker'
+          ? { ...item, id: 'new-worker-id' }
+          : item
+      ),
+    };
+    server.use(
+      http.get(url, () =>
+        HttpResponse.json({ ...mockStatus, ...data, memoryProtection })
+      )
+    );
+    await user.click(screen.getByText('Refresh host fixture'));
+    await screen.findByText('Host inventory refreshed');
+    await act(async () => {
+      finishConfirm(true);
+      await response;
+    });
+    expect(
+      await screen.findByText(/Host inventory or policy status changed/)
+    ).toBeVisible();
+    expect(writes).toEqual([]);
+  }
+);
+
+test('shows the actual protected Agent under an explicit Always keep rule and keeps its protection locked', async () => {
+  const { user, writes } = await setup(memoryScenario());
+  await user.type(screen.getByLabelText('Workload name'), 'portainer-agent');
+  await user.click(screen.getByText('Add to keep order'));
+  const tier = screen.getByLabelText('Protection for portainer-agent');
+  expect(tier).toHaveValue('locked');
+  expect(tier).toBeDisabled();
+  expect(screen.getByText('1 locked by Portainer')).toBeVisible();
+  expect(screen.queryByText('No current matches')).toBeNull();
+  const row = screen.getByText(
+    /portainer-agent · running · portainer-ag · Always keep/
+  );
+  const summary = row.closest('details')!.querySelector('summary')!;
+  expect(summary).toHaveTextContent('1 running · 1 matched');
+  await user.click(summary);
+  expect(row).toHaveTextContent(
+    'portainer-agent · running · portainer-ag · Always keep'
+  );
+  expect(screen.getByText('Next to stop · worker')).toBeVisible();
+  expect(writes).toEqual([]);
 });

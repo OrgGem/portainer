@@ -15,6 +15,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH:-amd64} go build -mod=readonly -trimpath -ldflags='-s -w' -o /out/portainer ./api/cmd/portainer
 
 FROM portainer/portainer-ce:2.45.6
+LABEL io.portainer.memory.protected="true"
 ARG LOGSYNC_IMAGE=orggem/portainer-logsync:local
 ENV PORTAINER_LOG_SYNC_IMAGE=$LOGSYNC_IMAGE
 COPY --from=server /out/portainer /portainer

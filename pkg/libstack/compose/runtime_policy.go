@@ -19,6 +19,24 @@ func (c *ComposeDeployer) runtimePolicy() (portainer.RuntimeResourcePolicy, erro
 	return c.GetRuntimePolicy()
 }
 
+func checkProjectQuarantine(daemon string, project *types.Project, prune bool) error {
+	if !runtimepolicy.HasQuarantines(daemon) {
+		return nil
+	}
+	if prune {
+		if err := runtimepolicy.CheckQuarantine(daemon, runtimepolicy.Quarantine{Stack: project.Name}); err != nil {
+			return err
+		}
+	}
+	for name, svc := range project.Services {
+		target := runtimepolicy.Quarantine{Name: svc.ContainerName, Stack: project.Name, Service: name}
+		if err := runtimepolicy.CheckQuarantine(daemon, target); err != nil {
+			return fmt.Errorf("service %q: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // admitRuntime runs after image builds and service selection. The caller
 // publishes a reservation before Up and releases it when reconciliation ends.
 func (c *ComposeDeployer) admitRuntime(ctx context.Context, cli *command.DockerCli, project *types.Project, prune bool) (*runtimepolicy.Admission, error) {
@@ -27,8 +45,15 @@ func (c *ComposeDeployer) admitRuntime(ctx context.Context, cli *command.DockerC
 		return nil, fmt.Errorf("read container runtime policy: %w", err)
 	}
 	admission, err := runtimepolicy.BeginReplacement(ctx, cli.Client(), policy)
-	if err != nil || admission == nil || admission.TrackingOnly() {
+	if err != nil || admission == nil {
 		return admission, err
+	}
+	if err := checkProjectQuarantine(admission.DaemonID(), project, prune); err != nil {
+		admission.Close()
+		return nil, err
+	}
+	if admission.TrackingOnly() {
+		return admission, nil
 	}
 
 	// Remove all replaced reservations before checking the desired replicas.

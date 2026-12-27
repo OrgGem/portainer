@@ -4355,6 +4355,8 @@ export const endpointRegistryAccess = <ThrowOnError extends boolean = true>(
 
 /**
  * Read Docker host resource policy and recent decisions
+ *
+ * **Access policy**: Global administrators only.
  */
 export const endpointResourcePolicy = <ThrowOnError extends boolean = true>(
   options: Options<EndpointResourcePolicyData, ThrowOnError>
@@ -4389,6 +4391,8 @@ export const endpointResourcePolicy = <ThrowOnError extends boolean = true>(
 
 /**
  * Set Docker host resource policy
+ *
+ * **Access policy**: Global administrators only.
  */
 export const endpointResourcePolicyUpdate = <
   ThrowOnError extends boolean = true,
@@ -4429,6 +4433,8 @@ export const endpointResourcePolicyUpdate = <
 
 /**
  * Restore safe runtime settings and switch to Observe Only
+ *
+ * **Access policy**: Global administrators only.
  */
 export const endpointResourcePolicyRollback = <
   ThrowOnError extends boolean = true,

@@ -22,7 +22,14 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 	if r.Method != http.MethodPost || !runtimepolicy.Eligible(t.endpoint) {
 		return nil, nil
 	}
-	path := httprequest.TrimDockerVersion(r.URL.Path)
+	path := strings.TrimSuffix(httprequest.TrimDockerVersion(r.URL.Path), "/")
+	if target, ok := strings.CutPrefix(path, "/containers/"); ok {
+		id, op, _ := strings.Cut(target, "/")
+		switch op {
+		case "start", "restart", "unpause", "rename":
+			return t.prepareLifecycle(r, id, op)
+		}
+	}
 	if path == "/build" && runtimepolicy.HasGates() {
 		cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
 		if err != nil {
@@ -44,8 +51,8 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 	if !tracking && unconfigured && !runtimepolicy.HasManagedHistory() {
 		return nil, nil
 	}
-	// Updates unrelated to quotas need neither Docker inspect nor a host
-	// lock. Retained hard limits are checked even when settings are off.
+	// Quarantine also covers changes to the restart policy. Retained hard
+	// limits are checked even when settings are off.
 	if update {
 		return t.prepareLimitUpdate(r, id, tracking, unconfigured, policy)
 	}
@@ -62,8 +69,12 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, err
 	}
 	if admission == nil || admission.TrackingOnly() {
-		if !policy.Enabled && (!unconfigured || runtimepolicy.HasManagedHistory()) {
-			if err := clearCopiedReservation(r); err != nil {
+		daemon := ""
+		if admission != nil && runtimepolicy.HasQuarantines(admission.DaemonID()) {
+			daemon = admission.DaemonID()
+		}
+		if daemon != "" || !policy.Enabled && (!unconfigured || runtimepolicy.HasManagedHistory()) {
+			if err := checkUnmeteredCreate(r, daemon); err != nil {
 				if admission != nil {
 					admission.Close()
 				}
@@ -77,6 +88,56 @@ func (t *Transport) prepareRuntimeRequest(r *http.Request) (*runtimepolicy.Admis
 		return nil, err
 	}
 	return admission, nil
+}
+
+// Resolve aliases through Docker before checking the durable quarantine. Stop,
+// kill and delete deliberately bypass this guard so operators can reduce load.
+func (t *Transport) prepareLifecycle(r *http.Request, id, op string) (*runtimepolicy.Admission, error) {
+	if !runtimepolicy.HasQuarantineGuard() {
+		return nil, nil
+	}
+	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
+	if err != nil {
+		return nil, err
+	}
+	defer cli.Close()
+	info, err := cli.Info(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	if info.ID == "" {
+		return nil, errors.New("unable to identify Docker host for memory protection")
+	}
+	if !runtimepolicy.GuardsHost(info.ID) {
+		return nil, nil
+	}
+	current, err := cli.ContainerInspect(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if current.ContainerJSONBase == nil || current.ID == "" {
+		return nil, errors.New("unable to verify Docker container for memory protection")
+	}
+	hold, err := runtimepolicy.BeginLifecycle(r.Context(), info.ID, runtimepolicy.Quarantine{ID: current.ID, Name: current.Name})
+	if err != nil {
+		return nil, err
+	}
+	if op == "rename" {
+		if err := runtimepolicy.CheckQuarantine(info.ID, runtimepolicy.Quarantine{Name: r.URL.Query().Get("name")}); err != nil {
+			hold.Close()
+			return nil, err
+		}
+	}
+	pinContainer(r, current.ID, op)
+	return hold, nil
+}
+
+// Forward the inspected ID even if a container name is concurrently rebound.
+func pinContainer(r *http.Request, id, op string) {
+	if before, _, ok := strings.Cut(r.URL.Path, "/containers/"); ok {
+		r.URL.Path = before + "/containers/" + id + "/" + op
+		r.URL.RawPath = ""
+	}
 }
 
 // Modify only resource fields. A Docker client may supply fields newer than
@@ -140,6 +201,10 @@ func (fields dockerFields) write(r *http.Request) error {
 
 // A Docker duplicate/redeploy can copy the source container's labels.
 func clearCopiedReservation(r *http.Request) error {
+	return checkUnmeteredCreate(r, "")
+}
+
+func checkUnmeteredCreate(r *http.Request, daemon string) error {
 	fields, err := readDockerFields(r)
 	if err != nil {
 		return err
@@ -147,6 +212,13 @@ func clearCopiedReservation(r *http.Request) error {
 	var labels map[string]string
 	if err := fields.get("Labels", &labels); err != nil {
 		return err
+	}
+	if daemon != "" {
+		if err := runtimepolicy.CheckQuarantine(daemon, runtimepolicy.Quarantine{
+			Name: r.URL.Query().Get("name"), Stack: labels["com.docker.compose.project"], Service: labels["com.docker.compose.service"],
+		}); err != nil {
+			return err
+		}
 	}
 	if _, ok := labels[runtimepolicy.Label]; !ok {
 		return nil
@@ -231,7 +303,7 @@ func (t *Transport) prepareLimitUpdate(r *http.Request, id string, tracking, unc
 		changesLimits = changesLimits || *dest != 0
 	}
 	if !changesLimits {
-		return nil, nil
+		return t.prepareLifecycle(r, id, "update")
 	}
 
 	cli, err := t.dockerClientFactory.CreateClient(t.endpoint, r.Header.Get(portainer.PortainerAgentTargetHeader), nil)
@@ -253,7 +325,7 @@ func (t *Transport) prepareLimitUpdate(r *http.Request, id string, tracking, unc
 		if err != nil {
 			return nil, err
 		}
-		if unconfigured && !runtimepolicy.HasHostLimits(info.ID) {
+		if unconfigured && !runtimepolicy.HasHostLimits(info.ID) && !runtimepolicy.GuardsHost(info.ID) {
 			if hold.TrackingOnly() {
 				return hold, nil
 			}
@@ -272,8 +344,15 @@ func (t *Transport) prepareLimitUpdate(r *http.Request, id string, tracking, unc
 	if err != nil {
 		return nil, err
 	}
+	protected := runtimepolicy.GuardsHost(info.ID)
+	if protected {
+		if current.ContainerJSONBase == nil || current.ID == "" {
+			return nil, errors.New("unable to verify Docker container for memory protection")
+		}
+		pinContainer(r, current.ID, "update")
+	}
 	limited, err := hold.CheckManualUpdate(info, policy, current, &u)
-	if err != nil || (!limited && !hold.TrackingOnly()) {
+	if err != nil || (!limited && !hold.TrackingOnly() && !protected) {
 		return nil, err
 	}
 	if limited {

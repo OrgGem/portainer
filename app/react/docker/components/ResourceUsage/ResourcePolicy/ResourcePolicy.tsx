@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useCurrentStateAndParams } from '@uirouter/react';
 import { ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import { isEqual } from 'lodash';
@@ -15,6 +15,9 @@ import { formatMetric } from '../MiniMetric';
 import common from '../Monitoring.module.css';
 
 import { useResourcePolicy } from './useResourcePolicy';
+import { MemoryProtectionPanel } from './MemoryProtectionPanel';
+import { MemoryStatusPanel } from './MemoryStatusPanel';
+import { matchRules, Quarantine } from './memoryPriority';
 import { PolicyFields } from './PolicyFields';
 import { WorkloadRules } from './WorkloadRules';
 import { PolicyStatus } from './PolicyStatus';
@@ -36,6 +39,9 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
   const [draft, setDraft] = useState<{ policy: Policy; revision: number }>();
   const { query, mutation } = source;
   const status = query.data;
+  const latest = useRef(status);
+  latest.current = query.isError ? undefined : status;
+  const [reviewRequired, setReviewRequired] = useState(false);
   if (!status)
     return (
       <section className={common.panel}>
@@ -51,28 +57,97 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
   const stale = !!draft && draft.revision !== revision;
   const transfer = !!ownerId && ownerId !== id;
   const pending = mutation.isLoading;
-  const rollingBack = !!mutation.variables && !mutation.variables.policy;
-  const error = validate(policy);
+  const releaseId = mutation.variables?.releaseId;
+  const rollingBack =
+    !!mutation.variables && !mutation.variables.policy && !releaseId;
+  const totalMiB = host?.memory.total
+    ? Math.floor(host.memory.total / 1048576)
+    : undefined;
+
+  const armed = policy.memoryProtection?.mode === 'enforce';
+  const protection = status.memoryProtection;
+  const keepOrder = policy.memoryProtection?.keepOrder || [];
+  const active = armed
+    ? matchRules(keepOrder, protection?.inventory || [])
+    : undefined;
+  const restricted = active?.blocked[0];
+  const targets =
+    active?.matches.flatMap((items, index) =>
+      keepOrder[index].tier === 'locked' ? [] : items
+    ) || [];
+  const error =
+    validate(policy, totalMiB) ||
+    (restricted &&
+      `Lock or exclude ${restricted.name} before enabling stops. Registered collectors require their own container rule.`) ||
+    (armed &&
+      !targets.length &&
+      'Automatic stops require at least one matched target. Wait for fresh inventory or check the keep order.');
   const blocked = query.isError || pending || stale;
   const enforcing = enforces(policy.mode);
   const ready =
     ownerId === id && !!sample?.pressure && sample.pressure !== 'unavailable';
+  const canArm =
+    policy.mode === 'hybrid' &&
+    supported &&
+    ready &&
+    !!protection?.inventory?.length &&
+    !!protection.inventoryToken?.trim() &&
+    (protection.sync === 'disabled' ||
+      (protection.sync === 'applied' &&
+        protection.appliedRevision === revision));
+  const canRebind =
+    armed &&
+    canArm &&
+    !blocked &&
+    !dirty &&
+    !error &&
+    protection?.sync === 'applied';
   const takeover = transfer && policy.mode === 'observe';
   const canSave =
     (dirty || takeover) &&
     !blocked &&
     !error &&
+    (!armed || canArm) &&
     (!enforcing || (supported && ready));
   const Arrow = open ? ChevronUp : ChevronDown;
   function change(patch: Partial<Policy>) {
     mutation.reset();
+    setReviewRequired(false);
+    const updated = { ...policy, ...patch };
+    if (updated.memoryProtection && updated.mode !== 'hybrid') {
+      updated.memoryProtection = {
+        ...updated.memoryProtection,
+        mode: 'observe',
+      };
+    }
+    if (!updated.memoryProtection) delete updated.memoryProtection;
     setDraft({
       revision: draft?.revision ?? revision,
-      policy: { ...policy, ...patch },
+      policy: updated,
     });
   }
 
+  async function release(item: Quarantine) {
+    const ok = await confirm({
+      title: `Release ${item.name} from quarantine?`,
+      message: (
+        <p>
+          {item.phase !== 'stopped' &&
+            'The stop has not been confirmed. Inspect Docker before removing the quarantine. '}
+          New deployments can replace this workload once it is released. This
+          will not start the container or restore its previous restart policy (
+          {item.restartPolicy || 'none'}). Review its limits before restarting
+          it.
+        </p>
+      ),
+      confirmButton: buildConfirmButton('Release quarantine'),
+    });
+    if (ok) mutation.mutate({ revision, releaseId: item.id });
+  }
+
   async function save(rollback: boolean) {
+    const binding = !rollback && armed;
+    setReviewRequired(false);
     if (rollback || enforcing || transfer) {
       const action = rollback
         ? 'Roll back adjustments'
@@ -107,6 +182,31 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                     This can affect performance.
                   </p>
                 )}
+                {binding && (
+                  <>
+                    <p>
+                      This enables automatic stops on the shared host. During
+                      memory pressure Portainer can disable restart and
+                      quarantine matching containers, starting at the bottom of
+                      the keep order. Services and log forwarding may be
+                      interrupted. Review all{' '}
+                      {policy.memoryProtection?.keepOrder.length} rules before
+                      allowing stops.
+                    </p>
+                    <p>
+                      Saving binds this policy to the current Docker IDs,
+                      including replacement containers. Check the following
+                      targets.
+                    </p>
+                    <ul className={styles.recoveryList}>
+                      {targets.map((item) => (
+                        <li key={item.id}>
+                          {item.name} · {item.state} · {item.id}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
               </>
             )}
             {transfer && (
@@ -117,13 +217,41 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
             )}
           </>
         ),
-        confirmButton: buildConfirmButton(action),
+        confirmButton: buildConfirmButton(
+          !rollback && armed ? 'Save and allow stops' : action
+        ),
       });
       if (!ok) return;
     }
-    mutation.mutate(rollback ? { revision } : { revision, policy }, {
-      onSuccess: () => setDraft(undefined),
-    });
+    // Polling can refresh the inventory while the confirmation is open.
+    // Return the token for the reviewed snapshot, including names and IDs.
+    if (
+      binding &&
+      (!protection?.inventoryToken?.trim() ||
+        latest.current?.revision !== revision ||
+        latest.current.memoryProtection?.inventoryToken !==
+          protection.inventoryToken ||
+        latest.current.ownerId !== ownerId ||
+        !isEqual(
+          latest.current.memoryProtection?.inventory,
+          protection?.inventory
+        ) ||
+        latest.current.memoryProtection?.sync !== protection?.sync ||
+        latest.current.memoryProtection?.appliedRevision !==
+          protection?.appliedRevision)
+    ) {
+      setReviewRequired(true);
+      return;
+    }
+    const memoryInventoryToken = binding
+      ? protection?.inventoryToken
+      : undefined;
+    mutation.mutate(
+      rollback ? { revision } : { revision, policy, memoryInventoryToken },
+      {
+        onSuccess: () => setDraft(undefined),
+      }
+    );
   }
 
   return (
@@ -156,6 +284,11 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
           {!open && !query.isError && status.rollbackPending && (
             <span className={common.status}>Rollback pending</span>
           )}
+          {!open && !query.isError && !!protection?.quarantines?.length && (
+            <span className={common.status}>
+              Quarantined · {protection.quarantines.length}
+            </span>
+          )}
           {!open && dirty && <small>Unsaved changes</small>}
         </span>
         <span className={common.tools}>
@@ -171,6 +304,16 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
             </p>
           ) : (
             <PolicyStatus status={status} id={id} />
+          )}
+          {!query.isError && protection && (
+            <MemoryStatusPanel
+              status={protection}
+              armed={saved.memoryProtection?.mode === 'enforce'}
+              id={id}
+              revision={revision}
+              blocked={blocked || dirty}
+              release={release}
+            />
           )}
           {transfer && (
             <p role="alert">
@@ -201,6 +344,18 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
               {policy.mode !== 'inherit' && (
                 <>
                   {!error && <Capacity policy={policy} host={host} />}
+                  <MemoryProtectionPanel
+                    protection={policy.memoryProtection}
+                    status={protection}
+                    availableMiB={
+                      sample?.pressure && sample.pressure !== 'unavailable'
+                        ? sample.availableMiB
+                        : undefined
+                    }
+                    totalMiB={totalMiB}
+                    canArm={canArm}
+                    change={(memoryProtection) => change({ memoryProtection })}
+                  />
                   <WorkloadRules
                     rules={policy.rules}
                     workloads={workloads}
@@ -222,6 +377,18 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                 another mode to review or edit them.
               </p>
             )}
+            {reviewRequired && (
+              <p role="alert">
+                Host inventory or policy status changed. Review the current
+                targets and confirm again.
+              </p>
+            )}
+            {armed && !canArm && (
+              <p role="alert">
+                Wait for verified host and memory protection status, or disable
+                automatic stops before saving.
+              </p>
+            )}
             {error && <p role="alert">{error}</p>}
             {stale && (
               <p role="alert">
@@ -234,16 +401,22 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                 {rollingBack
                   ? 'Rollback was not confirmed. The host may already be in Observe Only. Review the latest mode and History before retrying.'
                   : mutation.error.response?.data?.message ||
-                    'Unable to update the policy. Check the current revision and try again.'}
+                    (releaseId
+                      ? 'Unable to release this workload. Check quarantine status and retry.'
+                      : 'Unable to update the policy. Check the current revision and try again.')}
               </p>
             )}
             {mutation.isSuccess &&
               mutation.data?.revision === revision &&
               !query.isError &&
               !(rollingBack && status.rollbackPending) &&
-              (rollingBack &&
-              status.rollbackPending === undefined &&
-              status.canRollback ? (
+              (releaseId ? (
+                <p role="status">
+                  Workload released. Portainer did not start the container.
+                </p>
+              ) : rollingBack &&
+                status.rollbackPending === undefined &&
+                status.canRollback ? (
                 <p role="alert">
                   Rollback incomplete. Check History and retry when the
                   remaining adjustments can be restored safely.
@@ -272,6 +445,15 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                 >
                   {pending ? 'Updating…' : 'Save policy'}
                 </button>
+                {canRebind && (
+                  <button
+                    type="button"
+                    className="btn btn-default"
+                    onClick={() => save(false)}
+                  >
+                    Review and rebind targets
+                  </button>
+                )}
                 {draft && (
                   <button
                     type="button"
@@ -279,6 +461,7 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                     disabled={pending}
                     onClick={() => {
                       setDraft(undefined);
+                      setReviewRequired(false);
                       mutation.reset();
                     }}
                   >

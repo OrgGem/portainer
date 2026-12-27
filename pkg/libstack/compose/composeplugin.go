@@ -13,6 +13,7 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/pkg/libstack"
 
@@ -130,6 +131,18 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 			opts.Create.RemoveOrphans, opts.Create.IgnoreOrphans = false, true
 		}
 
+		prune := opts.Create.RemoveOrphans && !opts.Create.IgnoreOrphans
+		if !options.SkipRuntimePolicy && runtimepolicy.HasAnyQuarantines() {
+			// Reject before spending RAM on image builds. The locked admission
+			// repeats the check immediately before Compose can start replicas.
+			info, err := cli.Client().Info(ctx)
+			if err != nil {
+				return err
+			}
+			if err := checkProjectQuarantine(info.ID, project, prune); err != nil {
+				return err
+			}
+		}
 		if options.AbortOnContainerExit {
 			opts.Start.OnExit = api.CascadeStop
 		}
@@ -172,7 +185,6 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 		}
 
 		if !options.SkipRuntimePolicy {
-			prune := opts.Create.RemoveOrphans && !opts.Create.IgnoreOrphans
 			admission, err := c.admitRuntime(ctx, cli, project, prune)
 			if err != nil {
 				return err
@@ -217,6 +229,20 @@ func (c *ComposeDeployer) Run(ctx context.Context, filePaths []string, serviceNa
 		}
 		defer cleanup()
 
+		if runtimepolicy.HasQuarantineGuard() {
+			info, err := cli.Client().Info(ctx)
+			if err != nil {
+				return err
+			}
+			hold, err := runtimepolicy.BeginLifecycle(ctx, info.ID, runtimepolicy.Quarantine{Stack: project.Name})
+			if err != nil {
+				return err
+			}
+			defer hold.Close()
+			if err := checkProjectQuarantine(info.ID, project, true); err != nil {
+				return err
+			}
+		}
 		for name, service := range project.Services {
 			if name == serviceName {
 				project.DisabledServices[serviceName] = service

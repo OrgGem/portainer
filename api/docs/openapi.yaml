@@ -2,151 +2,104 @@ openapi: 3.0.0
 info:
   contact:
     email: info@portainer.io
-  description: "The Portainer API is an HTTP API served by Portainer. It is used
-    by the Portainer UI, and anything you can do in the UI can also be done via
-    the HTTP API.\r
+  description: >
+    The Portainer API is an HTTP API served by Portainer. It is used by the
+    Portainer UI, and anything you can do in the UI can also be done via the
+    HTTP API.
 
-    \r
 
-    API examples are available in the [Portainer
-    documentation](https://documentation.portainer.io/api/api-examples/)\r
+    API examples are available in the [Portainer documentation](https://documentation.portainer.io/api/api-examples/)
 
-    \r
 
-    You can find out more about Portainer [on our
-    website](http://portainer.io) and get some support on
-    [Slack](http://portainer.io/slack/).\r
+    You can find out more about Portainer [on our website](http://portainer.io) and get some support on [Slack](http://portainer.io/slack/).
 
-    \r
 
-    # Authentication\r
+    # Authentication
 
-    \r
 
-    Most of the API endpoints require authentication, as well as some level
-    of authorization.\r
+    Most of the API endpoints require authentication, as well as some level of authorization.
 
-    Portainer uses JSON Web Tokens to manage authentication. You must
-    provide a token in the **Authorization** header of each request using the
-    **Bearer** scheme.\r
+    Portainer uses JSON Web Tokens to manage authentication. You must provide a token in the **Authorization** header of each request using the **Bearer** scheme.
 
-    \r
 
-    Example:\r
+    Example:
 
-    \r
 
-    ```\r
+    ```
 
-    Bearer
-    eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsIn\
-    JvbGUiOjEsImV4cCI6MTQ5OTM3NjE1NH0.NJ6vE8FY1WG6jsRQzfMqeatJ4vh2TWAeeYfDhP71Y\
-    EE\r
+    Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6MSwidXNlcm5hbWUiOiJhZG1pbiIsInJvbGUiOjEsImV4cCI6MTQ5OTM3NjE1NH0.NJ6vE8FY1WG6jsRQzfMqeatJ4vh2TWAeeYfDhP71YEE
 
-    ```\r
+    ```
 
-    \r
 
-    # Security\r
+    # Security
 
-    \r
 
-    Each API endpoint has an associated access policy, documented in its
-    description.\r
+    Each API endpoint has an associated access policy, documented in its description.
 
-    \r
 
-    The following policies are available:\r
+    The following policies are available:
 
-    \r
 
-    - Public access\r
+    - Public access
 
-    - Authenticated access\r
+    - Authenticated access
 
-    - Restricted access\r
+    - Restricted access
 
-    - Administrator access\r
+    - Administrator access
 
-    \r
 
-    ### Public access\r
+    ### Public access
 
-    \r
 
-    No authentication is required.\r
+    No authentication is required.
 
-    \r
 
-    ### Authenticated access\r
+    ### Authenticated access
 
-    \r
 
-    Authentication is required.\r
+    Authentication is required.
 
-    \r
 
-    ### Restricted access\r
+    ### Restricted access
 
-    \r
 
-    Authentication is required. Additional checks may apply to verify access
-    to the resource, and returned data may be filtered.\r
+    Authentication is required. Additional checks may apply to verify access to the resource, and returned data may be filtered.
 
-    \r
 
-    ### Administrator access\r
+    ### Administrator access
 
-    \r
 
-    Authentication and an administrator role are both required.\r
+    Authentication and an administrator role are both required.
 
-    \r
 
-    # Execute Docker requests\r
+    # Execute Docker requests
 
-    \r
 
-    Portainer does not expose dedicated endpoints for managing Docker
-    resources (create a container, remove a volume, etc).\r
+    Portainer does not expose dedicated endpoints for managing Docker resources (create a container, remove a volume, etc).
 
-    \r
 
-    Instead, it acts as a reverse-proxy to the Docker HTTP API, allowing you
-    to execute Docker requests via the Portainer HTTP API.\r
+    Instead, it acts as a reverse-proxy to the Docker HTTP API, allowing you to execute Docker requests via the Portainer HTTP API.
 
-    \r
 
-    To do so, use the `/endpoints/{id}/docker` endpoint. Note that this
-    endpoint is not documented below due to Swagger limitations. It has a
-    restricted access policy, so authentication is still required. Any request
-    made to this endpoint is proxied to the Docker API of the associated
-    environment - request and response objects are identical to those in the
-    [Docker official documentation](https://docs.docker.com/engine/api).\r
+    To do so, use the `/endpoints/{id}/docker` endpoint. Note that this endpoint is not documented below due to Swagger limitations. It has a restricted access policy, so authentication is still required. Any request made to this endpoint is proxied to the Docker API of the associated environment - request and response objects are identical to those in the [Docker official documentation](https://docs.docker.com/engine/api).
 
-    \r
 
-    # Private Registry\r
+    # Private Registry
 
-    \r
 
-    When using a private registry, include a Base64-encoded JSON string in
-    the request header. The header parameter name is `X-Registry-Auth` and the
-    value should encode the following structure:
-    ‘{\"registryId\":\\<registryId\\>}’ where `<registryId>` is the ID of the
-    registry where the repository was created.\r
+    When using a private registry, include a Base64-encoded JSON string in the request header. The header parameter name is `X-Registry-Auth` and the value should encode the following structure: ‘{"registryId":\<registryId\>}’ where `<registryId>` is the ID of the registry where the repository was created.
 
-    \r
 
-    Example encoded value:\r
+    Example encoded value:
 
-    \r
 
-    ```\r
+    ```
 
-    eyJyZWdpc3RyeUlkIjoxfQ==\r
+    eyJyZWdpc3RyeUlkIjoxfQ==
 
-    ```\r\n"
+    ```
   license:
     name: zlib
     url: https://github.com/portainer/portainer/blob/HEAD/LICENSE
@@ -3154,6 +3107,7 @@ paths:
         - endpoints
   "/endpoints/{id}/resource-policy":
     get:
+      description: "**Access policy**: Global administrators only."
       operationId: EndpointResourcePolicy
       parameters:
         - description: Environment ID
@@ -3181,10 +3135,10 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Read Docker host resource policy and recent decisions
-      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
     put:
+      description: "**Access policy**: Global administrators only."
       operationId: EndpointResourcePolicyUpdate
       parameters:
         - description: Environment ID
@@ -3219,11 +3173,11 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Set Docker host resource policy
-      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
   "/endpoints/{id}/resource-policy/rollback":
     post:
+      description: "**Access policy**: Global administrators only."
       operationId: EndpointResourcePolicyRollback
       parameters:
         - description: Environment ID
@@ -3258,7 +3212,6 @@ paths:
         - ApiKeyAuth: []
         - jwt: []
       summary: Restore safe runtime settings and switch to Observe Only
-      description: '**Access policy**: Global administrators only.'
       tags:
         - endpoints
   "/endpoints/{id}/settings":
@@ -13808,13 +13761,16 @@ components:
   schemas:
     adaptive.Change:
       properties:
+        memoryInventoryToken:
+          type: string
         policy:
           $ref: "#/components/schemas/runtimepolicy.AdaptivePolicy"
+        releaseId:
+          type: string
         revision:
           minimum: 0
           type: integer
       required:
-        - policy
         - revision
       type: object
     adaptive.Event:
@@ -13844,6 +13800,65 @@ components:
           type: integer
         nanoCPUs:
           type: integer
+      type: object
+    adaptive.MemoryItem:
+      properties:
+        collector:
+          type: boolean
+        healthy:
+          type: boolean
+        id:
+          type: string
+        name:
+          type: string
+        protected:
+          type: boolean
+        reason:
+          type: string
+        service:
+          type: string
+        stack:
+          type: string
+        state:
+          type: string
+      type: object
+    adaptive.MemoryStatus:
+      properties:
+        appliedRevision:
+          type: integer
+        incident:
+          type: boolean
+        inventory:
+          items:
+            $ref: "#/components/schemas/adaptive.MemoryItem"
+          type: array
+        inventoryToken:
+          type: string
+        message:
+          type: string
+        nextId:
+          type: string
+        quarantines:
+          items:
+            $ref: "#/components/schemas/adaptive.QuarantineStatus"
+          type: array
+        sync:
+          type: string
+      type: object
+    adaptive.QuarantineStatus:
+      properties:
+        at:
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        phase:
+          type: string
+        reason:
+          type: string
+        restartPolicy:
+          type: string
       type: object
     adaptive.RecoveryStatus:
       properties:
@@ -13901,6 +13916,8 @@ components:
           items:
             $ref: "#/components/schemas/adaptive.Event"
           type: array
+        memoryProtection:
+          $ref: "#/components/schemas/adaptive.MemoryStatus"
         message:
           type: string
         ownerId:
@@ -13937,12 +13954,14 @@ components:
         name:
           type: string
         originalCPU:
+          description: Nanocores before the first adjustment, zero if unlimited.
           type: integer
         priority:
           type: string
         proposed:
           $ref: "#/components/schemas/adaptive.Limits"
         protectedCPU:
+          description: Finite CPU ceiling for recovery, in nanocores.
           type: integer
         reason:
           type: string
@@ -17938,6 +17957,63 @@ components:
         Mode:
           type: string
       type: object
+    memorypriority.Policy:
+      properties:
+        keepOrder:
+          items:
+            $ref: "#/components/schemas/memorypriority.Rule"
+          type: array
+        mode:
+          type: string
+        recoveryStableSeconds:
+          type: integer
+        thresholdsMiB:
+          $ref: "#/components/schemas/memorypriority.Thresholds"
+      required:
+        - keepOrder
+        - mode
+        - recoveryStableSeconds
+        - thresholdsMiB
+      type: object
+    memorypriority.Rule:
+      properties:
+        minRunning:
+          type: integer
+        target:
+          $ref: "#/components/schemas/memorypriority.Target"
+        tier:
+          type: string
+      required:
+        - minRunning
+        - target
+        - tier
+      type: object
+    memorypriority.Target:
+      properties:
+        scope:
+          type: string
+        value:
+          type: string
+      required:
+        - scope
+        - value
+      type: object
+    memorypriority.Thresholds:
+      properties:
+        lastResort:
+          type: integer
+        priority:
+          type: integer
+        recoverAbove:
+          type: integer
+        standard:
+          type: integer
+      required:
+        - lastResort
+        - priority
+        - recoverAbove
+        - standard
+      type: object
     motd.Motd:
       properties:
         ContentLayout:
@@ -18329,6 +18405,14 @@ components:
         - AuthenticationKey
         - TenantID
       type: object
+    portainer.ComposeBuildMemoryBasis:
+      enum:
+        - total
+        - available
+      type: string
+      x-enum-varnames:
+        - ComposeBuildMemoryBasisTotal
+        - ComposeBuildMemoryBasisAvailable
     portainer.ComposeBuildPolicy:
       properties:
         AllowHostNetwork:
@@ -18340,10 +18424,7 @@ components:
         MaxConcurrentBuilds:
           type: integer
         MemoryBasis:
-          enum:
-            - total
-            - available
-          type: string
+          $ref: "#/components/schemas/portainer.ComposeBuildMemoryBasis"
         MemoryPercent:
           type: integer
         UseLegacyBuild:
@@ -21575,6 +21656,8 @@ components:
           type: integer
         memoryGrowth:
           type: boolean
+        memoryProtection:
+          $ref: "#/components/schemas/memorypriority.Policy"
         memoryReservation:
           type: boolean
         memoryThresholds:
@@ -21665,7 +21748,8 @@ components:
         enabled:
           type: boolean
         encryptionConfigured:
-          description: EncryptionConfigured reports whether the next upload can be encrypted.
+          description: EncryptionConfigured reports whether the next upload can be
+            encrypted.
           type: boolean
         lastRun:
           $ref: "#/components/schemas/s3backup.Run"
@@ -21674,8 +21758,10 @@ components:
         region:
           type: string
         uploadsBlocked:
-          description: |-
-            UploadsBlocked reports that the next upload would fail for want of the
+          description: >-
+            UploadsBlocked reports that the next upload would fail for want of
+            the
+
             passphrase, as opposed to going out unencrypted.
           type: boolean
       type: object

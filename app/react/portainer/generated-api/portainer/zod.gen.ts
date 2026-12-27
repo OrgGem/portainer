@@ -19,6 +19,38 @@ export const zAdaptiveLimits = z.object({
   nanoCPUs: z.int().optional(),
 });
 
+export const zAdaptiveMemoryItem = z.object({
+  collector: z.boolean().optional(),
+  healthy: z.boolean().optional(),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  protected: z.boolean().optional(),
+  reason: z.string().optional(),
+  service: z.string().optional(),
+  stack: z.string().optional(),
+  state: z.string().optional(),
+});
+
+export const zAdaptiveQuarantineStatus = z.object({
+  at: z.string().optional(),
+  id: z.string().optional(),
+  name: z.string().optional(),
+  phase: z.string().optional(),
+  reason: z.string().optional(),
+  restartPolicy: z.string().optional(),
+});
+
+export const zAdaptiveMemoryStatus = z.object({
+  appliedRevision: z.int().optional(),
+  incident: z.boolean().optional(),
+  inventory: z.array(zAdaptiveMemoryItem).optional(),
+  inventoryToken: z.string().optional(),
+  message: z.string().optional(),
+  nextId: z.string().optional(),
+  quarantines: z.array(zAdaptiveQuarantineStatus).optional(),
+  sync: z.string().optional(),
+});
+
 export const zAdaptiveRecoveryStatus = z.object({
   blocksAdmissions: z.boolean(),
   handoffPending: z.boolean().optional(),
@@ -1449,6 +1481,31 @@ export const zLogsyncSchedule = z.object({
   WorkerID: z.string().optional(),
 });
 
+export const zMemorypriorityTarget = z.object({
+  scope: z.string(),
+  value: z.string(),
+});
+
+export const zMemorypriorityRule = z.object({
+  minRunning: z.int(),
+  target: zMemorypriorityTarget,
+  tier: z.string(),
+});
+
+export const zMemorypriorityThresholds = z.object({
+  lastResort: z.int(),
+  priority: z.int(),
+  recoverAbove: z.int(),
+  standard: z.int(),
+});
+
+export const zMemorypriorityPolicy = z.object({
+  keepOrder: z.array(zMemorypriorityRule),
+  mode: z.string(),
+  recoveryStableSeconds: z.int(),
+  thresholdsMiB: zMemorypriorityThresholds,
+});
+
 export const zMotdMotd = z.object({
   ContentLayout: z.record(z.string(), z.string()).optional(),
   Hash: z.array(z.int()).optional(),
@@ -1610,12 +1667,14 @@ export const zPortainerAzureCredentials = z.object({
   TenantID: z.string(),
 });
 
+export const zPortainerComposeBuildMemoryBasis = z.enum(['total', 'available']);
+
 export const zPortainerComposeBuildPolicy = z.object({
   AllowHostNetwork: z.boolean().optional(),
   AutoConfigureBuilderCgroup: z.boolean().optional(),
   CPUPercent: z.int().optional(),
   MaxConcurrentBuilds: z.int().optional(),
-  MemoryBasis: z.enum(['total', 'available']).optional(),
+  MemoryBasis: zPortainerComposeBuildMemoryBasis.optional(),
   MemoryPercent: z.int().optional(),
   UseLegacyBuild: z.boolean().optional(),
 });
@@ -3091,6 +3150,7 @@ export const zRuntimepolicyAdaptivePolicy = z.object({
   cpuWeights: z.boolean().optional(),
   intervalSeconds: z.int().optional(),
   memoryGrowth: z.boolean().optional(),
+  memoryProtection: zMemorypriorityPolicy.optional(),
   memoryReservation: z.boolean().optional(),
   memoryThresholds: z.array(z.int()).optional(),
   minAvailableMiB: z.int().optional(),
@@ -3103,13 +3163,16 @@ export const zRuntimepolicyAdaptivePolicy = z.object({
 });
 
 export const zAdaptiveChange = z.object({
-  policy: zRuntimepolicyAdaptivePolicy,
+  memoryInventoryToken: z.string().optional(),
+  policy: zRuntimepolicyAdaptivePolicy.optional(),
+  releaseId: z.string().optional(),
   revision: z.int().gte(0),
 });
 
 export const zAdaptiveStatus = z.object({
   canRollback: z.boolean().optional(),
   history: z.array(zAdaptiveEvent).optional(),
+  memoryProtection: zAdaptiveMemoryStatus.optional(),
   message: z.string().optional(),
   ownerId: z.int().optional(),
   policy: zRuntimepolicyAdaptivePolicy.optional(),
