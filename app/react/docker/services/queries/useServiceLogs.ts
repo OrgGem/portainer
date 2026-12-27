@@ -1,9 +1,8 @@
-import _ from 'lodash';
-
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 import { EnvironmentId } from '@/react/portainer/environments/types';
 import { buildUrl } from '@/react/docker/services/queries/build-url';
 import { ServiceId } from '@/react/docker/services/types';
+import { getDockerLogs } from '@/react/docker/queries/utils/getDockerLogs';
 
 type ServiceLogsParams = {
   stdout?: boolean;
@@ -19,14 +18,10 @@ export async function getServiceLogs(
   params?: ServiceLogsParams
 ): Promise<string> {
   try {
-    const { data } = await axios.get<string>(
+    return await getDockerLogs(
       buildUrl(environmentId, serviceId, 'logs'),
-      {
-        params: _.pickBy(params),
-      }
+      params
     );
-
-    return data;
   } catch (e) {
     throw parseAxiosError(e, 'Unable to get service logs');
   }

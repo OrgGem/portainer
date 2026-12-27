@@ -26,9 +26,6 @@ export const containersModule = angular
     'containerItemView',
     r2a(withUIRouter(withCurrentUser(ItemView)), [])
   )
-  // the view only contains the information panel when logging is disabled
-  // this is a temporary solution to avoid creating a publicly exposed component
-  // or an AngularJS component until the logs view is migrated to React
   .component(
     'containerLogView',
     r2a(withUIRouter(withReactQuery(withCurrentUser(LogView))), [])
@@ -118,8 +115,7 @@ function config($stateRegistryProvider: StateRegistry) {
     url: '/logs',
     views: {
       'content@': {
-        templateUrl: '~@/docker/views/containers/logs/containerlogs.html',
-        controller: 'ContainerLogsController',
+        component: 'containerLogView',
       },
     },
   });

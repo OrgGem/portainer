@@ -138,6 +138,9 @@ import type {
   DockerContainerGpusInspectData,
   DockerContainerGpusInspectErrors,
   DockerContainerGpusInspectResponses,
+  DockerContainerLogsData,
+  DockerContainerLogsErrors,
+  DockerContainerLogsResponses,
   DockerContainerRecreateData,
   DockerContainerRecreateErrors,
   DockerContainerRecreateResponses,
@@ -1081,6 +1084,9 @@ import {
   zDescribeResourceResponse,
   zDockerContainerGpusInspectPath,
   zDockerContainerGpusInspectResponse,
+  zDockerContainerLogsPath,
+  zDockerContainerLogsQuery,
+  zDockerContainerLogsResponse,
   zDockerContainerRecreateBody,
   zDockerContainerRecreatePath,
   zDockerDashboardPath,
@@ -2379,6 +2385,43 @@ export const dockerContainerGpusInspect = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/docker/{environmentId}/containers/{containerId}/gpus',
+    ...options,
+  });
+
+/**
+ * Search the log of a container
+ *
+ * Applies the time range, then the keyword, then the limit on the number of results.
+ * **Access policy**: authenticated
+ */
+export const dockerContainerLogs = <ThrowOnError extends boolean = true>(
+  options: Options<DockerContainerLogsData, ThrowOnError>
+): RequestResult<
+  DockerContainerLogsResponses,
+  DockerContainerLogsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    DockerContainerLogsResponses,
+    DockerContainerLogsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zDockerContainerLogsPath,
+          query: zDockerContainerLogsQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zDockerContainerLogsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/docker/{environmentId}/containers/{containerId}/logs',
     ...options,
   });
 

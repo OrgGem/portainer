@@ -93,6 +93,6 @@ function ServiceServiceFactory(AngularToReact) {
       tail,
       timestamps,
     });
-    return formatLogs(data, { stripHeaders: true, withTimestamps: !!timestamps });
+    return formatLogs(data, { withTimestamps: !!timestamps });
   }
 }

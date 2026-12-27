@@ -150,6 +150,26 @@ export const zBuildRuntimeInfo = z.object({
   Env: z.array(z.string()).optional(),
 });
 
+export const zContainerlogsLine = z.object({
+  gap: z.boolean().optional(),
+  match: z.boolean().optional(),
+  stream: z.string(),
+  text: z.string(),
+  time: z.string(),
+  truncated: z.boolean().optional(),
+});
+
+export const zContainerlogsResult = z.object({
+  found: z.int(),
+  lines: z.array(zContainerlogsLine),
+  matches: z.int(),
+  more: z.boolean(),
+  next: z.string().optional(),
+  oldest: z.string().optional(),
+  partial: z.boolean(),
+  scanned: z.int(),
+});
+
 export const zContainersRecreatePayload = z.object({
   PullImage: z.boolean().optional(),
 });
@@ -6555,6 +6575,25 @@ export const zDockerContainerGpusInspectPath = z.object({
  */
 export const zDockerContainerGpusInspectResponse =
   zContainersContainerGpusResponse;
+
+export const zDockerContainerLogsPath = z.object({
+  environmentId: z.int(),
+  containerId: z.string(),
+});
+
+export const zDockerContainerLogsQuery = z.object({
+  since: z.string().optional(),
+  until: z.string().optional(),
+  keyword: z.string().optional(),
+  limit: z.int().optional(),
+  context: z.int().optional(),
+  order: z.enum(['newest', 'oldest']).optional(),
+});
+
+/**
+ * Success
+ */
+export const zDockerContainerLogsResponse = zContainerlogsResult;
 
 /**
  * Recreate options

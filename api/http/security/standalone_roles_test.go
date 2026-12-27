@@ -95,3 +95,13 @@ func TestVolumeEditorRolesDoNotGrantHostBrowsing(t *testing.T) {
 		}
 	}
 }
+
+func TestContainerLogSearchRouteIsReadableByEveryRole(t *testing.T) {
+	roles := []portainer.StandaloneRole{portainer.StandaloneEnvironmentAdmin, portainer.StandaloneOperator, portainer.StandaloneHelpdesk, portainer.StandaloneStandard, portainer.StandaloneReadOnly}
+	for _, role := range roles {
+		require.True(t, StandaloneRoleAllowsRequest(role, httptest.NewRequest("GET", "/docker/1/containers/id/logs?keyword=x", nil), false), role)
+		require.False(t, StandaloneRoleAllowsRequest(role, httptest.NewRequest("POST", "/docker/1/containers/id/logs", nil), false), role)
+		require.False(t, StandaloneRoleAllowsRequest(role, httptest.NewRequest("GET", "/docker/1/containers/id/logs/extra", nil), false), role)
+	}
+	require.Equal(t, []string{"containers.view"}, StandaloneRequestFeatures(httptest.NewRequest("GET", "/docker/1/containers/id/logs", nil), false))
+}

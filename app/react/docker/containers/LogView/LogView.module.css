@@ -1,0 +1,86 @@
+.filters,
+.field,
+.keyword {
+  display: grid;
+  gap: 8px;
+}
+.filters {
+  gap: 12px;
+}
+.row,
+.toolbar,
+.actions,
+.status,
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.row {
+  align-items: flex-end;
+}
+.field,
+.keyword {
+  margin: 0;
+  gap: 4px;
+}
+.field {
+  flex: 0 1 190px;
+}
+.keyword {
+  flex: 1 1 280px;
+}
+.note {
+  font-size: 12px;
+  opacity: 0.75;
+  padding-bottom: 8px;
+}
+.toolbar {
+  margin-top: 14px;
+  column-gap: 28px;
+}
+.actions {
+  margin-left: auto;
+}
+.status {
+  min-height: 26px;
+  font-size: 13px;
+}
+.notice {
+  margin: 4px 0;
+  padding: 8px 12px;
+  border-left: 3px solid #da8616;
+  background: rgba(221, 150, 40, 0.09);
+  font-size: 13px;
+}
+.output {
+  height: 62vh;
+}
+/* Lines out of view are not laid out, which keeps thousands of them fast. */
+.line {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1.5em;
+}
+/* The end needs real heights to be scrolled to exactly. */
+.line:nth-last-child(-n + 200) {
+  content-visibility: visible;
+}
+.match {
+  background-color: rgba(221, 150, 40, 0.16);
+}
+.output mark {
+  padding: 0;
+  color: #000;
+  background-color: #ffd75e;
+}
+.time {
+  opacity: 0.7;
+}
+.cut,
+.gap {
+  opacity: 0.6;
+}
+.gap {
+  padding: 0 15px;
+}

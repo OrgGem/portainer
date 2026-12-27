@@ -12,7 +12,6 @@ import { formatZerologLogs, ZerologRegex } from './formatZerologLogs';
 import { Token, Span, TIMESTAMP_LENGTH, FormattedLine } from './types';
 
 type FormatOptions = {
-  stripHeaders?: boolean;
   withTimestamps?: boolean;
   splitter?: string;
 };
@@ -21,18 +20,18 @@ const defaultOptions: FormatOptions = {
   splitter: '\n',
 };
 
+/** Colors left open by the text formatted so far. */
+export type LineStyle = {
+  fgColor?: string;
+  bgColor?: string;
+  fontWeight?: FontWeight;
+};
+
 export function formatLogs(
   rawLogs: string,
-  {
-    stripHeaders,
-    withTimestamps,
-    splitter = '\n',
-  }: FormatOptions = defaultOptions
+  { withTimestamps, splitter = '\n' }: FormatOptions = defaultOptions
 ) {
   let logs = rawLogs;
-  if (stripHeaders) {
-    logs = stripHeadersFunc(logs);
-  }
   // if JSON logs come serialized 2 times, parse them once to unwrap them
   if (logs.startsWith('"')) {
     try {
@@ -42,12 +41,26 @@ export function formatLogs(
     }
   }
 
-  const tokens: Token[][] = tokenize(logs);
+  return formatTokens(tokenizeByLine(logs), {}, withTimestamps, splitter).lines;
+}
+
+/**
+ * Formats a single log line that starts with `style`, and returns the colors it
+ * leaves open for the next one.
+ */
+export function formatLine(text: string, style: LineStyle) {
+  return formatTokens(tokenize(text) as Token[][], style, false, '\n');
+}
+
+function formatTokens(
+  tokens: Token[][],
+  initialStyle: LineStyle,
+  withTimestamps: boolean | undefined,
+  splitter: string
+) {
   const formattedLogs: FormattedLine[] = [];
 
-  let fgColor: string | undefined;
-  let bgColor: string | undefined;
-  let fontWeight: FontWeight | undefined;
+  let { fgColor, bgColor, fontWeight } = initialStyle;
   let line = '';
   let spans: Span[] = [];
 
@@ -118,11 +131,26 @@ export function formatLogs(
     formattedLogs.push({ line, spans });
   }
 
-  return formattedLogs;
+  return { lines: formattedLogs, style: { fgColor, bgColor, fontWeight } };
 }
 
-function stripHeadersFunc(logs: string) {
-  return logs.substring(8).replace(/\r?\n(.{8})/g, '\n');
+// tokenize() searches the whole remaining text again for every escape code it
+// finds, so it is given one line at a time. Escape codes never span lines.
+function tokenizeByLine(logs: string) {
+  const tokens: Token[][] = [];
+
+  logs.match(/[^\n]*\n|[^\n]+$/g)?.forEach((chunk) => {
+    (tokenize(chunk) as Token[][]).forEach((token) => {
+      const previous = tokens[tokens.length - 1];
+      if (token[0] === 'text' && previous?.[0] === 'text') {
+        previous[1] = `${previous[1]}${token[1]}`;
+      } else {
+        tokens.push(token);
+      }
+    });
+  });
+
+  return tokens;
 }
 
 function stripEscapeCodes(logs: string) {

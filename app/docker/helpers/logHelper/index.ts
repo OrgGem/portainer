@@ -1,3 +1,3 @@
-export { formatLogs } from './formatLogs';
+export { formatLogs, formatLine, type LineStyle } from './formatLogs';
 export { concatLogsToString } from './concatLogsToString';
 export { NEW_LINE_BREAKER } from './constants';

@@ -79,7 +79,7 @@ jobs:
             ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
             ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
             ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
-            ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client \
+            ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client ./api/docker/containerlogs \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
             ./pkg/volumebrowser ./pkg/memorypriority/... \
             ./api/stacks/stackconfig ./api/stacks/stackutils \
@@ -217,6 +217,9 @@ jobs:
             app/react/docker/stacks/ItemView/StackServicesDatatable.test.tsx \
             app/react/docker/stacks/ItemView/StackVolumes.test.tsx \
             app/react/docker/volumes/BrowseView \
+            app/react/docker/containers/LogView \
+            app/react/docker/queries/utils/decodeDockerLogs.test.ts \
+            app/docker/helpers/logHelper \
             app/react/portainer/vault-mappings \
             app/react/portainer/appearance \
             app/react/portainer/settings/SettingsView/BackupSettingsView \

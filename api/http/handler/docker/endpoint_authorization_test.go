@@ -95,7 +95,7 @@ func TestEndpointAuthorization_AuthorizedUser_NotForbidden(t *testing.T) {
 	assert.NotEqual(t, http.StatusForbidden, rr.Code)
 }
 
-// TestContainerRoutes_RouteAuthorization verifies that the recreate and GPUs routes apply the
+// TestContainerRoutes_RouteAuthorization verifies that the recreate, GPUs and logs routes apply the
 // container's resource control to standard users, and let administrators through.
 func TestContainerRoutes_RouteAuthorization(t *testing.T) {
 	for _, route := range []struct {
@@ -108,6 +108,7 @@ func TestContainerRoutes_RouteAuthorization(t *testing.T) {
 		// The fake daemon cannot complete a recreate, so a caller who passes the access check reaches it and gets a 500.
 		{method: http.MethodPost, path: "/docker/1/containers/target/recreate", deniedMessage: "Permission denied to recreate the container", allowedStatus: http.StatusInternalServerError, allowedBody: "Error recreating container"},
 		{method: http.MethodGet, path: "/docker/1/containers/target/gpus", deniedMessage: "Permission denied to access the container", allowedStatus: http.StatusOK, allowedBody: `"gpus":"none"`},
+		{method: http.MethodGet, path: "/docker/1/containers/target/logs", deniedMessage: "Permission denied to read the container logs", allowedStatus: http.StatusOK, allowedBody: `"scanned":0`},
 	} {
 		t.Run(route.method+" "+route.path, func(t *testing.T) {
 			for _, tc := range []struct {
@@ -129,6 +130,8 @@ func TestContainerRoutes_RouteAuthorization(t *testing.T) {
 							w.Header().Set("Api-Version", "1.41")
 						case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/json"):
 							_, _ = w.Write([]byte(`{"Id":"target","Config":{"Labels":{}},"HostConfig":{}}`))
+						case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs"):
+							// An empty log.
 						default:
 							w.WriteHeader(http.StatusNotFound)
 						}
