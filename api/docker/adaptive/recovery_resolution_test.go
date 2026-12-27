@@ -378,3 +378,12 @@ func TestRollbackPendingRequiresHealthyHostSample(t *testing.T) {
 	require.NotNil(t, s.Recoveries)
 	require.Empty(t, s.Recoveries)
 }
+
+// Complete a verification-only cycle for tests that do not run the planner.
+func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.Time) error {
+	if err := snapshot.checkRecoveries(h, daemon, at); err != nil {
+		return err
+	}
+	c := Controller{save: func(string, saved) error { return nil }}
+	return c.finishRecoveries(daemon, h, snapshot)
+}

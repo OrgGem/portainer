@@ -205,3 +205,16 @@ func TestSnapshotAccountsForCompletionDuringDockerList(t *testing.T) {
 	require.Zero(t, cpu)
 	require.Zero(t, memory)
 }
+
+func TestReplacementRechecksNewAllocationProblem(t *testing.T) {
+	d, p := enforcing(t)
+	d.items = []container.Summary{servingReplica("old", 1000)}
+	a := replace(t, d, enabled())
+	a.ReplaceContainer("old")
+	require.NoError(t, a.ApplyTo(&container.HostConfig{}, map[string]string{}, 1, "old", "lab", "api"))
+	require.NoError(t, a.ReserveDeployment())
+	require.NoError(t, a.VerifyBeforeStop(""))
+	SetHostGate(d.info.ID, p, time.Now(), "normal", 9000, nil, true, "managed allocation drift")
+	require.ErrorContains(t, a.VerifyStopReady(), "allocation verification")
+	require.ErrorContains(t, a.VerifyReplacement(), "allocation verification")
+}

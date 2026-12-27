@@ -22,6 +22,7 @@ const pendingLinksKey = "docker-recreate-links-v1"
 type pendingLinks struct {
 	Endpoint                                  portainer.EndpointID
 	Original, Replacement, Name, Marker, Node string
+	OriginalNetworks                          string
 }
 
 func readPendingLinks(tx portainer.ReadTransaction) ([]pendingLinks, error) {
@@ -37,7 +38,8 @@ func (c *ContainerService) retryRecreateHandoff(endpoint *portainer.Endpoint, no
 	if c.dataStore == nil || endpoint.ID <= 0 || !runtimepolicy.Eligible(endpoint) || op.admission.JournalsRecreate() {
 		return nil
 	}
-	entry := pendingLinks{Endpoint: endpoint.ID, Original: op.original.ID, Replacement: op.newID, Name: op.original.Name, Marker: op.creationID, Node: node}
+	entry := pendingLinks{Endpoint: endpoint.ID, Original: op.original.ID, Replacement: op.newID, Name: op.original.Name, Marker: op.creationID, Node: node,
+		OriginalNetworks: runtimepolicy.NetworkBindings(op.original.NetworkSettings)}
 	if !op.started || entry.Marker == "" || entry.Replacement == "" || entry.Original == entry.Replacement {
 		return errors.New("unconfirmed replacement identity")
 	}
@@ -149,7 +151,8 @@ func (c *ContainerService) reconcileRecreateLink(ctx context.Context, item pendi
 	if errdefs.IsNotFound(err) {
 		return true
 	}
-	if err != nil || !replacement.State.Running || replacement.Name != item.Name ||
+	expected := runtimepolicy.Recovery{OriginalNetworks: item.OriginalNetworks}
+	if err != nil || !replacement.State.Running || replacement.Name != item.Name || !expected.NetworksRestored(replacement.NetworkSettings) ||
 		replacement.Config == nil || item.Marker == "" || replacement.Config.Labels[recreateLabel] != item.Marker {
 		return false
 	}

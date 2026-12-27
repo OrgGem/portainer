@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15O.6
+# Bảo vệ tài nguyên Docker host · Phase 15A–15P.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -110,7 +110,7 @@ Nếu Docker đã áp quota nhưng mất phản hồi, Server so sánh chính x�
 CI dùng một container Alpine tạm, giới hạn 0,1 CPU và 64 MiB cộng 2.862 byte để kiểm tra cách kernel làm tròn, tắt mạng và mô phỏng tín hiệu tải trong bộ điều khiển kiểm thử. Kiểm tra thay đổi quota xuống 0,09 CPU rồi Rollback, thời điểm khởi động và số lần restart. Trên cgroup v2 còn đối chiếu trực tiếp cpu.max và memory.max. Trên host thử riêng đã có image Alpine, chạy từ thư mục gốc của repo với Docker CLI và Docker SDK trỏ cùng daemon.
 
 ```sh
-PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|ManagedDrift|Rollback)$' -v ./api/docker/adaptive
 ```
 
 Bài kiểm tra bỏ qua nếu thiếu biến môi trường hoặc Docker local không hỗ trợ áp trần. CI yêu cầu daemon hỗ trợ. Bài kiểm tra không thay đổi chế độ của Portainer Server đang chạy.
@@ -214,7 +214,7 @@ Mở **Monitoring → Resource management → Manage**. Khi có sự cố, **Pen
 Chạy các ca Docker thật trên máy thử cách ly có CPU và memory controller. Docker CLI và SDK cần cùng trỏ tới Docker daemon thử nghiệm, với image Alpine có sẵn. Ca Stop mô phỏng proxy hết hạn sau 3 giây và tiến trình cần 16 giây để dừng. Hai ca còn lại kiểm tra quota, số lần khởi động và Rollback trên cgroup.
 
 ```sh
-PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDockerDelayedStop|HybridDocker(Cgroup|Rollback))$' -v ./api/docker ./api/docker/adaptive
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDockerDelayedStop|HybridDocker(Cgroup|ManagedDrift|Rollback))$' -v ./api/docker ./api/docker/adaptive
 ```
 
 Trên host đang phục vụ, giữ **Observe Only**. Với Local và Agent cùng daemon, đối chiếu revision, đầu mối đo và thời điểm lấy mẫu sau ít nhất một chu kỳ. Kiểm tra CPU, RAM, dung lượng đĩa và các cảnh báo đang chờ trên cả hai màn hình. Không bật Hybrid khi Docker thiếu khả năng áp trần hoặc chưa xác minh được các lần khôi phục.
@@ -260,7 +260,7 @@ Mở **Monitoring → Resource management**. Đối chiếu **Pending recoveries
 Chỉ chạy nhóm kiểm thử Docker dưới đây trên daemon Linux cách ly có cgroup v2 và image thử đã tải sẵn. Các ca này dừng, khởi động lại và điều chỉnh CPU của container thử. CI kiểm tra cả trường hợp khởi động lại xen giữa hai lượt Inspect.
 
 ```sh
-PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDocker(DelayedStop|RestartBeforeStop)|HybridDocker(Cgroup|Rollback))$' -v ./api/docker ./api/docker/adaptive
+PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDocker(DelayedStop|RestartBeforeStop|NetworkHandoff)|HybridDocker(Cgroup|ManagedDrift|Rollback))$' -v ./api/docker ./api/docker/adaptive
 ```
 
 ## 15O · Điều kiện mở lại cấp phát
@@ -289,5 +289,29 @@ Trước Stop, Portainer cần xác định được tên và ID của từng m�
 ### 15O.6 · Kiểm thử và triển khai an toàn
 
 1. Giữ **Observe Only** khi nâng cấp Server và Companion Agent. Ở **Monitoring → Resource management**, đối chiếu Local và Agent trỏ cùng daemon. Kiểm tra revision, đầu mối đo, mẫu mới sau ít nhất 30 giây và **Pending recoveries**.
-2. Trên daemon Linux thử nghiệm cách ly, chạy lệnh ở 15N.6. Ca cgroup giảm CPU thật, kiểm tra Compose từ chối tăng lại khi vượt ngân sách và xác minh rollback. CI yêu cầu cả bốn ca Docker hoàn thành.
+2. Trên daemon Linux thử nghiệm cách ly, chạy lệnh ở 15N.6. Ca cgroup giảm CPU thật, kiểm tra Compose từ chối tăng lại khi vượt ngân sách và xác minh rollback. Từ 15P, CI yêu cầu cả sáu ca Docker hoàn thành.
 3. Khi Docker không hỗ trợ CPU quota hoặc giới hạn RAM, tiếp tục Observe Only. Trước khi thử Hybrid trên host khác, kiểm tra dung lượng đĩa, RAM dự phòng, trần thực của workload và tình trạng truy cập ứng dụng. Không nâng chế độ khi còn khôi phục chưa xác minh.
+
+## 15P · Xác minh giới hạn và chuyển giao container
+
+### 15P.1 và 15P.2 · Kiểm tra trước khi cấp thêm tài nguyên
+
+Khi bật **Static** hoặc **Hybrid**, đổi chính sách, đổi đầu mối đo hoặc khởi động lại Server, Portainer cần kiểm tra từng ID có nhãn cấp phát, kể cả container đang dừng. Mỗi lượt đối chiếu giới hạn CPU và RAM từ Docker Inspect với phần đã dành theo nhãn. Với 144 container có nhãn, danh sách ổn định và không có workload nhận quản lý thêm, cần ba lượt, mỗi lượt 48 ID. Trong lúc chờ, **Monitoring → Resource management** hiển thị số ID còn lại. Đầu mối Local và Agent dùng chung trạng thái của daemon.
+
+Nếu CPU hoặc RAM không giới hạn, cao hơn nhãn, hoặc Docker không xác nhận được giới hạn, Server giữ chặn cấp phát mới và tăng trần kể cả khi ID chưa đến lượt kiểm tra lại. Có thể giảm trần theo các điều kiện an toàn hiện có. Portainer không tự hạ trần RAM đang sử dụng để sửa sai lệch. Kiểm tra tải thực của dịch vụ trước khi chỉnh giới hạn hoặc tạo lại container. Chỉ gỡ cảnh báo khi xác minh được ID đã hợp lệ hoặc danh sách đầy đủ của Docker xác nhận ID đã biến mất.
+
+**Observe Only** chỉ hiển thị cảnh báo. Không có điều chỉnh tự động hoặc hạn chế cấp phát bổ sung. Nếu rollback còn chờ kiểm tra, hãy đợi đủ lượt rồi thử lại trên cùng đầu mối. Những thay đổi qua Docker CLI hoặc hệ thống khác có thể xuất hiện giữa hai lượt kiểm tra. Thời gian phát hiện phụ thuộc vào chu kỳ và kích thước danh sách.
+
+### 15P.3 · Xác nhận phục hồi
+
+Portainer kiểm tra lại tiến trình, nhãn, giới hạn và các mạng cần khôi phục khi chuẩn bị ghi và sau khi ghi. Khi dữ liệu mâu thuẫn hoặc mất phản hồi xác minh, Server giữ bản ghi phục hồi, dừng các điều chỉnh tiếp theo trong lượt đó và chờ kiểm tra lại. Chỉ xóa bản ghi đang chờ sau khi đã lưu thành công kết quả xác minh. Nếu kết quả kiểm tra cấp phát thay đổi trong lúc Recreate, Portainer kiểm tra lại điều kiện trước Stop và Start.
+
+### 15P.4 và 15P.5 · Tên, mạng và liên kết
+
+Khi mất phản hồi Create, Portainer tính thời điểm dò tên lần cuối theo độ trễ Docker và số lệnh còn cần thực hiện. Giữ tối đa năm lần Rename trong cửa sổ sửa tên 8 giây. Nếu chưa xác minh được chủ sở hữu tên, kiểm tra **Pending recoveries** và hai ID trước khi thao tác thủ công. Độ trễ cao hoặc thất thường có thể khiến container cũ vẫn dừng ở tên tạm.
+
+Với container có mạng, Recreate kiểm tra tên và ID từng mạng gốc, danh tính và trần tài nguyên của bản mới trước Start và sau Start, trước khi xóa bản cũ. Nếu mạng sai sau Start, giữ bản cũ ở trạng thái dừng và chưa chuyển quyền truy cập hoặc webhook. Kiểm tra cả hai ID, khôi phục kết nối tới đúng ID mạng và xác nhận ứng dụng hoạt động trước khi dọn bản cũ. Không chạy đồng thời hai bản dùng chung dữ liệu. Xác nhận mạng của Docker không thay thế kiểm tra sức khỏe ứng dụng.
+
+### 15P.6 · Điều kiện kiểm thử
+
+Dùng lệnh ở 15N.6 trên daemon cách ly. CI yêu cầu sáu ca thực thi thành công, gồm thay đổi giới hạn RAM ngoài Portainer trước và sau kích hoạt, kiểm tra CPU bằng cgroup, rollback, Stop chậm, khởi động lại trước Stop và chuyển giao mạng. Ca bị bỏ qua cũng làm bước kiểm tra thất bại. Các trường hợp mất phản hồi, sai mạng, độ trễ bất đối xứng và luân phiên 144 ID được kiểm tra riêng bằng mô phỏng. Trước khi bật Hybrid trên host phục vụ, thử trên môi trường cách ly có cấu hình Agent và mạng tương ứng.

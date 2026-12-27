@@ -23,7 +23,7 @@ const (
 	maxUpdates = 6
 )
 
-func (c *Controller) sample(ctx context.Context, id string, h *host) error {
+func (c *Controller) sample(ctx context.Context, id string, h *host) (err error) {
 	ep, err := c.endpoint(h.Owner)
 	if err != nil || !runtimepolicy.Eligible(ep) {
 		return errors.New("resource policy endpoint unavailable")
@@ -62,17 +62,19 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 			return errHostBusy
 		}
 		defer release()
+		// Invalidate the previous sample before releasing the daemon
+		// lock, even when a later planning or write check fails.
+		defer func() {
+			if err != nil {
+				runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
+			}
+		}()
 		if runtimepolicy.WaitingForDeployments(id, s.At) {
 			return errAwaitingDeployment
 		}
 	}
 	snapshot, err := c.snapshotWorkloads(ctx, cli, h, info)
 	if err != nil {
-		// Invalidate before unlocking the daemon. A queued admission
-		// must not use the previous sample after a failed inventory.
-		if enforcing(h.Policy) {
-			runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
-		}
 		return err
 	}
 	if h.sample.Pressure != s.Pressure {
@@ -130,6 +132,8 @@ type candidate struct {
 	rule      runtimepolicy.Rule
 	cpu, mem  int64
 	deploying bool
+	auditOnly bool
+	process   processIdentity
 }
 
 func cpuLimit(l Limits) int64 {
@@ -161,6 +165,12 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	band, streak := h.decisionPressure()
 	reads, writes := 0, 0
 	for _, v := range rows {
+		if v.Managed && h.managed[v.ID].problem != "" {
+			v.Proposed = v.Current
+			v.Reason = "Docker limits do not match the managed allocation. Review the limits before adding capacity."
+			h.workloads = append(h.workloads, v.Workload)
+			continue
+		}
 		base := v.Current
 		prev, changed := h.Changes[v.ID]
 		if changed {
@@ -224,13 +234,16 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 			writes++
 			budget.reserveRecovery(v.Workload)
 			available -= toMiB(v.Proposed.Memory - v.Current.Memory)
-			if err := c.apply(ctx, cli, info.ID, h, &v.Workload, base); err != nil {
+			if err := c.apply(ctx, cli, info.ID, h, &v, base); err != nil {
 				return err
 			}
 		}
 		h.workloads = append(h.workloads, v.Workload)
 	}
 	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.finishRecoveries(info.ID, h, snapshot); err != nil {
 		return err
 	}
 	meta := c.gateContext(info.ID, h, info.MemTotal)

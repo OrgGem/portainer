@@ -77,6 +77,14 @@ func (op *recreateOperation) inspect(ctx context.Context, id string) (container.
 	return item, nil
 }
 
+// A successful Connect or Start only acknowledges the Docker request. Verify
+// the exact operation and its limits against the resulting container by ID.
+func (op *recreateOperation) matchesReplacement(next container.InspectResponse, planned *container.HostConfig) bool {
+	return next.ContainerJSONBase != nil && next.ID == op.newID && next.Name == op.original.Name &&
+		next.Config != nil && next.Config.Labels[recreateLabel] == op.creationID &&
+		sameReservation(next.HostConfig, planned)
+}
+
 func (op *recreateOperation) start(ctx context.Context, planned *container.HostConfig) (*container.InspectResponse, error) {
 	// An operator or restart policy may have brought the original back.
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -85,37 +93,40 @@ func (op *recreateOperation) start(ctx context.Context, planned *container.HostC
 	if err != nil || old.State.Running {
 		return nil, errors.New("cannot confirm the previous container is stopped")
 	}
-	if op.admission != nil {
-		// Network attachment can outlast an external update to the new ID.
-		// Never start a replacement outside the reservation we made for it.
-		if !op.admission.TrackingOnly() {
-			check, cancel := context.WithTimeout(ctx, 10*time.Second)
-			next, err := op.inspect(check, op.newID)
-			cancel()
-			if err != nil || next.State.Running || next.State.Status != "created" ||
-				next.Name != op.original.Name || next.Config == nil || next.Config.Labels[recreateLabel] != op.creationID ||
-				!sameReservation(next.HostConfig, planned) {
-				return nil, errors.New("cannot verify the replacement identity and resource limits before Start")
-			}
+	// Network continuity also matters for unmanaged and Observe Only hosts.
+	verifyNetworks := len(op.original.NetworkSettings.Networks) != 0
+	if verifyNetworks || op.admission != nil && !op.admission.TrackingOnly() {
+		check, cancel := context.WithTimeout(ctx, 10*time.Second)
+		next, err := op.inspect(check, op.newID)
+		cancel()
+		if err != nil || next.State.Running || next.State.Status != "created" || !op.matchesReplacement(next, planned) {
+			return nil, errors.New("cannot verify the replacement identity and resource limits before Start")
 		}
-		if err := op.admission.VerifyReplacement(); err != nil {
-			return nil, err
+		if !op.originalNetworksAttached(next) {
+			return nil, errors.New("cannot verify all replacement networks before Start")
 		}
+	}
+	if err := op.admission.VerifyReplacement(); err != nil {
+		return nil, err
 	}
 	startErr := op.cli.ContainerStart(ctx, op.newID, container.StartOptions{})
 	finish, done := recoveryContext(ctx)
 	defer done()
-	if startErr != nil {
-		// An HTTP timeout can arrive after Docker has started the new
-		// container. Keep it if it is already serving and never start both.
-		newItem, err := op.inspect(finish, op.newID)
-		if errdefs.IsNotFound(err) || (err == nil && !newItem.State.Running) {
+	var next container.InspectResponse
+	if startErr != nil || verifyNetworks {
+		// A timeout can arrive after Docker has started the replacement.
+		// Never run rollback against a confirmed or ambiguous Start.
+		next, err = op.inspect(finish, op.newID)
+		if startErr != nil && (errdefs.IsNotFound(err) || err == nil && !next.State.Running) {
 			return nil, fmt.Errorf("start container error: %w", startErr)
 		}
 		op.keepNew = true
-		if err != nil {
+		if err != nil || !next.State.Running || next.State.Status != "" && next.State.Status != container.StateRunning ||
+			verifyNetworks && !op.matchesReplacement(next, planned) {
 			return nil, errors.Join(startErr, op.pending("cannot verify the replacement after Start"))
 		}
+	}
+	if startErr != nil {
 		old, err = op.inspect(finish, op.original.ID)
 		if !errdefs.IsNotFound(err) && (err != nil || old.State.Running) {
 			return nil, op.pending("replacement is running but previous container may still be active")
@@ -124,10 +135,15 @@ func (op *recreateOperation) start(ctx context.Context, planned *container.HostC
 	op.keepNew = true
 	op.started = true
 	op.admission.MarkHandoffPending()
-	return op.complete(finish)
+	if verifyNetworks && !op.originalNetworksAttached(next) {
+		// Keep the stopped original. A later handoff must prove the same
+		// network IDs again, whether it uses the policy journal or link queue.
+		return nil, op.pending("restore all replacement networks before removing the previous container")
+	}
+	return op.complete(finish, planned)
 }
 
-func (op *recreateOperation) complete(ctx context.Context) (*container.InspectResponse, error) {
+func (op *recreateOperation) complete(ctx context.Context, planned *container.HostConfig) (*container.InspectResponse, error) {
 	// Never remove a running original by force. A failed cleanup must
 	// not tear down the replacement or lose the original's reservation.
 	err := op.cli.ContainerRemove(ctx, op.original.ID, container.RemoveOptions{})
@@ -146,6 +162,13 @@ func (op *recreateOperation) complete(ctx context.Context) (*container.InspectRe
 	// A different ID or a confirmed deletion cannot be a handoff.
 	if errdefs.IsNotFound(err) || item.ContainerJSONBase != nil && item.ID != "" && item.ID != op.newID {
 		return nil, errors.Join(err, op.pending("cannot confirm the replacement identity after Start"))
+	}
+	// A last-minute disconnect during Remove must also block metadata
+	// transfer. A fresh inspection can authorize the handoff on a retry.
+	if len(op.original.NetworkSettings.Networks) != 0 && (err != nil || !op.matchesReplacement(item, planned) ||
+		item.State == nil || !item.State.Running || item.State.Paused || item.State.Dead || item.State.Restarting ||
+		item.State.Status != "" && item.State.Status != container.StateRunning || !op.originalNetworksAttached(item)) {
+		return nil, errors.Join(err, op.pending("cannot confirm the running replacement and its networks before transferring links"))
 	}
 	if !removed {
 		// Start and the stopped predecessor are confirmed even if the final
@@ -324,18 +347,21 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 	repair, cancel := context.WithDeadline(ctx, start.Add(8*time.Second))
 	defer cancel()
 
-	// After a lost Create we have already looked up the name and inspected
-	// the original ID. Estimate latency from those two calls. A late Create
-	// can require six more calls: lookup, verify ID, delete, inspect the
-	// original, rename, and confirm. Start the lookup one round trip early
-	// if they won't all fit. Only confirmation may outlive the repair window.
+	const (
+		initialReads  = 2 // lookup by name, inspect the original ID
+		conflictCalls = 4 // lookup, inspect original, rename, confirm
+		repairCalls   = 5 // lookup, verify replacement ID, remove, inspect original, rename
+	)
 	slots := [...]time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second, 6 * time.Second}
-	roundTrip := start.Sub(rollbackStart) / 2
-	lastProbe := slots[len(slots)-1]
+	// A lost Create may appear just before the last probe. Keep the full
+	// wait whenever possible: the delay may all be on the return path,
+	// so issuing a lookup one round trip early can miss the new ID.
+	// Reserve five calls up to and including the last Rename. Its
+	// confirmation uses the outer rollback deadline even on timeout.
+	roundTrip := start.Sub(rollbackStart) / initialReads
 	deadline, _ := repair.Deadline()
-	if deadline.Sub(rollbackStart)-lastProbe < 6*roundTrip {
-		lastProbe -= roundTrip
-	}
+	latest := deadline.Sub(rollbackStart) - repairCalls*roundTrip
+	lastProbe := min(slots[len(slots)-1], latest)
 
 	id, name := op.original.ID, op.original.Name
 	reserved := false
@@ -348,10 +374,10 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 			backoff := 125 * time.Millisecond << (attempt - 1)
 			delay := time.Until(lastRename.Add(backoff))
 			if reserved {
-				// Skip an intermediate probe if another conflict (lookup,
-				// inspect, rename, inspect) would consume the final slot.
+				// Skip an intermediate probe if another conflict would
+				// consume the final slot.
 				elapsed := time.Since(rollbackStart)
-				if max(elapsed, offset)+4*roundTrip > lastProbe {
+				if max(elapsed, offset)+conflictCalls*roundTrip > lastProbe {
 					offset = lastProbe
 				}
 				delay = offset - elapsed

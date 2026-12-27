@@ -99,11 +99,17 @@ func (a *Admission) SetRecreateEndpoint(id portainer.EndpointID) {
 	}
 }
 
-// SetOriginalNetworks retains only the expected name-to-ID bindings. The
-// canonical encoding keeps journal receipts immutable and comparable.
 func (a *Admission) SetOriginalNetworks(settings *container.NetworkSettings) {
-	if a == nil || settings == nil || len(settings.Networks) == 0 {
-		return
+	if a != nil {
+		a.originalNetworks = NetworkBindings(settings)
+	}
+}
+
+// NetworkBindings retains only the expected name-to-ID bindings. The canonical
+// encoding keeps journal receipts and deferred link transfers comparable.
+func NetworkBindings(settings *container.NetworkSettings) string {
+	if settings == nil || len(settings.Networks) == 0 {
+		return ""
 	}
 	expected := make(map[string]string, len(settings.Networks))
 	for name, endpoint := range settings.Networks {
@@ -112,7 +118,7 @@ func (a *Admission) SetOriginalNetworks(settings *container.NetworkSettings) {
 		}
 	}
 	encoded, _ := json.Marshal(expected)
-	a.originalNetworks = string(encoded)
+	return string(encoded)
 }
 
 // NetworksRestored requires every original attachment by ID. Additional
@@ -204,6 +210,11 @@ func (a *Admission) validateReplacement() error {
 	}
 	if err := current.validate(); err != nil {
 		return err
+	}
+	// A plan accepted before the latest scan did not have to prove
+	// non-expansion. Require fresh admission if a problem surfaced.
+	if !a.gate.overBudget && current.diagnostic != "" {
+		return errors.New("host allocation verification changed during recreation. Retry after verification")
 	}
 	if current.policy.Mode == "hybrid" && current.pressure == "critical" {
 		return errors.New("host pressure is critical. Retry after recovery")

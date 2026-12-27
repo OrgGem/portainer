@@ -21,6 +21,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+var errUnverifiedLimits = errors.New("Docker allocation verification failed")
+
 var errAwaitingDeployment = errors.New("waiting for an unmetered deployment to finish and a new host sample")
 
 var ErrConflict = errors.New("resource policy conflict")
@@ -66,7 +68,8 @@ type saved struct {
 }
 
 type host struct {
-	heldIDs map[string]bool // bounded, immutable allocation labels awaiting cleanup
+	managed map[string]managedCheck // verified limits for this daemon and policy revision
+	heldIDs map[string]bool         // bounded, immutable allocation labels awaiting cleanup
 	heldMiB int64
 	mu      sync.Mutex
 	saved
@@ -322,6 +325,12 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		return Status{}, err
 	}
 	h.streaks = [4]int{}
+	// A rollback retry on the same daemon and endpoint must continue
+	// the bounded scan, or large hosts could never restore CPU limits.
+	if !rollback || old.Owner != ep.ID {
+		h.managed = nil
+		h.cursor = 0
+	}
 	h.workloads = nil
 	h.heldIDs, h.heldMiB = nil, 0
 	h.message = ""
@@ -371,11 +380,15 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	}
 	if err != nil {
 		h.heldIDs, h.heldMiB = nil, 0
-		h.sample = Sample{Pressure: "unavailable"}
+		// A failed Docker write check invalidates capacity, not the
+		// freshly measured host pressure. Report them separately.
+		if !errors.Is(err, errUnverifiedLimits) {
+			h.sample = Sample{Pressure: "unavailable"}
+		}
 		h.streaks = [4]int{}
 		h.workloads = nil
 		h.message = "Host data unavailable. Automatic updates are paused."
-		if errors.Is(err, errRecovery) {
+		if errors.Is(err, errRecovery) || errors.Is(err, errUnverifiedLimits) {
 			h.message = err.Error() + ". Automatic updates are paused."
 		}
 		if errors.Is(err, errAwaitingDeployment) {

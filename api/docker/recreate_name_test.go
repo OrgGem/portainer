@@ -21,24 +21,27 @@ import (
 // before the container shows up. The original must still come back.
 func TestRecreateWaitsForReservedName(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		reservation, latency time.Duration
-		lateCreate           bool
+		name                                     string
+		reservation, requestDelay, responseDelay time.Duration
+		lateCreate                               bool
 	}{
-		{"fast Docker", 3 * time.Second, 0, false},
-		{"slow Docker", 5900 * time.Millisecond, 390 * time.Millisecond, false},
-		{"slow confirmation", 5900 * time.Millisecond, 830 * time.Millisecond, false},
-		{"late created ID", 5900 * time.Millisecond, 280 * time.Millisecond, true},
-		{"late created ID over slow Docker", 5900 * time.Millisecond, 610 * time.Millisecond, true},
+		{"fast Docker", 3 * time.Second, 0, 0, false},
+		{"slow Docker", 5900 * time.Millisecond, 390 * time.Millisecond, 0, false},
+		{"slow confirmation", 5900 * time.Millisecond, 830 * time.Millisecond, 0, false},
+		{"late created ID", 5900 * time.Millisecond, 280 * time.Millisecond, 0, true},
+		{"late created ID over slow Docker", 5900 * time.Millisecond, 610 * time.Millisecond, 0, true},
+		{"late created ID via Agent", 5900 * time.Millisecond, 305 * time.Millisecond, 305 * time.Millisecond, true},
+		{"late created ID with slow replies", 5900 * time.Millisecond, 0, 610 * time.Millisecond, true},
+		{"late created ID with delayed replies", 5900 * time.Millisecond, 0, 560 * time.Millisecond, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			verifyReservedNameRecovery(t, tc.reservation, tc.latency, tc.lateCreate)
+			verifyReservedNameRecovery(t, tc.reservation, tc.requestDelay, tc.responseDelay, tc.lateCreate)
 		})
 	}
 }
 
-func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration, lateCreate bool) {
+func verifyReservedNameRecovery(t *testing.T, reservation, requestDelay, responseDelay time.Duration, lateCreate bool) {
 	t.Helper()
 	var mu sync.Mutex
 	name, running, starts, restores := "/db", true, 0, 0
@@ -53,10 +56,12 @@ func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Docker operation failed"})
 		}
-		// Simulate the time spent in each Docker call after losing Create.
+		// The daemon decides whether the name is visible when processing
+		// the lookup. A slow reply cannot turn an earlier 404 into a hit.
 		when := time.Now()
 		if !reservedUntil.IsZero() {
-			time.Sleep(latency)
+			time.Sleep(requestDelay)
+			defer time.Sleep(responseDelay)
 		}
 		switch path := strings.TrimPrefix(r.URL.Path, "/v1.51"); path {
 		case "/_ping":

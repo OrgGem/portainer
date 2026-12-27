@@ -18,35 +18,59 @@ import (
 // Exercise rollback independently of any resource limits. In particular,
 // a failed request may be applied to Docker before the proxy loses the reply.
 func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
+	type fault int
+	const (
+		delayedStop fault = iota
+		clearedBridge
+		restartOnStop
+		rejectedStop
+		lostCreate
+		foreignID
+		runningID
+		lostInspection
+		independentRestart
+		unknownStop
+		lostReconnect
+		retryConnect
+		failedConnect
+		wrongNetwork
+		newProcess
+		restarting
+		lostNetwork
+		retryRename
+		changedOwner
+	)
 	for _, tc := range []struct {
-		step               string
-		starts, reconnects int
-		remove, pending    bool
+		name                         string
+		fault                        fault
+		late                         bool
+		starts, reconnects, restores int
+		remove, pending              bool
 	}{
-		{"delayed stop", 1, 0, false, false},
-		{"bridge operational data cleared", 1, 1, false, false},
-		{"restart just as Stop succeeds", 1, 1, false, false},
-		{"Stop explicitly rejected", 0, 0, false, false},
-		{"late created ID", 1, 1, true, false},
-		{"late foreign ID", 0, 0, false, true},
-		{"late running ID", 0, 0, false, true},
-		{"lost first inspection", 1, 0, false, false},
-		{"independent restart", 0, 0, false, true},
-		{"stop unknown", 0, 0, false, true},
-		{"lost reconnect reply", 1, 1, false, false},
-		{"transient reconnect failure", 1, 2, false, false},
-		{"one unreachable network", 0, 2, false, true},
-		{"wrong network ID", 0, 1, false, true},
-		{"new generation during reconnect", 0, 1, false, true},
-		{"restarting during reconnect", 0, 1, false, true},
-		{"network lost after Start", 1, 1, false, true},
-		{"transient rename failure", 1, 1, false, false},
-		{"lost create reply", 1, 1, true, false},
-		{"other name owner", 0, 0, false, true},
-		{"running replacement", 0, 0, false, true},
-		{"name owner changed after lookup", 0, 0, false, true},
+		{name: "delayed stop", fault: delayedStop, starts: 1},
+		{name: "bridge operational data cleared", fault: clearedBridge, starts: 1, reconnects: 1},
+		{name: "restart just as Stop succeeds", fault: restartOnStop, starts: 1, reconnects: 1},
+		{name: "Stop explicitly rejected", fault: rejectedStop},
+		{name: "late created ID", fault: lostCreate, late: true, starts: 1, reconnects: 1, restores: 2, remove: true},
+		{name: "late foreign ID", fault: foreignID, late: true, restores: 1, pending: true},
+		{name: "late running ID", fault: runningID, late: true, restores: 1, pending: true},
+		{name: "lost first inspection", fault: lostInspection, starts: 1},
+		{name: "independent restart", fault: independentRestart, pending: true},
+		{name: "stop unknown", fault: unknownStop, pending: true},
+		{name: "lost reconnect reply", fault: lostReconnect, starts: 1, reconnects: 1},
+		{name: "transient reconnect failure", fault: retryConnect, starts: 1, reconnects: 2},
+		{name: "one unreachable network", fault: failedConnect, reconnects: 2, pending: true},
+		{name: "wrong network ID", fault: wrongNetwork, reconnects: 1, pending: true},
+		{name: "new generation during reconnect", fault: newProcess, reconnects: 1, pending: true},
+		{name: "restarting during reconnect", fault: restarting, reconnects: 1, pending: true},
+		{name: "network lost after Start", fault: lostNetwork, starts: 1, reconnects: 1, pending: true},
+		{name: "transient rename failure", fault: retryRename, starts: 1, reconnects: 1},
+		{name: "lost create reply", fault: lostCreate, starts: 1, reconnects: 1, remove: true},
+		{name: "other name owner", fault: foreignID, pending: true},
+		{name: "running replacement", fault: runningID, pending: true},
+		{name: "name owner changed after lookup", fault: changedOwner, pending: true},
 	} {
-		t.Run(tc.step, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			const key = "io.portainer.recreate.id"
 			name := "/db"
 			running, stopRequested, created, removed := true, false, false, false
@@ -62,7 +86,7 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 				}
 				inspect := func(id, name, op string, state *container.State) {
 					h := &container.HostConfig{}
-					if tc.step == "bridge operational data cleared" {
+					if tc.fault == clearedBridge {
 						h.NetworkMode = "bridge"
 						h.Links = []string{"/one:/db/one", "/two:/db/two"}
 						if !stopRequested {
@@ -88,14 +112,14 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 				case "/containers/old/json":
 					if stopRequested {
 						stopReads++
-						switch tc.step {
-						case "delayed stop":
+						switch tc.fault {
+						case delayedStop:
 							if stopReads == 2 {
 								running = false
 							}
-						case "independent restart":
+						case independentRestart:
 							started = "2026-01-01T00:01:00Z"
-						case "lost first inspection":
+						case lostInspection:
 							if stopReads == 1 {
 								fail(503)
 								return
@@ -103,30 +127,29 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 							if stopReads == 2 {
 								running = false
 							}
-						case "stop unknown":
+						case unknownStop:
 							fail(503)
 							return
 						}
 					}
 					state := &container.State{Running: running, StartedAt: started}
-					if tc.step == "restarting during reconnect" && connects > 0 {
+					if tc.fault == restarting && connects > 0 {
 						state.Status = container.StateRestarting
 					}
 					inspect("old", name, "prior-operation", state)
 					return
 				case "/containers/old/stop":
 					stopRequested = true
-					switch tc.step {
-					case "restart just as Stop succeeds":
+					switch tc.fault {
+					case restartOnStop:
 						started = "2026-01-01T00:01:00Z"
-					case "Stop explicitly rejected":
+					case rejectedStop:
 						// Simulate a manual stop right after Docker's refusal. No
 						// caller-owned Stop, so no automatic restart is allowed.
 						running = false
 						fail(409)
 						return
-					}
-					if tc.step == "delayed stop" || tc.step == "lost first inspection" || tc.step == "independent restart" || tc.step == "stop unknown" {
+					case delayedStop, lostInspection, independentRestart, unknownStop:
 						fail(504)
 						return
 					}
@@ -134,11 +157,11 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 				case "/containers/old/rename":
 					if name == "/db-old" {
 						restores++
-						if strings.HasPrefix(tc.step, "late ") && !removed {
+						if tc.late && !removed {
 							fail(409)
 							return
 						}
-						if tc.step == "transient rename failure" && restores == 1 {
+						if tc.fault == retryRename && restores == 1 {
 							fail(500)
 							return
 						}
@@ -153,18 +176,18 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					delete(attached, strings.Split(path, "/")[2])
 				case "/networks/back/connect":
 					connects++
-					if tc.step == "one unreachable network" || tc.step == "transient reconnect failure" && connects == 1 {
+					if tc.fault == failedConnect || tc.fault == retryConnect && connects == 1 {
 						fail(500)
 						return
 					}
 					attached["back"] = &network.EndpointSettings{NetworkID: "back"}
-					if tc.step == "wrong network ID" {
+					if tc.fault == wrongNetwork {
 						attached["back"].NetworkID = "other"
 					}
-					if tc.step == "new generation during reconnect" {
+					if tc.fault == newProcess {
 						started = "2026-01-01T00:02:00Z"
 					}
-					if tc.step == "lost reconnect reply" {
+					if tc.fault == lostReconnect {
 						fail(504)
 						return
 					}
@@ -179,8 +202,8 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					if marker == "" || marker == "prior-operation" {
 						t.Error("missing fresh replacement marker")
 					}
-					switch tc.step {
-					case "lost create reply", "other name owner", "running replacement", "name owner changed after lookup", "late created ID", "late foreign ID", "late running ID":
+					switch tc.fault {
+					case lostCreate, foreignID, runningID, changedOwner:
 						created = true
 						fail(504)
 					default:
@@ -190,15 +213,15 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 				case "/containers/db/json", "/containers/new/json":
 					// A delayed Create can hold the name without yet exposing
 					// the container to Inspect when the first Rename conflicts.
-					if !created || removed || strings.HasPrefix(tc.step, "late ") && restores == 0 {
+					if !created || removed || tc.late && restores == 0 {
 						fail(404)
 						return
 					}
 					op := marker
-					if tc.step == "other name owner" || tc.step == "late foreign ID" || tc.step == "name owner changed after lookup" && path == "/containers/new/json" {
+					if tc.fault == foreignID || tc.fault == changedOwner && path == "/containers/new/json" {
 						op = "unrelated"
 					}
-					inspect("new", "/db", op, &container.State{Running: tc.step == "running replacement" || tc.step == "late running ID", Status: "created"})
+					inspect("new", "/db", op, &container.State{Running: tc.fault == runningID, Status: "created"})
 					return
 				case "/containers/new":
 					if !tc.remove || r.Method != http.MethodDelete || r.URL.Query().Get("force") == "1" {
@@ -211,7 +234,7 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					}
 					starts++
 					running = true
-					if tc.step == "network lost after Start" {
+					if tc.fault == lostNetwork {
 						delete(attached, "back")
 					}
 				default:
@@ -228,13 +251,10 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 			require.Error(t, err)
 			require.Equal(t, tc.pending, strings.Contains(err.Error(), "recovery pending"), err.Error())
 			require.Equal(t, tc.remove, removed)
-			if tc.step == "late created ID" {
-				require.Equal(t, 2, restores)
+			if tc.restores != 0 {
+				require.Equal(t, tc.restores, restores)
 			}
-			if tc.step == "late foreign ID" || tc.step == "late running ID" {
-				require.Equal(t, 1, restores)
-			}
-			if tc.step == "Stop explicitly rejected" {
+			if tc.fault == rejectedStop {
 				require.Zero(t, stopReads)
 			}
 			require.Equal(t, tc.starts, starts)
@@ -242,7 +262,7 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 			if starts > 0 {
 				require.True(t, running)
 				require.NotNil(t, attached["monitor"])
-				require.Equal(t, tc.step != "network lost after Start", attached["back"] != nil)
+				require.Equal(t, tc.fault != lostNetwork, attached["back"] != nil)
 			}
 		})
 	}

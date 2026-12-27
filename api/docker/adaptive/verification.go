@@ -118,7 +118,7 @@ func (h *host) recoveryStatus(daemon string) []RecoveryStatus {
 
 // Resolve only from an inventory begun after the receipt. Its time is
 // independent of the cached pressure sample. Never mutate Docker here.
-func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.Time) error {
+func (snapshot *workloadSnapshot) checkRecoveries(h *host, daemon string, at time.Time) error {
 	h.heldIDs, h.heldMiB = nil, 0
 	volatile := runtimepolicy.RecoveryRecords(daemon)
 	pending := maps.Clone(volatile)
@@ -160,6 +160,7 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 		}
 		old, exists := items[id]
 		replacement, other := items[r.ReplacementID]
+		transfer := false
 		switch {
 		case exists && other:
 			if (!r.CleanupPending && !r.HandoffPending) || id == r.ReplacementID ||
@@ -172,7 +173,7 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 			next, newErr := inspect(r, r.ReplacementID)
 			if oldErr != nil || newErr != nil || !matchesContainer(previous, id, "/"+r.Name+"-old", false) ||
 				!matchesContainer(next, r.ReplacementID, "/"+r.Name, true) {
-				unresolved = fmt.Errorf("%w for %s. Cannot verify both container identities", errRecovery, r.Name)
+				unresolved = fmt.Errorf("%w for %s. Cannot verify both container identities and replacement networks", errRecovery, r.Name)
 				continue
 			}
 			oldMiB, newMiB := snapshot.reservedMiB(old, previous), snapshot.reservedMiB(replacement, next)
@@ -228,26 +229,57 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 			item, err := inspect(r, r.ReplacementID)
 			if replacement.State != "running" || names[r.Name] != r.ReplacementID || err != nil ||
 				!matchesContainer(item, r.ReplacementID, "/"+r.Name, true) || snapshot.reservedMiB(replacement, item) == 0 {
-				unresolved = fmt.Errorf("%w for %s. Verify the replacement identity and its CPU and memory allocation", errRecovery, r.Name)
+				unresolved = fmt.Errorf("%w for %s. Verify the replacement identity, networks and CPU and memory allocation", errRecovery, r.Name)
 				continue
 			}
-			if (!r.CleanupPending || r.HandoffPending) && !snapshot.transfer(h.Owner, r) {
-				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
-				continue
-			}
+			transfer = !r.CleanupPending || r.HandoffPending
 		}
-		if receipt, ok := volatile[id]; ok && receipt.Operation == r.Operation {
-			runtimepolicy.AcknowledgeRecovery(daemon, receipt)
-		}
-		delete(h.Recoveries, id)
-		if r.Reason != "" {
-			h.event(r.Name, "recovered", "Verified the container identity in a new Docker inventory.")
-		}
+		snapshot.resolved = append(snapshot.resolved, recoverySettlement{
+			record: r, receipt: volatile[id], transfer: transfer,
+		})
 	}
 	if unresolved == nil {
 		h.heldIDs, h.heldMiB = held, heldMiB
 	}
 	return unresolved
+}
+
+type recoverySettlement struct {
+	record, receipt runtimepolicy.Recovery
+	transfer        bool
+}
+
+// A planner write may observe another generation or an allocation change
+// even after two good reads. Keep both journal copies intact until the
+// entire cycle succeeds, including the final durable write.
+func (c *Controller) finishRecoveries(daemon string, h *host, snapshot workloadSnapshot) error {
+	if len(snapshot.resolved) == 0 {
+		return nil
+	}
+	next := h.saved
+	next.Recoveries = maps.Clone(h.Recoveries)
+	for _, result := range snapshot.resolved {
+		r := result.record
+		if result.transfer && !snapshot.transfer(h.Owner, r) {
+			return fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
+		}
+		delete(next.Recoveries, r.OriginalID)
+	}
+	if len(next.Recoveries) != len(h.Recoveries) {
+		if err := c.save(daemon, next); err != nil {
+			return fmt.Errorf("%w. Cannot save the verified recovery", errRecovery)
+		}
+		h.Recoveries = next.Recoveries
+	}
+	for _, result := range snapshot.resolved {
+		if result.receipt.OriginalID != "" {
+			runtimepolicy.AcknowledgeRecovery(daemon, result.receipt)
+		}
+		if r := result.record; r.Reason != "" {
+			h.event(r.Name, "recovered", "Verified the container identity in a new Docker inventory.")
+		}
+	}
+	return nil
 }
 
 // Read the running workload for the planner before settling a recovery.
@@ -260,18 +292,19 @@ func (s workloadSnapshot) inspectRecovery(r runtimepolicy.Recovery, id string) (
 		return first, err
 	}
 	if !matchesContainer(first, id, "/"+r.Name, true) || !running(first) || first.Config == nil ||
-		id == r.OriginalID && !r.NetworksRestored(first.NetworkSettings) {
+		!r.NetworksRestored(first.NetworkSettings) {
 		return container.InspectResponse{}, errRecovery
 	}
 	limits := LimitsFrom(first.HostConfig)
 	next, err := s.inspect(id)
 	if err != nil || !matchesContainer(next, id, first.Name, true) || !running(next) || next.Config == nil ||
+		!r.NetworksRestored(next.NetworkSettings) ||
 		first.State.StartedAt != next.State.StartedAt || first.State.Pid != next.State.Pid || first.RestartCount != next.RestartCount ||
 		first.Config.Labels[runtimepolicy.Label] != next.Config.Labels[runtimepolicy.Label] || limits != LimitsFrom(next.HostConfig) {
 		return container.InspectResponse{}, errRecovery
 	}
 	if s.confirmed != nil {
-		s.confirmed[id] = limits
+		s.confirmed[id] = observation(next, r.OriginalNetworks)
 	}
 	return next, nil
 }
@@ -337,9 +370,7 @@ func (s workloadSnapshot) reservedMiB(item container.Summary, data container.Ins
 		data.Config.Labels[runtimepolicy.Label] != item.Labels[runtimepolicy.Label] {
 		return 0
 	}
-	limits := LimitsFrom(data.HostConfig)
-	actual, err := runtimepolicy.CPUCeiling(limits.NanoCPUs, limits.CPUQuota, limits.CPUPeriod)
-	if err != nil || actual <= 0 || actual > cpu || limits.Memory <= 0 || limits.Memory > mem {
+	if !fitsAllocation(LimitsFrom(data.HostConfig), cpu, mem) {
 		return 0
 	}
 	return toMiB(mem)

@@ -115,7 +115,8 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 
 type workloadSnapshot struct {
 	inspect     func(string) (container.InspectResponse, error)
-	confirmed   map[string]Limits
+	confirmed   map[string]observedLimits
+	resolved    []recoverySettlement
 	info        system.Info
 	handoff     func(portainer.EndpointID, string, string) error
 	items       []container.Summary
@@ -133,12 +134,18 @@ func (c *Controller) snapshotWorkloads(ctx context.Context, cli engine, h *host,
 		return workloadSnapshot{}, err
 	}
 	snapshot := workloadSnapshot{items: items, deployments: pending, info: info, handoff: c.handoff,
-		confirmed: make(map[string]Limits),
+		confirmed: make(map[string]observedLimits),
 		inspect:   func(id string) (container.InspectResponse, error) { return cli.ContainerInspect(ctx, id) },
 	}
 	// Recovery proof uses the beginning of this list request. CPU increases
 	// still require a recent healthy sample from the current policy owner.
-	return snapshot, checkRecoveries(h, info.ID, snapshot, listedAt)
+	err = snapshot.checkRecoveries(h, info.ID, listedAt)
+	if err != nil && ctx.Err() == nil {
+		// No planner writes can follow a failed inventory. Settle the
+		// independent, proven records so the bounded scan can progress.
+		err = errors.Join(err, c.finishRecoveries(info.ID, h, snapshot))
+	}
+	return snapshot, err
 }
 
 // Count all immutable allocations, including stopped containers, and inspect
@@ -152,6 +159,7 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 		reserve := max(int64(h.Policy.MinAvailableMiB), toMiB(part(info.MemTotal, h.Policy.ReserveMemory)))
 		b.recoveryMemoryLow = h.availableForGrowth(info.ID)-heldMemory(info.ID, h.sample.At) <= reserve
 	}
+	h.trackManaged(snapshot.items)
 	var adopted, others []candidate
 	seen := map[string]bool{}
 	for _, v := range snapshot.items {
@@ -164,11 +172,12 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			continue
 		}
 		b.charge(c, m)
-		if v.State != "running" || infrastructure(v, collector) {
+		auditOnly := v.State != "running" || infrastructure(v, collector)
+		if _, tracked := h.managed[v.ID]; c == 0 && (auditOnly || tracked) {
 			continue
 		}
 		w, r := workload(v, h.Policy)
-		row := candidate{Workload: w, rule: r, cpu: c, mem: m, deploying: snapshot.deployments.Covers(v) || h.heldIDs[v.ID]}
+		row := candidate{Workload: w, rule: r, cpu: c, mem: m, auditOnly: auditOnly, deploying: snapshot.deployments.Covers(v) || h.heldIDs[v.ID]}
 		if !w.Managed && r.Adopt {
 			adopted = append(adopted, row)
 		} else {
@@ -210,11 +219,21 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 	}
 	rows := batch[:0]
 	for _, v := range batch {
-		// Pending Recreate IDs already had their planning read verified
-		// against the recovery evidence, before acknowledging the journal.
-		current, ok := snapshot.confirmed[v.ID]
-		if !ok {
-			current, ok = readLimits(ctx, cli, v.ID)
+		// Reuse the verified recovery read. Stopped containers still
+		// reserve their label but are never candidates for adjustments.
+		observed, ok := snapshot.observeCandidate(v, h.managed[v.ID])
+		if v.Managed {
+			switch {
+			case !ok:
+				h.markManaged(v.ID, unknownLimit)
+			case !fitsAllocation(observed.limits, v.cpu, v.mem):
+				h.markManaged(v.ID, limitDrift)
+			default:
+				h.markManaged(v.ID, "")
+			}
+		}
+		if v.auditOnly {
+			continue
 		}
 		if !ok {
 			if v.rule.Adopt && !v.Managed {
@@ -222,7 +241,13 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			}
 			continue
 		}
-		v.Current = current
+		v.Current, v.process = observed.limits, observed.process
+		if v.Managed && h.managed[v.ID].problem != "" {
+			// Retain the actual values for the UI. Never reduce hard RAM
+			// automatically to force a workload back inside its label.
+			rows = append(rows, v)
+			continue
+		}
 		if v.Managed || v.rule.Adopt {
 			if _, err := runtimepolicy.CPUCeiling(v.Current.NanoCPUs, v.Current.CPUQuota, v.Current.CPUPeriod); err != nil {
 				return nil, b, err
@@ -241,6 +266,9 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 			v.mem = a.MaxMemory
 		}
 		rows = append(rows, v)
+	}
+	if b.invalid == "" {
+		b.invalid = h.managedWarning()
 	}
 	// Only now do we know which adopted originals are still running.
 	pendingCPU, pendingMemory := snapshot.deployments.PendingWithAdoptions(snapshot.items, b.adopted)

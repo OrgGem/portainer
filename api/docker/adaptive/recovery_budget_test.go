@@ -112,7 +112,8 @@ func TestPrioritizedCPURecoveryRespectsBuildDeploymentAndStoppedReservations(t *
 			adoptedWorkers(e, 2, 0)
 			// 3.2 CPUs less 0.8 stopped, 0.8 pending, 0.65 building and
 			// two 0.45 running quotas leaves only 0.05 CPU to restore.
-			e.items = append(e.items, container.Summary{ID: "stopped", State: "exited", Labels: map[string]string{runtimepolicy.Label: "800000000:536870912:0"}})
+			e.items = append(e.items, container.Summary{ID: "stopped", Names: []string{"/stopped"}, State: "exited", Labels: map[string]string{runtimepolicy.Label: "800000000:536870912:0"}})
+			e.resources["stopped"] = container.Resources{NanoCPUs: 800_000_000, Memory: 512 << 20}
 			for _, v := range e.items[:2] {
 				r := e.resources[v.ID]
 				r.CPUPeriod, r.CPUQuota = 50_000, 22_500

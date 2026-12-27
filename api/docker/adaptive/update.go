@@ -63,26 +63,30 @@ func (h *host) resolveIntent(id string, current Limits) {
 	h.Changes[id] = cp
 }
 
-func readLimits(ctx context.Context, cli engine, id string) (Limits, bool) {
-	ins, err := cli.ContainerInspect(ctx, id)
-	if err != nil || !running(ins) || ins.ID != id {
+// Use the same process, label and bindings as the planning inspection.
+// The intended resource update is the only allowed change.
+func (identity processIdentity) read(ctx context.Context, cli engine, id string) (Limits, bool) {
+	item, err := cli.ContainerInspect(ctx, id)
+	r := runtimepolicy.Recovery{OriginalNetworks: identity.networks}
+	if err != nil || !running(item) || item.ID != id || !r.NetworksRestored(item.NetworkSettings) {
 		return Limits{}, false
 	}
-	return LimitsFrom(ins.HostConfig), true
+	got := observation(item, identity.networks)
+	return got.limits, got.process == identity
 }
 
 // Persist intent without claiming it was applied. Inspect even after an
 // error response, since a lost reply can follow a successful Docker write.
-func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string, h *host, work Workload, base Limits) (bool, error) {
+func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string, h *host, work Workload, base Limits, identity processIdentity) (bool, error) {
 	cfg, err := UpdateFor(work.Current, work.Proposed)
 	if err != nil {
 		h.event(work.Name, "skipped", err.Error())
 		return false, nil
 	}
-	current, ok := readLimits(ctx, cli, work.ID)
+	current, ok := identity.read(ctx, cli, work.ID)
 	if !ok || current != work.Current {
 		h.event(work.Name, "skipped", "Workload changed before update")
-		return false, nil
+		return false, h.unverifiedUpdate(work.ID)
 	}
 	old, hasOld := h.Changes[work.ID]
 	cp := old
@@ -112,17 +116,18 @@ func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string,
 	// persisted intent once Docker confirms the previous limits.
 	h.needsSave = true
 	res, writeErr := cli.ContainerUpdate(ctx, work.ID, cfg)
-	now, confirmed := readLimits(ctx, cli, work.ID)
+	now, confirmed := identity.read(ctx, cli, work.ID)
 	if !confirmed {
 		h.event(work.Name, "unconfirmed", "Awaiting Docker verification before further adjustments")
-		return false, nil
+		return false, h.unverifiedUpdate(work.ID)
 	}
 	h.resolveIntent(work.ID, now)
 	if now != target {
 		if now == current {
 			h.event(work.Name, "retry", "Docker kept the previous limits. Retrying after backoff.")
+			return false, nil
 		}
-		return false, nil
+		return false, h.unverifiedUpdate(work.ID)
 	}
 	if writeErr != nil || len(res.Warnings) > 0 {
 		h.event(work.Name, "verified", "Docker reported an error or warning. The requested limits were verified by inspection.")
@@ -130,11 +135,19 @@ func (c *Controller) writeLimits(ctx context.Context, cli engine, daemon string,
 	return true, nil
 }
 
-func (c *Controller) apply(ctx context.Context, cli engine, id string, h *host, v *Workload, base Limits) error {
+func (h *host) unverifiedUpdate(id string) error {
+	h.markManaged(id, unknownLimit)
+	if enforcing(h.Policy) {
+		h.retry(id)
+	}
+	return fmt.Errorf("%w for %.12s", errUnverifiedLimits, id)
+}
+
+func (c *Controller) apply(ctx context.Context, cli engine, id string, h *host, v *candidate, base Limits) error {
 	if h.Policy.Mode != "hybrid" {
 		return errors.New("automatic updates require hybrid mode")
 	}
-	ok, err := c.writeLimits(ctx, cli, id, h, *v, base)
+	ok, err := c.writeLimits(ctx, cli, id, h, v.Workload, base, v.process)
 	if err != nil {
 		return err
 	}
@@ -217,10 +230,11 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		}
 		w, r := workload(item, h.Policy)
 		cpu := budget.adopted[w.ID].MaxCPU
+		var memory int64
 		if w.Managed {
-			cpu, _, _ = runtimepolicy.Allocation(item.Labels)
+			cpu, memory, _ = runtimepolicy.Allocation(item.Labels)
 		}
-		active = append(active, candidate{Workload: w, rule: r, cpu: cpu})
+		active = append(active, candidate{Workload: w, rule: r, cpu: cpu, mem: memory})
 	}
 	prioritizeRecovery(active)
 	// Observe Only permits deployments without a budget. Do not use a
@@ -231,15 +245,20 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 			return ctx.Err()
 		}
 		id := v.ID
-		current, ok := readLimits(ctx, cli, id)
-		if ok {
-			h.resolveIntent(id, current)
+		observed, ok := snapshot.observeCandidate(v, h.managed[id])
+		if !ok {
+			return h.unverifiedUpdate(id)
 		}
+		current := observed.limits
+		if v.Managed && !fitsAllocation(current, v.cpu, v.mem) {
+			return h.unverifiedUpdate(id)
+		}
+		h.resolveIntent(id, current)
 		cp, changed := h.Changes[id]
 		if !changed {
 			continue
 		}
-		if !ok || !current.sameCPU(cp.Applied) {
+		if !current.sameCPU(cp.Applied) {
 			h.event(cp.Name, "skipped", "Workload unavailable or changed outside the controller")
 			continue
 		}
@@ -261,7 +280,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		}
 		if v.Proposed != current {
 			budget.reserveRecovery(v.Workload)
-			done, err := c.writeLimits(ctx, cli, info.ID, h, v.Workload, cp.Original)
+			done, err := c.writeLimits(ctx, cli, info.ID, h, v.Workload, cp.Original, observed.process)
 			if err != nil {
 				return err
 			}
@@ -281,6 +300,9 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 		} else {
 			h.event(cp.Name, "rollback", "Restored eligible settings. Hard memory and protective CPU ceilings were retained.")
 		}
+	}
+	if err := c.finishRecoveries(info.ID, h, snapshot); err != nil {
+		return err
 	}
 	h.RollbackPending = len(h.Changes) > 0
 	h.message = "Rollback switched the host to Observe Only."

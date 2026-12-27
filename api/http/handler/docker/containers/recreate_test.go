@@ -337,12 +337,13 @@ type linkRetryFixture struct {
 // Remove. A new instance has only the datastore, with no active policy.
 func TestRecreateLinksAfterServerRestart(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		running, wrongMarker bool
+		name                                 string
+		running, wrongMarker, missingNetwork bool
 	}{
-		{"stopped predecessor", false, false},
-		{"both active", true, false},
-		{"wrong operation", false, true},
+		{name: "stopped predecessor"},
+		{name: "both active", running: true},
+		{name: "wrong operation", wrongMarker: true},
+		{name: "missing attachment", missingNetwork: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			probe := &linkRetryFixture{oldRunning: tc.running, wrongMarker: tc.wrongMarker}
@@ -353,6 +354,16 @@ func TestRecreateLinksAfterServerRestart(t *testing.T) {
 			wh, err := store.Webhook().WebhookByResourceID(recreateOldContainerID)
 			require.NoError(t, err)
 			require.Equal(t, recreateOldContainerID, wh.ResourceID)
+			if tc.missingNetwork {
+				// A newer receipt includes the original network identity. The
+				// replacement returned by this daemon has no attachments.
+				key := []byte("docker-recreate-links-v1")
+				var receipts []map[string]any
+				require.NoError(t, store.Connection().GetObject("settings", key, &receipts))
+				require.Len(t, receipts, 1)
+				receipts[0]["OriginalNetworks"] = `{"backend":"network-id"}`
+				require.NoError(t, store.Connection().UpdateObject("settings", key, receipts))
+			}
 			probe.ready.Store(true)
 			svc := docker.NewContainerService(dockerclient.NewClientFactory(nil, nil), store)
 			ctx, cancel := context.WithCancel(t.Context())
@@ -360,11 +371,11 @@ func TestRecreateLinksAfterServerRestart(t *testing.T) {
 			go func() { defer close(done); svc.RunRecreateHandoffs(ctx) }()
 			defer func() { cancel(); <-done }()
 			want := recreateNewContainerID
-			if tc.running || tc.wrongMarker {
+			if tc.running || tc.wrongMarker || tc.missingNetwork {
 				want = recreateOldContainerID
 			}
 			require.Eventually(t, func() bool {
-				if probe.reads.Load() < 1 || !tc.wrongMarker && probe.reads.Load() < 2 {
+				if probe.reads.Load() < 1 || !tc.wrongMarker && !tc.missingNetwork && probe.reads.Load() < 2 {
 					return false
 				}
 				hook, err := store.Webhook().WebhookByResourceID(want)

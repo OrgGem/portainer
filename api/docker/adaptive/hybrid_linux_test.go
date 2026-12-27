@@ -14,6 +14,7 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/filters"
+	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/client"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
@@ -42,16 +43,15 @@ func (e isolatedEngine) ContainerUpdate(ctx context.Context, id string, update c
 	return e.Client.ContainerUpdate(ctx, id, update)
 }
 
-func TestHybridDockerCgroup(t *testing.T) {
+func startIsolatedWorkload(t *testing.T, ctx context.Context, cpu, ram int64) (isolatedEngine, system.Info) {
+	t.Helper()
 	image := os.Getenv("PORTAINER_TEST_HYBRID_IMAGE")
 	if image == "" {
 		t.Skip("set PORTAINER_TEST_HYBRID_IMAGE to a local Alpine image on an isolated Docker host")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
-	defer cancel()
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	require.NoError(t, err)
-	defer cli.Close()
+	t.Cleanup(func() { cli.Close() })
 	info, err := cli.Info(ctx)
 	require.NoError(t, err)
 	if reason := unsupported(info); reason != "" {
@@ -60,13 +60,10 @@ func TestHybridDockerCgroup(t *testing.T) {
 		}
 		t.Skip(reason)
 	}
-	const initial = 100_000_000
-	// Docker keeps the requested bytes. Linux enforces a page-aligned limit.
-	const ram = (64 << 20) + 2862
 	cfg := &container.Config{
 		Image: image, Cmd: []string{"sleep", "360"}, User: "65534:65534",
 		Labels: map[string]string{
-			runtimepolicy.Label:              fmt.Sprintf("%d:%d:0", initial, ram),
+			runtimepolicy.Label:              fmt.Sprintf("%d:%d:0", cpu, ram),
 			"com.docker.compose.project":     "portainer-cgroup-test",
 			"com.docker.compose.service":     "worker",
 			"com.docker.compose.config-hash": "fixture",
@@ -74,25 +71,36 @@ func TestHybridDockerCgroup(t *testing.T) {
 	}
 	host := &container.HostConfig{
 		NetworkMode: "none", ReadonlyRootfs: true,
-		Resources: container.Resources{NanoCPUs: initial, Memory: ram},
+		Resources: container.Resources{NanoCPUs: cpu, Memory: ram},
 	}
 	tmp, err := cli.ContainerCreate(ctx, cfg, host, nil, nil, "")
 	require.NoError(t, err)
-	defer func() {
-		cleanup, done := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(func() {
+		cleanup, done := context.WithTimeout(context.Background(), 30*time.Second)
 		defer done()
 		require.NoError(t, cli.ContainerRemove(cleanup, tmp.ID, container.RemoveOptions{Force: true}))
-	}()
+	})
 	require.NoError(t, cli.ContainerStart(ctx, tmp.ID, container.StartOptions{}))
+	t.Cleanup(func() { runtimepolicy.RemoveGate(info.ID) })
+	return isolatedEngine{cli, tmp.ID}, info
+}
+
+func TestHybridDockerCgroup(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	const initial = 100_000_000
+	// Docker keeps the requested bytes. Linux enforces a page-aligned limit.
+	const ram = (64 << 20) + 2862
+	cli, info := startIsolatedWorkload(t, ctx, initial, ram)
 	inspect := func() container.InspectResponse {
-		item, err := cli.ContainerInspect(ctx, tmp.ID)
+		item, err := cli.ContainerInspect(ctx, cli.id)
 		require.NoError(t, err)
 		require.True(t, item.State.Running)
 		require.EqualValues(t, ram, item.HostConfig.Memory)
 		return item
 	}
 	before := inspect()
-	stats, err := cli.ContainerStatsOneShot(ctx, tmp.ID)
+	stats, err := cli.ContainerStatsOneShot(ctx, cli.id)
 	require.NoError(t, err)
 	var counters container.StatsResponse
 	err = json.NewDecoder(stats.Body).Decode(&counters)
@@ -110,15 +118,14 @@ func TestHybridDockerCgroup(t *testing.T) {
 		t.Logf("Observed %d nanoCPUs, unchanged start time and restart count", want)
 		if info.CgroupVersion == "2" {
 			// Read the kernel control, not only the daemon's saved config.
-			out, err := exec.CommandContext(ctx, "docker", "exec", tmp.ID, "cat", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/memory.max").CombinedOutput()
+			out, err := exec.CommandContext(ctx, "docker", "exec", cli.id, "cat", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/memory.max").CombinedOutput()
 			require.NoError(t, err, string(out))
 			require.Equal(t, fmt.Sprintf("%d 100000\n%d", want/10000, actual), strings.TrimSpace(string(out)))
 		}
 	}
 	c, e, ep, p := fixture(t)
 	e.info = info
-	defer runtimepolicy.RemoveGate(info.ID)
-	c.open = func(*portainer.Endpoint) (engine, error) { return isolatedEngine{cli, tmp.ID}, nil }
+	c.open = func(*portainer.Endpoint) (engine, error) { return cli, nil }
 	e.usage.CPU.Total = resourcemetrics.Number(float64(info.NCPU))
 	e.usage.CPU.Used = e.usage.CPU.Total
 	e.usage.Memory.Total = resourcemetrics.Number(float64(info.MemTotal))
@@ -134,7 +141,7 @@ func TestHybridDockerCgroup(t *testing.T) {
 	// Compose redeploy must not undo it, even with the original label.
 	runtimepolicy.SetHostGate(info.ID, h.Policy, time.Now(), "normal", info.MemTotal*3/4>>20, nil, true)
 	admit := func(cpu int64) error {
-		a, err := runtimepolicy.BeginReplacement(ctx, isolatedEngine{cli, tmp.ID}, portainer.DefaultRuntimeResourcePolicy())
+		a, err := runtimepolicy.BeginReplacement(ctx, cli, portainer.DefaultRuntimeResourcePolicy())
 		require.NoError(t, err)
 		require.NotNil(t, a)
 		defer a.Close()
@@ -152,4 +159,90 @@ func TestHybridDockerCgroup(t *testing.T) {
 	require.False(t, s.CanRollback)
 	require.Equal(t, "observe", s.Policy.Mode)
 	check(initial)
+}
+
+// An out-of-band Docker update leaves the immutable allocation label behind.
+// Exercise both activation and later drift with a sleeping fixture. The extra
+// admission only takes a lease and never creates another container.
+func TestHybridDockerManagedDrift(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+	defer cancel()
+	const cpu = 100_000_000
+	const reserved = 64 << 20
+	const drifted = 96 << 20
+	cli, info := startIsolatedWorkload(t, ctx, cpu, reserved)
+	before, err := cli.ContainerInspect(ctx, cli.id)
+	require.NoError(t, err)
+	require.EqualValues(t, reserved, before.HostConfig.Memory)
+
+	c, e, ep, p := fixture(t)
+	e.info = info
+	c.open = func(*portainer.Endpoint) (engine, error) { return cli, nil }
+	e.usage.CPU.Total = resourcemetrics.Number(float64(info.NCPU))
+	e.usage.CPU.Used = resourcemetrics.Number(.1)
+	e.usage.Memory.Total = resourcemetrics.Number(float64(info.MemTotal))
+	e.usage.Memory.Used = resourcemetrics.Number(float64(info.MemTotal) / 4)
+	p.Rules = nil
+	p.CPUWeights, p.MemoryReservation = false, false
+
+	setRAM := func(ram int64) {
+		t.Helper()
+		cfg := container.UpdateConfig{Resources: container.Resources{Memory: ram}}
+		if info.SwapLimit {
+			cfg.MemorySwap = ram
+		}
+		_, err := cli.ContainerUpdate(ctx, cli.id, cfg)
+		require.NoError(t, err)
+	}
+	setRAM(drifted)
+	p.Mode = "observe"
+	_, err = c.Request(ctx, ep, &Change{Policy: p}, false)
+	require.NoError(t, err)
+	entry, _ := c.hosts.Load(info.ID)
+	h := entry.(*host)
+	c.tick(ctx, info.ID, h)
+	p.Mode = "hybrid"
+	_, err = c.Request(ctx, ep, &Change{Revision: h.Revision, Policy: p}, false)
+	require.NoError(t, err)
+
+	check := func(stage string, ram int64) {
+		t.Helper()
+		c.tick(ctx, info.ID, h)
+		require.Len(t, h.workloads, 1)
+		require.True(t, h.workloads[0].Managed)
+		require.Equal(t, ram, h.workloads[0].Current.Memory)
+		a, err := runtimepolicy.BeginCreate(ctx, cli, portainer.DefaultRuntimeResourcePolicy())
+		if ram > reserved {
+			if a != nil {
+				a.Close()
+			}
+			require.Error(t, err, stage)
+			require.Contains(t, strings.ToLower(h.message+" "+err.Error()), "allocation")
+		} else {
+			require.NoError(t, err, stage)
+			require.NotNil(t, a)
+			defer a.Close()
+			host := &container.HostConfig{Resources: container.Resources{Memory: 64 << 20, NanoCPUs: cpu}}
+			require.NoError(t, a.ApplyTo(host, map[string]string{}, 1, "candidate", "", ""))
+			require.NoError(t, a.ReserveDeployment())
+		}
+		item, err := cli.ContainerInspect(ctx, cli.id)
+		require.NoError(t, err)
+		require.True(t, item.State.Running)
+		require.Equal(t, before.State.StartedAt, item.State.StartedAt)
+		require.Equal(t, before.RestartCount, item.RestartCount)
+		require.Equal(t, before.Config.Labels[runtimepolicy.Label], item.Config.Labels[runtimepolicy.Label])
+		require.Equal(t, ram, item.HostConfig.Memory)
+		if info.CgroupVersion == "2" {
+			out, err := exec.CommandContext(ctx, "docker", "exec", cli.id, "cat", "/sys/fs/cgroup/memory.max").CombinedOutput()
+			require.NoError(t, err, string(out))
+			require.Equal(t, fmt.Sprint(ram), strings.TrimSpace(string(out)))
+		}
+		t.Logf("%s: label=%d MiB, live=%d MiB, admission blocked=%t, no restart", stage, reserved>>20, ram>>20, ram > reserved)
+	}
+	check("activation", drifted)
+	setRAM(reserved)
+	check("verified repair", reserved)
+	setRAM(drifted)
+	check("later drift", drifted)
 }

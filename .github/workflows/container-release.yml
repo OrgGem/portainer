@@ -108,7 +108,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Check Hybrid, Compose admission and Recreate with a disposable Docker cgroup
+      - name: Check Hybrid admission, managed drift and Recreate handoff on Docker Linux
         env:
           CGO_ENABLED: '0'
           PORTAINER_TEST_HYBRID_IMAGE: alpine@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
@@ -118,9 +118,10 @@ jobs:
           docker tag "$PORTAINER_TEST_HYBRID_IMAGE" portainer-hybrid-fixture:ci
           export PORTAINER_TEST_HYBRID_IMAGE=portainer-hybrid-fixture:ci
           # A skipped integration test or an empty -run selection must fail this job.
-          go test -mod=readonly -count=1 -timeout=6m -run '^TestRecreateDocker(DelayedStop|RestartBeforeStop)$' -v ./api/docker | tee "$RUNNER_TEMP/recreate.log"
-          go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|Rollback)$' -v ./api/docker/adaptive | tee "$RUNNER_TEMP/hybrid.log"
-          for test in TestRecreateDockerDelayedStop TestRecreateDockerRestartBeforeStop TestHybridDockerCgroup TestHybridDockerRollback; do
+          go test -mod=readonly -count=1 -timeout=6m -run '^TestRecreateDocker(DelayedStop|RestartBeforeStop|NetworkHandoff)$' -v ./api/docker | tee "$RUNNER_TEMP/recreate.log"
+          go test -mod=readonly -count=1 -timeout=10m -run '^TestHybridDocker(Cgroup|ManagedDrift|Rollback)$' -v ./api/docker/adaptive | tee "$RUNNER_TEMP/hybrid.log"
+          for test in TestRecreateDockerDelayedStop TestRecreateDockerRestartBeforeStop TestRecreateDockerNetworkHandoff \
+                      TestHybridDockerCgroup TestHybridDockerManagedDrift TestHybridDockerRollback; do
             grep -q "^--- PASS: $test " "$RUNNER_TEMP/recreate.log" "$RUNNER_TEMP/hybrid.log"
           done
 
@@ -173,15 +174,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Test resource sampling, CPU recovery and concurrent deployments
+      - name: Test managed limit drift, recovery verification and concurrent deployments
         env:
           CGO_ENABLED: '1'
         run: |
+          # Keep all activation, rotating inventory and final recovery checks under the race detector.
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
             ./api/docker/adaptive ./api/docker/runtimepolicy \
             ./api/docker/resourcemetrics ./api/docker/client
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
-            -run '^TestRecreate|^TestRuntimeComposeOverBudget' \
+            -run '^(TestRecreate|TestRuntimeComposeOverBudget)' \
             ./api/docker ./pkg/libstack/compose
 
   frontend:
