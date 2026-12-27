@@ -19,13 +19,23 @@ For custom images, use registry references accessible to the target, preferably 
 
 1. In **Traffic**, choose a Local or Agent environment. Enter an RFC 1918 address assigned to that host and an unused TCP port (default 8080). Run **Check compatibility**, review both image IDs and confirm **Install HAProxy**.
 2. In **Stacks → Stack details → Traffic**, add a route. Select the service, container port, hostname and path prefix. Merge the generated ingress network and service alias into the existing Compose file, preserving existing networks. For Git stacks, use the repository's normal review and deployment process. Portainer leaves published ports unchanged. Remove any direct access that could bypass policy.
-3. Redeploy and refresh. Check that every running replica has the alias. This pilot supports 1–16 replicas per service and 32 routes per gateway. The longest matching path segment prefix wins. The original path reaches the application. Unmatched requests return 404.
+3. Redeploy and refresh. Check that every running replica has the alias. This pilot supports 1–16 replicas per service and 32 routes per gateway. The longest matching path segment prefix wins. Unmatched requests return 404.
 4. Check **Review configuration** before applying. A saved draft belongs to the entire gateway. A rollback applies a previous snapshot as a new revision. Each revision records the user, time and configuration hash. Twenty applied revisions are retained.
 5. Watch health independently of configuration state. HTTP health checks are optional. Session totals and HTTP 5xx counters come from the current HAProxy worker and can reset after reload. IP policies use the peer address observed by HAProxy. Verify source IP preservation on your own network before relying on them.
 
 ```sh
 curl -H 'Host: demo.test' http://10.20.0.8:8080/
 ```
+
+### Path prefix rules
+
+Without a path prefix rule, the original path reaches the application. Once a rule selects by prefix, the gateway closes the other ways of spelling that path, for both Compose routes and HTTP proxy rules:
+
+- `//`, `/./`, `/../` and percent-encoded letters are rewritten before matching. The application receives the rewritten path.
+- A path containing an encoded slash (`%2F`), a backslash (also as `%5C`) or `;` returns 400 on that hostname. Some applications read these as separators. This also rejects legitimate uses of them in a path (not in a query string).
+- A prefix with a source IP, method, header or rate-limit rule returns 404 for other letter cases, such as `/Admin` for `/admin`.
+
+A gateway applied by an earlier build keeps its old configuration until the next apply, rollback or image change. It is **not protected before then**. To apply the current routes again, disable and re-enable any rule, then choose **Review configuration** and **Apply routes**.
 
 ## HTTPS and certificate rotation
 

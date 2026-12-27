@@ -25,6 +25,7 @@ func TestImages(t *testing.T) {
 	require.NoError(t, err)
 	cfg, _ := Render(rev)
 	rev.Marker = uuid.NewString()
+	rev.GuardPaths = true
 	rev.Routes = []Route{{Host: "demo.test", Path: "/demo", Port: 8080, Source: "1/1/demo", Limit: 2, Window: 10, Methods: "GET,POST", Balance: "roundrobin", Timeout: 30, Check: "/ready"}}
 	next, err := Render(rev)
 	require.NoError(t, err)

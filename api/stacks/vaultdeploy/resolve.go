@@ -17,15 +17,19 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/stacks/vaultrefs"
+
+	"github.com/rs/zerolog/log"
 )
 
 const (
 	resolutionTimeout = 30 * time.Second
+	revokeTimeout     = 5 * time.Second
 	responseSizeLimit = 1024 * 1024
 )
 
 // Resolve retrieves every referenced value before any Docker resource changes.
-// The returned map is keyed by service and environment variable name.
+// The returned map is keyed by service and environment variable name. The login
+// token is revoked before returning; the values stay usable.
 func Resolve(ctx context.Context, store dataservices.DataStore, endpointID portainer.EndpointID, mappings []portainer.VaultMapping) (map[string]map[string]string, error) {
 	values := make(map[string]map[string]string)
 	if len(mappings) == 0 {
@@ -58,6 +62,7 @@ func Resolve(ctx context.Context, store dataservices.DataStore, endpointID porta
 	if err != nil {
 		return nil, err
 	}
+	defer client.revoke(ctx, connection.Address, token)
 
 	// The API path identifies the response, so keys at the same path are
 	// fetched once even when different services refer to them.
@@ -87,6 +92,10 @@ func Resolve(ctx context.Context, store dataservices.DataStore, endpointID porta
 		var value string
 		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) || json.Unmarshal(raw, &value) != nil || strings.ContainsRune(value, 0) {
 			return nil, fmt.Errorf("Vault key must contain a string without NUL for service %s variable %s", mapping.Service, mapping.Variable)
+		}
+		// Backstop for any path that echoes the login token back.
+		if strings.Contains(value, token) {
+			return nil, fmt.Errorf("Vault returned its own login token for service %s variable %s", mapping.Service, mapping.Variable)
 		}
 		if values[mapping.Service] == nil {
 			values[mapping.Service] = make(map[string]string)
@@ -157,15 +166,36 @@ func (c *client) read(ctx context.Context, address, path, token string) (map[str
 		return nil, errors.New("invalid Vault path")
 	}
 	var response struct {
-		Data map[string]json.RawMessage `json:"data"`
+		LeaseID string                     `json:"lease_id"`
+		Data    map[string]json.RawMessage `json:"data"`
 	}
 	if err := c.request(ctx, http.MethodGet, endpoint, token, nil, &response); err != nil {
 		return nil, err
+	}
+	// Revoking the login token also revokes its leases, so a leased credential
+	// would be dead before the container could use it.
+	if response.LeaseID != "" {
+		return nil, errors.New("dynamic secrets are not supported; use a KV secret")
 	}
 	if response.Data == nil {
 		return nil, errors.New("Vault response contains no secret data")
 	}
 	return response.Data, nil
+}
+
+// revoke ends the login token once its reads are done. It is best effort: the
+// values are already resolved, and an unrevoked token still expires with its TTL.
+func (c *client) revoke(ctx context.Context, address, token string) {
+	// Revoke even when the deployment was cancelled or the reads timed out.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeTimeout)
+	defer cancel()
+	endpoint, err := url.JoinPath(address, "v1", "auth", "token", "revoke-self")
+	if err == nil {
+		err = c.request(ctx, http.MethodPost, endpoint, token, nil, nil)
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("Unable to revoke the Vault token; it stays valid until its TTL ends. Check that the AppRole policy allows update on auth/token/revoke-self")
+	}
 }
 
 func (c *client) request(ctx context.Context, method, address, token string, body []byte, output any) error {
@@ -187,6 +217,9 @@ func (c *client) request(ctx context.Context, method, address, token string, bod
 	defer response.Body.Close()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return fmt.Errorf("Vault returned HTTP %d", response.StatusCode)
+	}
+	if output == nil {
+		return nil
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, responseSizeLimit+1))
 	if err != nil || len(data) > responseSizeLimit {

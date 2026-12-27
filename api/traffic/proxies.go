@@ -99,6 +99,7 @@ func (r Revision) EffectivePort() int {
 }
 
 func hydrateRevision(rev Revision, g Gateway) Revision {
+	rev.GuardPaths = true
 	rev.NetworkMode = g.NetworkMode
 	rev.Address = g.Address
 	rev.Port = g.Port
@@ -845,6 +846,10 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 			if maxTimeout > 60 {
 				fmt.Fprintf(b, "  timeout client %ds\n", maxTimeout)
 			}
+			guarded := rev.GuardPaths && slices.ContainsFunc(items, func(p ProxyRoute) bool { return effectiveProxyPath(p) != "/" })
+			if guarded {
+				b.WriteString(pathNormalizers)
+			}
 			if hasLog {
 				b.WriteString(accessLogFormat)
 			}
@@ -863,6 +868,13 @@ func renderDedicatedProxySections(b *strings.Builder, rev Revision) {
 				if path != "/" {
 					fmt.Fprintf(b, "  acl p_%[1]s path %[2]s\n  acl p_%[1]s path_beg %[2]s/\n", be, path)
 				}
+			}
+			if guarded {
+				var guard pathGuard
+				for _, p := range items {
+					guard.add(p.Host, proxyBackend(p), effectiveProxyPath(p), p.restricted())
+				}
+				guard.write(b)
 			}
 			if len(certIDs) > 0 {
 				for _, p := range items {

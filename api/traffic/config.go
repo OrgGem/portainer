@@ -41,6 +41,7 @@ type Revision struct {
 	Actor       int
 	Created     int64
 	ConfirmedAt int64 `json:",omitempty"`
+	GuardPaths  bool  `json:",omitempty"`
 }
 
 var domain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
@@ -110,8 +111,12 @@ func Render(rev Revision) (string, error) {
 	}
 	logging := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.AccessLog }) ||
 		slices.ContainsFunc(rev.Proxies, func(p ProxyRoute) bool { return !p.Disabled && p.Kind == ProxyKindHTTPShared && p.AccessLog })
-	b.WriteString(`global
-  stats socket /bridge/stats.sock level user
+	guarded := guardsPaths(rev)
+	b.WriteString("global\n")
+	if guarded {
+		b.WriteString("  expose-experimental-directives\n")
+	}
+	b.WriteString(`  stats socket /bridge/stats.sock level user
   maxconn 4096
 defaults
   mode http
@@ -151,6 +156,13 @@ frontend ingress
 	}
 	if ct := maxSharedHTTPTimeout(rev); ct > 60 {
 		fmt.Fprintf(&b, "  timeout client %ds\n", ct)
+	}
+	// Only a path prefix rule needs this, a gateway without one is left as is.
+	if guarded && (slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.Path != "/" }) ||
+		slices.ContainsFunc(rev.Proxies, func(p ProxyRoute) bool {
+			return !p.Disabled && p.Kind == ProxyKindHTTPShared && effectiveProxyPath(p) != "/"
+		})) {
+		b.WriteString(pathNormalizers)
 	}
 	if logging {
 		b.WriteString(accessLogFormat)
@@ -201,7 +213,15 @@ frontend ingress
 	slices.SortStableFunc(shared, func(a, c sharedEntry) int { return len(c.path) - len(a.path) })
 
 	split := slices.ContainsFunc(rev.Routes, func(r Route) bool { return !r.Disabled && r.Canary != "" })
-	legacy := !split && certs == ""
+	var guard pathGuard
+	if guarded {
+		for _, entry := range shared {
+			restricted := entry.route != nil && entry.route.restricted() || entry.proxy != nil && entry.proxy.restricted()
+			guard.add(entry.host, entry.name, entry.path, restricted)
+		}
+	}
+	// http-request rules must precede use_backend, which legacy output interleaves.
+	legacy := !split && certs == "" && len(guard.hosts) == 0
 	for _, entry := range shared {
 		fmt.Fprintf(&b, "  acl h_%s hdr(host),field(1,:) -i %s\n", entry.name, entry.host)
 		if entry.path != "/" {
@@ -215,6 +235,7 @@ frontend ingress
 			fmt.Fprintf(&b, "  use_backend %s if %s\n", entry.name, cond)
 		}
 	}
+	guard.write(&b)
 	if certs != "" {
 		for _, entry := range shared {
 			if entry.cert != "" {

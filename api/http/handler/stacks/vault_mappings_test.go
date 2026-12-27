@@ -124,6 +124,30 @@ func TestVaultMappingsCanRemoveStaleServicesOneAtATime(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 }
 
+func TestVaultMappingsRejectSystemPathsAndRemoveSavedOnesOneAtATime(t *testing.T) {
+	h, store, stack, _ := managedFixture(t)
+	stack.VaultMappings = &portainer.StackVaultMappings{Version: 2, Mappings: []portainer.VaultMapping{
+		{ID: "token-a", Service: "web", Variable: "TOKEN_A", Path: "auth/token/lookup-self", Key: "id", Engine: "kv-v1"},
+		{ID: "token-b", Service: "web", Variable: "TOKEN_B", Path: "auth/token/lookup-self", Key: "id", Engine: "kv-v1"},
+	}}
+	require.NoError(t, store.Stack().Update(stack.ID, stack))
+	call := func(body string, status int) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, operatorRequest("PUT", "/stacks/1/vault", body, true))
+		require.Equal(t, status, w.Code, w.Body.String())
+		return w
+	}
+
+	// Removing one legacy row must not be blocked by the other.
+	body, err := json.Marshal(map[string]any{"Version": 2, "Mappings": stack.VaultMappings.Mappings[1:]})
+	require.NoError(t, err)
+	call(string(body), http.StatusOK)
+
+	w := call(`{"Version":3,"Mappings":[{"ID":"new","Service":"web","Variable":"TOKEN","Path":"auth/token/lookup-self","Key":"id","Engine":"kv-v1"}]}`, http.StatusBadRequest)
+	require.Contains(t, w.Body.String(), "system paths")
+	call(`{"Version":3,"Mappings":[]}`, http.StatusOK)
+}
+
 func TestVaultInjectionToggleIsVersionedAndRequiresSupportedEndpoint(t *testing.T) {
 	h, store, _, endpoint := managedFixture(t)
 	call := func(method, path, payload string, status int) *httptest.ResponseRecorder {
