@@ -118,6 +118,14 @@ def main():
         secret_id = vault("write", "-f", "-field=secret_id", f"auth/approle/role/{name}/secret-id")
         return role_id, secret_id
 
+    def live_approle_tokens():
+        accessors = json.loads(vault("list", "-format=json", "auth/token/accessors"))
+        owners = [
+            json.loads(vault("token", "lookup", "-format=json", "-accessor", accessor))["data"]["display_name"]
+            for accessor in accessors
+        ]
+        return owners.count("approle")
+
     def configure_vault(endpoint_id, role):
         role_id, secret_id = role
         ca_pem = docker("exec", vault_name, "cat", vault_ca_path)
@@ -357,6 +365,19 @@ def main():
             if exists:
                 assert expected not in docker("exec", portainer_name, "cat", env_file)
         checks.append("Portainer Server resolved distinct environment AppRoles and injected KV v2 locally and KV v1 through the official Agent")
+
+        # create_role logs nothing in, so every AppRole token was issued to Portainer.
+        assert live_approle_tokens() == 0, "Portainer must revoke its Vault token after each deployment"
+        # A login which nobody revokes must be counted, or the check above proves nothing.
+        vault("write", "auth/approle/login", "role_id=" + local_role[0], "secret_id=" + local_role[1])
+        assert live_approle_tokens() == 1
+        current = api("GET", f"/stacks/{local_id}/vault", token=admin)["Configuration"]
+        for system_path in ("auth/token/lookup-self", "sys/mounts", "identity/oidc/token/app", "cubbyhole/response"):
+            api("PUT", f"/stacks/{local_id}/vault", {
+                "Version": current["Version"],
+                "Mappings": [dict(local_mappings[0], Path=system_path, Key="id", Engine="kv-v1")],
+            }, admin, expected=400)
+        checks.append("Vault tokens are revoked after deployment and system paths cannot be mapped")
 
         vault("kv", "put", "-mount=kv", "apps/backend", "DB_PASSWORD=local-rotated")
         vault("kv", "put", "-mount=legacy", "apps/agent", "DB_PASSWORD=agent-rotated")

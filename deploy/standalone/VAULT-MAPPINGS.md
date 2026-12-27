@@ -19,7 +19,20 @@ này khi instance đã bật tùy chọn mã hóa. Giới hạn quyền truy c�
 `/data` phù hợp với cách instance đang lưu dữ liệu.
 
 Bên quản lý Vault cung cấp AppRole có quyền đọc các path cần thiết. Cần biết
-engine là KV v1 hay KV v2 và tên key chứa giá trị.
+engine là KV v1 hay KV v2 và tên key chứa giá trị. Nên dùng AppRole riêng cho
+mỗi environment với policy hẹp, vì người quản lý mapping ánh xạ được mọi path KV
+mà AppRole đó đọc được.
+
+Đọc xong, Portainer thu hồi token bằng `auth/token/revoke-self`. Policy `default`
+của Vault đã cấp quyền này. Nếu AppRole đặt `token_no_default_policy=true`, thêm
+vào policy của AppRole:
+
+```hcl
+path "auth/token/revoke-self" { capabilities = ["update"] }
+```
+
+Nếu không thu hồi được, deploy vẫn tiếp tục, Portainer ghi cảnh báo vào log và
+token hết hạn theo TTL.
 
 ## Ánh xạ cho stack
 
@@ -36,9 +49,17 @@ trước khi triển khai. Với stack hiện có, mở **Stack → Vault mappin
 | Engine | `kv-v2` | KV v1 hoặc KV v2 |
 
 Khi deploy, Portainer đăng nhập AppRole, đọc các path cần thiết và đưa giá trị
-vào env của service. Nếu biến trùng tên với env trong Compose, giá trị từ
+vào env của service. Portainer không lưu giá trị, chỉ lưu tham chiếu. Ứng dụng
+đọc env và không cần kết nối tới Vault. Nếu biến trùng tên với env trong Compose, giá trị từ
 mapping được ưu tiên cho service đó. KV key cần có giá trị chuỗi. Mỗi
 service chỉ ánh xạ một lần cho mỗi tên biến và mỗi stack có tối đa 128 ánh xạ.
+
+Không ánh xạ được path hệ thống của Vault (đoạn đầu là `auth`, `sys`, `identity`
+hoặc `cubbyhole`), vì các path này trả về token hoặc cấu hình thay cho secret ứng
+dụng. Dynamic secret có lease (ví dụ `database/creds/...`) không được hỗ trợ:
+thu hồi token sẽ thu hồi luôn lease. Nếu mapping đã lưu trước đây dùng path hệ
+thống, deploy sẽ báo lỗi cho đến khi mapping được sửa hoặc xóa. Khi đó nên thu
+hồi các token đã cấp và đổi SecretID, vì token có thể đã nằm trong env container.
 
 Global Administrator và Environment Admin được quản lý ánh xạ trong phạm vi
 được cấp. Quyền deploy và policy theo stack vẫn áp dụng. Mỗi lần lưu gửi version
