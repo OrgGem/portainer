@@ -18,8 +18,26 @@ import (
 // A stopped or restarted service should never be disrupted because an
 // inspection predating the image pull still describes a healthy process.
 func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
-	for _, change := range []string{"auto-remove", "restart", "exited", "crash loop", "renamed", "wrong ID", "network ID", "network added", "CPU", "RAM", "storage", "failed read"} {
-		t.Run(change, func(t *testing.T) {
+	for _, tc := range []struct {
+		change          string
+		initial, latest container.ContainerState
+		guidance        string
+	}{
+		{change: "auto-remove"}, {change: "restart"}, {change: "exited"},
+		{change: "renamed"}, {change: "network ID"}, {change: "network added"},
+		{change: "CPU"}, {change: "RAM"}, {change: "storage"}, {change: "failed read"},
+		{"wrong ID", "", container.StatePaused, "cannot verify"},
+		{"missing state", "", "", "cannot verify"},
+		{"crash loop", container.StateRestarting, container.StateRestarting, "Stop the container"},
+		{"paused", container.StatePaused, container.StatePaused, "Resume the container"},
+		{"dead", container.StateDead, container.StateDead, "Check the Docker daemon"},
+		{"began restarting", "", container.StateRestarting, "Stop the container"},
+		{"became paused", "", container.StatePaused, "Resume the container"},
+		{"became dead", "", container.StateDead, "Check the Docker daemon"},
+		{"state changed", container.StatePaused, container.StateRestarting, "Stop the container"},
+		{"already resumed", container.StatePaused, "", "changed before Stop"},
+	} {
+		t.Run(tc.change, func(t *testing.T) {
 			inspections, mutations := 0, 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -42,18 +60,26 @@ func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
 					Config:          &container.Config{Image: "alpine:3.20"},
 					NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{"data": {NetworkID: "one"}}},
 				}
-				if change == "crash loop" {
-					old.State.Restarting = true
-				}
-				old.HostConfig.AutoRemove = change == "auto-remove"
+				state := tc.initial
 				if inspections > 1 {
-					switch change {
+					state = tc.latest
+				}
+				old.State.Status = state
+				old.State.Paused = state == container.StatePaused
+				old.State.Restarting = state == container.StateRestarting
+				old.State.Dead = state == container.StateDead
+				old.State.Running = !old.State.Dead
+				old.HostConfig.AutoRemove = tc.change == "auto-remove"
+				if inspections > 1 {
+					switch tc.change {
 					case "restart":
 						old.State.StartedAt = "2026-01-01T01:01:00Z"
 					case "exited":
 						old.State.Running = false
 					case "renamed":
 						old.Name = "/other"
+					case "missing state":
+						old.State = nil
 					case "wrong ID":
 						old.ID = "other"
 					case "network ID":
@@ -80,7 +106,14 @@ func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
 			server.Close()
 			require.ErrorContains(t, err, "before Stop")
 			require.NotContains(t, err.Error(), "recovery pending")
-			if change == "auto-remove" {
+			if tc.guidance != "" {
+				require.ErrorContains(t, err, tc.guidance)
+			}
+			if tc.latest == container.StateDead {
+				require.NotContains(t, strings.ToLower(err.Error()), "unpause")
+				require.NotContains(t, err.Error(), "Resume")
+			}
+			if tc.change == "auto-remove" {
 				require.Equal(t, 1, inspections)
 			} else {
 				require.Equal(t, 2, inspections)

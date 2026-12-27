@@ -32,14 +32,27 @@ func (op *recreateOperation) beforeStop(ctx context.Context) error {
 	}
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	current, err := op.inspect(check, source.ID)
+	// The rollback inspector rejects unstable states without exposing them.
+	// Here the operator needs guidance for the latest verified state.
+	current, err := op.cli.ContainerInspect(check, source.ID)
 	if err != nil {
 		return fmt.Errorf("cannot verify original container before Stop: %w", err)
 	}
+	if current.ContainerJSONBase == nil || current.ID != source.ID || current.State == nil {
+		return errors.New("cannot verify original container identity or state before Stop")
+	}
+	switch state := current.State; {
+	case state.Dead || state.Status == container.StateDead:
+		return errors.New("container is dead. Aborted before Stop. Check the Docker daemon for cleanup errors")
+	case state.Restarting || state.Status == container.StateRestarting:
+		return errors.New("container is restarting. Aborted before Stop. Stop the container before retrying Recreate")
+	case state.Paused || state.Status == container.StatePaused:
+		return errors.New("container is paused. Aborted before Stop. Resume the container before retrying Recreate")
+	}
 	if current.Name != source.Name || current.State.Running != source.State.Running ||
+		source.State.Dead || source.State.Restarting || source.State.Paused || current.State.Status != source.State.Status ||
 		current.State.StartedAt != source.State.StartedAt || current.State.FinishedAt != source.State.FinishedAt ||
 		current.State.Pid != source.State.Pid || current.RestartCount != source.RestartCount ||
-		source.State.Dead || source.State.Restarting || source.State.Paused ||
 		current.Config == nil || !maps.Equal(current.Config.Labels, source.Config.Labels) ||
 		!sameRecreateLimits(current.HostConfig, source.HostConfig) ||
 		current.NetworkSettings == nil || !reflect.DeepEqual(current.NetworkSettings.Networks, source.NetworkSettings.Networks) {

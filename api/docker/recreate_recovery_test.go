@@ -48,31 +48,36 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		handoff  = "handoff"
 	)
 	for _, tc := range []struct {
-		step    string
-		outcome string
+		step        string
+		outcome     string
+		wantCleanup bool
 	}{
-		{"stop timeout", restored},
-		{"rename timeout", restored},
-		{"create failed", restored},
-		{"create timeout name occupied", pending},
-		{"failed to restore name", pending},
-		{"start timeout accepted", replaced},
-		{"start timeout unverified", pending},
-		{"start timeout wrong ID", pending},
-		{"start rejected", restored},
-		{"start rejected and cleanup failed", pending},
-		{"start rejected and cleanup timeout", restored},
-		{"both IDs running after timeout", pending},
-		{"old removal failed stopped", replaced},
-		{"old removal failed running", pending},
-		{"old restart timeout accepted", restored},
-		{"policy changed before Start", restored},
-		{"CPU changed before Start", restored},
-		{"RAM changed before Start", restored},
-		{"final inspection failed", handoff},
-		{"old removal failed then final inspection failed", handoff},
-		{"final inspection different ID", pending},
-		{"final inspection missing", pending},
+		{step: "stop timeout", outcome: restored},
+		{step: "rename timeout", outcome: restored},
+		{step: "create failed", outcome: restored},
+		{step: "create timeout name occupied", outcome: pending},
+		{step: "failed to restore name", outcome: pending},
+		{step: "start timeout accepted", outcome: replaced},
+		{step: "start timeout unverified", outcome: pending},
+		{step: "start timeout wrong ID", outcome: pending},
+		{step: "start rejected", outcome: restored},
+		{step: "start rejected and slow rename", outcome: restored},
+		{step: "start rejected and cleanup failed", outcome: pending},
+		{step: "start rejected and cleanup timeout", outcome: restored},
+		{step: "both IDs running after timeout", outcome: pending},
+		{step: "old removal failed stopped", outcome: replaced, wantCleanup: true},
+		{step: "old removal failed stopped while replacement restarts", outcome: replaced, wantCleanup: true},
+		{step: "old removal failed running", outcome: pending},
+		{step: "old restart timeout accepted", outcome: restored},
+		{step: "policy changed before Start", outcome: restored},
+		{step: "CPU changed before Start", outcome: restored},
+		{step: "RAM changed before Start", outcome: restored},
+		{step: "final inspection failed", outcome: handoff},
+		{step: "old removal failed then final inspection failed", outcome: handoff, wantCleanup: true},
+		{step: "old removal failed then final inspection different ID", outcome: pending},
+		{step: "old removal failed then final inspection missing", outcome: pending},
+		{step: "final inspection different ID", outcome: pending},
+		{step: "final inspection missing", outcome: pending},
 	} {
 		t.Run(tc.step, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
@@ -85,7 +90,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			var mu sync.Mutex
 			name := "/job-0"
 			oldRunning, newRunning := true, false
-			var oldStarts, newStarts int
+			var oldStarts, newStarts, restoreAttempts int
 			var created createdReplacement
 			removed := false
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,16 +126,21 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 					switch {
-					case removed || tc.step == "final inspection missing":
+					case removed || strings.HasSuffix(tc.step, "final inspection missing"):
 						fail(404)
 					case strings.HasSuffix(tc.step, "final inspection failed"):
 						fail(503)
-					case tc.step == "final inspection different ID":
+					case strings.HasSuffix(tc.step, "final inspection different ID"):
 						inspect("another", "/job-0", true)
 					case tc.step == "start timeout unverified":
 						fail(503)
 					case tc.step == "start timeout wrong ID":
 						inspect("another", "/job-0", false)
+					case tc.step == "old removal failed stopped while replacement restarts":
+						_ = json.NewEncoder(w).Encode(container.InspectResponse{
+							ContainerJSONBase: &container.ContainerJSONBase{ID: "new", Name: "/job-0", State: &container.State{Running: true, Restarting: true}},
+							Config:            &container.Config{},
+						})
 					default:
 						inspect("new", "/job-0", newRunning)
 					}
@@ -149,6 +159,16 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 				case "/containers/old/rename":
+					if tc.step == "start rejected and slow rename" && name == "/job-0-old" {
+						// The replacement ID is known and has already been removed.
+						// Four slow failures leave time for a fifth attempt.
+						restoreAttempts++
+						if restoreAttempts < 5 {
+							time.Sleep(1300 * time.Millisecond)
+							fail(500)
+							return
+						}
+					}
 					if tc.step == "failed to restore name" && name == "/job-0-old" {
 						fail(409)
 						return
@@ -244,13 +264,17 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
 			srv.Close()
-			if tc.outcome == pending || tc.step == "old removal failed stopped" {
+			if tc.outcome == pending || tc.wantCleanup {
 				record, ok := runtimepolicy.RecoveryRecords(daemon)["old"]
 				require.True(t, ok)
 				require.Equal(t, "job-0", record.Name)
 				require.NotEmpty(t, record.Reason)
 				if newStarts > 0 {
 					require.Equal(t, "new", record.ReplacementID)
+				}
+				require.Equal(t, tc.wantCleanup, record.CleanupPending)
+				if tc.wantCleanup {
+					require.False(t, record.HandoffPending)
 				}
 			}
 			var confirmed *docker.RecreateHandoffError
@@ -272,6 +296,10 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "recovery pending")
 				require.Equal(t, 1, oldStarts)
+				if tc.step == "start rejected and slow rename" {
+					require.Equal(t, 5, restoreAttempts)
+					require.True(t, removed)
+				}
 				if tc.step == "CPU changed before Start" || tc.step == "RAM changed before Start" {
 					require.ErrorContains(t, err, "resource limits before Start")
 					require.Zero(t, newStarts)

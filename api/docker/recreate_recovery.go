@@ -139,28 +139,23 @@ func (op *recreateOperation) complete(ctx context.Context) (*container.InspectRe
 		op.admission.CompleteReplacement()
 	}
 	item, _, err := op.cli.ContainerInspectWithRaw(ctx, op.newID, true)
+	// A different ID or a confirmed deletion cannot be a handoff.
+	if errdefs.IsNotFound(err) || item.ContainerJSONBase != nil && item.ID != "" && item.ID != op.newID {
+		return nil, errors.Join(err, op.pending("cannot confirm the replacement identity after Start"))
+	}
+	if !removed {
+		// Start and the stopped predecessor are confirmed even if the final
+		// Inspect is lost. A fresh inventory must still verify both IDs,
+		// states and resource ceilings before the hold can be narrowed.
+		const reason = "previous container is stopped but removal failed"
+		op.admission.MarkCleanupPending(op.newID, reason)
+		log.Warn().Str("original", op.original.ID).Str("replacement", op.newID).Msg(reason)
+	}
 	if err != nil || item.ContainerJSONBase == nil || item.ID != op.newID || item.Config == nil {
-		// A different ID or a confirmed deletion cannot be a handoff.
-		if errdefs.IsNotFound(err) || item.ContainerJSONBase != nil && item.ID != "" && item.ID != op.newID {
-			return nil, errors.Join(err, op.pending("cannot confirm the replacement identity after Start"))
-		}
-		if !removed {
-			op.admission.MarkRecoveryPending(op.newID, "previous container removal and replacement inspection incomplete")
-		}
 		return nil, &RecreateHandoffError{
 			ReplacementID: op.newID,
 			cause:         errors.Join(errors.New("replacement started but final inspection failed"), err),
 		}
-	}
-	if !removed {
-		// Only grant the narrow cleanup hold when both outcomes are known.
-		const reason = "previous container is stopped but removal failed"
-		if item.State != nil && item.State.Running && !item.State.Paused && !item.State.Restarting && !item.State.Dead {
-			op.admission.MarkCleanupPending(op.newID, reason)
-		} else {
-			op.admission.MarkRecoveryPending(op.newID, reason)
-		}
-		log.Warn().Str("original", op.original.ID).Str("replacement", op.newID).Msg(reason)
 	}
 	return &item, nil
 }
@@ -317,24 +312,42 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 // reservation resolve, then check the operation marker again. Never fall back
 // to starting under "-old": another process may now own the service name.
 func (op *recreateOperation) restoreName(ctx context.Context, old container.InspectResponse) (container.InspectResponse, error) {
-	repair, cancel := context.WithTimeout(ctx, 8*time.Second)
+	start := time.Now()
+	repair, cancel := context.WithDeadline(ctx, start.Add(8*time.Second))
 	defer cancel()
+	// Only the reserved-name schedule needs to set aside its last
+	// second for Inspect. Other rollbacks keep their full retry window.
+	deadline, _ := repair.Deadline()
+	reservedRetry, stopRetries := context.WithDeadline(repair, deadline.Add(-time.Second))
+	defer stopRetries()
+
 	id, name := op.original.ID, op.original.Name
-	for attempt := range 5 {
+	reserved := false
+	slots := [...]time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second, 6 * time.Second}
+	for attempt, offset := range slots {
+		retry := repair
 		var err error
 		if attempt > 0 {
+			// Only a conflict after a lost Create merits a longer wait.
+			// Anchor each retry to the start so Docker round trips count
+			// toward the interval instead of extending it.
+			delay := 125 * time.Millisecond << (attempt - 1)
+			if reserved {
+				retry = reservedRetry
+				delay = time.Until(start.Add(offset))
+			}
 			select {
-			case <-repair.Done():
+			case <-retry.Done():
 				return old, op.pending("cannot restore the previous container name")
-			case <-time.After(125 * time.Millisecond << (attempt - 1)):
+			case <-time.After(delay):
 			}
 			if op.creationID != "" && op.newID == "" {
-				if err := op.releaseReplacement(repair); err != nil {
+				if err := op.releaseReplacement(retry); err != nil {
 					return old, err
 				}
 			}
 			// An operator may have resolved the conflict during backoff.
-			old, err = op.inspect(repair, id)
+			old, err = op.inspect(retry, id)
 			if err != nil || !op.sameOriginal(old) {
 				return old, op.pending("cannot verify the original container before retrying Rename")
 			}
@@ -345,9 +358,13 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 		if old.Name != name+"-old" || old.State.Running {
 			return old, op.pending("previous container changed while restoring its name")
 		}
-		rename, done := context.WithTimeout(repair, 2*time.Second)
-		_ = op.cli.ContainerRename(rename, id, name)
+		if retry.Err() != nil {
+			return old, op.pending("cannot restore the previous container name")
+		}
+		rename, done := context.WithTimeout(retry, 2*time.Second)
+		renameErr := op.cli.ContainerRename(rename, id, name)
 		done()
+		reserved = op.creationID != "" && op.newID == "" && errdefs.IsConflict(renameErr)
 		old, err = op.inspect(repair, id)
 		if err != nil || !op.sameOriginal(old) {
 			return old, op.pending("cannot verify the original container after Rename")
