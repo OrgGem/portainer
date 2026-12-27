@@ -5,6 +5,7 @@
     <rd-widget>
       <rd-widget-header icon="user" title-text="User details"></rd-widget-header>
       <rd-widget-body>
+        <a ng-if="isAdmin && user" ui-sref="portainer.roles({tab:'effective', userId:user.Id})">Check effective access</a>
         <form class="form-horizontal" style="margin-top: 15px">
           <div class="form-group">
             <label for="username_field" class="col-sm-2 control-label required text-left">Username</label>
@@ -18,7 +19,7 @@
               <por-switch-field
                 label-class="'col-sm-3 col-lg-2 control-label text-left'"
                 checked="formValues.Administrator"
-                label="'Administrator'"
+                label="'Portainer administrator'"
                 tooltip="isLastAdmin ? 'This is the only administrator. Make another user an administrator before removing this role.' : 'Administrators have access to Portainer settings management as well as full control over all defined environments and their resources.'"
                 disabled="isLastAdmin"
                 on-change="(handleAdministratorChange)"

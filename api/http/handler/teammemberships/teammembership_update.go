@@ -84,12 +84,13 @@ func (handler *Handler) teamMembershipUpdate(w http.ResponseWriter, r *http.Requ
 		return httperror.Forbidden("Permission denied to change your own team membership", httperrors.ErrResourceAccessDenied)
 	}
 
+	previous := membership.TeamID
 	membership.UserID = portainer.UserID(payload.UserID)
 	membership.TeamID = portainer.TeamID(payload.TeamID)
 	membership.Role = portainer.MembershipRole(payload.Role)
 
-	if err := handler.DataStore.TeamMembership().Update(membership.ID, membership); err != nil {
-		return httperror.InternalServerError("Unable to persist membership changes inside the database", err)
+	if e := handler.writeMembership("update", membership, previous); e != nil {
+		return e
 	}
 
 	defer handler.updateUserServiceAccounts(membership)

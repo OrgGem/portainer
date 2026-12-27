@@ -174,7 +174,7 @@ export function StackVaultTab({ stack }: { stack: Stack }) {
       )}
       {!canEdit && (
         <p>
-          You can view references. Global or environment administrators manage
+          You can view references. Contact a Portainer administrator to change
           mappings.
         </p>
       )}

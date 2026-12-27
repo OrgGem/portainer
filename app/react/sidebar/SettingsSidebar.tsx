@@ -61,7 +61,7 @@ export function SettingsSidebar({
           {isPureAdmin && (
             <SidebarItem
               to="portainer.roles"
-              label="Roles"
+              label="Access control"
               isSubMenu
               data-cy="portainerSidebar-roles"
             />
@@ -94,7 +94,7 @@ export function SettingsSidebar({
             />
             <SidebarItem
               to="portainer.groups"
-              label="Groups"
+              label="Environment groups"
               isSubMenu
               data-cy="portainerSidebar-environmentGroups"
             />

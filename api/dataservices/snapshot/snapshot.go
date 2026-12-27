@@ -68,3 +68,13 @@ func (service *Service) ReadRawMessage(ID portainer.EndpointID) (*portainer.Snap
 func (service *Service) CreateRawMessage(snapshot *portainer.SnapshotRawMessage) error {
 	return service.Connection.CreateObjectWithId(BucketName, int(snapshot.EndpointID), snapshot)
 }
+
+func (s *Service) ReadDockerIdentity(id portainer.EndpointID) (string, error) {
+	var daemon string
+	err := s.Connection.ViewTx(func(tx portainer.Transaction) error {
+		var err error
+		daemon, err = s.Tx(tx).ReadDockerIdentity(id)
+		return err
+	})
+	return daemon, err
+}

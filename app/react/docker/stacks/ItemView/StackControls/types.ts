@@ -10,8 +10,8 @@ export const actionLabels: Record<StackAction, string> = {
   view: 'View',
   'config.upload': 'Upload config',
   'config.apply': 'Apply / rollback config',
-  deploy: 'Deploy / stop',
-  edit: 'Edit Compose / image',
+  deploy: 'Deploy / start / stop',
+  edit: 'Edit Compose / image / delete',
 };
 export interface Grant {
   UserID?: number;
@@ -55,6 +55,9 @@ export interface Configuration {
     | null;
 }
 export interface Controls {
+  Enforced?: boolean;
+  Git?: boolean;
+  Actions?: string[];
   Policy: Policy | null;
   Permissions: StackAction[];
   Configuration: Configuration | null;

@@ -24,6 +24,8 @@ export function mockExampleData() {
         color: 'auto',
       },
       EndpointAuthorizations: {},
+      StandaloneAccessModes: undefined,
+      StandaloneAccessActions: undefined,
       StandaloneEndpointRoles: undefined,
       PortainerAuthorizations: {
         PortainerDockerHubInspect: true,
@@ -53,6 +55,8 @@ export function mockExampleData() {
         color: 'auto',
       },
       EndpointAuthorizations: {},
+      StandaloneAccessModes: undefined,
+      StandaloneAccessActions: undefined,
       StandaloneEndpointRoles: undefined,
       PortainerAuthorizations: {
         PortainerDockerHubInspect: true,

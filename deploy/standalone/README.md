@@ -29,8 +29,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử 
   cho phép host networking khi build hoặc chuyển sang legacy Compose build.
   Managed build qua Agent cần image Agent tùy chỉnh đi kèm để hỗ trợ luồng BuildKit.
   Xem [hướng dẫn build policy](BUILD-POLICY.md).
-- Group (Team) với 5 role theo environment: Environment Admin, Operator,
-  Helpdesk, Standard và Read-only. Xem [hướng dẫn gán role](ROLES.md).
+- [Access control](ROLE-MANAGEMENT.md) quản lý Team, role theo từng Docker daemon, kiểm tra quyền và lịch sử. [Năm role cũ](ROLES.md) vẫn có hiệu lực cho môi trường chưa bật Enforced.
 - UI ánh xạ Vault theo service/stack và inventory có thống kê, bộ lọc theo
   environment, stack, tên biến, path và key. Portainer đọc giá trị Vault khi
   deploy nếu đã bật injection; xem [hướng dẫn Vault mappings](VAULT-MAPPINGS.md).
@@ -65,7 +64,9 @@ Xem [hot reload trên Local và Agent](LOG-VECTOR-11G-PLAN.md), [quota và reten
 
 ## Quyền và ranh giới tin cậy
 
-Quyền thực tế là giao của: quyền environment + quyền sở hữu stack CE hiện có +
+Với **Enforced**, xem [quy tắc phân quyền theo Team](ROLE-MANAGEMENT.md). Phần sau mô tả **Legacy** và quyền đang dùng trong **Comparison**.
+
+Quyền thực tế là giao của quyền environment + quyền sở hữu stack CE hiện có +
 operation policy. Grant user và team cộng gộp; mọi grant phải có `view`. Admin
 luôn được phép. `edit` và `deploy` đều cần cho API update Compose vì API đó cũng
 triển khai ngay. Xóa stack cũng cần cả hai. Policy chỉ admin được sửa; policy

@@ -750,9 +750,41 @@ import type {
   RestoreData,
   RestoreErrors,
   RestoreResponses,
+  RoleAccessApplyData,
+  RoleAccessApplyErrors,
+  RoleAccessApplyResponses,
+  RoleAccessPreviewData,
+  RoleAccessPreviewErrors,
+  RoleAccessPreviewResponses,
+  RoleAssignmentsData,
+  RoleAssignmentsResponses,
+  RoleCheckData,
+  RoleCheckResponses,
+  RoleCreateRoleData,
+  RoleCreateRoleErrors,
+  RoleCreateRoleResponses,
+  RoleDeleteRoleData,
+  RoleDeleteRoleErrors,
+  RoleDeleteRoleResponses,
+  RoleEnvironmentData,
+  RoleEnvironmentResponses,
+  RoleHistoryData,
+  RoleHistoryResponses,
   RoleListData,
   RoleListErrors,
   RoleListResponses,
+  RoleMigrationApplyData,
+  RoleMigrationApplyErrors,
+  RoleMigrationApplyResponses,
+  RoleMigrationPreviewData,
+  RoleMigrationPreviewErrors,
+  RoleMigrationPreviewResponses,
+  RoleMigrationRollbackData,
+  RoleMigrationRollbackErrors,
+  RoleMigrationRollbackResponses,
+  RoleUpdateRoleData,
+  RoleUpdateRoleErrors,
+  RoleUpdateRoleResponses,
   RollbackKubernetesDeploymentData,
   RollbackKubernetesDeploymentErrors,
   RollbackKubernetesDeploymentResponses,
@@ -1552,7 +1584,32 @@ import {
   zRestartKubernetesPodResponse,
   zRestoreBody,
   zRestoreHeaders,
+  zRoleAccessApplyBody,
+  zRoleAccessApplyResponse,
+  zRoleAccessPreviewBody,
+  zRoleAccessPreviewResponse,
+  zRoleAssignmentsResponse,
+  zRoleCheckBody,
+  zRoleCheckResponse,
+  zRoleCreateRoleBody,
+  zRoleCreateRolePath,
+  zRoleCreateRoleResponse,
+  zRoleDeleteRoleBody,
+  zRoleDeleteRolePath,
+  zRoleDeleteRoleResponse,
+  zRoleEnvironmentPath,
+  zRoleEnvironmentResponse,
+  zRoleHistoryResponse,
   zRoleListResponse,
+  zRoleMigrationApplyBody,
+  zRoleMigrationApplyResponse,
+  zRoleMigrationPreviewBody,
+  zRoleMigrationPreviewResponse,
+  zRoleMigrationRollbackBody,
+  zRoleMigrationRollbackResponse,
+  zRoleUpdateRoleBody,
+  zRoleUpdateRolePath,
+  zRoleUpdateRoleResponse,
   zRollbackKubernetesDeploymentBody,
   zRollbackKubernetesDeploymentPath,
   zRollbackKubernetesDeploymentResponse,
@@ -10518,6 +10575,438 @@ export const roleList = <ThrowOnError extends boolean = true>(
   });
 
 /**
+ * Apply a reviewed change atomically
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleAccessApply = <ThrowOnError extends boolean = true>(
+  options: Options<RoleAccessApplyData, ThrowOnError>
+): RequestResult<
+  RoleAccessApplyResponses,
+  RoleAccessApplyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RoleAccessApplyResponses,
+    RoleAccessApplyErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleAccessApplyBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleAccessApplyResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/apply',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read the group and environment access matrix
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleAssignments = <ThrowOnError extends boolean = true>(
+  options?: Options<RoleAssignmentsData, ThrowOnError>
+): RequestResult<RoleAssignmentsResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<
+    RoleAssignmentsResponses,
+    unknown,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleAssignmentsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/assignments',
+    ...options,
+  });
+
+/**
+ * Evaluate an action for a user in an access domain
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleCheck = <ThrowOnError extends boolean = true>(
+  options: Options<RoleCheckData, ThrowOnError>
+): RequestResult<RoleCheckResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).post<RoleCheckResponses, unknown, ThrowOnError>({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleCheckBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleCheckResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/check',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read the access domain of an environment
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleEnvironment = <ThrowOnError extends boolean = true>(
+  options: Options<RoleEnvironmentData, ThrowOnError>
+): RequestResult<RoleEnvironmentResponses, unknown, ThrowOnError> =>
+  (options.client ?? client).get<
+    RoleEnvironmentResponses,
+    unknown,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zRoleEnvironmentPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleEnvironmentResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/environments/{id}',
+    ...options,
+  });
+
+/**
+ * Create a reviewed environment role
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleCreateRole = <ThrowOnError extends boolean = true>(
+  options: Options<RoleCreateRoleData, ThrowOnError>
+): RequestResult<RoleCreateRoleResponses, RoleCreateRoleErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    RoleCreateRoleResponses,
+    RoleCreateRoleErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleCreateRoleBody,
+          path: zRoleCreateRolePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleCreateRoleResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/environments/{id}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Delete a reviewed unassigned environment role
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleDeleteRole = <ThrowOnError extends boolean = true>(
+  options: Options<RoleDeleteRoleData, ThrowOnError>
+): RequestResult<RoleDeleteRoleResponses, RoleDeleteRoleErrors, ThrowOnError> =>
+  (options.client ?? client).delete<
+    RoleDeleteRoleResponses,
+    RoleDeleteRoleErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleDeleteRoleBody,
+          path: zRoleDeleteRolePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleDeleteRoleResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/environments/{id}/{roleId}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Update a reviewed environment role
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleUpdateRole = <ThrowOnError extends boolean = true>(
+  options: Options<RoleUpdateRoleData, ThrowOnError>
+): RequestResult<RoleUpdateRoleResponses, RoleUpdateRoleErrors, ThrowOnError> =>
+  (options.client ?? client).put<
+    RoleUpdateRoleResponses,
+    RoleUpdateRoleErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleUpdateRoleBody,
+          path: zRoleUpdateRolePath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleUpdateRoleResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/environments/{id}/{roleId}',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read the latest access change records
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleHistory = <ThrowOnError extends boolean = true>(
+  options?: Options<RoleHistoryData, ThrowOnError>
+): RequestResult<RoleHistoryResponses, unknown, ThrowOnError> =>
+  (options?.client ?? client).get<RoleHistoryResponses, unknown, ThrowOnError>({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleHistoryResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/history',
+    ...options,
+  });
+
+/**
+ * Start comparison or enforce a reviewed domain
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleMigrationApply = <ThrowOnError extends boolean = true>(
+  options: Options<RoleMigrationApplyData, ThrowOnError>
+): RequestResult<
+  RoleMigrationApplyResponses,
+  RoleMigrationApplyErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RoleMigrationApplyResponses,
+    RoleMigrationApplyErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleMigrationApplyBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleMigrationApplyResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/migrations/apply',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Compare current access, role assignments and automation
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleMigrationPreview = <ThrowOnError extends boolean = true>(
+  options: Options<RoleMigrationPreviewData, ThrowOnError>
+): RequestResult<
+  RoleMigrationPreviewResponses,
+  RoleMigrationPreviewErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RoleMigrationPreviewResponses,
+    RoleMigrationPreviewErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleMigrationPreviewBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleMigrationPreviewResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/migrations/preview',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Return to legacy access if the snapshot is unchanged
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleMigrationRollback = <ThrowOnError extends boolean = true>(
+  options: Options<RoleMigrationRollbackData, ThrowOnError>
+): RequestResult<
+  RoleMigrationRollbackResponses,
+  RoleMigrationRollbackErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RoleMigrationRollbackResponses,
+    RoleMigrationRollbackErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleMigrationRollbackBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleMigrationRollbackResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/migrations/rollback',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Preview a group, role or migration change
+ *
+ * Access is restricted to Portainer administrators.
+ */
+export const roleAccessPreview = <ThrowOnError extends boolean = true>(
+  options: Options<RoleAccessPreviewData, ThrowOnError>
+): RequestResult<
+  RoleAccessPreviewResponses,
+  RoleAccessPreviewErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    RoleAccessPreviewResponses,
+    RoleAccessPreviewErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zRoleAccessPreviewBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zRoleAccessPreviewResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/roles/preview',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
  * Retrieve Portainer settings
  *
  * Retrieve Portainer settings.
@@ -11530,7 +12019,7 @@ export const logMappingUpdate = <ThrowOnError extends boolean = true>(
 /**
  * Search retained Host log files for one saved mapping version
  *
- * Global administrators only. From is inclusive and Until is exclusive. For mappings without a saved timestamp, results cover the intersecting UTC hour partitions.
+ * Requires administrator or scoped archive search rights. From is inclusive and Until is exclusive. For mappings without a saved timestamp, results cover the intersecting UTC hour partitions.
  */
 export const logArchive = <ThrowOnError extends boolean = true>(
   options: Options<LogArchiveData, ThrowOnError>

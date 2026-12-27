@@ -1,6 +1,7 @@
 package websocket
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/url"
@@ -143,6 +144,11 @@ func (handler *Handler) doProxyWebsocketRequest(
 		logoutCtx := logoutcontext.GetContext(tokenData.Token)
 
 		conn, err := netDialer.DialContext(logoutCtx, network, addr)
+		if err == nil {
+			// websocketproxy streams until the socket closes and does not
+			// observe request cancellation once the handshake completes.
+			context.AfterFunc(r.Context(), func() { _ = conn.Close() })
+		}
 
 		return conn, err
 	}

@@ -85,9 +85,8 @@ func (handler *Handler) teamMembershipCreate(w http.ResponseWriter, r *http.Requ
 		Role:   portainer.MembershipRole(payload.Role),
 	}
 
-	err = handler.DataStore.TeamMembership().Create(membership)
-	if err != nil {
-		return httperror.InternalServerError("Unable to persist team memberships inside the database", err)
+	if e := handler.writeMembership("create", membership, 0); e != nil {
+		return e
 	}
 
 	defer handler.updateUserServiceAccounts(membership)

@@ -6,6 +6,7 @@ import { notifyError } from '@/portainer/services/notifications';
 import { Stack, StackStatus } from '@/react/common/stacks/types';
 import { useIsPureAdmin } from '@/react/hooks/useUser';
 
+import { Link } from '@@/Link';
 import { Button } from '@@/buttons';
 
 import { ConfigRevision, ConfigTarget, Controls } from './types';
@@ -25,14 +26,33 @@ export function ConfigurationTab({ stack }: { stack: Stack }) {
   const controls = query.data;
   return (
     <div className="space-y-8">
-      {admin && (
+      {controls.Enforced && (
+        <p>
+          Environment group roles control access to this stack.{' '}
+          {admin && (
+            <Link
+              to="portainer.roles"
+              params={{
+                tab: 'roles',
+                environmentId: stack.EndpointId,
+                resourceKind: 'stack',
+                resourceId: stack.Id,
+              }}
+              data-cy="stack-manage-access"
+            >
+              Manage access
+            </Link>
+          )}
+        </p>
+      )}
+      {admin && !controls.Enforced && (
         <PolicyEditor
           key={controls.Policy?.Version || 0}
           stack={stack}
           policy={controls.Policy}
         />
       )}
-      {!controls.Policy && (
+      {!controls.Enforced && !controls.Policy && (
         <p>
           An administrator must enable an operation policy before application
           configuration can be managed.
@@ -41,7 +61,9 @@ export function ConfigurationTab({ stack }: { stack: Stack }) {
       {controls.ConfigurationUnavailable ? (
         <p role="alert">{controls.ConfigurationUnavailable}</p>
       ) : (
-        controls.Policy && (
+        (controls.Enforced
+          ? controls.Actions?.includes('config.view')
+          : controls.Policy) && (
           <ConfigurationEditor stack={stack} controls={controls} />
         )
       )}
@@ -97,10 +119,15 @@ function ConfigurationEditor({
   const selectedTarget = targets.find(
     (target) => target.ID === selected?.TargetID
   );
+  const mayApply = controls.Enforced
+    ? controls.Actions?.includes(
+        selected?.AppliedAt ? 'config.rollback' : 'config.apply'
+      )
+    : controls.Permissions.includes('config.apply');
   const canApply =
     !!selectedTarget &&
     controls.Services.includes(selectedTarget.Service) &&
-    controls.Permissions.includes('config.apply') &&
+    mayApply &&
     !busy &&
     stack.Status === StackStatus.Active &&
     content.isSuccess;
@@ -282,7 +309,7 @@ function ConfigurationEditor({
               {content.data}
             </pre>
           )}
-          {controls.Permissions.includes('config.apply') && (
+          {mayApply && (
             <Button
               data-cy="apply-stack-config"
               disabled={

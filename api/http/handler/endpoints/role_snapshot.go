@@ -24,6 +24,9 @@ func (h *Handler) roleSnapshotVisible(r *http.Request, endpoint *portainer.Endpo
 	if access == nil || !access.Explicit {
 		return true, nil
 	}
+	if access.Domain != nil {
+		return false, nil
+	}
 	p, err := authorization.ReadStandalonePolicy(h.DataStore, access.Role)
 	if err != nil {
 		return false, err

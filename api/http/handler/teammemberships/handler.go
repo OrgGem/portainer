@@ -2,6 +2,7 @@ package teammemberships
 
 import (
 	"net/http"
+	"slices"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
@@ -38,53 +39,74 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 }
 
 func (handler *Handler) updateUserServiceAccounts(membership *portainer.TeamMembership) {
-	endpoints, err := handler.DataStore.Endpoint().EndpointsByTeamID(membership.TeamID)
-	if err != nil {
-		log.Error().Err(err).Msgf("failed fetching environments for team %d", membership.TeamID)
+	handler.ReconcileMemberships(membership.UserID, membership.TeamID)
+}
+
+// ReconcileMemberships runs after a successful commit from team management,
+// Access control or identity sync. A team can grant access directly or through
+// an environment group. Only contact each affected cluster once.
+func (handler *Handler) ReconcileMemberships(user portainer.UserID, changed ...portainer.TeamID) {
+	if handler.K8sClientFactory == nil || len(changed) == 0 {
 		return
 	}
-
-	// Query remaining team memberships after the deletion has already been committed.
-	remainingMemberships, err := handler.DataStore.TeamMembership().TeamMembershipsByUserID(membership.UserID)
-	if err != nil {
-		log.Error().Err(err).Msgf("failed fetching team memberships for user %d", membership.UserID)
-		return
-	}
-	remainingTeamIDs := make([]int, 0, len(remainingMemberships))
-	for _, m := range remainingMemberships {
-		remainingTeamIDs = append(remainingTeamIDs, int(m.TeamID))
-	}
-
-	for _, endpoint := range endpoints {
-		if !endpointutils.IsKubernetesEndpoint(&endpoint) {
-			continue
+	groups := map[portainer.EndpointGroupID]portainer.EndpointGroup{}
+	var endpoints []portainer.Endpoint
+	var remaining []int
+	err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
+		rows, err := tx.EndpointGroup().ReadAll()
+		if err != nil {
+			return err
 		}
-
-		kubecli, err := handler.K8sClientFactory.GetPrivilegedKubeClient(&endpoint)
+		for _, g := range rows {
+			groups[g.ID] = g
+		}
+		memberships, err := tx.TeamMembership().TeamMembershipsByUserID(user)
+		if err != nil {
+			return err
+		}
+		for _, m := range memberships {
+			remaining = append(remaining, int(m.TeamID))
+		}
+		endpoints, err = tx.Endpoint().ReadAll(func(ep portainer.Endpoint) bool {
+			if !endpointutils.IsKubernetesEndpoint(&ep) {
+				return false
+			}
+			return slices.ContainsFunc(changed, func(id portainer.TeamID) bool {
+				_, direct := ep.TeamAccessPolicies[id]
+				_, inherited := groups[ep.GroupID].TeamAccessPolicies[id]
+				return direct || inherited
+			})
+		})
+		return err
+	})
+	if err != nil {
+		log.Error().Err(err).Int("user_id", int(user)).Msg("failed fetching access for Kubernetes reconciliation")
+		return
+	}
+	for _, endpoint := range endpoints {
+		client, err := handler.K8sClientFactory.GetPrivilegedKubeClient(&endpoint)
 		if err != nil {
 			log.Error().Err(err).Int("environment_id", int(endpoint.ID)).Msg("failed getting kube client for environment")
 			continue
 		}
-
-		if !userHasEndpointAccess(int(membership.UserID), remainingTeamIDs, &endpoint) {
-			if err := kubecli.RemoveUserServiceAccountBindings(int(membership.UserID)); err != nil {
-				log.Error().Err(err).Int("environment_id", int(endpoint.ID)).Int("user_id", int(membership.UserID)).Msg("failed removing SA bindings for user")
-			}
-			continue
+		group := groups[endpoint.GroupID]
+		if hasGrant(user, remaining, endpoint.UserAccessPolicies, endpoint.TeamAccessPolicies) || hasGrant(user, remaining, group.UserAccessPolicies, group.TeamAccessPolicies) {
+			err = client.SetupUserServiceAccount(int(user), remaining, endpoint.Kubernetes.Configuration.RestrictDefaultNamespace)
+		} else {
+			err = client.RemoveUserServiceAccountBindings(int(user))
 		}
-
-		if err := kubecli.SetupUserServiceAccount(int(membership.UserID), remainingTeamIDs, endpoint.Kubernetes.Configuration.RestrictDefaultNamespace); err != nil {
-			log.Error().Err(err).Int("environment_id", int(endpoint.ID)).Int("user_id", int(membership.UserID)).Msg("failed setting-up service account for user")
+		if err != nil {
+			log.Error().Err(err).Int("environment_id", int(endpoint.ID)).Int("user_id", int(user)).Msg("failed reconciling Kubernetes service account bindings")
 		}
 	}
 }
 
-func userHasEndpointAccess(userID int, teamIDs []int, endpoint *portainer.Endpoint) bool {
-	if _, ok := endpoint.UserAccessPolicies[portainer.UserID(userID)]; ok {
+func hasGrant(user portainer.UserID, teams []int, users portainer.UserAccessPolicies, grants portainer.TeamAccessPolicies) bool {
+	if _, ok := users[user]; ok {
 		return true
 	}
-	for _, teamID := range teamIDs {
-		if _, ok := endpoint.TeamAccessPolicies[portainer.TeamID(teamID)]; ok {
+	for _, id := range teams {
+		if _, ok := grants[portainer.TeamID(id)]; ok {
 			return true
 		}
 	}

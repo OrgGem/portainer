@@ -3,22 +3,91 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 import { notifyError, notifySuccess } from '@/portainer/services/notifications';
+import { useCurrentUser } from '@/react/hooks/useUser';
 import { User } from '@/portainer/users/types';
+import { endpointsByGroup } from '@/react/portainer/environments/environment.service';
 import { Team } from '@/react/portainer/users/teams/types';
 
 import { Widget, WidgetBody } from '@@/Widget';
 import { Button } from '@@/buttons';
 import { Link } from '@@/Link';
 
+import { AccessSummary } from '../AccessSummary';
+
 import { ScopedAccessEntity, StandaloneRole, standaloneRoles } from './types';
 
-export function StandaloneAccessManagement({
-  entityId,
-  scope,
-}: {
+interface Props {
   entityId: number;
   scope: 'endpoint' | 'group';
-}) {
+}
+
+export function StandaloneAccessManagement({ entityId, scope }: Props) {
+  const { user, isPureAdmin } = useCurrentUser();
+  const mode =
+    scope === 'endpoint' ? user.StandaloneAccessModes?.[entityId] : undefined;
+  const checkGroup =
+    scope === 'group' &&
+    Object.values(user.StandaloneAccessModes || {}).includes('enforced');
+  const environments = useQuery({
+    queryKey: ['access-group-environments', entityId],
+    queryFn: async () => (await endpointsByGroup(entityId, 1, 0, {})).value,
+    enabled: checkGroup,
+  });
+  const locked =
+    checkGroup &&
+    (!environments.data ||
+      (!!environments.data.length &&
+        environments.data.every(
+          (ep) => user.StandaloneAccessModes?.[ep.Id] === 'enforced'
+        )));
+  if (mode === 'enforced') return <AccessSummary environmentId={entityId} />;
+  return (
+    <>
+      <div className="mb-4">
+        {isPureAdmin && (
+          <Link
+            to="portainer.roles"
+            params={
+              scope === 'group'
+                ? { groupId: entityId }
+                : { environmentId: entityId }
+            }
+            data-cy="access-center-link"
+          >
+            {scope === 'group'
+              ? 'Manage roles for current environments'
+              : 'Manage group roles'}
+          </Link>
+        )}
+        {mode === 'comparison' && (
+          <p>
+            Comparison mode · Legacy settings still control access until
+            enforcement.
+          </p>
+        )}
+        {scope === 'group' && (
+          <p>
+            Environment groups filter bulk assignments. Legacy grants apply only
+            to hosts in legacy or comparison mode and other environment types.
+            Changing shared grants may block rollback on enforced hosts.
+          </p>
+        )}
+      </div>
+      {checkGroup && environments.isError && (
+        <p role="alert">Unable to check environment access modes.</p>
+      )}
+      {checkGroup && environments.isInitialLoading && (
+        <p>Checking environment access modes…</p>
+      )}
+      {locked && !!environments.data && (
+        <p>All environments in this group use enforced roles.</p>
+      )}
+      {!locked && <LegacyManagement entityId={entityId} scope={scope} />}
+    </>
+  );
+}
+
+function LegacyManagement({ entityId, scope }: Props) {
   const url = `/${scope === 'endpoint' ? 'endpoints' : 'endpoint_groups'}/${entityId}`;
   const client = useQueryClient();
   const entity = useQuery({
@@ -101,18 +170,18 @@ export function StandaloneAccessManagement({
     <Widget>
       <WidgetBody>
         <div className="space-y-6">
-          <h3>Docker Standalone group roles</h3>
+          <h3>Legacy Docker Standalone access</h3>
           <p>
             Teams are user groups. Assign a team once to apply its role to all
             current members. These roles apply to Docker Standalone
-            environments; global administrators retain full control.
+            environments. Portainer administrators retain full control.
           </p>
           <p>
             Direct user access overrides inherited user access, then direct team
             access, then inherited team access. Within a team layer the priority
             is Read-only, Standard, Helpdesk, Operator, then Environment
-            administrator. Backend changes take effect immediately; refresh
-            existing browser sessions to update their controls.
+            manager. Backend changes take effect immediately. Refresh existing
+            browser sessions to update their controls.
           </p>
           <form onSubmit={assign} className="space-y-3">
             <label htmlFor="scoped-principal">Group or user</label>
@@ -271,9 +340,9 @@ export function StandaloneAccessManagement({
           )}
           <p>
             Read-only roles never gain write access from a stack grant. Stack
-            operation policies further restrict other roles; Environment
-            administrators can manage all stacks in their environment. Ownership
-            and role assignment are managed by global administrators.
+            operation policies further restrict other roles. Environment
+            managers can manage all stacks in their environment. Ownership and
+            role assignment are managed by Portainer administrators.
           </p>
           <p>
             Public Docker webhooks and scheduled Git updates are disabled in

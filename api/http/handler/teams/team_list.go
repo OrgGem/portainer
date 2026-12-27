@@ -1,6 +1,7 @@
 package teams
 
 import (
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -29,6 +30,13 @@ func (handler *Handler) teamList(w http.ResponseWriter, r *http.Request) *httper
 		return httperror.InternalServerError("Unable to retrieve teams from the database", err)
 	}
 
+	state, err := roleauth.ReadAccessState(handler.DataStore)
+	if err != nil {
+		return httperror.InternalServerError("Unable to read role assignments", err)
+	}
+	for i := range teams {
+		teams[i].StandaloneAccessManaged = roleauth.ManagedTeam(state, teams[i].ID)
+	}
 	securityContext, err := security.RetrieveRestrictedRequestContext(r)
 	if err != nil {
 		return httperror.InternalServerError("Unable to retrieve info from request context", err)
@@ -67,6 +75,12 @@ func (handler *Handler) teamList(w http.ResponseWriter, r *http.Request) *httper
 		allowedTeams[teamID] = struct{}{}
 	}
 
+	if d := roleauth.DomainFor(state, endpoint.ID); d != nil && d.Mode == "enforced" {
+		allowedTeams = map[portainer.TeamID]struct{}{}
+		for id := range d.Assignments {
+			allowedTeams[id] = struct{}{}
+		}
+	}
 	listableTeams := make([]portainer.Team, 0)
 	for _, team := range userTeams {
 		if _, ok := allowedTeams[team.ID]; ok {

@@ -114,6 +114,7 @@ angular.module('portainer.app').factory('Authentication', [
       user.role = userData.Role;
       user.forceChangePassword = userData.forceChangePassword;
       user.endpointAuthorizations = userData.EndpointAuthorizations;
+      user.standaloneAccessModes = userData.StandaloneAccessModes;
       user.standaloneEndpointRoles = userData.StandaloneEndpointRoles;
       user.portainerAuthorizations = userData.PortainerAuthorizations;
 
@@ -163,6 +164,7 @@ angular.module('portainer.app').factory('Authentication', [
       return useUserHasAuthorization(
         {
           EndpointAuthorizations: user.endpointAuthorizations,
+          StandaloneAccessModes: user.standaloneAccessModes,
           StandaloneEndpointRoles: user.standaloneEndpointRoles,
         },
         authorizations,

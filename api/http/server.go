@@ -283,6 +283,8 @@ func (server *Server) Start(ctx context.Context) error {
 	var teamMembershipHandler = teammemberships.NewHandler(requestBouncer)
 	teamMembershipHandler.DataStore = server.DataStore
 	teamMembershipHandler.K8sClientFactory = server.KubernetesClientFactory
+	roleHandler.ReconcileMemberships = teamMembershipHandler.ReconcileMemberships
+	authHandler.ReconcileMemberships = teamMembershipHandler.ReconcileMemberships
 
 	var systemHandler = system.NewHandler(requestBouncer,
 		server.Status,

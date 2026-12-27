@@ -144,7 +144,7 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 			return httperror.InternalServerError("Unable to retrieve a resource control associated to the stack", err)
 		}
 
-		if access, err := handler.userCanAccessStack(securityContext, resourceControl); err != nil {
+		if access, err := handler.userCanAccessStack(securityContext, stack, resourceControl); err != nil {
 			return httperror.InternalServerError("Unable to verify user authorizations to validate stack access", err)
 		} else if !access {
 			return httperror.Forbidden("Access denied to resource", httperrors.ErrResourceAccessDenied)
@@ -167,6 +167,16 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 	var payload stackGitRedeployPayload
 	if err := request.DecodeAndValidateJSONPayload(r, &payload); err != nil {
 		return httperror.BadRequest("Invalid request payload", err)
+	}
+	if access := securityContext.Access; access != nil && access.Domain != nil {
+		target := security.StackTarget(stack)
+		if payload.RepositoryPassword != "" || payload.RepositoryUsername != "" ||
+			(gitConfig.Authentication != nil && gitConfig.Authentication.GitCredentialID != 0 && !access.Allows("credentials.use", target)) {
+			return httperror.Forbidden("Git credentials cannot be changed or used by this role", nil)
+		}
+		if !access.Allows("stacks.edit", target) && (payload.Prune != nil || payload.ClearEnv || payload.Env != nil || (payload.RepositoryReferenceName != "" && payload.RepositoryReferenceName != gitConfig.ReferenceName)) {
+			return httperror.Forbidden("Stack editing permission is required to change deployment settings", nil)
+		}
 	}
 	payload.RepullImageAndRedeploy = payload.RepullImageAndRedeploy || payload.PullImage
 

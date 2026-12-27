@@ -2,6 +2,7 @@ package resourcecontrols
 
 import (
 	"errors"
+	"github.com/portainer/portainer/api/dataservices"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -107,7 +108,15 @@ func (handler *Handler) resourceControlCreate(w http.ResponseWriter, r *http.Req
 		TeamAccesses:       teamAccesses,
 	}
 
-	err = handler.DataStore.ResourceControl().Create(&resourceControl)
+	err = handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		if err := checkLegacyControl(tx, &resourceControl); err != nil {
+			return err
+		}
+		return tx.ResourceControl().Create(&resourceControl)
+	})
+	if conflict, ok := err.(*httperror.HandlerError); ok {
+		return conflict
+	}
 	if err != nil {
 		return httperror.InternalServerError("Unable to persist the resource control inside the database", err)
 	}

@@ -1,6 +1,7 @@
 package teams
 
 import (
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -48,5 +49,10 @@ func (handler *Handler) teamInspect(w http.ResponseWriter, r *http.Request) *htt
 		return httperror.InternalServerError("Unable to find a team with the specified identifier inside the database", err)
 	}
 
+	state, err := roleauth.ReadAccessState(handler.DataStore)
+	if err != nil {
+		return httperror.InternalServerError("Unable to read role assignments", err)
+	}
+	team.StandaloneAccessManaged = roleauth.ManagedTeam(state, team.ID)
 	return response.JSON(w, team)
 }

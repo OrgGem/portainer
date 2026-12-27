@@ -15,10 +15,10 @@ export const accessControlModule = angular
   .module('portainer.app.react.components.access-control', [])
   .component(
     'standaloneAccessManagement',
-    r2a(withUIRouter(withReactQuery(StandaloneAccessManagement)), [
-      'entityId',
-      'scope',
-    ])
+    r2a(
+      withUIRouter(withReactQuery(withCurrentUser(StandaloneAccessManagement))),
+      ['entityId', 'scope']
+    )
   )
   .component(
     'accessControlPanel',

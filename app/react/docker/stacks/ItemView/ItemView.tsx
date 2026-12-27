@@ -100,11 +100,16 @@ export function ItemView() {
         {stack &&
           !isOrphaned &&
           (isAdmin ||
+            user.StandaloneAccessModes?.[stack.EndpointId] === 'enforced' ||
             (!stack.ResourceControl?.StackPolicy &&
               !user.StandaloneEndpointRoles?.[stack.EndpointId])) && (
             <AccessControlPanel
               environmentId={stack.EndpointId}
-              resourceId={`${stack.EndpointId}_${stack.Name}`}
+              resourceId={
+                user.StandaloneAccessModes?.[stack.EndpointId] === 'enforced'
+                  ? stack.Id
+                  : `${stack.EndpointId}_${stack.Name}`
+              }
               resourceControl={resourceControl}
               resourceType={ResourceControlType.Stack}
               onUpdateSuccess={() =>

@@ -333,7 +333,11 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		if !h.logEnvironmentAvailable(ep) || detail && int(ep.ID) != envID {
 			continue
 		}
-		if h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil || !security.ScopedEnvironmentAdmin(ctx, ep.ID) {
+		if h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
+			continue
+		}
+		scoped := ctx.Access != nil && ctx.Access.Domain != nil && ctx.RoleEndpointID == ep.ID && r.Method == http.MethodGet && ctx.Access.AllowsFeature("vector.view")
+		if !security.ScopedEnvironmentAdmin(ctx, ep.ID) && !scoped {
 			continue
 		}
 		env := logEnvironment{ID: ep.ID, Name: ep.Name, Agent: logAgent(ep), Edge: ep.Type == portainer.EdgeAgentOnDockerEnvironment}
@@ -353,7 +357,9 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 		if err != nil {
 			return httperror.InternalServerError("Unable to read log drafts", err)
 		}
-		result.Templates = append(result.Templates, config.Templates...)
+		if !scoped {
+			result.Templates = append(result.Templates, config.Templates...)
+		}
 		if !detail && len(config.Rules) == 0 {
 			continue
 		}
@@ -362,10 +368,14 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			containers = slices.DeleteFunc(containers, func(c container.Summary) bool { return c.ID == reg.ContainerID })
 		}
 		e := logDetails{logEnvironment: env, Global: ctx.IsAdmin, Offline: offline, Config: config, Sources: logSources(ep.ID, stacks, containers, detail)}
-		if t, ok := reg.ElasticsearchTarget(ep.ID, h.elasticCatalog()); ok && e.Managed && reg.LocalExportRoot == "" {
+		if scoped {
+			e.limitLogInventory(ctx.Access, stacks)
+			result.Templates = append(result.Templates, e.Config.Templates...)
+		}
+		if t, ok := reg.ElasticsearchTarget(ep.ID, h.elasticCatalog()); !scoped && ok && e.Managed && reg.LocalExportRoot == "" {
 			e.Elasticsearch = &logSearchSettings{t.Name, t.Fingerprint()}
 		}
-		if h.exports != nil {
+		if h.exports != nil && !scoped {
 			e.catalog = h.exports.catalog
 			if t, ok := h.exports.search[ep.ID]; ok && reg.LocalExportRoot == "" && (!e.Managed || t.AgentCompatible()) {
 				e.Search = &logSearchSettings{t.Name, t.Fingerprint()}
@@ -394,6 +404,10 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			return h.changeLogMapping(w, r, ep, e)
 		}
 		if detail {
+			if scoped {
+				e.Config.S3Bindings = nil
+				e.Config.SearchBindings = nil
+			}
 			return response.JSON(w, e)
 		}
 		e.running = make(map[string]bool, len(containers))
@@ -422,6 +436,12 @@ func (h *Handler) logMappings(w http.ResponseWriter, r *http.Request) *httperror
 			templateNames[t.ID] = t.Name
 		}
 		for _, row := range e.rows() {
+			if scoped && !e.Edge && allowsLogSource(ctx.Access, logSourceTarget(ep.ID, stacks, row.SourceID, row.Service), "archive.view") {
+				idx := slices.IndexFunc(e.Config.Rules, func(rule logexport.Rule) bool { return rule.ID == row.ID })
+				if idx >= 0 {
+					row.ArchiveVersions = archiveVersions(e.Config, e.Config.Rules[idx])
+				}
+			}
 			if q.Get("kind") != "" && q.Get("kind") != row.Kind || q.Get("codec") != "" && q.Get("codec") != row.Codec || q.Get("status") != "" && q.Get("status") != row.Status || q.Get("template") != "" && q.Get("template") != row.TemplateID {
 				continue
 			}

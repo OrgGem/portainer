@@ -6,6 +6,8 @@ export function createMockUser(id: number, username: string): UserViewModel {
     Username: username,
     Role: 2,
     EndpointAuthorizations: {},
+    StandaloneAccessModes: undefined,
+    StandaloneAccessActions: undefined,
     StandaloneEndpointRoles: undefined,
     UseCache: false,
     PortainerAuthorizations: {

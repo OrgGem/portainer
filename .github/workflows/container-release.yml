@@ -77,7 +77,7 @@ jobs:
         run: |
           go test -mod=readonly -p 2 -count=1 -timeout=10m \
             ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
-            ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
+            ./api/datastore ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
             ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
             ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client \
             ./pkg/authorization ./pkg/libstack ./pkg/libstack/compose ./pkg/libstack/swarm \
@@ -85,7 +85,7 @@ jobs:
             ./api/stacks/stackconfig ./api/stacks/stackutils \
             ./api/stacks/logexport ./api/stacks/logsync ./api/cmd/logsync ./api/stacks/vaultrefs ./api/stacks/vaultdeploy ./api/stacks/vaultinject ./api/stacks/deployments ./api/uac \
             ./api/backup ./api/backup/s3backup ./api/http/handler/backup \
-            ./api/http/handler/auth ./api/http/handler/useractivity \
+            ./api/http/handler/auth ./api/http/handler/useractivity ./api/http/handler/teammemberships ./api/http/handler/websocket \
             ./api/http/handler/docker/... ./api/http/handler/roles \
             ./api/http/handler/users ./api/http/handler/teams ./api/http/handler/stacks \
             ./api/http/handler/gitops ./api/http/handler/gitops/credentials ./api/http/handler/gitops/sources \

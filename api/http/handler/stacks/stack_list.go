@@ -101,6 +101,7 @@ func (handler *Handler) stackList(w http.ResponseWriter, r *http.Request) *httpe
 		accessibleEndpointIDs := security.AccessibleEndpointIDs(endpoints, endpointGroups, securityContext)
 		userTeamIDs := authorization.TeamIDs(securityContext.UserMemberships)
 
+		accessByEndpoint := map[portainer.EndpointID]*roleauth.StandaloneAccess{}
 		visible := make([]portainer.Stack, 0, len(stacks))
 		for _, stack := range stacks {
 			var endpoint *portainer.Endpoint
@@ -113,14 +114,25 @@ func (handler *Handler) stackList(w http.ResponseWriter, r *http.Request) *httpe
 			if endpoint == nil {
 				continue
 			}
-			if !accessibleEndpointIDs.Contains(endpoint.ID) {
-				continue
-			}
-			access, err := roleauth.StandaloneAccessForUser(handler.DataStore, user.ID, endpoint)
-			if err != nil {
-				return httperror.InternalServerError("Unable to resolve stack environment access", err)
+			access, loaded := accessByEndpoint[endpoint.ID]
+			if !loaded {
+				access, err = roleauth.StandaloneAccessForUser(handler.DataStore, user.ID, endpoint)
+				if err != nil {
+					return httperror.InternalServerError("Unable to resolve stack environment access", err)
+				}
+				accessByEndpoint[endpoint.ID] = access
 			}
 			if access == nil {
+				continue
+			}
+			if access.Domain != nil {
+				if roleauth.SupportsStandaloneRoles(endpoint) && stack.Type == portainer.DockerComposeStack && access.Allows("stacks.view", security.StackTarget(&stack)) {
+					redactDomainStack(&stack, access)
+					visible = append(visible, stack)
+				}
+				continue
+			}
+			if !accessibleEndpointIDs.Contains(endpoint.ID) {
 				continue
 			}
 			if access.Explicit {

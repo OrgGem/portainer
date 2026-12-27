@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"fmt"
+	"github.com/portainer/portainer/pkg/authorization"
 	"os"
 
 	portainer "github.com/portainer/portainer/api"
@@ -421,6 +422,7 @@ func (store *Store) Workflow() dataservices.WorkflowService {
 }
 
 type storeExport struct {
+	StandaloneAccess   *portainer.AccessState         `json:"standaloneAccess,omitempty"`
 	CustomTemplate     []portainer.CustomTemplate     `json:"customtemplates,omitempty"`
 	EdgeGroup          []portainer.EdgeGroup          `json:"edgegroups,omitempty"`
 	EdgeJob            []portainer.EdgeJob            `json:"edgejobs,omitempty"`
@@ -452,6 +454,13 @@ type storeExport struct {
 
 func (store *Store) Export(filename string) (err error) {
 	backup := storeExport{}
+	state, err := authorization.ReadAccessState(store)
+	if err != nil {
+		return err
+	}
+	if state.Revision > 0 || len(state.Domains) > 0 {
+		backup.StandaloneAccess = state
+	}
 
 	if c, err := store.CustomTemplate().ReadAll(); err != nil {
 		if !store.IsErrObjectNotFound(err) {
@@ -823,5 +832,12 @@ func (store *Store) Import(filename string) (err error) {
 		}
 	}
 
+	if backup.StandaloneAccess != nil {
+		if err := store.UpdateTx(func(tx dataservices.DataStoreTx) error {
+			return authorization.SaveAccessState(tx, backup.StandaloneAccess)
+		}); err != nil {
+			return err
+		}
+	}
 	return store.connection.RestoreMetadata(backup.Metadata)
 }

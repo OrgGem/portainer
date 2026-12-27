@@ -1,6 +1,7 @@
 package resourcecontrols
 
 import (
+	"github.com/portainer/portainer/api/dataservices"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -28,15 +29,23 @@ func (handler *Handler) resourceControlDelete(w http.ResponseWriter, r *http.Req
 		return httperror.BadRequest("Invalid resource control identifier route variable", err)
 	}
 
-	_, err = handler.DataStore.ResourceControl().Read(portainer.ResourceControlID(resourceControlID))
+	err = handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		rc, err := tx.ResourceControl().Read(portainer.ResourceControlID(resourceControlID))
+		if err != nil {
+			return err
+		}
+		if err := checkLegacyControl(tx, rc); err != nil {
+			return err
+		}
+		return tx.ResourceControl().Delete(rc.ID)
+	})
+	if conflict, ok := err.(*httperror.HandlerError); ok {
+		return conflict
+	}
 	if handler.DataStore.IsErrObjectNotFound(err) {
 		return httperror.NotFound("Unable to find a resource control with the specified identifier inside the database", err)
 	} else if err != nil {
 		return httperror.InternalServerError("Unable to find a resource control with the specified identifier inside the database", err)
-	}
-
-	if err := handler.DataStore.ResourceControl().Delete(portainer.ResourceControlID(resourceControlID)); err != nil {
-		return httperror.InternalServerError("Unable to remove the resource control from the database", err)
 	}
 
 	return response.Empty(w)

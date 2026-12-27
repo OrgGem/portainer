@@ -18,7 +18,7 @@ angular
 function config($stateRegistryProvider) {
   const roles = {
     name: 'portainer.roles',
-    url: '/roles',
+    url: '/roles?tab&environmentId&teamId&groupId&userId&resourceKind&resourceId',
     views: {
       'content@': {
         component: 'rolesView',

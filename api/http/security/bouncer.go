@@ -12,6 +12,7 @@ import (
 	"github.com/portainer/portainer/api/apikey"
 	"github.com/portainer/portainer/api/dataservices"
 	httperrors "github.com/portainer/portainer/api/http/errors"
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"github.com/portainer/portainer/pkg/featureflags"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/schedule"
@@ -76,6 +77,8 @@ type (
 	// RestrictedRequestContext is a data structure containing information
 	// used in AuthenticatedAccess
 	RestrictedRequestContext struct {
+		accessStore     dataservices.DataStoreTx
+		Access          *roleauth.StandaloneAccess
 		RoleEndpointID  portainer.EndpointID
 		StandaloneRole  portainer.StandaloneRole
 		IsAdmin         bool
@@ -211,15 +214,19 @@ func (bouncer *RequestBouncer) AuthorizedEndpointOperationTx(tx dataservices.Dat
 	if tokenData.Role == portainer.AdministratorRole {
 		return nil
 	}
-	if err := CheckStandaloneEndpointRole(r, bouncer.dataStore, endpoint, false); err != nil {
+	access, err := CheckStandaloneEndpointAccess(r, tx, endpoint, false)
+	if err != nil {
 		return err
 	}
 	if !isControlledStackRoute(r, endpoint.ID) {
-		if err := CheckStackDockerAccess(r, bouncer.dataStore, endpoint.ID); err != nil {
+		if err := CheckStackDockerAccess(r, tx, endpoint.ID); err != nil {
 			return err
 		}
 	}
 
+	if access != nil && access.Domain != nil {
+		return nil
+	}
 	memberships, err := tx.TeamMembership().TeamMembershipsByUserID(tokenData.ID)
 	if err != nil {
 		return err
@@ -650,6 +657,7 @@ func newRestrictedContextRequest(tx dataservices.DataStoreTx, userID portainer.U
 
 	return &RestrictedRequestContext{
 		IsAdmin:         false,
+		accessStore:     tx,
 		UserID:          userID,
 		IsTeamLeader:    isTeamLeader,
 		UserMemberships: memberships,

@@ -175,6 +175,9 @@ type (
 
 	// RoleService represents a service for managing user roles
 	RoleService interface {
+		ReadAccessRecord(key string, out any) error
+		WriteAccessRecord(key string, value any) error
+		DeleteAccessRecord(key string) error
 		BaseCRUD[portainer.Role, portainer.RoleID]
 	}
 
@@ -193,6 +196,7 @@ type (
 	}
 
 	SnapshotService interface {
+		ReadDockerIdentity(id portainer.EndpointID) (string, error)
 		BaseCRUD[portainer.Snapshot, portainer.EndpointID]
 		ReadWithoutSnapshotRaw(ID portainer.EndpointID) (*portainer.Snapshot, error)
 	}

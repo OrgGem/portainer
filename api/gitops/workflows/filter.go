@@ -16,6 +16,7 @@ import (
 	"github.com/portainer/portainer/api/set"
 	"github.com/portainer/portainer/api/slicesx"
 	"github.com/portainer/portainer/api/stacks/stackutils"
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"github.com/portainer/portainer/pkg/libkubectl"
 
 	"github.com/rs/zerolog/log"
@@ -121,7 +122,20 @@ func FilterDockerStacksByAccess(tx dataservices.DataStoreTx, stacks []portainer.
 
 	accessibleEndpointIDs := security.AccessibleEndpointIDs(endpoints, endpointGroups, sc)
 	userTeamIDs := authorization.TeamIDs(sc.UserMemberships)
-	filtered = append(filtered, authorization.FilterAuthorizedStacks(dockerStacks, sc.UserID, userTeamIDs, accessibleEndpointIDs)...)
+	legacy := dockerStacks[:0]
+	for i := range dockerStacks {
+		st := dockerStacks[i]
+		decision, enforced, err := roleauth.CheckAccess(tx, sc.UserID, st.EndpointID, "git.view", security.StackTarget(&st))
+		if err != nil {
+			return nil, err
+		}
+		if !enforced {
+			legacy = append(legacy, st)
+		} else if decision.Status == "allowed" {
+			filtered = append(filtered, st)
+		}
+	}
+	filtered = append(filtered, authorization.FilterAuthorizedStacks(legacy, sc.UserID, userTeamIDs, accessibleEndpointIDs)...)
 	return filtered, nil
 }
 

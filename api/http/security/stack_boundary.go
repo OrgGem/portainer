@@ -17,7 +17,7 @@ var ErrStackDockerAccessDenied = errors.New("direct Docker changes are restricte
 
 // EndpointHasStackPolicies intentionally protects the entire Docker daemon:
 // arbitrary container creation, mounts, exec and builds can bypass stack RBAC.
-func EndpointHasStackPolicies(store dataservices.DataStore, endpointID portainer.EndpointID) (bool, error) {
+func EndpointHasStackPolicies(store dataservices.DataStoreTx, endpointID portainer.EndpointID) (bool, error) {
 	controls, err := store.ResourceControl().ReadAll()
 	if err != nil {
 		return false, err
@@ -45,6 +45,13 @@ func EndpointHasUnattendedRestrictions(store dataservices.DataStore, endpointID 
 		return false, err
 	}
 	if authorization.SupportsStandaloneRoles(endpoint) {
+		d, _, err := authorization.ReadAccessDomain(store, endpointID)
+		if err != nil {
+			return false, err
+		}
+		if d != nil && d.Mode == "enforced" {
+			return true, nil
+		}
 		if authorization.HasStandalonePolicies(endpoint.UserAccessPolicies, endpoint.TeamAccessPolicies) {
 			return true, nil
 		}
@@ -82,7 +89,7 @@ func IsStackBoundaryRead(r *http.Request) bool {
 }
 
 // CheckStackDockerAccess applies to raw Docker APIs and non-proxied operations.
-func CheckStackDockerAccess(r *http.Request, store dataservices.DataStore, endpointID portainer.EndpointID) error {
+func CheckStackDockerAccess(r *http.Request, store dataservices.DataStoreTx, endpointID portainer.EndpointID) error {
 	if IsStackBoundaryRead(r) {
 		return nil
 	}
@@ -97,6 +104,14 @@ func CheckStackDockerAccess(r *http.Request, store dataservices.DataStore, endpo
 		access, err := EndpointStandaloneAccess(r, store, endpoint)
 		if err != nil {
 			return err
+		}
+		if access != nil && access.Domain != nil {
+			// The enforced proxy checks each concrete Docker resource separately.
+			// Only an explicitly classified operation may reach that check.
+			if allowsDomainRequest(r, access, endpointID, false) || allowsDomainRequest(r, access, endpointID, true) {
+				return nil
+			}
+			return ErrStackDockerAccessDenied
 		}
 		if access.EnvironmentAdmin() {
 			return nil

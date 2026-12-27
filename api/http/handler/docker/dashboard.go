@@ -3,6 +3,7 @@ package docker
 import (
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
@@ -80,7 +81,16 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 			return httperror.InternalServerError("Unable to retrieve Docker containers", err)
 		}
 
-		if containers, err = uac.FilterByResourceControl(containers, user, context.UserMemberships, uac.ContainerResourceControlGetter(tx, endpoint.ID), access); err != nil {
+		scoped := !context.IsAdmin && access != nil && access.Domain != nil
+		if scoped {
+			scope, err := security.NewWorkloadScope(tx, access)
+			if err != nil {
+				return httperror.Forbidden("Unable to resolve the workload scope", err)
+			}
+			containers = slices.DeleteFunc(containers, func(c container.Summary) bool {
+				return docker.IsManagedInfrastructureSummary(c) || !access.Allows("containers.view", scope.Container(c.ID, c.Labels))
+			})
+		} else if containers, err = uac.FilterByResourceControl(containers, user, context.UserMemberships, uac.ContainerResourceControlGetter(tx, endpoint.ID), access); err != nil {
 			return err
 		}
 
@@ -89,6 +99,11 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 			return httperror.InternalServerError("Unable to retrieve Docker images", err)
 		}
 
+		if scoped {
+			images = slices.DeleteFunc(images, func(i image.Summary) bool {
+				return !access.Allows("images.view", portainer.AccessResource{Kind: "image", ID: i.ID})
+			})
+		}
 		var totalSize int64
 		for _, image := range images {
 			totalSize += image.Size
@@ -99,6 +114,9 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 			return httperror.InternalServerError("Unable to retrieve Docker info", err)
 		}
 
+		if scoped && (info.ID == "" || info.ID != access.Domain.DaemonID || info.Swarm.NodeID != "") {
+			return httperror.Forbidden("Docker host identity changed", nil)
+		}
 		isSwarmManager := info.Swarm.ControlAvailable && info.Swarm.NodeID != ""
 
 		var services []swarm.Service
@@ -123,7 +141,11 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 		dockerID := docker.EngineID(info)
 
 		var volumes []*volume.Volume
-		if volumes, err = uac.FilterByResourceControl(volumesRes.Volumes, user, context.UserMemberships, func(item *volume.Volume) (*portainer.ResourceControl, error) {
+		if scoped {
+			volumes = slices.DeleteFunc(volumesRes.Volumes, func(v *volume.Volume) bool {
+				return v == nil || docker.IsManagedLogCollectorVolume(v.Name) || !access.Allows("volumes.view", portainer.AccessResource{Kind: "volume", ID: v.Name})
+			})
+		} else if volumes, err = uac.FilterByResourceControl(volumesRes.Volumes, user, context.UserMemberships, func(item *volume.Volume) (*portainer.ResourceControl, error) {
 			if item == nil {
 				return nil, errors.New("Found nil volume in volumes list")
 			}
@@ -137,7 +159,11 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 			return httperror.InternalServerError("Unable to retrieve Docker networks", err)
 		}
 
-		if networks, err = uac.FilterByResourceControl(networks, user, context.UserMemberships, uac.NetworkResourceControlGetter(tx, endpoint.ID), access); err != nil {
+		if scoped {
+			networks = slices.DeleteFunc(networks, func(n network.Summary) bool {
+				return !access.Allows("networks.view", portainer.AccessResource{Kind: "network", ID: n.ID})
+			})
+		} else if networks, err = uac.FilterByResourceControl(networks, user, context.UserMemberships, uac.NetworkResourceControlGetter(tx, endpoint.ID), access); err != nil {
 			return err
 		}
 
@@ -147,7 +173,17 @@ func (h *Handler) dashboard(w http.ResponseWriter, r *http.Request) *httperror.H
 		}
 
 		stackCount := 0
-		if environment.SecuritySettings.AllowStackManagementForRegularUsers || context.IsAdmin || access.EnvironmentAdmin() {
+		if scoped {
+			stacks, err := tx.Stack().ReadAll()
+			if err != nil {
+				return err
+			}
+			for i := range stacks {
+				if stacks[i].EndpointID == environment.ID && stacks[i].Type == portainer.DockerComposeStack && access.Allows("stacks.view", security.StackTarget(&stacks[i])) {
+					stackCount++
+				}
+			}
+		} else if environment.SecuritySettings.AllowStackManagementForRegularUsers || context.IsAdmin || access.EnvironmentAdmin() {
 			stacks, err := utils.GetDockerStacks(tx, context, environment.ID, containers, services)
 			if err != nil {
 				return httperror.InternalServerError("Unable to retrieve stacks", err)

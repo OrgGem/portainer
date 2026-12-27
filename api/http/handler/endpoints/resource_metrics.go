@@ -83,6 +83,10 @@ func (m metricsReader) readWithOpts(waitCtx context.Context, path string, target
 		if err != nil {
 			return nil, err
 		}
+		if _, ok := target.(*resourcemetrics.Inspect); ok {
+			// The raw body is consumed only by the bounded recorder below.
+			r = security.WithMetricsInspect(r)
+		}
 		r.URL = u
 		r.RequestURI = ""
 		r.Method = http.MethodGet

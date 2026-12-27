@@ -108,11 +108,30 @@ func (handler *Handler) userEffectiveAccess(w http.ResponseWriter, r *http.Reque
 		for i := range endpoints {
 			endpoint := &endpoints[i]
 			if user.Role == portainer.AdministratorRole {
-				entries = append(entries, EffectiveAccessEntry{EndpointID: endpoint.ID, EndpointName: endpoint.Name, RoleName: "Global administrator", ResourceScope: "All resources; global administrator bypasses Standalone role restrictions", AccessLocation: AccessLocationEnvironment})
+				entries = append(entries, EffectiveAccessEntry{EndpointID: endpoint.ID, EndpointName: endpoint.Name, RoleName: "Portainer administrator", ResourceScope: "All environments and resources", AccessLocation: AccessLocationEnvironment})
 				continue
 			}
 			group := groupsByID[endpoint.GroupID]
-			if authorization.SupportsStandaloneRoles(endpoint) && (authorization.HasStandalonePolicies(endpoint.UserAccessPolicies, endpoint.TeamAccessPolicies) || authorization.HasStandalonePolicies(group.UserAccessPolicies, group.TeamAccessPolicies)) {
+			if authorization.SupportsStandaloneRoles(endpoint) {
+				d, _, err := authorization.ReadAccessDomain(tx, endpoint.ID)
+				if err != nil {
+					return err
+				}
+				if d != nil && d.Mode == "enforced" {
+					role, decision := authorization.ResolveAccess(d, user.ID, authorization.TeamIDs(memberships))
+					if role != nil {
+						entry := EffectiveAccessEntry{EndpointID: endpoint.ID, EndpointName: endpoint.Name, RoleName: role.Name, RoleID: portainer.RoleID(role.ID), ResourceScope: role.Scope, AccessLocation: AccessLocationEnvironment}
+						source := decision.SelectedTeamID
+						if source == 0 && len(decision.Sources) > 0 {
+							source = decision.Sources[0]
+						}
+						if team, ok := teamsByID[source]; ok {
+							entry.TeamID, entry.TeamName = source, team.Name
+						}
+						entries = append(entries, entry)
+					}
+					continue
+				}
 				access := authorization.ResolveStandaloneAccess(authorization.ResolverInput{User: user, Endpoint: endpoint, EndpointGroup: group, UserMemberships: memberships})
 				if access != nil {
 					definition := authorization.StandaloneRoleDefinition(access.Role)
@@ -153,6 +172,8 @@ func (handler *Handler) userEffectiveAccess(w http.ResponseWriter, r *http.Reque
 							}
 							entry.Features = authorization.StandaloneFeatures
 						} else {
+							entry.RoleName = "Standard user (Legacy CE)"
+							entry.StandaloneRole = ""
 							entry.ResourceScope = "Legacy CE grant; configurable Standalone role restrictions do not apply. Assign an explicit Standalone role to configure access."
 						}
 						entries = append(entries, entry)

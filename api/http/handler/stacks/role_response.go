@@ -23,7 +23,9 @@ func (h *Handler) writeRoleStackResponse(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return httperror.InternalServerError("Unable to read access context", err)
 	}
-	if !ctx.IsAdmin && ctx.StandaloneRole != "" {
+	if ctx.Access != nil && ctx.Access.Domain != nil {
+		redactDomainStack(&copy, ctx.Access)
+	} else if !ctx.IsAdmin && ctx.StandaloneRole != "" {
 		p, err := authorization.ReadStandalonePolicy(h.DataStore, ctx.StandaloneRole)
 		if err != nil {
 			return httperror.InternalServerError("Unable to read role policy", err)
@@ -33,4 +35,27 @@ func (h *Handler) writeRoleStackResponse(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	return response.JSON(w, copy)
+}
+
+// Redact before expanding Git metadata. A caller with stack visibility alone
+// must not learn deploy variables, webhook credentials or legacy grants.
+func redactDomainStack(stack *portainer.Stack, access *authorization.StandaloneAccess) {
+	target := security.StackTarget(stack)
+	stack.ResourceControl = nil
+	stack.AutoUpdate = nil
+	if !access.Allows("config.view", target) {
+		stack.Configuration = nil
+		if !access.Allows("stacks.edit", target) {
+			stack.Env = nil
+		}
+	}
+	if !access.Allows("vault.view", target) {
+		stack.VaultMappings = nil
+	}
+	if !access.Allows("git.view", target) {
+		stack.WorkflowID = 0
+		stack.GitConfig = nil
+		stack.GitWatchPaths = nil
+		stack.GitReviewPolicy = nil
+	}
 }

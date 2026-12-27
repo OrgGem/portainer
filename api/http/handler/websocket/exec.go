@@ -2,10 +2,12 @@ package websocket
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
 	httperrors "github.com/portainer/portainer/api/http/errors"
+	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
 	"github.com/portainer/portainer/api/ws"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -83,6 +85,15 @@ func (handler *Handler) websocketExec(w http.ResponseWriter, r *http.Request) *h
 		return httperror.Forbidden("Permission denied to access container", httperrors.ErrResourceAccessDenied)
 	}
 
+	query := r.URL.Query()
+	query.Set("id", execID)
+	r.URL.RawQuery = query.Encode()
+
+	if user, err := security.RetrieveRestrictedRequestContext(r); err == nil && !user.IsAdmin && (endpoint.Type == portainer.DockerEnvironment || endpoint.Type == portainer.AgentOnDockerEnvironment) {
+		ctx, cancel := security.WatchStandaloneAccess(r.Context(), handler.DataStore, endpoint.ID, user.UserID, user.Access)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	params := &webSocketRequestParams{
 		endpoint: endpoint,
 		ID:       execID,
@@ -112,6 +123,8 @@ func (handler *Handler) handleExecRequest(w http.ResponseWriter, r *http.Request
 	}
 
 	defer logs.CloseAndLogErr(websocketConn)
+	stop := context.AfterFunc(r.Context(), func() { _ = websocketConn.Close() })
+	defer stop()
 
 	return hijackExecStartOperation(websocketConn, params.endpoint, params.ID)
 }

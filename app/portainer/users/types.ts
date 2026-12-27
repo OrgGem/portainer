@@ -24,6 +24,8 @@ export type User = {
   Id: UserId;
   Username: string;
   Role: Role;
+  StandaloneAccessModes?: Record<EnvironmentId, 'comparison' | 'enforced'>;
+  StandaloneAccessActions?: Record<EnvironmentId, string[]>;
   StandaloneEndpointRoles?: Record<EnvironmentId, StandaloneRole>;
   EndpointAuthorizations: {
     [endpointId: EnvironmentId]: AuthorizationMap;

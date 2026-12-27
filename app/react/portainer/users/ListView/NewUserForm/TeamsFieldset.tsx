@@ -28,7 +28,18 @@ export function TeamsFieldset() {
       {isPureAdmin && <AdminSwitch />}
 
       {!values.isAdmin && (
-        <TeamsField teams={teamsQuery.data} disabled={teamSync} />
+        <>
+          <TeamsField
+            teams={teamsQuery.data.filter((t) => !t.StandaloneAccessManaged)}
+            disabled={teamSync}
+          />
+          {teamsQuery.data.some((t) => t.StandaloneAccessManaged) && (
+            <p>
+              Teams with environment roles require membership review after user
+              creation.
+            </p>
+          )}
+        </>
       )}
 
       {teamSync && <TeamSyncMessage />}
@@ -58,12 +69,12 @@ function NoTeamSelected() {
     <div className="form-group">
       <div className="col-sm-12">
         <TextTip color="blue">
-          Note: non-administrator users who aren&apos;t in a team don&apos;t
-          have access to any environments by default. Head over to the{' '}
-          <Link to="portainer.endpoints" data-cy="env-link">
-            Environments view
-          </Link>{' '}
-          to manage their accesses.
+          Users have no default environment access. Manage group membership and
+          assignments in{' '}
+          <Link to="portainer.roles" data-cy="env-link">
+            Access control
+          </Link>
+          .
         </TextTip>
       </div>
     </div>

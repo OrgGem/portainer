@@ -33,6 +33,12 @@ type StackFileValidationConfig struct {
 }
 
 func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) error {
+	if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+		config.SecuritySettings = &portainer.EndpointSecuritySettings{}
+		access := *config.NetworkAccess
+		access.Project = config.StackName
+		config.NetworkAccess = &access
+	}
 	composeConfigDetails := composetypes.ConfigDetails{
 		ConfigFiles: []composetypes.ConfigFile{{Content: config.Content}},
 		Environment: config.Env,
@@ -94,6 +100,12 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 
 	if !config.SecuritySettings.AllowBindMountsForRegularUsers {
 		for volumeKey, volumeConfig := range composeConfig.Volumes {
+			if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+				if bool(volumeConfig.External) || config.StackName == "" || volumeConfig.Name != config.StackName+"_"+volumeKey ||
+					docker.IsManagedLogCollectorVolume(volumeConfig.Name) || (volumeConfig.Driver != "" && volumeConfig.Driver != "local") || len(volumeConfig.DriverOpts) > 0 {
+					return errors.New("scoped deployments can only use project-local volumes")
+				}
+			}
 			if docker.IsBindMount(docker.MountDescriptor{Driver: volumeConfig.Driver, DriverOpts: volumeConfig.DriverOpts}) {
 				return fmt.Errorf("volume %q: bind-mount disabled for non administrator users", volumeKey)
 			}
@@ -125,7 +137,27 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 		}
 	}
 
+	if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+		for key, n := range composeConfig.Networks {
+			if n.External {
+				continue
+			}
+			if n.Name != config.StackName+"_"+key || (n.Driver != "" && n.Driver != "bridge") || len(n.DriverOpts) > 0 {
+				return errors.New("only project-local bridge networks or authorized external networks are supported")
+			}
+		}
+	}
 	for _, service := range composeConfig.Services {
+		if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+			for _, mode := range []string{service.NetworkMode, service.Pid, service.Ipc, service.Uts, service.Cgroup} {
+				if mode == "host" || strings.HasPrefix(mode, "container:") {
+					return errors.New("host and external container namespaces are restricted")
+				}
+			}
+			if service.CgroupParent != "" || service.Runtime != "" || service.Build != nil {
+				return errors.New("custom runtimes, cgroups and image builds require an administrator")
+			}
+		}
 		if service.Provider != nil {
 			return fmt.Errorf("service %q: provider services are not supported", service.Name)
 		}

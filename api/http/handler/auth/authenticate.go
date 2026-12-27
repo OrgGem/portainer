@@ -11,6 +11,7 @@ import (
 	"github.com/portainer/portainer/api/http/middlewares"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/authorization"
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
@@ -201,28 +202,47 @@ func (handler *Handler) syncUserTeamsWithLDAPGroups(user *portainer.User, settin
 		return err
 	}
 
-	userMemberships, err := handler.DataStore.TeamMembership().TeamMembershipsByUserID(user.ID)
-	if err != nil {
-		return err
-	}
-
+	ids := []portainer.TeamID{}
 	for _, team := range teams {
-		if !teamExists(team.Name, userGroups) || teamMembershipExists(team.ID, userMemberships) {
-			continue
+		if teamExists(team.Name, userGroups) {
+			ids = append(ids, team.ID)
 		}
+	}
+	return handler.syncAccessMemberships(user.ID, "ldap", ids)
+}
 
-		membership := &portainer.TeamMembership{
-			UserID: user.ID,
-			TeamID: team.ID,
-			Role:   portainer.TeamMember,
-		}
-
-		if err := handler.DataStore.TeamMembership().Create(membership); err != nil {
+// Compare committed membership changes only. A pending approval has no
+// Kubernetes effect, and external calls must run outside the DB transaction.
+func (handler *Handler) syncAccessMemberships(user portainer.UserID, source string, ids []portainer.TeamID) error {
+	var changed []portainer.TeamID
+	err := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		before, err := tx.TeamMembership().TeamMembershipsByUserID(user)
+		if err != nil {
 			return err
 		}
+		if err := roleauth.SyncAccessMemberships(tx, user, source, ids); err != nil {
+			return err
+		}
+		after, err := tx.TeamMembership().TeamMembershipsByUserID(user)
+		if err != nil {
+			return err
+		}
+		for _, m := range before {
+			if !teamMembershipExists(m.TeamID, after) {
+				changed = append(changed, m.TeamID)
+			}
+		}
+		for _, m := range after {
+			if !teamMembershipExists(m.TeamID, before) {
+				changed = append(changed, m.TeamID)
+			}
+		}
+		return nil
+	})
+	if err == nil && len(changed) > 0 && handler.ReconcileMemberships != nil {
+		handler.ReconcileMemberships(user, changed...)
 	}
-
-	return nil
+	return err
 }
 
 func teamExists(teamName string, ldapGroups []string) bool {

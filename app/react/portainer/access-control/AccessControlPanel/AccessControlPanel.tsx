@@ -15,6 +15,7 @@ import { Button } from '@@/buttons';
 
 import { ResourceControlType, ResourceId } from '../types';
 import { ResourceControlViewModel } from '../models/ResourceControlViewModel';
+import { AccessSummary } from '../AccessSummary';
 
 import { AccessControlPanelDetails } from './AccessControlPanelDetails';
 import { AccessControlPanelForm } from './AccessControlPanelForm';
@@ -29,7 +30,23 @@ interface Props {
   resourceName?: string;
 }
 
-export function AccessControlPanel({
+export function AccessControlPanel(props: Props) {
+  const { user } = useCurrentUser();
+  const { environmentId, resourceType, resourceId } = props;
+  if (user.StandaloneAccessModes?.[environmentId] === 'enforced') {
+    return (
+      <AccessSummary
+        environmentId={environmentId}
+        resourceId={resourceId}
+        resourceType={resourceType}
+      />
+    );
+  }
+  // eslint-disable-next-line react/jsx-props-no-spreading
+  return <LegacyPanel {...props} />;
+}
+
+function LegacyPanel({
   resourceControl,
   resourceType,
   disableOwnershipChange,

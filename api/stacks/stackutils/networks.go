@@ -32,6 +32,8 @@ var systemNetworkDrivers = map[string]string{
 }
 
 type NetworkAccess struct {
+	DomainAccess     *authorization.StandaloneAccess
+	Project          string
 	EndpointID       portainer.EndpointID
 	UserID           portainer.UserID
 	UserTeamIDs      []portainer.TeamID
@@ -108,6 +110,15 @@ func (access *NetworkAccess) AuthorizeNetworks(ctx context.Context, dockerClient
 }
 
 func (access *NetworkAccess) canAccess(inspect network.Inspect) bool {
+	if access.DomainAccess != nil {
+		if inspect.Driver == "host" || inspect.Ingress {
+			return false
+		}
+		if access.Project != "" && inspect.Labels[consts.ComposeStackNameLabel] == access.Project {
+			return true
+		}
+		return access.DomainAccess.Allows("networks.view", portainer.AccessResource{Kind: "network", ID: inspect.ID})
+	}
 	if access.Unrestricted || IsSystemNetwork(inspect.Name, inspect.Driver, inspect.Ingress) {
 		return true
 	}

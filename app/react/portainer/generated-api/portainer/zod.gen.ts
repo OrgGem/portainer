@@ -1606,6 +1606,85 @@ export const zPortainerApiKey = z.object({
   userId: z.int().optional(),
 });
 
+export const zPortainerAccessDecision = z.object({
+  Reason: z.string().optional(),
+  Revision: z.int().optional(),
+  RoleID: z.int().optional(),
+  RoleName: z.string().optional(),
+  SelectedTeamID: z.int().optional(),
+  Sources: z.array(z.int()).optional(),
+  Status: z.string().optional(),
+});
+
+export const zPortainerAccessEvent = z.object({
+  Action: z.string().optional(),
+  ActorID: z.int().optional(),
+  After: z.string().optional(),
+  At: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Before: z.string().optional(),
+  EndpointID: z.int().optional(),
+  Reason: z.string().optional(),
+  Revision: z.int().optional(),
+});
+
+export const zPortainerAccessFeature = z.object({
+  AdminOnly: z.boolean().optional(),
+  Group: z.string().optional(),
+  ID: z.string().optional(),
+  Name: z.string().optional(),
+  Requires: z.array(z.string()).optional(),
+});
+
+export const zPortainerAccessMember = z.object({
+  Source: z.string().optional(),
+  TeamID: z.int().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zPortainerAccessResource = z.object({
+  EndpointID: z.int().optional(),
+  ID: z.string().optional(),
+  Kind: z.string().optional(),
+  Permissions: z.array(z.string()).optional(),
+  Service: z.string().optional(),
+});
+
+export const zPortainerAccessRole = z.object({
+  Description: z.string().optional(),
+  Enabled: z.boolean().optional(),
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+  Permissions: z.array(z.string()).optional(),
+  Resources: z.array(zPortainerAccessResource).optional(),
+  Scope: z.string().optional(),
+  Version: z.int().optional(),
+});
+
+export const zPortainerAccessSelection = z.object({
+  Pending: z.boolean().optional(),
+  RoleID: z.int().optional(),
+  TeamID: z.int().optional(),
+});
+
+export const zPortainerAccessDomain = z.object({
+  Assignments: z.record(z.string(), z.int()).optional(),
+  DaemonID: z.string().optional(),
+  Endpoints: z.array(z.int()).optional(),
+  ID: z.int().optional(),
+  Mode: z.string().optional(),
+  Roles: z.array(zPortainerAccessRole).optional(),
+  Selections: z.record(z.string(), zPortainerAccessSelection).optional(),
+  Snapshot: z.string().optional(),
+});
+
 export const zPortainerAppearanceBranding = z.object({
   FaviconURL: z.string().optional(),
   Name: z.string().optional(),
@@ -2432,6 +2511,7 @@ export const zPortainerTeam = z.object({
   DenyPortainerAccess: z.boolean().optional(),
   Id: z.int().optional(),
   Name: z.string().optional(),
+  StandaloneAccessManaged: z.boolean().optional(),
 });
 
 export const zPortainerTeamAccessPolicies = z.record(
@@ -2769,6 +2849,8 @@ export const zPortainerUserThemeSettings = z.object({
 export const zPortainerUser = z.object({
   Id: z.int(),
   Role: zPortainerUserRole,
+  StandaloneAccessActions: z.record(z.string(), z.array(z.string())).optional(),
+  StandaloneAccessModes: z.record(z.string(), z.string()).optional(),
   StandaloneEndpointRoles: z
     .record(z.string(), zPortainerStandaloneRole)
     .optional(),
@@ -3111,6 +3193,136 @@ export const zPortainerEdgeGroup = z.object({
   Name: z.string().optional(),
   PartialMatch: z.boolean().optional(),
   TagIds: z.array(z.int()).optional(),
+});
+
+export const zRolesAccount = z.object({
+  Admin: z.boolean().optional(),
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+});
+
+export const zRolesAssignment = z.object({
+  EndpointID: z.int().optional(),
+  RoleID: z.int().optional(),
+  TeamID: z.int().optional(),
+});
+
+export const zRolesAutomation = z.object({
+  EndpointID: z.int().optional(),
+  Impact: z.string().optional(),
+  Kind: z.string().optional(),
+  Name: z.string().optional(),
+  StackID: z.int().optional(),
+});
+
+export const zRolesCheckRequest = z.object({
+  Action: z.string().optional(),
+  EndpointID: z.int().optional(),
+  Target: zPortainerAccessResource.optional(),
+  UserID: z.int().optional(),
+});
+
+export const zRolesDifference = z.object({
+  After: z.string().optional(),
+  Before: z.string().optional(),
+  EndpointID: z.int().optional(),
+  Reason: z.string().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zRolesEnvironment = z.object({
+  DaemonID: z.string().optional(),
+  DomainID: z.int().optional(),
+  GroupID: z.int().optional(),
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+});
+
+export const zRolesGroup = z.object({
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+});
+
+export const zRolesLegacyGrant = z.object({
+  EndpointID: z.int().optional(),
+  Explicit: z.boolean().optional(),
+  Role: z.string().optional(),
+});
+
+export const zRolesCheckResponse = z.object({
+  Decision: zPortainerAccessDecision.optional(),
+  Legacy: z.array(zRolesLegacyGrant).optional(),
+  Mode: z.string().optional(),
+});
+
+export const zRolesPreview = z.object({
+  Automation: z.array(zRolesAutomation).optional(),
+  Changes: z.array(zRolesDifference).optional(),
+  Domain: zPortainerAccessDomain.optional(),
+  RequiresAcknowledgement: z.boolean().optional(),
+  Revision: z.int().optional(),
+  Token: z.string().optional(),
+  Warnings: z.array(z.string()).optional(),
+});
+
+export const zRolesSelection = z.object({
+  EndpointID: z.int().optional(),
+  TeamID: z.int().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zRolesChange = z.object({
+  Acknowledge: z.boolean().optional(),
+  Action: z
+    .enum([
+      'role.create',
+      'role.update',
+      'role.delete',
+      'assign',
+      'select',
+      'member.add',
+      'member.remove',
+      'member.reject',
+      'compare',
+      'enforce',
+      'rollback',
+      'link',
+      'discard',
+    ])
+    .optional(),
+  Assignments: z.array(zRolesAssignment).optional(),
+  EndpointID: z.int().optional(),
+  Reason: z.string().optional(),
+  Revision: z.int().optional(),
+  Role: zPortainerAccessRole.optional(),
+  RoleID: z.int().optional(),
+  Selections: z.array(zRolesSelection).optional(),
+  TeamID: z.int().optional(),
+  Token: z.string().optional(),
+  UserID: z.int().optional(),
+});
+
+export const zRolesWorkload = z.object({
+  EndpointID: z.int().optional(),
+  ID: z.int().optional(),
+  Name: z.string().optional(),
+});
+
+export const zRolesMatrix = z.object({
+  Decisions: z
+    .record(z.string(), z.record(z.string(), zPortainerAccessDecision))
+    .optional(),
+  Domains: z.array(zPortainerAccessDomain).optional(),
+  Environments: z.array(zRolesEnvironment).optional(),
+  External: z.array(zPortainerAccessMember).optional(),
+  Features: z.array(zPortainerAccessFeature).optional(),
+  Members: z.array(zPortainerAccessMember).optional(),
+  Pending: z.array(zPortainerAccessMember).optional(),
+  Revision: z.int().optional(),
+  Stacks: z.array(zRolesWorkload).optional(),
+  Teams: z.array(zRolesGroup).optional(),
+  Templates: z.array(zPortainerAccessRole).optional(),
+  Users: z.array(zRolesAccount).optional(),
 });
 
 export const zRuntimeoptionsMount = z.object({
@@ -6374,6 +6586,8 @@ export const zKubernetesK8sDeploymentWriteRequest2 =
 
 export const zCredentialsPayload2 = zCredentialsPayload;
 
+export const zRolesChange2 = zRolesChange;
+
 /**
  * Ingress controllers
  */
@@ -9244,6 +9458,129 @@ export const zRestoreHeaders = z.object({
  * Success
  */
 export const zRoleListResponse = z.array(zPortainerRole);
+
+/**
+ * Request
+ */
+export const zRoleAccessApplyBody = zRolesChange2;
+
+/**
+ * OK
+ */
+export const zRoleAccessApplyResponse = zRolesPreview;
+
+/**
+ * OK
+ */
+export const zRoleAssignmentsResponse = zRolesMatrix;
+
+/**
+ * Request
+ */
+export const zRoleCheckBody = zRolesCheckRequest;
+
+/**
+ * OK
+ */
+export const zRoleCheckResponse = zRolesCheckResponse;
+
+export const zRoleEnvironmentPath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zRoleEnvironmentResponse = zPortainerAccessDomain;
+
+/**
+ * Request
+ */
+export const zRoleCreateRoleBody = zRolesChange2;
+
+export const zRoleCreateRolePath = z.object({
+  id: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zRoleCreateRoleResponse = zRolesPreview;
+
+/**
+ * Request
+ */
+export const zRoleDeleteRoleBody = zRolesChange2;
+
+export const zRoleDeleteRolePath = z.object({
+  id: z.int(),
+  roleId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zRoleDeleteRoleResponse = zRolesPreview;
+
+/**
+ * Request
+ */
+export const zRoleUpdateRoleBody = zRolesChange2;
+
+export const zRoleUpdateRolePath = z.object({
+  id: z.int(),
+  roleId: z.int(),
+});
+
+/**
+ * OK
+ */
+export const zRoleUpdateRoleResponse = zRolesPreview;
+
+/**
+ * OK
+ */
+export const zRoleHistoryResponse = z.array(zPortainerAccessEvent);
+
+/**
+ * Request
+ */
+export const zRoleMigrationApplyBody = zRolesChange2;
+
+/**
+ * OK
+ */
+export const zRoleMigrationApplyResponse = zRolesPreview;
+
+/**
+ * Request
+ */
+export const zRoleMigrationPreviewBody = zRolesChange2;
+
+/**
+ * OK
+ */
+export const zRoleMigrationPreviewResponse = zRolesPreview;
+
+/**
+ * Request
+ */
+export const zRoleMigrationRollbackBody = zRolesChange2;
+
+/**
+ * OK
+ */
+export const zRoleMigrationRollbackResponse = zRolesPreview;
+
+/**
+ * Request
+ */
+export const zRoleAccessPreviewBody = zRolesChange2;
+
+/**
+ * OK
+ */
+export const zRoleAccessPreviewResponse = zRolesPreview;
 
 /**
  * Success

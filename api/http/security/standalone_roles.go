@@ -34,7 +34,9 @@ func UserHasStandaloneRole(store dataservices.DataStoreTx, userID portainer.User
 		if err != nil {
 			return false, err
 		}
-		if access != nil && access.Explicit {
+		// Enrolling an unrelated host must not remove legacy ownership
+		// controls from every other user of this Portainer instance.
+		if access != nil && access.Explicit && (access.Domain == nil || len(access.Decision.Sources) > 0) {
 			return true, nil
 		}
 	}
@@ -62,31 +64,50 @@ func EndpointStandaloneAccess(r *http.Request, store dataservices.DataStoreTx, e
 // CheckStandaloneEndpointRole is separate from resource ownership and stack
 // action checks. Passing one layer never grants an exemption from the others.
 func CheckStandaloneEndpointRole(r *http.Request, store dataservices.DataStoreTx, endpoint *portainer.Endpoint, dockerProxy bool) error {
+	_, err := CheckStandaloneEndpointAccess(r, store, endpoint, dockerProxy)
+	return err
+}
+
+// CheckStandaloneEndpointAccess returns the exact same decision used by the
+// endpoint gate so the proxy cannot switch policy modes midway through a call.
+func CheckStandaloneEndpointAccess(r *http.Request, store dataservices.DataStoreTx, endpoint *portainer.Endpoint, dockerProxy bool) (*authorization.StandaloneAccess, error) {
 	token, err := RetrieveTokenData(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if token.Role == portainer.AdministratorRole {
-		return nil
+		return nil, nil
 	}
 	access, err := EndpointStandaloneAccess(r, store, endpoint)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if ctx, err := RetrieveRestrictedRequestContext(r); !dockerProxy && err == nil {
+		ctx.RoleEndpointID, ctx.StandaloneRole, ctx.Access = 0, "", nil
+	}
+	if access != nil && access.Domain != nil {
+		if !allowsDomainRequest(r, access, endpoint.ID, dockerProxy) {
+			return nil, ErrStandaloneRoleDenied
+		}
+		if ctx, err := RetrieveRestrictedRequestContext(r); !dockerProxy && err == nil {
+			ctx.RoleEndpointID, ctx.StandaloneRole, ctx.Access = endpoint.ID, access.Role, access
+		}
+		return access, nil
 	}
 	if access == nil || !access.Explicit {
-		return nil
+		return access, nil
 	}
 	policy, err := authorization.ReadStandalonePolicy(store, access.Role)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !StandalonePolicyAllowsRequest(policy, access.Role, r, dockerProxy, endpoint.Type) {
-		return ErrStandaloneRoleDenied
+		return nil, ErrStandaloneRoleDenied
 	}
-	if ctx, err := RetrieveRestrictedRequestContext(r); err == nil {
+	if ctx, err := RetrieveRestrictedRequestContext(r); !dockerProxy && err == nil {
 		ctx.RoleEndpointID, ctx.StandaloneRole = endpoint.ID, access.Role
 	}
-	return nil
+	return access, nil
 }
 
 // The UI reads the agent API version from GET /ping after the Docker checks.

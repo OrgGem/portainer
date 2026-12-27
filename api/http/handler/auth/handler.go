@@ -19,6 +19,7 @@ import (
 
 // Handler is the HTTP handler used to handle authentication operations.
 type Handler struct {
+	ReconcileMemberships func(portainer.UserID, ...portainer.TeamID)
 	*mux.Router
 	DataStore                   dataservices.DataStore
 	CryptoService               portainer.CryptoService

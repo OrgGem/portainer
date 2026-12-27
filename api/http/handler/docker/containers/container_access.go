@@ -38,7 +38,7 @@ func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *po
 		return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to inspect the container", err)
 	}
 
-	if !securityContext.IsAdmin && r.Method != http.MethodGet {
+	if !securityContext.IsAdmin && (r.Method != http.MethodGet || securityContext.Access != nil && securityContext.Access.Domain != nil) {
 		if denied := handler.checkInfrastructureAccess(endpoint.ID, inspect); denied != nil {
 			return dockercontainer.InspectResponse{}, denied
 		}
@@ -54,6 +54,13 @@ func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *po
 			access, err := roleauth.StandaloneAccessForUser(tx, securityContext.UserID, endpoint)
 			if err != nil {
 				return err
+			}
+			if access != nil && access.Domain != nil {
+				scope, err := security.NewWorkloadScope(tx, access)
+				if err != nil || r.Method != http.MethodGet || !access.Allows("containers.inspect", scope.Container(inspect.ID, labels)) {
+					return httperror.Forbidden(deniedMessage, security.ErrStandaloneRoleDenied)
+				}
+				return nil
 			}
 			if access != nil && access.Explicit {
 				if !roleauth.SupportsStandaloneRoles(endpoint) {

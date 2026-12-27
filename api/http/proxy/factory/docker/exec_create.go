@@ -61,7 +61,7 @@ func (transport *Transport) canExecPrivileged(request *http.Request) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	if access != nil && access.Role == portainer.StandaloneOperator {
+	if access != nil && (access.Domain != nil || access.Role == portainer.StandaloneOperator) {
 		return false, nil
 	}
 	if access.EnvironmentAdmin() {

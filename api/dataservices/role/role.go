@@ -15,6 +15,9 @@ type Service struct {
 
 // NewService creates a new instance of a service.
 func NewService(connection portainer.Connection) (*Service, error) {
+	if err := connection.SetServiceName(accessBucket); err != nil {
+		return nil, err
+	}
 	err := connection.SetServiceName(BucketName)
 	if err != nil {
 		return nil, err
@@ -47,4 +50,16 @@ func (service *Service) Create(role *portainer.Role) error {
 			return int(role.ID), role
 		},
 	)
+}
+
+const accessBucket = "standaloneAccess"
+
+func (service *Service) ReadAccessRecord(key string, out any) error {
+	return service.Connection.GetObject(accessBucket, []byte(key), out)
+}
+func (service *Service) WriteAccessRecord(key string, value any) error {
+	return service.Connection.UpdateObject(accessBucket, []byte(key), value)
+}
+func (s *Service) DeleteAccessRecord(key string) error {
+	return s.Connection.DeleteObject(accessBucket, []byte(key))
 }

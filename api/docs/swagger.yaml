@@ -4253,6 +4253,96 @@ definitions:
         example: 1
         type: integer
     type: object
+  portainer.AccessDecision:
+    properties:
+      Reason:
+        type: string
+      Revision:
+        type: integer
+      RoleID:
+        type: integer
+      RoleName:
+        type: string
+      SelectedTeamID:
+        type: integer
+      Sources:
+        items:
+          type: integer
+        type: array
+      Status:
+        type: string
+    type: object
+  portainer.AccessDomain:
+    properties:
+      Assignments:
+        additionalProperties:
+          type: integer
+        type: object
+      DaemonID:
+        type: string
+      Endpoints:
+        items:
+          type: integer
+        type: array
+      ID:
+        type: integer
+      Mode:
+        type: string
+      Roles:
+        items:
+          $ref: '#/definitions/portainer.AccessRole'
+        type: array
+      Selections:
+        additionalProperties:
+          $ref: '#/definitions/portainer.AccessSelection'
+        type: object
+      Snapshot:
+        type: string
+    type: object
+  portainer.AccessEvent:
+    properties:
+      Action:
+        type: string
+      ActorID:
+        type: integer
+      After:
+        type: string
+      At:
+        format: int64
+        type: integer
+      Before:
+        type: string
+      EndpointID:
+        type: integer
+      Reason:
+        type: string
+      Revision:
+        type: integer
+    type: object
+  portainer.AccessFeature:
+    properties:
+      AdminOnly:
+        type: boolean
+      Group:
+        type: string
+      ID:
+        type: string
+      Name:
+        type: string
+      Requires:
+        items:
+          type: string
+        type: array
+    type: object
+  portainer.AccessMember:
+    properties:
+      Source:
+        type: string
+      TeamID:
+        type: integer
+      UserID:
+        type: integer
+    type: object
   portainer.AccessPolicy:
     properties:
       Namespaces:
@@ -4270,6 +4360,55 @@ definitions:
         $ref: '#/definitions/portainer.StandaloneRole'
     required:
     - RoleId
+    type: object
+  portainer.AccessResource:
+    properties:
+      EndpointID:
+        type: integer
+      ID:
+        type: string
+      Kind:
+        type: string
+      Permissions:
+        description: Nil inherits role permissions. An explicit empty slice grants
+          nothing.
+        items:
+          type: string
+        type: array
+      Service:
+        type: string
+    type: object
+  portainer.AccessRole:
+    properties:
+      Description:
+        type: string
+      Enabled:
+        type: boolean
+      ID:
+        type: integer
+      Name:
+        type: string
+      Permissions:
+        items:
+          type: string
+        type: array
+      Resources:
+        items:
+          $ref: '#/definitions/portainer.AccessResource'
+        type: array
+      Scope:
+        type: string
+      Version:
+        type: integer
+    type: object
+  portainer.AccessSelection:
+    properties:
+      Pending:
+        type: boolean
+      RoleID:
+        type: integer
+      TeamID:
+        type: integer
     type: object
   portainer.AppearanceBranding:
     properties:
@@ -6552,6 +6691,8 @@ definitions:
         description: Team name
         example: developers
         type: string
+      StandaloneAccessManaged:
+        type: boolean
     type: object
   portainer.TeamAccessPolicies:
     additionalProperties:
@@ -6818,6 +6959,16 @@ definitions:
         - $ref: '#/definitions/portainer.UserRole'
         description: User role (1 for administrator account and 2 for regular account)
         example: 1
+      StandaloneAccessActions:
+        additionalProperties:
+          items:
+            type: string
+          type: array
+        type: object
+      StandaloneAccessModes:
+        additionalProperties:
+          type: string
+        type: object
       StandaloneEndpointRoles:
         additionalProperties:
           $ref: '#/definitions/portainer.StandaloneRole'
@@ -7608,6 +7759,240 @@ definitions:
     - state
     type: object
   roar.Roar-portainer_EndpointID:
+    type: object
+  roles.account:
+    properties:
+      Admin:
+        type: boolean
+      ID:
+        type: integer
+      Name:
+        type: string
+    type: object
+  roles.assignment:
+    properties:
+      EndpointID:
+        type: integer
+      RoleID:
+        type: integer
+      TeamID:
+        type: integer
+    type: object
+  roles.automation:
+    properties:
+      EndpointID:
+        type: integer
+      Impact:
+        type: string
+      Kind:
+        type: string
+      Name:
+        type: string
+      StackID:
+        type: integer
+    type: object
+  roles.change:
+    properties:
+      Acknowledge:
+        type: boolean
+      Action:
+        description: Preview first, then repeat the same request with its token and
+          acknowledgement.
+        enum:
+        - role.create
+        - role.update
+        - role.delete
+        - assign
+        - select
+        - member.add
+        - member.remove
+        - member.reject
+        - compare
+        - enforce
+        - rollback
+        - link
+        - discard
+        type: string
+      Assignments:
+        items:
+          $ref: '#/definitions/roles.assignment'
+        type: array
+      EndpointID:
+        type: integer
+      Reason:
+        type: string
+      Revision:
+        type: integer
+      Role:
+        $ref: '#/definitions/portainer.AccessRole'
+      RoleID:
+        type: integer
+      Selections:
+        items:
+          $ref: '#/definitions/roles.selection'
+        type: array
+      TeamID:
+        type: integer
+      Token:
+        type: string
+      UserID:
+        type: integer
+    type: object
+  roles.checkRequest:
+    properties:
+      Action:
+        type: string
+      EndpointID:
+        type: integer
+      Target:
+        $ref: '#/definitions/portainer.AccessResource'
+      UserID:
+        type: integer
+    type: object
+  roles.checkResponse:
+    properties:
+      Decision:
+        $ref: '#/definitions/portainer.AccessDecision'
+      Legacy:
+        items:
+          $ref: '#/definitions/roles.legacyGrant'
+        type: array
+      Mode:
+        type: string
+    type: object
+  roles.difference:
+    properties:
+      After:
+        type: string
+      Before:
+        type: string
+      EndpointID:
+        type: integer
+      Reason:
+        type: string
+      UserID:
+        type: integer
+    type: object
+  roles.environment:
+    properties:
+      DaemonID:
+        type: string
+      DomainID:
+        type: integer
+      GroupID:
+        type: integer
+      ID:
+        type: integer
+      Name:
+        type: string
+    type: object
+  roles.group:
+    properties:
+      ID:
+        type: integer
+      Name:
+        type: string
+    type: object
+  roles.legacyGrant:
+    properties:
+      EndpointID:
+        type: integer
+      Explicit:
+        type: boolean
+      Role:
+        type: string
+    type: object
+  roles.matrix:
+    properties:
+      Decisions:
+        additionalProperties:
+          additionalProperties:
+            $ref: '#/definitions/portainer.AccessDecision'
+          type: object
+        type: object
+      Domains:
+        items:
+          $ref: '#/definitions/portainer.AccessDomain'
+        type: array
+      Environments:
+        items:
+          $ref: '#/definitions/roles.environment'
+        type: array
+      External:
+        items:
+          $ref: '#/definitions/portainer.AccessMember'
+        type: array
+      Features:
+        items:
+          $ref: '#/definitions/portainer.AccessFeature'
+        type: array
+      Members:
+        items:
+          $ref: '#/definitions/portainer.AccessMember'
+        type: array
+      Pending:
+        items:
+          $ref: '#/definitions/portainer.AccessMember'
+        type: array
+      Revision:
+        type: integer
+      Stacks:
+        items:
+          $ref: '#/definitions/roles.workload'
+        type: array
+      Teams:
+        items:
+          $ref: '#/definitions/roles.group'
+        type: array
+      Templates:
+        items:
+          $ref: '#/definitions/portainer.AccessRole'
+        type: array
+      Users:
+        items:
+          $ref: '#/definitions/roles.account'
+        type: array
+    type: object
+  roles.preview:
+    properties:
+      Automation:
+        items:
+          $ref: '#/definitions/roles.automation'
+        type: array
+      Changes:
+        items:
+          $ref: '#/definitions/roles.difference'
+        type: array
+      Domain:
+        $ref: '#/definitions/portainer.AccessDomain'
+      RequiresAcknowledgement:
+        type: boolean
+      Revision:
+        type: integer
+      Token:
+        type: string
+      Warnings:
+        items:
+          type: string
+        type: array
+    type: object
+  roles.selection:
+    properties:
+      EndpointID:
+        type: integer
+      TeamID:
+        type: integer
+      UserID:
+        type: integer
+    type: object
+  roles.workload:
+    properties:
+      EndpointID:
+        type: integer
+      ID:
+        type: integer
+      Name:
+        type: string
     type: object
   runtimeoptions.Mount:
     properties:
@@ -27236,6 +27621,338 @@ paths:
       summary: List roles
       tags:
       - roles
+  /roles/apply:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleAccessApply
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Apply a reviewed change atomically
+      tags:
+      - roles
+  /roles/assignments:
+    get:
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleAssignments
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.matrix'
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read the group and environment access matrix
+      tags:
+      - roles
+  /roles/check:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleCheck
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.checkRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.checkResponse'
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Evaluate an action for a user in an access domain
+      tags:
+      - roles
+  /roles/environments/{id}:
+    get:
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleEnvironment
+      parameters:
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/portainer.AccessDomain'
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read the access domain of an environment
+      tags:
+      - roles
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleCreateRole
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Create a reviewed environment role
+      tags:
+      - roles
+  /roles/environments/{id}/{roleId}:
+    delete:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleDeleteRole
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Role identifier
+        in: path
+        name: roleId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Delete a reviewed unassigned environment role
+      tags:
+      - roles
+    put:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleUpdateRole
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Role identifier
+        in: path
+        name: roleId
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Update a reviewed environment role
+      tags:
+      - roles
+  /roles/history:
+    get:
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleHistory
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/portainer.AccessEvent'
+            type: array
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Read the latest access change records
+      tags:
+      - roles
+  /roles/migrations/apply:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleMigrationApply
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Start comparison or enforce a reviewed domain
+      tags:
+      - roles
+  /roles/migrations/preview:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleMigrationPreview
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Compare current access, role assignments and automation
+      tags:
+      - roles
+  /roles/migrations/rollback:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleMigrationRollback
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Return to legacy access if the snapshot is unchanged
+      tags:
+      - roles
+  /roles/preview:
+    post:
+      consumes:
+      - application/json
+      description: Access is restricted to Portainer administrators.
+      operationId: RoleAccessPreview
+      parameters:
+      - description: Request
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/roles.change'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/roles.preview'
+        "409":
+          description: Review the latest revision
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Preview a group, role or migration change
+      tags:
+      - roles
   /settings:
     get:
       description: |-
@@ -28290,9 +29007,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Global administrators only. From is inclusive and Until is exclusive.
-        For mappings without a saved timestamp, results cover the intersecting UTC
-        hour partitions.
+      description: Requires administrator or scoped archive search rights. From is
+        inclusive and Until is exclusive. For mappings without a saved timestamp,
+        results cover the intersecting UTC hour partitions.
       operationId: LogArchive
       parameters:
       - description: Docker environment ID

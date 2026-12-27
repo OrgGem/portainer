@@ -13,7 +13,7 @@ export const standaloneRoles: Array<{
 }> = [
   {
     value: 'environment-admin',
-    label: 'Environment administrator',
+    label: 'Environment manager (legacy)',
     id: 1,
     description:
       'Manage environment resources. Global settings, host administration and ownership remain administrator-only.',

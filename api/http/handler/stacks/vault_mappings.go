@@ -42,7 +42,7 @@ func (h *Handler) stackVaultGet(w http.ResponseWriter, r *http.Request) *httperr
 		return herr
 	}
 	result := vaultStackResponse{Configuration: vaultConfiguration(stack), Services: []string{}, CanEdit: security.ScopedEnvironmentAdmin(ctx, endpoint.ID), InjectionSupported: vaultinject.SupportedEndpoint(endpoint)}
-	if !ctx.IsAdmin && ctx.StandaloneRole != "" {
+	if !ctx.IsAdmin && ctx.StandaloneRole != "" && ctx.Access == nil {
 		policy, err := authorization.ReadStandalonePolicy(h.DataStore, ctx.StandaloneRole)
 		if err != nil {
 			return httperror.InternalServerError("Unable to read role policy", err)
@@ -262,7 +262,11 @@ func (h *Handler) vaultInventory(w http.ResponseWriter, r *http.Request) *httper
 			continue
 		}
 		control := authorization.GetResourceControlByResourceIDAndType(stackutils.ResourceControlID(stack.EndpointID, stack.Name), portainer.StackResourceControl, controls)
-		if !ctx.IsAdmin && !authorization.StandaloneResourceAccess(accesses[endpoint.ID], ctx.UserID, authorization.TeamIDs(memberships), control) {
+		if access := accesses[endpoint.ID]; !ctx.IsAdmin && access != nil && access.Domain != nil {
+			if !access.Allows("stacks.view", security.StackTarget(&stack)) || !access.Allows("vault.view", security.StackTarget(&stack)) {
+				continue
+			}
+		} else if !ctx.IsAdmin && !authorization.StandaloneResourceAccess(accesses[endpoint.ID], ctx.UserID, authorization.TeamIDs(memberships), control) {
 			continue
 		}
 		for _, mapping := range stack.VaultMappings.Mappings {
