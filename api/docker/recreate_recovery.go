@@ -153,14 +153,11 @@ func (op *recreateOperation) complete(ctx context.Context) (*container.InspectRe
 		}
 	}
 	if !removed {
-		// Only grant the narrow cleanup hold when both outcomes are known.
-		const reason = "previous container is stopped but removal failed"
-		if item.State != nil && item.State.Running && !item.State.Paused && !item.State.Restarting && !item.State.Dead {
-			op.admission.MarkCleanupPending(op.newID, reason)
-		} else {
-			op.admission.MarkRecoveryPending(op.newID, reason)
-		}
-		log.Warn().Str("original", op.original.ID).Str("replacement", op.newID).Msg(reason)
+		// Start and the stopped predecessor are confirmed here. The replacement
+		// may still be restarting: the recovery check grants the narrow hold
+		// only once it observes both outcomes.
+		op.admission.MarkCleanupPending(op.newID, "previous container is stopped but removal failed")
+		log.Warn().Str("original", op.original.ID).Str("replacement", op.newID).Msg("previous container is stopped but removal failed")
 	}
 	return &item, nil
 }
@@ -326,7 +323,7 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 			select {
 			case <-repair.Done():
 				return old, op.pending("cannot restore the previous container name")
-			case <-time.After(125 * time.Millisecond << (attempt - 1)):
+			case <-time.After(400 * time.Millisecond << (attempt - 1)):
 			}
 			if op.creationID != "" && op.newID == "" {
 				if err := op.releaseReplacement(repair); err != nil {

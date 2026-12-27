@@ -64,6 +64,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		{"start rejected and cleanup timeout", restored},
 		{"both IDs running after timeout", pending},
 		{"old removal failed stopped", replaced},
+		{"old removal failed stopped while replacement restarts", replaced},
 		{"old removal failed running", pending},
 		{"old restart timeout accepted", restored},
 		{"policy changed before Start", restored},
@@ -131,6 +132,11 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						fail(503)
 					case tc.step == "start timeout wrong ID":
 						inspect("another", "/job-0", false)
+					case tc.step == "old removal failed stopped while replacement restarts":
+						_ = json.NewEncoder(w).Encode(container.InspectResponse{
+							ContainerJSONBase: &container.ContainerJSONBase{ID: "new", Name: "/job-0", State: &container.State{Running: true, Restarting: true}},
+							Config:            &container.Config{},
+						})
 					default:
 						inspect("new", "/job-0", newRunning)
 					}
@@ -244,7 +250,8 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
 			srv.Close()
-			if tc.outcome == pending || tc.step == "old removal failed stopped" {
+			cleanup := strings.HasPrefix(tc.step, "old removal failed stopped")
+			if tc.outcome == pending || cleanup {
 				record, ok := runtimepolicy.RecoveryRecords(daemon)["old"]
 				require.True(t, ok)
 				require.Equal(t, "job-0", record.Name)
@@ -252,6 +259,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				if newStarts > 0 {
 					require.Equal(t, "new", record.ReplacementID)
 				}
+				require.Equal(t, cleanup, record.CleanupPending)
 			}
 			var confirmed *docker.RecreateHandoffError
 			require.Equal(t, tc.outcome == handoff, errors.As(err, &confirmed))
