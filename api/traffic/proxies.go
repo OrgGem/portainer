@@ -68,6 +68,9 @@ var (
 	proxyIDPattern    = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 	hostHeaderPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*(:[0-9]{1,5})?$`)
 	awsIPv6IMDS       = netip.MustParseAddr("fd00:ec2::254")
+	// inet_aton forms such as 2852039166, 0xa9fea9fe or 169.254.43518 resolve
+	// to IPv4 addresses that the address checks would never see.
+	numericHostPattern = regexp.MustCompile(`^(0x[0-9a-f]*|[0-9]+)(\.(0x[0-9a-f]*|[0-9]+)){0,3}\.?$`)
 )
 
 func (g Gateway) EffectiveNetworkMode() string {
@@ -169,6 +172,18 @@ func isValidHostBindAddr(raw string) bool {
 
 func addressesOverlap(a, b string) bool {
 	return a == b || a == "0.0.0.0" || b == "0.0.0.0"
+}
+
+// defaultUpstreamVerify makes a new rule verify the upstream certificate unless
+// "none" is chosen explicitly. Saved revisions keep rendering as before.
+func defaultUpstreamVerify(rules []ProxyRoute) {
+	for i := range rules {
+		for j := range rules[i].Targets {
+			if t := &rules[i].Targets[j]; t.SSL && t.Verify == "" {
+				t.Verify = "required"
+			}
+		}
+	}
 }
 
 func isIPLiteral(host string) bool {
@@ -417,7 +432,7 @@ func validateProxies(rev Revision) error {
 				}
 			} else {
 				lower := strings.ToLower(addr)
-				if len(lower) > 253 || !domain.MatchString(lower) {
+				if len(lower) > 253 || !domain.MatchString(lower) || numericHostPattern.MatchString(lower) {
 					return errors.New("enter a valid outbound IP address or hostname")
 				}
 			}
