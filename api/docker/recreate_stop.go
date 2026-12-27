@@ -33,13 +33,15 @@ func (op *recreateOperation) beforeStop(ctx context.Context) error {
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	current, err := op.inspect(check, source.ID)
+	if state := source.State; state.Restarting || state.Paused || state.Dead {
+		return errors.New("cannot recreate a restarting, paused or dead container. Aborted before Stop. Stop or unpause the container, then retry")
+	}
 	if err != nil {
 		return fmt.Errorf("cannot verify original container before Stop: %w", err)
 	}
 	if current.Name != source.Name || current.State.Running != source.State.Running ||
 		current.State.StartedAt != source.State.StartedAt || current.State.FinishedAt != source.State.FinishedAt ||
 		current.State.Pid != source.State.Pid || current.RestartCount != source.RestartCount ||
-		source.State.Dead || source.State.Restarting || source.State.Paused ||
 		current.Config == nil || !maps.Equal(current.Config.Labels, source.Config.Labels) ||
 		!sameRecreateLimits(current.HostConfig, source.HostConfig) ||
 		current.NetworkSettings == nil || !reflect.DeepEqual(current.NetworkSettings.Networks, source.NetworkSettings.Networks) {

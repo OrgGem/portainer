@@ -223,7 +223,7 @@ Trên host đang phục vụ, giữ **Observe Only**. Với Local và Agent cùn
 
 ### 15N.1 · Kiểm tra lại ngay trước Stop (R13)
 
-Recreate có thể mất thời gian pull image hoặc chờ cấp phát. Portainer giữ riêng dữ liệu ban đầu, ghi ý định dừng khi có nhật ký chính sách rồi đọc lại đúng ID Docker. Nếu tên, tiến trình, trạng thái, mạng, nhãn hoặc cấu hình tài nguyên đã thay đổi, thao tác kết thúc trước Stop. Hãy làm mới thông tin container và xem nguyên nhân trước khi thử lại. Container tự xóa khi dừng (`--rm`) bị từ chối vì không còn bản gốc để phục hồi.
+Recreate có thể mất thời gian pull image hoặc chờ cấp phát. Portainer giữ riêng dữ liệu ban đầu, ghi ý định dừng khi có nhật ký chính sách rồi đọc lại đúng ID Docker. Nếu tên, tiến trình, trạng thái, mạng, nhãn hoặc cấu hình tài nguyên đã thay đổi, thao tác kết thúc trước Stop. Hãy làm mới thông tin container và xem nguyên nhân trước khi thử lại. Container tự xóa khi dừng (`--rm`) bị từ chối vì không còn bản gốc để phục hồi. Container đang khởi động lại liên tục hoặc đang tạm dừng cũng bị từ chối: hãy **Stop** (hoặc **Resume** nếu đang tạm dừng) rồi mới Recreate.
 
 Docker xử lý Inspect và Stop thành hai lệnh riêng. Khi Stop thành công, Portainer kiểm tra lại ID, tên, trần tài nguyên và trạng thái đã dừng trước khi đổi tên. Nếu tiến trình vừa khởi động lại trong khoảng giữa hai lệnh, mốc tiến trình đã dừng được dùng khi khôi phục. Với cấp phát đang được kiểm soát, Portainer còn xác minh ID, tên, mã thao tác và giới hạn CPU/RAM thực tế của bản mới trước Start.
 
