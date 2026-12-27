@@ -2,6 +2,7 @@ package docker
 
 import (
 	"bytes"
+	"encoding/json" //nolint:depguard // must decode like the Docker daemon
 	"io"
 	"net/http"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/portainer/portainer/api/logs"
 
 	"github.com/distribution/reference"
-	"github.com/segmentio/encoding/json"
 )
 
 type (
