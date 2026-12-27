@@ -106,7 +106,7 @@ func (h *Handler) stackVaultUpdate(w http.ResponseWriter, r *http.Request) *http
 			validationServices = append(validationServices, mapping.Service)
 		}
 	}
-	if err := vaultrefs.Validate(payload.Mappings, validationServices); err != nil {
+	if err := vaultrefs.Validate(payload.Mappings, validationServices, vaultConfiguration(stack).Mappings...); err != nil {
 		return httperror.BadRequest("Invalid Vault mapping", err)
 	}
 	injectOnDeploy := vaultConfiguration(stack).InjectOnDeploy

@@ -15,6 +15,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/datastore"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -124,7 +125,7 @@ func TestResolveDoesNotFollowVaultRedirects(t *testing.T) {
 	})
 	require.ErrorContains(t, err, "Vault returned HTTP 302")
 	require.NotContains(t, fmt.Sprint(err), "synthetic-secret-id")
-	require.EqualValues(t, 1, unauthenticatedRedirect.Load())
+	require.EqualValues(t, 2, unauthenticatedRedirect.Load(), "one read and one token revocation")
 	require.Zero(t, redirected.Load(), "the HTTP client must not follow a redirect and disclose its token")
 }
 
@@ -205,4 +206,68 @@ func TestSaveConnectionRequiresNewSecretIDForChangedAddressAndPreservesSameAddre
 
 	updated.Address = "https://another-vault.example.test"
 	require.ErrorIs(t, SaveConnection(store, endpointID, updated), ErrInvalidConnection)
+}
+
+func TestResolveRevokesItsTokenAndRejectsUnusableSecrets(t *testing.T) {
+	t.Parallel()
+
+	const secret = `{"lease_id":"","data":{"password":"app-password"}}`
+	cases := []struct {
+		name         string
+		response     string
+		revokeStatus int
+		wantErr      string
+	}{
+		{name: "success", response: secret, revokeStatus: http.StatusNoContent},
+		{name: "revoke denied by policy", response: secret, revokeStatus: http.StatusForbidden},
+		{name: "failed read", response: `{"data":{}}`, revokeStatus: http.StatusNoContent, wantErr: "Vault key is missing"},
+		{name: "leased dynamic secret", response: `{"lease_id":"database/creds/app/abc","data":{"password":"temporary"}}`, revokeStatus: http.StatusNoContent, wantErr: "dynamic secrets are not supported"},
+		{name: "echoed login token", response: `{"data":{"password":"synthetic-token"}}`, revokeStatus: http.StatusNoContent, wantErr: "its own login token"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var revocations atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v1/auth/approle/login":
+					_, _ = w.Write([]byte(`{"auth":{"client_token":"synthetic-token"}}`))
+				case "/v1/auth/token/revoke-self":
+					assert.Equal(t, http.MethodPost, r.Method)
+					assert.Equal(t, "synthetic-token", r.Header.Get("X-Vault-Token"))
+					revocations.Add(1)
+					w.WriteHeader(test.revokeStatus)
+				default:
+					_, _ = w.Write([]byte(test.response))
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			_, store := datastore.MustNewTestStore(t, true, false)
+			const endpointID = 7535
+			require.NoError(t, store.Endpoint().Create(&portainer.Endpoint{ID: endpointID, Name: "vault-revoke-test"}))
+			parsed, err := x509.ParseCertificate(server.TLS.Certificates[0].Certificate[0])
+			require.NoError(t, err)
+			require.NoError(t, SaveConnection(store, endpointID, portainer.VaultConnection{
+				Address:  server.URL,
+				RoleID:   "synthetic-role-id",
+				SecretID: "synthetic-secret-id",
+				CAPEM:    string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: parsed.Raw})),
+			}))
+
+			resolved, err := Resolve(t.Context(), store, endpointID, []portainer.VaultMapping{
+				{ID: "password", Service: "backend", Variable: "DB_PASSWORD", Path: "secret/app", Key: "password", Engine: "kv-v1"},
+			})
+			require.EqualValues(t, 1, revocations.Load(), "the login token must be revoked whatever the outcome")
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				require.NotContains(t, err.Error(), "synthetic-token")
+				require.Nil(t, resolved)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, "app-password", resolved["backend"]["DB_PASSWORD"])
+		})
+	}
 }

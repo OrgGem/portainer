@@ -61,6 +61,45 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+func TestPathRulesCannotBeSpelledAround(t *testing.T) {
+	open := exampleRoute()
+	admin := open
+	admin.Path, admin.Allow = "/admin", "10.0.0.0/8"
+	render := func(rev Revision) string {
+		t.Helper()
+		rev.Marker = "rev1"
+		cfg, err := Render(rev)
+		require.NoError(t, err)
+		return cfg
+	}
+
+	cfg := render(hydrateRevision(Revision{Routes: []Route{open, admin}}, Gateway{}))
+	require.Contains(t, cfg, "expose-experimental-directives")
+	require.Contains(t, cfg, "deny deny_status 400 if h_"+backend(admin)+" unsafe_path")
+	require.Contains(t, cfg, "http-request deny deny_status 404 if h_"+backend(admin)+" i_"+backend(admin)+" !p_"+backend(admin)+"\n")
+	// Rules read the rewritten path, and precede every backend selection.
+	require.Less(t, strings.Index(cfg, "path-strip-dotdot full"), strings.Index(cfg, "unsafe_path"))
+	require.Less(t, strings.LastIndex(cfg, "unsafe_path"), strings.Index(cfg, "use_backend"))
+
+	// A running gateway keeps its applied file until the next apply.
+	previous := render(Revision{Routes: []Route{open, admin}})
+	require.NotContains(t, previous, "normalize-uri")
+	require.NotContains(t, previous, "expose-experimental-directives")
+
+	// An unrestricted prefix has no access rule which another letter case could miss.
+	public := admin
+	public.Allow = ""
+	require.NotContains(t, render(Revision{GuardPaths: true, Routes: []Route{public}}), "path -i")
+
+	// Without a path prefix there is nothing to walk around.
+	require.Equal(t, render(Revision{Routes: []Route{open}}), render(Revision{GuardPaths: true, Routes: []Route{open}}))
+
+	dedicated := ProxyRoute{Kind: ProxyKindHTTPDedicated, ListenPort: 9000, Path: "/admin", Targets: []ProxyTarget{{Address: "10.0.0.9", Port: 80}}}
+	cfg = render(Revision{GuardPaths: true, NetworkMode: NetworkModeHost, Proxies: []ProxyRoute{dedicated}})
+	require.Contains(t, cfg, "path-merge-slashes")
+	require.Contains(t, cfg, "deny deny_status 400 if unsafe_path\n")
+}
+
 func TestGatewayOwnershipAndStackDeletion(t *testing.T) {
 	_, ds := datastore.MustNewTestStore(t, true, false)
 	ep := &portainer.Endpoint{ID: 1, Type: portainer.DockerEnvironment, URL: "unix:///var/run/docker.sock"}

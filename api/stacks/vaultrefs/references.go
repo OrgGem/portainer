@@ -17,7 +17,15 @@ var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,127}$`)
 var safePath = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,511}$`)
 var safeID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 
-func Validate(mappings []portainer.VaultMapping, services []string) error {
+// Vault's own mounts return credentials or configuration rather than application
+// secrets. auth/token/lookup-self, for example, echoes the token Portainer logged
+// in with, which would then be injected into a container.
+var systemMounts = []string{"auth", "sys", "identity", "cubbyhole"}
+
+// Validate checks mappings before they are saved, exported or resolved. A row
+// identical to one in saved may keep a system path, so that rows saved before the
+// restriction can still be removed one at a time. Deployment passes no saved rows.
+func Validate(mappings []portainer.VaultMapping, services []string, saved ...portainer.VaultMapping) error {
 	if len(mappings) > 128 {
 		return errors.New("a stack can have at most 128 Vault mappings")
 	}
@@ -34,6 +42,10 @@ func Validate(mappings []portainer.VaultMapping, services []string) error {
 		}
 		if !safePath.MatchString(mapping.Path) || path.Clean(mapping.Path) != mapping.Path || strings.Contains(mapping.Path, "../") || mapping.Path == "." || mapping.Path == ".." {
 			return errors.New("Vault path must be a relative API path using letters, digits, underscores, dots, slashes and hyphens")
+		}
+		mount, _, _ := strings.Cut(mapping.Path, "/")
+		if slices.Contains(systemMounts, mount) && !slices.Contains(saved, mapping) {
+			return errors.New("Vault system paths (auth/, sys/, identity/, cubbyhole/) cannot be mapped; use a KV secret path")
 		}
 		if mapping.Engine != "kv-v1" && mapping.Engine != "kv-v2" {
 			return errors.New("select KV v1 or KV v2")

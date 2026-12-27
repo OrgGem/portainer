@@ -70,3 +70,28 @@ func TestAgentExportIsServiceScopedAndMissingKeysFail(t *testing.T) {
 		require.Error(t, tmpl.Execute(&bytes.Buffer{}, nil))
 	}
 }
+
+func TestValidateRejectsVaultSystemMounts(t *testing.T) {
+	for _, path := range []string{"auth/token/lookup-self", "sys/mounts", "identity/oidc/token/app", "cubbyhole/response", "auth"} {
+		t.Run(path, func(t *testing.T) {
+			m := validMapping()
+			m.Engine, m.Path = "kv-v1", path
+			require.ErrorContains(t, Validate([]portainer.VaultMapping{m}, []string{"web"}), "system paths")
+
+			// A saved row stays editable as part of the list only while unchanged.
+			require.NoError(t, Validate([]portainer.VaultMapping{m}, []string{"web"}, m))
+			changed := m
+			changed.Key = "other"
+			require.ErrorContains(t, Validate([]portainer.VaultMapping{changed}, []string{"web"}, m), "system paths")
+
+			_, err := AgentTemplate([]portainer.VaultMapping{m}, "web")
+			require.Error(t, err)
+		})
+	}
+	// Only the mount is restricted, not KV secrets which happen to use these words.
+	for _, path := range []string{"kv/data/apps/auth", "secret/data/auth/sys", "authz/data/identity", "system/data/app"} {
+		m := validMapping()
+		m.Path = path
+		require.NoError(t, Validate([]portainer.VaultMapping{m}, []string{"web"}), path)
+	}
+}
