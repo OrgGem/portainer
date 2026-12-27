@@ -1,4 +1,6 @@
-# Group và role cho Docker Standalone
+# Quyền cũ của Docker Standalone
+
+Tài liệu này áp dụng cho **Legacy** và quyền đang chạy ở chế độ **Comparison**. Xem [Access control](ROLE-MANAGEMENT.md) để cấu hình role theo môi trường và kiểm tra quyền **Enforced**.
 
 Portainer **Team** là group người dùng. **Environment group** là nhóm environment;
 hai khái niệm này khác nhau. Bản tùy chỉnh CE 2.45.3 cho phép gán role cho Team

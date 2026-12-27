@@ -8,9 +8,12 @@ import (
 )
 
 type StandaloneAccess struct {
-	Role     portainer.StandaloneRole
-	Explicit bool
-	Source   AccessSource
+	Domain     *portainer.AccessDomain
+	CustomRole *portainer.AccessRole
+	Decision   portainer.AccessDecision
+	Role       portainer.StandaloneRole
+	Explicit   bool
+	Source     AccessSource
 }
 
 func SupportsStandaloneRoles(endpoint *portainer.Endpoint) bool {
@@ -54,11 +57,11 @@ func StandaloneStackActionAllowed(role portainer.StandaloneRole, action portaine
 }
 
 func (a *StandaloneAccess) AllResources() bool {
-	return a != nil && a.Explicit && (a.Role == portainer.StandaloneEnvironmentAdmin || a.Role == portainer.StandaloneOperator || a.Role == portainer.StandaloneHelpdesk)
+	return a != nil && a.Domain == nil && a.Explicit && (a.Role == portainer.StandaloneEnvironmentAdmin || a.Role == portainer.StandaloneOperator || a.Role == portainer.StandaloneHelpdesk)
 }
 
 func (a *StandaloneAccess) EnvironmentAdmin() bool {
-	return a != nil && a.Explicit && a.Role == portainer.StandaloneEnvironmentAdmin
+	return a != nil && a.Domain == nil && a.Explicit && a.Role == portainer.StandaloneEnvironmentAdmin
 }
 
 func StandaloneRolePriority(role portainer.StandaloneRole) int {
@@ -149,9 +152,30 @@ func ResolveStandaloneAccess(input ResolverInput) *StandaloneAccess {
 }
 
 func StandaloneAccessForUser(store dataservices.DataStoreTx, userID portainer.UserID, endpoint *portainer.Endpoint) (*StandaloneAccess, error) {
+	// Resolve the role version and group memberships from one consistent read.
+	if db, ok := store.(dataservices.DataStore); ok {
+		var result *StandaloneAccess
+		err := db.ViewTx(func(tx dataservices.DataStoreTx) error {
+			var err error
+			result, err = StandaloneAccessForUser(tx, userID, endpoint)
+			return err
+		})
+		return result, err
+	}
 	memberships, err := store.TeamMembership().TeamMembershipsByUserID(userID)
 	if err != nil {
 		return nil, err
+	}
+	if SupportsStandaloneRoles(endpoint) {
+		d, rev, err := ReadAccessDomain(store, endpoint.ID)
+		if err != nil {
+			return nil, err
+		}
+		if d != nil && d.Mode == "enforced" {
+			role, decision := ResolveAccess(d, userID, TeamIDs(memberships))
+			decision.Revision = rev
+			return &StandaloneAccess{Explicit: true, Role: portainer.StandaloneStandard, Domain: d, CustomRole: role, Decision: decision}, nil
+		}
 	}
 	group := &portainer.EndpointGroup{}
 	if endpoint.GroupID != 0 {
@@ -164,6 +188,9 @@ func StandaloneAccessForUser(store dataservices.DataStoreTx, userID portainer.Us
 }
 
 func StandaloneResourceAccess(access *StandaloneAccess, userID portainer.UserID, teams []portainer.TeamID, control *portainer.ResourceControl) bool {
+	if access != nil && access.Domain != nil {
+		return false
+	}
 	if access.EnvironmentAdmin() {
 		return true
 	}

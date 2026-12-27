@@ -51,3 +51,22 @@ func (service ServiceTx) ReadRawMessage(ID portainer.EndpointID) (*portainer.Sna
 func (service ServiceTx) CreateRawMessage(snapshot *portainer.SnapshotRawMessage) error {
 	return service.Tx.CreateObjectWithId(BucketName, int(snapshot.EndpointID), snapshot)
 }
+
+// ReadDockerIdentity projects just the daemon fields. Authorization must not
+// allocate container lists, labels, mounts or environment variables per call.
+func (service ServiceTx) ReadDockerIdentity(id portainer.EndpointID) (string, error) {
+	var projection struct {
+		Docker struct {
+			Swarm, IsPodman   bool
+			DockerSnapshotRaw struct{ Info struct{ ID, OSType string } }
+		}
+	}
+	if err := service.Tx.GetObject(service.Bucket, service.Connection.ConvertToKey(int(id)), &projection); err != nil {
+		return "", err
+	}
+	d := projection.Docker
+	if d.Swarm || d.IsPodman || d.DockerSnapshotRaw.Info.OSType != "linux" {
+		return "", nil
+	}
+	return d.DockerSnapshotRaw.Info.ID, nil
+}

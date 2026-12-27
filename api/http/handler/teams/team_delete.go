@@ -1,6 +1,7 @@
 package teams
 
 import (
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -41,27 +42,41 @@ func (handler *Handler) teamDelete(w http.ResponseWriter, r *http.Request) *http
 		return httperror.InternalServerError("Unable to find a team with the specified identifier inside the database", err)
 	}
 
-	memberships, err := handler.DataStore.TeamMembership().TeamMembershipsByTeamID(portainer.TeamID(teamID))
-	if err != nil {
-		return httperror.InternalServerError("Unable to fetch team memberships", err)
-	}
-
-	handler.cleanupTeamK8sServiceAccounts(portainer.TeamID(teamID), memberships)
-
-	if err := handler.DataStore.Team().Delete(portainer.TeamID(teamID)); err != nil {
-		return httperror.InternalServerError("Unable to delete the team from the database", err)
-	}
-
-	if err := handler.DataStore.TeamMembership().DeleteTeamMembershipByTeamID(portainer.TeamID(teamID)); err != nil {
-		return httperror.InternalServerError("Unable to delete associated team memberships from the database", err)
-	}
-
+	var memberships []portainer.TeamMembership
+	var endpoints []portainer.Endpoint
 	if err := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
-		return handler.removeTeamAccessPolicies(tx, portainer.TeamID(teamID))
+		id := portainer.TeamID(teamID)
+		state, err := roleauth.ReadAccessState(tx)
+		if err != nil {
+			return err
+		}
+		if roleauth.ManagedTeam(state, id) {
+			return httperror.Conflict("Remove role assignments in Access control before deleting this team", nil)
+		}
+		memberships, err = tx.TeamMembership().TeamMembershipsByTeamID(id)
+		if err != nil {
+			return err
+		}
+		if handler.K8sClientFactory != nil {
+			endpoints, err = tx.Endpoint().Endpoints()
+			if err != nil {
+				return err
+			}
+		}
+		if err := roleauth.RemoveAccessPrincipal(tx, 0, id); err != nil {
+			return err
+		}
+		if err := tx.Team().Delete(id); err != nil {
+			return err
+		}
+		if err := tx.TeamMembership().DeleteTeamMembershipByTeamID(id); err != nil {
+			return err
+		}
+		return handler.removeTeamAccessPolicies(tx, id)
 	}); err != nil {
-		return httperror.InternalServerError("Unable to clean-up team access policies", err)
+		return response.TxErrorResponse(err)
 	}
-
+	handler.cleanupTeamK8sServiceAccounts(portainer.TeamID(teamID), memberships, endpoints)
 	// update default team if deleted team was default
 	if err := handler.updateDefaultTeamIfDeleted(portainer.TeamID(teamID)); err != nil {
 		return httperror.InternalServerError("Unable to reset default team", err)
@@ -131,22 +146,8 @@ func (handler *Handler) removeTeamAccessPolicies(tx dataservices.DataStoreTx, te
 }
 
 // cleanupTeamK8sServiceAccounts removes SA bindings for team members who lose all access to a
-// K8s endpoint when the team is deleted. Must be called before team memberships are removed from DB.
-func (handler *Handler) cleanupTeamK8sServiceAccounts(teamID portainer.TeamID, memberships []portainer.TeamMembership) {
-	if handler.K8sClientFactory == nil {
-		return
-	}
-
-	var endpoints []portainer.Endpoint
-	if err := handler.DataStore.ViewTx(func(tx dataservices.DataStoreTx) error {
-		var txErr error
-		endpoints, txErr = tx.Endpoint().Endpoints()
-		return txErr
-	}); err != nil {
-		log.Error().Err(err).Msg("failed fetching endpoints for K8s SA cleanup")
-		return
-	}
-
+// K8s endpoint. Use pre-delete policies but never contact Kubernetes before commit.
+func (handler *Handler) cleanupTeamK8sServiceAccounts(teamID portainer.TeamID, memberships []portainer.TeamMembership, endpoints []portainer.Endpoint) {
 	for _, endpoint := range endpoints {
 		if _, hasTeamAccess := endpoint.TeamAccessPolicies[teamID]; !hasTeamAccess {
 			continue

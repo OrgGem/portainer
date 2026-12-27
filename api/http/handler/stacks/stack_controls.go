@@ -68,6 +68,12 @@ func (h *Handler) stackAccess(action portainer.StackAction, next httperror.Logge
 			if err := security.CheckStandaloneEndpointRole(r, h.DataStore, endpoint, false); err != nil {
 				return httperror.Forbidden("Environment role does not permit this stack operation", err)
 			}
+			if ctx.Access != nil && ctx.Access.Domain != nil && (r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/apply") || strings.HasSuffix(r.URL.Path, "/rollback")) {
+				// These operations do not use the normal deploy validator.
+				if host, err := h.standaloneHost(r.Context(), endpoint); err != nil || host != ctx.Access.Domain.DaemonID {
+					return httperror.Conflict("Cannot verify Docker host identity", err)
+				}
+			}
 			if ctx.StandaloneRole != "" {
 				if stack.Type != portainer.DockerComposeStack {
 					return httperror.Forbidden("Environment roles only support Docker Compose stacks", nil)
@@ -81,6 +87,36 @@ func (h *Handler) stackAccess(action portainer.StackAction, next httperror.Logge
 		control, err := h.DataStore.ResourceControl().ResourceControlByResourceIDAndType(stackutils.ResourceControlID(stack.EndpointID, stack.Name), portainer.StackResourceControl)
 		if err != nil {
 			return httperror.InternalServerError("Unable to read stack ownership", err)
+		}
+		if ctx.Access != nil && ctx.Access.Domain != nil {
+			if !ctx.Access.Allows("stacks.view", security.StackTarget(stack)) {
+				return httperror.Forbidden("Stack access denied", nil)
+			}
+			if r.Method != http.MethodGet && (stack.Status == portainer.StackStatusDeploying || (stack.Configuration != nil && stack.Configuration.PendingRevision != "")) {
+				return httperror.Conflict("A deployment is in progress or configuration recovery is required", nil)
+			}
+			if r.Method == http.MethodPut && stack.VaultMappings != nil && stack.VaultMappings.InjectOnDeploy {
+				return httperror.Forbidden("Only an administrator can replace a stack with active Vault injection", nil)
+			}
+			if r.Method == http.MethodPut && action == portainer.StackEdit && (stack.WorkflowID != 0 || stack.GitConfig != nil) {
+				return httperror.Forbidden("Only an administrator can detach a Git stack", nil)
+			}
+			if strings.HasSuffix(r.URL.Path, "/file") && (stack.WorkflowID != 0 || stack.GitConfig != nil) && !ctx.Access.Allows("git.view", security.StackTarget(stack)) {
+				return httperror.Forbidden("Git access denied", nil)
+			}
+			return next(w, security.WithAuthorizedStackOperation(r, stack.EndpointID))
+		}
+		if ctx.IsAdmin && stack.Type == portainer.DockerComposeStack {
+			enforced, err := h.enforcedStackDomain(stack.EndpointID)
+			if err != nil {
+				return httperror.InternalServerError("Cannot verify the access domain", err)
+			}
+			if enforced {
+				if r.Method != http.MethodGet && !strings.HasSuffix(r.URL.Path, "/configurations/recover") && (stack.Status == portainer.StackStatusDeploying || (stack.Configuration != nil && stack.Configuration.PendingRevision != "")) {
+					return httperror.Conflict("A deployment is in progress or configuration recovery is required", nil)
+				}
+				return next(w, r)
+			}
 		}
 		managed := control != nil && control.StackPolicy != nil
 		if managed {
@@ -157,10 +193,21 @@ func (h *Handler) loadFileStack(r *http.Request, requireManagement bool) (*porta
 		return nil, nil, nil, nil, httperror.InternalServerError("Unable to read stack ownership", err)
 	}
 	access := &authorization.StandaloneAccess{Role: ctx.StandaloneRole, Explicit: ctx.StandaloneRole != ""}
-	if !ctx.IsAdmin && !authorization.StandaloneResourceAccess(access, ctx.UserID, authorization.TeamIDs(ctx.UserMemberships), control) {
+	allowed := authorization.StandaloneResourceAccess(access, ctx.UserID, authorization.TeamIDs(ctx.UserMemberships), control)
+	if ctx.Access != nil && ctx.Access.Domain != nil {
+		allowed = ctx.RoleEndpointID == stack.EndpointID && ctx.Access.Allows("stacks.view", security.StackTarget(stack))
+	}
+	if !ctx.IsAdmin && !allowed {
 		return nil, nil, nil, nil, httperror.Forbidden("Stack access denied", nil)
 	}
-	if stack.Type != portainer.DockerComposeStack || stack.WorkflowID != 0 || stack.GitConfig != nil {
+	gitControls := false
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/controls") && (stack.WorkflowID != 0 || stack.GitConfig != nil) {
+		gitControls, err = h.enforcedStackDomain(stack.EndpointID)
+		if err != nil {
+			return nil, nil, nil, nil, httperror.Forbidden("Cannot verify environment permissions", err)
+		}
+	}
+	if stack.Type != portainer.DockerComposeStack || (!gitControls && (stack.WorkflowID != 0 || stack.GitConfig != nil)) {
 		return nil, nil, nil, nil, httperror.BadRequest("Operation controls require a file-based Docker Compose stack", nil)
 	}
 	return stack, endpoint, control, ctx, nil
@@ -183,6 +230,9 @@ func decodeControlPayload(w http.ResponseWriter, r *http.Request, payload any, l
 }
 
 type stackControlsResponse struct {
+	Git                      bool
+	Enforced                 bool
+	Actions                  []string
 	Policy                   *portainer.StackAccessPolicy  `json:"Policy"`
 	Permissions              []portainer.StackAction       `json:"Permissions"`
 	Configuration            *portainer.StackConfiguration `json:"Configuration"`
@@ -195,8 +245,30 @@ func (h *Handler) stackControlsGet(w http.ResponseWriter, r *http.Request) *http
 	if herr != nil {
 		return herr
 	}
-	result := stackControlsResponse{Configuration: stack.Configuration}
-	if control != nil {
+	enforced, err := h.enforcedStackDomain(stack.EndpointID)
+	if err != nil {
+		return httperror.InternalServerError("Unable to read access domain", err)
+	}
+	result := stackControlsResponse{Git: stack.WorkflowID != 0 || stack.GitConfig != nil, Configuration: stack.Configuration, Enforced: enforced, Actions: []string{}}
+	if enforced {
+		for _, action := range []string{"stacks.view", "stacks.start", "stacks.stop", "stacks.deploy", "stacks.edit", "stacks.delete", "config.view", "config.upload", "config.apply", "config.rollback", "vault.view", "traffic.view", "traffic.propose", "vector.view", "archive.view", "archive.search", "git.view", "git.history", "git.deploy", "credentials.use"} {
+			if !ctx.IsAdmin && stack.VaultMappings != nil && stack.VaultMappings.InjectOnDeploy && (action == "stacks.edit" || action == "git.deploy") {
+				continue
+			}
+			if result.Git && (strings.HasPrefix(action, "config.") || action == "stacks.edit" || action == "vault.view") {
+				continue
+			}
+			if !result.Git && (strings.HasPrefix(action, "git.") || action == "credentials.use") {
+				continue
+			}
+			if ctx.IsAdmin || (ctx.Access != nil && ctx.Access.Allows(action, security.StackTarget(stack))) {
+				result.Actions = append(result.Actions, action)
+			}
+		}
+		if !slices.Contains(result.Actions, "config.view") {
+			result.Configuration = nil
+		}
+	} else if control != nil {
 		result.Policy = control.StackPolicy
 	}
 	permissions, err := h.stackPermissions(ctx, stack, control)
@@ -204,6 +276,14 @@ func (h *Handler) stackControlsGet(w http.ResponseWriter, r *http.Request) *http
 		return httperror.InternalServerError("Unable to read role policy", err)
 	}
 	result.Permissions = permissions
+	if result.Git {
+		result.Configuration = nil
+		result.ConfigurationUnavailable = "Configuration requires a file-based Compose stack."
+		result.Permissions = slices.DeleteFunc(permissions, func(a portainer.StackAction) bool {
+			return a == portainer.StackEdit || a == portainer.StackConfigUpload || a == portainer.StackConfigApply
+		})
+		return response.JSON(w, result)
+	}
 	services, err := stackconfig.Services(stack)
 	if err != nil {
 		return httperror.InternalServerError("Unable to read Compose services", err)
@@ -218,8 +298,37 @@ func (h *Handler) stackControlsGet(w http.ResponseWriter, r *http.Request) *http
 	return response.JSON(w, result)
 }
 
+func (h *Handler) enforcedStackDomain(ep portainer.EndpointID) (bool, error) {
+	d, _, err := authorization.ReadAccessDomain(h.DataStore, ep)
+	if err != nil {
+		return false, err
+	}
+	return d != nil && d.Mode == "enforced", nil
+}
+
 func (h *Handler) stackPermissions(ctx *security.RestrictedRequestContext, stack *portainer.Stack, control *portainer.ResourceControl) ([]portainer.StackAction, error) {
 	permissions := []portainer.StackAction{}
+	if ctx.Access != nil && ctx.Access.Domain != nil {
+		target := security.StackTarget(stack)
+		for _, action := range stackActions {
+			if action == portainer.StackEdit && stack.VaultMappings != nil && stack.VaultMappings.InjectOnDeploy {
+				continue
+			}
+			if ctx.Access.Allows(authorization.StackActionFeature(action), target) && (action != portainer.StackEdit || ctx.Access.Allows("stacks.deploy", target)) {
+				permissions = append(permissions, action)
+			}
+		}
+		return permissions, nil
+	}
+	unmanaged := control == nil || control.StackPolicy == nil
+	blocked := false
+	if unmanaged && !security.ScopedEnvironmentAdmin(ctx, stack.EndpointID) {
+		protected, err := security.EndpointHasStackPolicies(h.DataStore, stack.EndpointID)
+		if err != nil {
+			return nil, err
+		}
+		blocked = protected
+	}
 	var rolePolicy *portainer.StandaloneRolePolicy
 	var err error
 	if !ctx.IsAdmin && ctx.StandaloneRole != "" {
@@ -229,6 +338,20 @@ func (h *Handler) stackPermissions(ctx *security.RestrictedRequestContext, stack
 		}
 	}
 	for _, action := range stackActions {
+		if blocked && action != portainer.StackView {
+			continue
+		}
+		if unmanaged && (action == portainer.StackConfigApply || action == portainer.StackConfigUpload) && !ctx.IsAdmin {
+			continue
+		}
+		if action == portainer.StackEdit {
+			if rolePolicy != nil && !authorization.RoleFeatureAllowed(rolePolicy, ctx.StandaloneRole, "stacks.deploy") {
+				continue
+			}
+			if !unmanaged && !security.ScopedEnvironmentAdmin(ctx, stack.EndpointID) && !authorization.UserCanPerformStackAction(ctx.UserID, authorization.TeamIDs(ctx.UserMemberships), control, portainer.StackDeploy) {
+				continue
+			}
+		}
 		if rolePolicy != nil && !authorization.RoleFeatureAllowed(rolePolicy, ctx.StandaloneRole, "stacks.view", authorization.StackActionFeature(action)) {
 			continue
 		}
@@ -249,6 +372,9 @@ func (h *Handler) stackPolicyUpdate(w http.ResponseWriter, r *http.Request) *htt
 	}
 	if !ctx.IsAdmin {
 		return httperror.Forbidden("Only administrators may assign stack permissions", nil)
+	}
+	if enforced, err := h.enforcedStackDomain(stack.EndpointID); err != nil || enforced {
+		return httperror.Conflict("Manage permissions from environment access", err)
 	}
 	if stack.Status == portainer.StackStatusDeploying {
 		return httperror.Conflict("Stack deployment is in progress", nil)

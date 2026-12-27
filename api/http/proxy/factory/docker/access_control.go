@@ -143,6 +143,12 @@ func (transport *Transport) getInheritedResourceControlFromServiceOrStack(client
 }
 
 func (transport *Transport) applyAccessControlOnResource(parameters *resourceOperationParameters, responseObject map[string]any, response *http.Response, executor *operationExecutor) error {
+	if domain := executor.operationContext.domain; domain != nil {
+		if !domain.allowsObject(parameters.resourceType, responseObject, true) {
+			return utils.RewriteAccessDeniedResponse(response)
+		}
+		return utils.RewriteResponse(response, responseObject, http.StatusOK)
+	}
 	if responseObject[parameters.resourceIdentifierAttribute] == nil {
 		log.Warn().
 			Str("identifier_attribute", parameters.resourceIdentifierAttribute).
@@ -182,6 +188,15 @@ func (transport *Transport) applyAccessControlOnResource(parameters *resourceOpe
 }
 
 func (transport *Transport) applyAccessControlOnResourceList(parameters *resourceOperationParameters, resourceData []any, executor *operationExecutor) ([]any, error) {
+	if domain := executor.operationContext.domain; domain != nil {
+		filtered := make([]any, 0, len(resourceData))
+		for _, row := range resourceData {
+			if obj, ok := row.(map[string]any); ok && domain.allowsObject(parameters.resourceType, obj, false) {
+				filtered = append(filtered, obj)
+			}
+		}
+		return filtered, nil
+	}
 	if executor.operationContext.isAdmin {
 		return transport.decorateResourceList(parameters, resourceData, executor.operationContext.resourceControls)
 	}

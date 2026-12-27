@@ -103,13 +103,7 @@ func (handler *Handler) validateOAuth(w http.ResponseWriter, r *http.Request) *h
 		}
 
 		if settings.OAuthSettings.DefaultTeamID != 0 {
-			membership := &portainer.TeamMembership{
-				UserID: user.ID,
-				TeamID: settings.OAuthSettings.DefaultTeamID,
-				Role:   portainer.TeamMember,
-			}
-
-			err = handler.DataStore.TeamMembership().Create(membership)
+			err = handler.syncAccessMemberships(user.ID, "oauth", []portainer.TeamID{settings.OAuthSettings.DefaultTeamID})
 			if err != nil {
 				return httperror.InternalServerError("Unable to persist team membership inside the database", err)
 			}

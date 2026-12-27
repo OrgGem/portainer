@@ -1430,6 +1430,7 @@ type (
 
 	// Team represents a list of user accounts
 	Team struct {
+		StandaloneAccessManaged bool `json:"StandaloneAccessManaged,omitempty"`
 		// Team Identifier
 		ID TeamID `json:"Id" example:"1"`
 		// Team name
@@ -1658,6 +1659,8 @@ type (
 		PortainerAuthorizations Authorizations `swaggerignore:"true"`
 		// Deprecated in DBVersion == 25
 		EndpointAuthorizations  EndpointAuthorizations        `swaggerignore:"true"`
+		StandaloneAccessModes   map[EndpointID]string         `json:"StandaloneAccessModes,omitempty"`
+		StandaloneAccessActions map[EndpointID][]string       `json:"StandaloneAccessActions,omitempty"`
 		StandaloneEndpointRoles map[EndpointID]StandaloneRole `json:"StandaloneEndpointRoles,omitempty"`
 	}
 

@@ -72,7 +72,8 @@ export function StackVolumes({
     environment.Type === EnvironmentType.Docker &&
     Boolean(environment.URL?.startsWith('unix://'));
   const hasStandaloneRole = Boolean(
-    user.StandaloneEndpointRoles?.[environment.Id]
+    user.StandaloneEndpointRoles?.[environment.Id] ||
+    user.StandaloneAccessModes?.[environment.Id] === 'enforced'
   );
   const canBrowse =
     (isAgent || isLocalUnixDocker) &&

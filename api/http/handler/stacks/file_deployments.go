@@ -52,10 +52,6 @@ func (h *Handler) fileDeployments(w http.ResponseWriter, r *http.Request) *httpe
 	}
 	permissions, err := h.stackPermissions(user, s, control)
 	canDeploy := err == nil && slices.Contains(permissions, portainer.StackDeploy)
-	if canDeploy && !security.ScopedEnvironmentAdmin(user, ep.ID) && (control == nil || control.StackPolicy == nil) {
-		protected, err := security.EndpointHasStackPolicies(h.DataStore, ep.ID)
-		canDeploy = err == nil && !protected
-	}
 	canManage, err := h.userCanManageStacks(user, ep)
 	return response.JSON(w, fileDeploymentPage{
 		deploymentPage: h.historyPage(r, ep, s, user, j),

@@ -7,7 +7,13 @@ import { UserId } from '@/portainer/users/types';
 import { EffectiveAccessViewerDatatable } from './EffectiveAccessViewerDatatable';
 import { AccessViewerPolicyModel } from './model';
 
-export function EffectiveAccessViewer({ userId }: { userId: UserId | null }) {
+export function EffectiveAccessViewer({
+  userId,
+  environmentIds,
+}: {
+  userId: UserId | null;
+  environmentIds?: number[];
+}) {
   const query = useUserEffectiveAccess(userId);
 
   if (!userId) {
@@ -17,7 +23,12 @@ export function EffectiveAccessViewer({ userId }: { userId: UserId | null }) {
   if (query.isLoading) return <p>Loading effective access...</p>;
   if (query.isError)
     return <p role="alert">Unable to load effective access.</p>;
-  return <EffectiveAccessViewerDatatable dataset={query.data ?? []} />;
+  const dataset = (query.data || []).filter(
+    (r) => !environmentIds || environmentIds.includes(r.endpointId)
+  );
+  if (environmentIds && !dataset.length)
+    return <p>No legacy access for this user on this host.</p>;
+  return <EffectiveAccessViewerDatatable dataset={dataset} />;
 }
 
 function useUserEffectiveAccess(userId: UserId | null) {

@@ -13,6 +13,7 @@ import { useDeleteStackMutation } from '@/react/common/stacks/queries/useDeleteS
 import { notifyError, notifySuccess } from '@/portainer/services/notifications';
 import { EditGitSettingsButton } from '@/react/common/stacks/EditGitSettingsButton';
 import { GitPullButton } from '@/react/common/stacks/GitPullButton';
+import { useCurrentUser } from '@/react/hooks/useUser';
 
 import { Button, LoadingButton } from '@@/buttons';
 import { Link } from '@@/Link';
@@ -21,7 +22,7 @@ import { ModalType } from '@@/modals/Modal/types';
 import { buildConfirmButton } from '@@/modals/utils';
 
 import { useUpdateStackMutation } from '../../useUpdateStack';
-import { useStackAction } from '../StackControls/queries';
+import { useStackAction, useStackControls } from '../StackControls/queries';
 
 import { useStartStackMutation } from './useStartStackMutation';
 import { useStopStackMutation } from './useStopStackMutation';
@@ -44,6 +45,18 @@ export function StackActions({
   const router = useRouter();
   const canDeploy = useStackAction(stack, 'deploy');
   const canEdit = useStackAction(stack, 'edit');
+  const { user, isPureAdmin } = useCurrentUser();
+  const controls = useStackControls(stack);
+  const scoped =
+    !isPureAdmin &&
+    (user.StandaloneAccessModes?.[stack.EndpointId] === 'enforced' ||
+      controls.data?.Enforced);
+  const allowed = controls.data?.Enforced ? controls.data.Actions || [] : [];
+  const canStart = scoped ? allowed.includes('stacks.start') : canDeploy;
+  const canStop = scoped ? allowed.includes('stacks.stop') : canDeploy;
+  const canDelete = scoped
+    ? allowed.includes('stacks.delete')
+    : canDeploy && canEdit;
   const startStackMutation = useStartStackMutation();
   const stopStackMutation = useStopStackMutation();
   const deleteStackMutation = useDeleteStackMutation();
@@ -69,7 +82,7 @@ export function StackActions({
               color="dangerlight"
               size="small"
               onClick={() => handleStop()}
-              disabled={isMutating || !canDeploy}
+              disabled={isMutating || !canStop}
               data-cy="stack-stop-btn"
             >
               Stop this stack
@@ -81,7 +94,7 @@ export function StackActions({
               color="success"
               data-cy="stack-start-btn"
               size="small"
-              disabled={isMutating || !canDeploy}
+              disabled={isMutating || !canStart}
               onClick={() => handleStart()}
             >
               Start this stack
@@ -96,7 +109,7 @@ export function StackActions({
           color="dangerlight"
           size="small"
           onClick={() => handleDelete()}
-          disabled={isMutating || isDeploying || !canDeploy || !canEdit}
+          disabled={isMutating || isDeploying || !canDelete}
           data-cy="stack-delete-btn"
         >
           Delete this stack

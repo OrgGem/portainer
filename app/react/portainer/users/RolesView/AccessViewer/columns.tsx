@@ -23,6 +23,10 @@ export const columns = [
   helper.accessor('roleName', {
     header: 'Role',
     id: 'Role',
+    cell: ({ row: { original: item } }) =>
+      item.standaloneRole === 'environment-admin'
+        ? 'Environment manager (legacy)'
+        : item.roleName,
   }),
   helper.display({
     header: 'Configured access',
@@ -30,7 +34,7 @@ export const columns = [
       <div>
         <p>
           {item.resourceScope ||
-            'Legacy CE access; assign an explicit Standalone role to configure feature restrictions.'}
+            'Legacy CE access. Assign a Standalone role to restrict features.'}
         </p>
         {item.restrictions?.map((restriction) => (
           <p key={restriction}>{restriction}</p>
@@ -75,19 +79,7 @@ function AccessCell({
   const { isPureAdmin } = useCurrentUser();
 
   if (item.roleId === 0) {
-    return (
-      <>
-        Global or system access to all environments
-        <div>
-          <Link
-            to="portainer.settings.edgeCompute"
-            data-cy={`manage-access-button-${item.roleName}`}
-          >
-            {manageAccessLabel}
-          </Link>
-        </div>
-      </>
-    );
+    return <span>Portainer administrator · All environments</span>;
   }
 
   return (

@@ -78,3 +78,15 @@ it('blocks new uploads while an interrupted deployment needs recovery', () => {
     screen.queryByRole('button', { name: 'Recover previous configuration' })
   ).toBeNull();
 });
+
+it('uses the enforced actions without requiring a legacy operation policy', () => {
+  mocks.controls.Enforced = true;
+  mocks.controls.Policy = null;
+  mocks.controls.Actions = ['config.view', 'config.upload'];
+  mocks.controls.Permissions = ['view', 'config.upload'];
+  const Component = withTestQueryProvider(ConfigurationTab);
+  render(<Component stack={stack} />);
+  expect(screen.getByRole('button', { name: 'Review' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Upload draft' })).toBeDisabled();
+  expect(screen.queryByText(/enable an operation policy/)).toBeNull();
+});

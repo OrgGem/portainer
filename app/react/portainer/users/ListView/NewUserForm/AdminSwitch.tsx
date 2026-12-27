@@ -12,8 +12,8 @@ export function AdminSwitch() {
       <div className="col-sm-12">
         <SwitchField
           data-cy="user-adminSwitch"
-          label="Administrator"
-          tooltip="Administrators have access to Portainer settings management as well as full control over all defined environments and their resources.'"
+          label="Portainer administrator"
+          tooltip="Administrators have access to Portainer settings management as well as full control over all defined environments and their resources."
           checked={value}
           onChange={(checked) => setValue(checked)}
           name={name}

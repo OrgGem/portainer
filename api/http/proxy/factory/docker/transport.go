@@ -62,6 +62,7 @@ type (
 	}
 
 	restrictedDockerOperationContext struct {
+		domain           *dockerAccess
 		standaloneAccess *roleauth.StandaloneAccess
 		isAdmin          bool
 		isGlobalAdmin    bool
@@ -176,11 +177,22 @@ func (transport *Transport) proxyDockerRequest(request *http.Request, fipsMode b
 			if err != nil {
 				return nil, err
 			}
-			if err := security.CheckStandaloneEndpointRole(request, transport.dataStore, endpoint, true); err != nil {
+			access, err := security.CheckStandaloneEndpointAccess(request, transport.dataStore, endpoint, true)
+			if err != nil {
 				if errors.Is(err, security.ErrStandaloneRoleDenied) {
 					return utils.WriteAccessDeniedResponse()
 				}
 				return nil, err
+			}
+			if access != nil && access.Domain != nil {
+				a, err := transport.newDockerAccess(access, security.DockerAccessAction(request, unversionedPath))
+				if err != nil {
+					return nil, err
+				}
+				if endpoint.Type != transport.endpoint.Type || endpoint.URL != transport.endpoint.URL {
+					return utils.WriteAccessDeniedResponse()
+				}
+				request = request.WithContext(context.WithValue(request.Context(), dockerAccessKey{}, a))
 			}
 		}
 		if err := security.CheckStackDockerAccess(request, transport.dataStore, transport.endpoint.ID); err != nil {
@@ -205,6 +217,9 @@ func (transport *Transport) proxyDockerRequest(request *http.Request, fipsMode b
 		request.Header.Set(portainer.PortainerAgentSignatureHeader, signature)
 	}
 
+	if a := requestAccess(request); a != nil && strings.HasPrefix(unversionedPath, "/images/") {
+		return transport.proxyDomainImage(request, unversionedPath, a)
+	}
 	if isAgentWebsocketRoute(unversionedPath) {
 		return transport.administratorOperation(request)
 	}
@@ -246,6 +261,20 @@ func (transport *Transport) executeDockerRequest(request *http.Request) (*http.R
 		defer admission.Close()
 	}
 
+	if token, err := security.RetrieveTokenData(request); err == nil && token.Role != portainer.AdministratorRole && transport.dataStore != nil && roleauth.SupportsStandaloneRoles(transport.endpoint) && watchDockerStream(request) {
+		var previous *roleauth.StandaloneAccess
+		if a := requestAccess(request); a != nil {
+			previous = a.access
+		}
+		ctx, cancel := security.WatchStandaloneAccess(request.Context(), transport.dataStore, transport.endpoint.ID, token.ID, previous)
+		resp, err := transport.HTTPTransport.RoundTrip(request.WithContext(ctx))
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		resp.Body = &streamBody{ReadCloser: resp.Body, cancel: cancel}
+		return resp, nil
+	}
 	response, err := transport.HTTPTransport.RoundTrip(request)
 	if admission != nil && (err != nil || (response.StatusCode >= 200 && response.StatusCode < 300)) {
 		// A lost response can still mean Docker created the container.
@@ -887,6 +916,22 @@ func (transport *Transport) canAccessResource(request *http.Request, nodeName st
 	if err != nil {
 		return false, err
 	}
+	if a := requestAccess(request); a != nil || (access != nil && access.Domain != nil) {
+		if access == nil || access.Domain == nil || access.CustomRole == nil || (a != nil && access.Decision.Revision != a.access.Decision.Revision) {
+			return false, nil
+		}
+		if a == nil {
+			path := strings.TrimPrefix(request.URL.Path, "/api")
+			if path != "/websocket/attach" && path != "/websocket/exec" {
+				return false, nil
+			}
+			a, err = transport.newDockerAccess(access, "containers.exec")
+			if err != nil {
+				return false, err
+			}
+		}
+		return transport.authorizeDomainResource(request, a, nodeName, dockerResourceID, resourceType)
+	}
 	if access.EnvironmentAdmin() {
 		return true, nil
 	}
@@ -1247,6 +1292,9 @@ func (transport *Transport) createOperationContext(request *http.Request) (*rest
 		return nil, err
 	}
 
+	if a := requestAccess(request); a != nil {
+		return &restrictedDockerOperationContext{domain: a, standaloneAccess: a.access, userID: tokenData.ID}, nil
+	}
 	resourceControls, err := transport.dataStore.ResourceControl().ReadAll()
 	if err != nil {
 		return nil, err

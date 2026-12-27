@@ -1,12 +1,14 @@
 package websocket
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	httperrors "github.com/portainer/portainer/api/http/errors"
+	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
 	"github.com/portainer/portainer/api/ws"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -82,6 +84,11 @@ func (handler *Handler) websocketAttach(w http.ResponseWriter, r *http.Request) 
 	query.Set("id", containerID)
 	r.URL.RawQuery = query.Encode()
 
+	if user, err := security.RetrieveRestrictedRequestContext(r); err == nil && !user.IsAdmin && (endpoint.Type == portainer.DockerEnvironment || endpoint.Type == portainer.AgentOnDockerEnvironment) {
+		ctx, cancel := security.WatchStandaloneAccess(r.Context(), handler.DataStore, endpoint.ID, user.UserID, user.Access)
+		defer cancel()
+		r = r.WithContext(ctx)
+	}
 	params := &webSocketRequestParams{
 		endpoint: endpoint,
 		ID:       containerID,
@@ -110,6 +117,8 @@ func (handler *Handler) handleAttachRequest(w http.ResponseWriter, r *http.Reque
 		return err
 	}
 	defer logs.CloseAndLogErr(websocketConn)
+	stop := context.AfterFunc(r.Context(), func() { _ = websocketConn.Close() })
+	defer stop()
 
 	return hijackAttachStartOperation(websocketConn, params.endpoint, params.ID)
 }

@@ -89,6 +89,9 @@ func updateResourceControlTx(tx dataservices.DataStoreTx, resourceControlID port
 		return nil, httperror.InternalServerError("Unable to find a resource control with the specified identifier inside the database", err)
 	}
 
+	if err := checkLegacyControl(tx, resourceControl); err != nil {
+		return nil, err
+	}
 	if !security.AuthorizedResourceControlAccess(resourceControl, securityContext) {
 		return nil, httperror.Forbidden("Permission denied to access the resource control", httperrors.ErrResourceAccessDenied)
 	}

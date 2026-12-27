@@ -73,7 +73,7 @@ func (q archiveRequest) validate() bool {
 
 // @id LogArchive
 // @summary Search retained Host log files for one saved mapping version
-// @description Global administrators only. From is inclusive and Until is exclusive. For mappings without a saved timestamp, results cover the intersecting UTC hour partitions.
+// @description Requires administrator or scoped archive search rights. From is inclusive and Until is exclusive. For mappings without a saved timestamp, results cover the intersecting UTC hour partitions.
 // @tags stacks
 // @security ApiKeyAuth
 // @security jwt
@@ -90,8 +90,8 @@ func (q archiveRequest) validate() bool {
 func (h *Handler) logArchive(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
 	w.Header().Set("Cache-Control", "no-store")
 	actor, err := security.RetrieveRestrictedRequestContext(r)
-	if err != nil || !actor.IsAdmin {
-		return httperror.Forbidden("Administrator required", nil)
+	if err != nil {
+		return httperror.Forbidden("Authentication required", nil)
 	}
 	env, err := strconv.Atoi(r.URL.Query().Get("environmentId"))
 	var q archiveRequest
@@ -102,6 +102,9 @@ func (h *Handler) logArchive(w http.ResponseWriter, r *http.Request) *httperror.
 	if err != nil || !logEnvironmentSupported(ep) || ep.Type == portainer.EdgeAgentOnDockerEnvironment || h.requestBouncer.AuthorizedEndpointOperation(r, ep) != nil {
 		return httperror.Forbidden("Local or Agent Docker access required", nil)
 	}
+	if !actor.IsAdmin && (actor.Access == nil || actor.RoleEndpointID != ep.ID || !actor.Access.AllowsFeature("archive.search")) {
+		return httperror.Forbidden("Archive search permission required", nil)
+	}
 	cfg, err := logexport.Read(h.DataStore, ep.ID)
 	i := slices.IndexFunc(cfg.Rules, func(rule logexport.Rule) bool { return rule.ID == q.RuleID })
 	if err != nil || i < 0 {
@@ -110,6 +113,12 @@ func (h *Handler) logArchive(w http.ResponseWriter, r *http.Request) *httperror.
 	rule, ok := archiveRule(cfg, cfg.Rules[i], q.RuleVersion)
 	if !ok {
 		return httperror.Conflict("This Host archive version is no longer available. Refresh Log mappings.", nil)
+	}
+	if !actor.IsAdmin {
+		stacks, err := h.DataStore.Stack().ReadAll()
+		if err != nil || !allowsLogSource(actor.Access, logSourceTarget(ep.ID, stacks, rule.SourceID, q.Service), "archive.search") {
+			return httperror.Forbidden("Archive source access denied", nil)
+		}
 	}
 	// Authorization follows the retained rule in this environment. A container
 	// may already have been removed or replaced by a same-name replica.

@@ -120,6 +120,9 @@ func AccessibleEndpointIDs(
 // canAccessEndpoint reports whether the user can access the environment(endpoint), directly
 // or through its group. An environment without a group is not accessible
 func canAccessEndpoint(endpoint *portainer.Endpoint, groups []portainer.EndpointGroup, context *RestrictedRequestContext) bool {
+	if allowed, enforced := context.customEndpoint(endpoint); enforced {
+		return allowed
+	}
 	group := getAssociatedGroup(endpoint, groups)
 
 	return group != nil && AuthorizedEndpointAccess(endpoint, group, context.UserID, context.UserMemberships)

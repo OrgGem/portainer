@@ -2798,6 +2798,56 @@ export type PortainerApiKey = {
   userId?: number;
 };
 
+export type PortainerAccessDecision = {
+  Reason?: string;
+  Revision?: number;
+  RoleID?: number;
+  RoleName?: string;
+  SelectedTeamID?: number;
+  Sources?: Array<number>;
+  Status?: string;
+};
+
+export type PortainerAccessDomain = {
+  Assignments?: {
+    [key: string]: number;
+  };
+  DaemonID?: string;
+  Endpoints?: Array<number>;
+  ID?: number;
+  Mode?: string;
+  Roles?: Array<PortainerAccessRole>;
+  Selections?: {
+    [key: string]: PortainerAccessSelection;
+  };
+  Snapshot?: string;
+};
+
+export type PortainerAccessEvent = {
+  Action?: string;
+  ActorID?: number;
+  After?: string;
+  At?: number;
+  Before?: string;
+  EndpointID?: number;
+  Reason?: string;
+  Revision?: number;
+};
+
+export type PortainerAccessFeature = {
+  AdminOnly?: boolean;
+  Group?: string;
+  ID?: string;
+  Name?: string;
+  Requires?: Array<string>;
+};
+
+export type PortainerAccessMember = {
+  Source?: string;
+  TeamID?: number;
+  UserID?: number;
+};
+
 export type PortainerAccessPolicy = {
   /**
    * Namespaces is a list of namespaces that this access policy applies to. Only used for namespaced level roles
@@ -2808,6 +2858,34 @@ export type PortainerAccessPolicy = {
    */
   RoleId: number;
   StandaloneRole?: PortainerStandaloneRole;
+};
+
+export type PortainerAccessResource = {
+  EndpointID?: number;
+  ID?: string;
+  Kind?: string;
+  /**
+   * Nil inherits role permissions. An explicit empty slice grants nothing.
+   */
+  Permissions?: Array<string>;
+  Service?: string;
+};
+
+export type PortainerAccessRole = {
+  Description?: string;
+  Enabled?: boolean;
+  ID?: number;
+  Name?: string;
+  Permissions?: Array<string>;
+  Resources?: Array<PortainerAccessResource>;
+  Scope?: string;
+  Version?: number;
+};
+
+export type PortainerAccessSelection = {
+  Pending?: boolean;
+  RoleID?: number;
+  TeamID?: number;
 };
 
 export type PortainerAppearanceBranding = {
@@ -4700,6 +4778,7 @@ export type PortainerTeam = {
    * Team name
    */
   Name?: string;
+  StandaloneAccessManaged?: boolean;
 };
 
 export type PortainerTeamAccessPolicies = {
@@ -4961,6 +5040,12 @@ export type PortainerUser = {
    * User role (1 for administrator account and 2 for regular account)
    */
   Role: PortainerUserRole;
+  StandaloneAccessActions?: {
+    [key: string]: Array<string>;
+  };
+  StandaloneAccessModes?: {
+    [key: string]: string;
+  };
   StandaloneEndpointRoles?: {
     [key: string]: PortainerStandaloneRole;
   };
@@ -5616,6 +5701,138 @@ export type ResourcemetricsUsage = {
 
 export type RoarRoarPortainerEndpointId = {
   [key: string]: unknown;
+};
+
+export type RolesAccount = {
+  Admin?: boolean;
+  ID?: number;
+  Name?: string;
+};
+
+export type RolesAssignment = {
+  EndpointID?: number;
+  RoleID?: number;
+  TeamID?: number;
+};
+
+export type RolesAutomation = {
+  EndpointID?: number;
+  Impact?: string;
+  Kind?: string;
+  Name?: string;
+  StackID?: number;
+};
+
+export type RolesChange = {
+  Acknowledge?: boolean;
+  /**
+   * Preview first, then repeat the same request with its token and acknowledgement.
+   */
+  Action?:
+    | 'role.create'
+    | 'role.update'
+    | 'role.delete'
+    | 'assign'
+    | 'select'
+    | 'member.add'
+    | 'member.remove'
+    | 'member.reject'
+    | 'compare'
+    | 'enforce'
+    | 'rollback'
+    | 'link'
+    | 'discard';
+  Assignments?: Array<RolesAssignment>;
+  EndpointID?: number;
+  Reason?: string;
+  Revision?: number;
+  Role?: PortainerAccessRole;
+  RoleID?: number;
+  Selections?: Array<RolesSelection>;
+  TeamID?: number;
+  Token?: string;
+  UserID?: number;
+};
+
+export type RolesCheckRequest = {
+  Action?: string;
+  EndpointID?: number;
+  Target?: PortainerAccessResource;
+  UserID?: number;
+};
+
+export type RolesCheckResponse = {
+  Decision?: PortainerAccessDecision;
+  Legacy?: Array<RolesLegacyGrant>;
+  Mode?: string;
+};
+
+export type RolesDifference = {
+  After?: string;
+  Before?: string;
+  EndpointID?: number;
+  Reason?: string;
+  UserID?: number;
+};
+
+export type RolesEnvironment = {
+  DaemonID?: string;
+  DomainID?: number;
+  GroupID?: number;
+  ID?: number;
+  Name?: string;
+};
+
+export type RolesGroup = {
+  ID?: number;
+  Name?: string;
+};
+
+export type RolesLegacyGrant = {
+  EndpointID?: number;
+  Explicit?: boolean;
+  Role?: string;
+};
+
+export type RolesMatrix = {
+  Decisions?: {
+    [key: string]: {
+      [key: string]: PortainerAccessDecision;
+    };
+  };
+  Domains?: Array<PortainerAccessDomain>;
+  Environments?: Array<RolesEnvironment>;
+  External?: Array<PortainerAccessMember>;
+  Features?: Array<PortainerAccessFeature>;
+  Members?: Array<PortainerAccessMember>;
+  Pending?: Array<PortainerAccessMember>;
+  Revision?: number;
+  Stacks?: Array<RolesWorkload>;
+  Teams?: Array<RolesGroup>;
+  Templates?: Array<PortainerAccessRole>;
+  Users?: Array<RolesAccount>;
+};
+
+export type RolesPreview = {
+  Automation?: Array<RolesAutomation>;
+  Changes?: Array<RolesDifference>;
+  Domain?: PortainerAccessDomain;
+  RequiresAcknowledgement?: boolean;
+  Revision?: number;
+  Token?: string;
+  Warnings?: Array<string>;
+};
+
+export type RolesSelection = {
+  EndpointID?: number;
+  TeamID?: number;
+  UserID?: number;
+};
+
+export type RolesWorkload = {
+  EndpointID?: number;
+  ID?: number;
+  Name?: string;
 };
 
 export type RuntimeoptionsMount = {
@@ -14920,6 +15137,8 @@ export type KubernetesK8sDeploymentWriteRequest2 =
   KubernetesK8sDeploymentWriteRequest;
 
 export type CredentialsPayload2 = CredentialsPayload;
+
+export type RolesChange2 = RolesChange;
 
 /**
  * Ingress controllers
@@ -25166,6 +25385,320 @@ export type RoleListResponses = {
 };
 
 export type RoleListResponse = RoleListResponses[keyof RoleListResponses];
+
+export type RoleAccessApplyData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path?: never;
+  query?: never;
+  url: '/roles/apply';
+};
+
+export type RoleAccessApplyErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleAccessApplyResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleAccessApplyResponse =
+  RoleAccessApplyResponses[keyof RoleAccessApplyResponses];
+
+export type RoleAssignmentsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/roles/assignments';
+};
+
+export type RoleAssignmentsResponses = {
+  /**
+   * OK
+   */
+  200: RolesMatrix;
+};
+
+export type RoleAssignmentsResponse =
+  RoleAssignmentsResponses[keyof RoleAssignmentsResponses];
+
+export type RoleCheckData = {
+  /**
+   * Request
+   */
+  body: RolesCheckRequest;
+  path?: never;
+  query?: never;
+  url: '/roles/check';
+};
+
+export type RoleCheckResponses = {
+  /**
+   * OK
+   */
+  200: RolesCheckResponse;
+};
+
+export type RoleCheckResponse = RoleCheckResponses[keyof RoleCheckResponses];
+
+export type RoleEnvironmentData = {
+  body?: never;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/roles/environments/{id}';
+};
+
+export type RoleEnvironmentResponses = {
+  /**
+   * OK
+   */
+  200: PortainerAccessDomain;
+};
+
+export type RoleEnvironmentResponse =
+  RoleEnvironmentResponses[keyof RoleEnvironmentResponses];
+
+export type RoleCreateRoleData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/roles/environments/{id}';
+};
+
+export type RoleCreateRoleErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleCreateRoleResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleCreateRoleResponse =
+  RoleCreateRoleResponses[keyof RoleCreateRoleResponses];
+
+export type RoleDeleteRoleData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+    /**
+     * Role identifier
+     */
+    roleId: number;
+  };
+  query?: never;
+  url: '/roles/environments/{id}/{roleId}';
+};
+
+export type RoleDeleteRoleErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleDeleteRoleResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleDeleteRoleResponse =
+  RoleDeleteRoleResponses[keyof RoleDeleteRoleResponses];
+
+export type RoleUpdateRoleData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+    /**
+     * Role identifier
+     */
+    roleId: number;
+  };
+  query?: never;
+  url: '/roles/environments/{id}/{roleId}';
+};
+
+export type RoleUpdateRoleErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleUpdateRoleResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleUpdateRoleResponse =
+  RoleUpdateRoleResponses[keyof RoleUpdateRoleResponses];
+
+export type RoleHistoryData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/roles/history';
+};
+
+export type RoleHistoryResponses = {
+  /**
+   * OK
+   */
+  200: Array<PortainerAccessEvent>;
+};
+
+export type RoleHistoryResponse =
+  RoleHistoryResponses[keyof RoleHistoryResponses];
+
+export type RoleMigrationApplyData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path?: never;
+  query?: never;
+  url: '/roles/migrations/apply';
+};
+
+export type RoleMigrationApplyErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleMigrationApplyResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleMigrationApplyResponse =
+  RoleMigrationApplyResponses[keyof RoleMigrationApplyResponses];
+
+export type RoleMigrationPreviewData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path?: never;
+  query?: never;
+  url: '/roles/migrations/preview';
+};
+
+export type RoleMigrationPreviewErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleMigrationPreviewResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleMigrationPreviewResponse =
+  RoleMigrationPreviewResponses[keyof RoleMigrationPreviewResponses];
+
+export type RoleMigrationRollbackData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path?: never;
+  query?: never;
+  url: '/roles/migrations/rollback';
+};
+
+export type RoleMigrationRollbackErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleMigrationRollbackResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleMigrationRollbackResponse =
+  RoleMigrationRollbackResponses[keyof RoleMigrationRollbackResponses];
+
+export type RoleAccessPreviewData = {
+  /**
+   * Request
+   */
+  body: RolesChange2;
+  path?: never;
+  query?: never;
+  url: '/roles/preview';
+};
+
+export type RoleAccessPreviewErrors = {
+  /**
+   * Review the latest revision
+   */
+  409: unknown;
+};
+
+export type RoleAccessPreviewResponses = {
+  /**
+   * OK
+   */
+  200: RolesPreview;
+};
+
+export type RoleAccessPreviewResponse =
+  RoleAccessPreviewResponses[keyof RoleAccessPreviewResponses];
 
 export type SettingsInspectData = {
   body?: never;

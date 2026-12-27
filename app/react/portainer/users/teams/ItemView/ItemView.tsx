@@ -5,6 +5,7 @@ import { useIsPureAdmin } from '@/react/hooks/useUser';
 import { usePublicSettings } from '@/react/portainer/settings/queries';
 
 import { TextTip } from '@@/Tip/TextTip';
+import { Link } from '@@/Link';
 import { PageHeader } from '@@/PageHeader';
 
 import { useTeam, useTeamMemberships } from '../queries';
@@ -52,6 +53,20 @@ export function ItemView() {
         />
       )}
 
+      {isPureAdmin && (
+        <p>
+          {team.StandaloneAccessManaged &&
+            'This team grants environment roles. Review membership changes in Access control. '}
+          <Link
+            to="portainer.roles"
+            params={{ teamId }}
+            data-cy="manage-team-access"
+          >
+            Manage group access
+          </Link>
+        </p>
+      )}
+
       {teamSyncQuery.data && (
         <div className="row">
           <div className="col-sm-12">
@@ -68,7 +83,7 @@ export function ItemView() {
           teamId={teamId}
           memberships={membershipsQuery.data}
           users={usersQuery.data}
-          disabled={teamSyncQuery.data}
+          disabled={teamSyncQuery.data || team.StandaloneAccessManaged}
         />
       )}
     </>

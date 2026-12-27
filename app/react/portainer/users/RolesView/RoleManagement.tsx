@@ -39,15 +39,16 @@ export function RoleManagement() {
   return (
     <Widget>
       <WidgetBody>
-        <h3>Role management</h3>
+        <h3>Legacy role settings</h3>
         <p>
           Configure the five Docker Standalone roles. Changes apply to explicit
-          user and team assignments in every environment and environment group.
-          Global administrators and legacy CE grants are unaffected.
+          user and team assignments in environments still using legacy access,
+          including comparison mode. Enforced environments, Portainer
+          administrators and legacy CE grants are unaffected.
         </p>
         <p>
           Feature switches restrict each role’s built-in capabilities.
-          Unsupported features remain disabled; select a different role when a
+          Unsupported features remain disabled. Select a different role when a
           broader capability is needed. Resource ownership, stack policies and
           environment security settings still apply.
         </p>
@@ -73,7 +74,9 @@ export function RoleManagement() {
                 setMessage('');
               }}
             >
-              {r.Role.Name}
+              {r.Key === 'environment-admin'
+                ? 'Environment manager (legacy)'
+                : r.Role.Name}
               {!r.Policy.Enabled && ' (disabled)'}
             </Button>
           ))}
@@ -88,7 +91,11 @@ export function RoleManagement() {
               await save();
             }}
           >
-            <h4>{current.Role.Name}</h4>
+            <h4>
+              {current.Key === 'environment-admin'
+                ? 'Environment manager (legacy)'
+                : current.Role.Name}
+            </h4>
             <p>
               {current.Role.Description} · Policy version {policy.Version}
             </p>
@@ -137,7 +144,7 @@ export function RoleManagement() {
             <p className="text-muted">
               Write operations also require the corresponding View permission.
               Dashboard counts require all resource View permissions. Turning
-              off a role denies new requests; existing console sessions are not
+              off a role denies new requests. Existing console sessions are not
               disconnected.
             </p>
             <div className="flex flex-wrap gap-2">

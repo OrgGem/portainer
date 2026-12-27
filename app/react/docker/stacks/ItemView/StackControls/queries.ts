@@ -9,12 +9,17 @@ import { useCurrentUser, useIsPureAdmin } from '@/react/hooks/useUser';
 import { Controls, StackAction } from './types';
 
 export function useStackControls(stack?: Stack) {
+  const { user } = useCurrentUser();
+  const enforced =
+    !!stack && user.StandaloneAccessModes?.[stack.EndpointId] === 'enforced';
   return useQuery({
-    queryKey: [...queryKeys.stack(stack?.Id), 'controls'],
+    queryKey: [...queryKeys.stack(stack?.Id), 'controls', enforced],
     queryFn: async () =>
       (await axios.get<Controls>(`/stacks/${stack?.Id}/controls`)).data,
     enabled:
-      !!stack && stack.Type === StackType.DockerCompose && !stack.GitConfig,
+      !!stack &&
+      stack.Type === StackType.DockerCompose &&
+      (enforced || !stack.GitConfig),
   });
 }
 
@@ -23,6 +28,14 @@ export function useStackAction(stack: Stack | undefined, action: StackAction) {
   const { user } = useCurrentUser();
   const query = useStackControls(stack);
   const role = stack && user.StandaloneEndpointRoles?.[stack.EndpointId];
+  if (
+    !admin &&
+    stack &&
+    (user.StandaloneAccessModes?.[stack.EndpointId] === 'enforced' ||
+      query.data?.Enforced)
+  ) {
+    return !!query.data?.Enforced && query.data.Permissions.includes(action);
+  }
   if (!admin && role) {
     if ((role === 'read-only' || role === 'helpdesk') && action !== 'view')
       return false;

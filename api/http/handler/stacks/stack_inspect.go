@@ -79,7 +79,7 @@ func (handler *Handler) stackInspect(w http.ResponseWriter, r *http.Request) *ht
 				return httperror.InternalServerError("Unable to retrieve a resource control associated to the stack", err)
 			}
 
-			access, err := handler.userCanAccessStack(securityContext, resourceControl)
+			access, err := handler.userCanAccessStack(securityContext, stack, resourceControl)
 			if err != nil {
 				return httperror.InternalServerError("Unable to verify user authorizations to validate stack access", err)
 			}
@@ -99,7 +99,9 @@ func (handler *Handler) stackInspect(w http.ResponseWriter, r *http.Request) *ht
 		}
 	}
 
-	if !securityContext.IsAdmin && securityContext.StandaloneRole != "" {
+	if securityContext.Access != nil && securityContext.Access.Domain != nil {
+		redactDomainStack(stack, securityContext.Access)
+	} else if !securityContext.IsAdmin && securityContext.StandaloneRole != "" {
 		policy, err := roleauth.ReadStandalonePolicy(handler.DataStore, securityContext.StandaloneRole)
 		if err != nil {
 			return httperror.InternalServerError("Unable to read role policy", err)

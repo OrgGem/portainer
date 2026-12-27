@@ -83,7 +83,7 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	h.Handle("/stacks/log-mappings/collector/delivery", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorDelivery))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/collector/retention", bouncer.AdminAccess(httperror.LoggerHandler(h.logCollectorRetention))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/daily", bouncer.AdminAccess(httperror.LoggerHandler(h.logDaily))).Methods(http.MethodGet, http.MethodPost)
-	h.Handle("/stacks/log-mappings/archive", bouncer.AdminAccess(httperror.LoggerHandler(h.logArchive))).Methods(http.MethodPost)
+	h.Handle("/stacks/log-mappings/archive", bouncer.AuthenticatedAccess(httperror.LoggerHandler(h.logArchive))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/sample", bouncer.AdminAccess(httperror.LoggerHandler(h.logSample))).Methods(http.MethodPost)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logRuntimeAPI))).Methods(http.MethodGet)
 	h.Handle("/stacks/log-mappings/runtime", bouncer.AdminAccess(httperror.LoggerHandler(h.logExportNow))).Methods(http.MethodPost)
@@ -141,7 +141,10 @@ func NewHandler(bouncer security.BouncerService, teardownService teardown.Servic
 	return h
 }
 
-func (handler *Handler) userCanAccessStack(securityContext *security.RestrictedRequestContext, resourceControl *portainer.ResourceControl) (bool, error) {
+func (handler *Handler) userCanAccessStack(securityContext *security.RestrictedRequestContext, stack *portainer.Stack, resourceControl *portainer.ResourceControl) (bool, error) {
+	if access := securityContext.Access; access != nil && access.Domain != nil {
+		return securityContext.RoleEndpointID == stack.EndpointID && access.Allows("stacks.view", security.StackTarget(stack)), nil
+	}
 	if securityContext.StandaloneRole != "" && (resourceControl == nil || strings.HasPrefix(resourceControl.ResourceID, fmt.Sprintf("%d_", securityContext.RoleEndpointID))) {
 		access := &roleauth.StandaloneAccess{Role: securityContext.StandaloneRole, Explicit: true}
 		return roleauth.StandaloneResourceAccess(access, securityContext.UserID, authorization.TeamIDs(securityContext.UserMemberships), resourceControl), nil
@@ -203,6 +206,10 @@ func (handler *Handler) userCanCreateStack(securityContext *security.RestrictedR
 
 // if stack management is disabled for non admins and the user isn't an admin, then return false. Otherwise return true
 func (handler *Handler) userCanManageStacks(securityContext *security.RestrictedRequestContext, endpoint *portainer.Endpoint) (bool, error) {
+	if endpoint != nil && securityContext.RoleEndpointID == endpoint.ID && securityContext.Access != nil && securityContext.Access.Domain != nil {
+		// The domain gate already checked the exact stack action.
+		return securityContext.Access.AllowsFeature("stacks.view"), nil
+	}
 	if endpoint != nil && securityContext.RoleEndpointID == endpoint.ID && securityContext.StandaloneRole == portainer.StandaloneEnvironmentAdmin {
 		return true, nil
 	}

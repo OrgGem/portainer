@@ -51,9 +51,8 @@ func (handler *Handler) teamMembershipDelete(w http.ResponseWriter, r *http.Requ
 		return httperror.Forbidden("Permission denied to remove your own team membership", errors.ErrResourceAccessDenied)
 	}
 
-	err = handler.DataStore.TeamMembership().Delete(portainer.TeamMembershipID(membershipID))
-	if err != nil {
-		return httperror.InternalServerError("Unable to remove the team membership from the database", err)
+	if e := handler.writeMembership("delete", membership, membership.TeamID); e != nil {
+		return e
 	}
 
 	defer handler.updateUserServiceAccounts(membership)

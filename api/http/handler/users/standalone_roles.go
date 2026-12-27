@@ -10,7 +10,18 @@ import (
 
 func (h *Handler) decorateStandaloneRoles(user *portainer.User) error {
 	user.StandaloneEndpointRoles = nil
+	user.StandaloneAccessModes = map[portainer.EndpointID]string{}
+	user.StandaloneAccessActions = map[portainer.EndpointID][]string{}
+	state, err := roleauth.ReadAccessState(h.DataStore)
+	if err != nil {
+		return err
+	}
 	if user.Role == portainer.AdministratorRole {
+		for _, domain := range state.Domains {
+			for _, id := range domain.Endpoints {
+				user.StandaloneAccessModes[id] = domain.Mode
+			}
+		}
 		return nil
 	}
 	endpoints, err := h.DataStore.Endpoint().Endpoints()
@@ -26,6 +37,22 @@ func (h *Handler) decorateStandaloneRoles(user *portainer.User) error {
 		access, err := roleauth.StandaloneAccessForUser(h.DataStore, user.ID, endpoint)
 		if err != nil {
 			return err
+		}
+		if access != nil && access.Domain != nil {
+			delete(user.EndpointAuthorizations, endpoint.ID)
+			if access.AllowsFeature("environment.view") {
+				user.StandaloneAccessModes[endpoint.ID] = "enforced"
+				for _, act := range access.CustomRole.Permissions {
+					if access.AllowsFeature(act) {
+						user.StandaloneAccessActions[endpoint.ID] = append(user.StandaloneAccessActions[endpoint.ID], act)
+					}
+				}
+				user.EndpointAuthorizations[endpoint.ID] = accessUIAuthorizations(access)
+			}
+			continue
+		}
+		if d := roleauth.DomainFor(state, endpoint.ID); d != nil && d.Mode == "comparison" && access != nil {
+			user.StandaloneAccessModes[endpoint.ID] = d.Mode
 		}
 		if access == nil || !access.Explicit {
 			continue
@@ -124,4 +151,51 @@ func uiOperationFeatures(op string) []string {
 		return []string{"stacks.view", "stacks.edit"}
 	}
 	return []string{"environment.view"}
+}
+
+// UI hints never replace the server-side resource check.
+func accessUIAuthorizations(a *roleauth.StandaloneAccess) portainer.Authorizations {
+	out := portainer.Authorizations{}
+	actions := map[string]string{
+		"environment.view":   "PortainerEndpointInspect PortainerEndpointList DockerInfo DockerPing DockerVersion",
+		"metrics.view":       "DockerContainerStats",
+		"stacks.view":        "PortainerStackList PortainerStackInspect",
+		"stacks.create":      "PortainerStackCreate",
+		"stacks.edit":        "PortainerStackFile PortainerStackUpdate",
+		"config.view":        "PortainerStackFile",
+		"stacks.start":       "PortainerStackUpdate",
+		"stacks.stop":        "PortainerStackUpdate",
+		"stacks.deploy":      "PortainerStackUpdate",
+		"stacks.delete":      "PortainerStackDelete",
+		"containers.view":    "DockerContainerList",
+		"containers.inspect": "DockerContainerInspect DockerContainerTop DockerContainerChanges",
+		"containers.logs":    "DockerContainerLogs",
+		"containers.start":   "DockerContainerStart",
+		"containers.stop":    "DockerContainerStop",
+		"containers.restart": "DockerContainerRestart",
+		"containers.kill":    "DockerContainerKill",
+		"containers.pause":   "DockerContainerPause DockerContainerUnpause",
+		"containers.exec":    "DockerContainerExec DockerContainerAttach DockerContainerAttachWebsocket DockerContainerResize DockerExecStart DockerExecResize DockerExecInspect",
+		"containers.delete":  "DockerContainerDelete",
+		"images.view":        "DockerImageList DockerImageInspect DockerImageHistory",
+		"images.pull":        "DockerImageCreate",
+		"images.delete":      "DockerImageDelete",
+		"volumes.view":       "DockerVolumeList DockerVolumeInspect",
+		"volumes.browse":     "DockerAgentBrowseList",
+		"volumes.download":   "DockerAgentBrowseGet",
+		"volumes.upload":     "DockerAgentBrowsePut",
+		"volumes.deleteFile": "DockerAgentBrowseDelete",
+		"volumes.rename":     "DockerAgentBrowseRename",
+		"volumes.delete":     "DockerVolumeDelete",
+		"networks.view":      "DockerNetworkList DockerNetworkInspect",
+		"networks.delete":    "DockerNetworkDelete",
+	}
+	for action, names := range actions {
+		if a.AllowsFeature(action) {
+			for _, name := range strings.Fields(names) {
+				out[portainer.Authorization(name)] = true
+			}
+		}
+	}
+	return out
 }

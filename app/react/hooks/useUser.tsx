@@ -155,7 +155,11 @@ export function hasAuthorizations(
   authorizations: string | string[],
   environmentId?: EnvironmentId
 ) {
-  if (environmentId && user.StandaloneEndpointRoles?.[environmentId]) {
+  if (
+    environmentId &&
+    (user.StandaloneEndpointRoles?.[environmentId] ||
+      user.StandaloneAccessModes?.[environmentId] === 'enforced')
+  ) {
     const requested =
       typeof authorizations === 'string' ? [authorizations] : authorizations;
     return (

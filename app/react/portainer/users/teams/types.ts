@@ -10,6 +10,7 @@ export enum TeamRole {
 export type Team = {
   Id: TeamId;
   Name: string;
+  StandaloneAccessManaged?: boolean;
 };
 
 export type TeamMembershipId = number;

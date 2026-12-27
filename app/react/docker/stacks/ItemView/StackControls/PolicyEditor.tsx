@@ -38,7 +38,7 @@ export function PolicyEditor({
       }}
       className="space-y-4"
     >
-      <h4>Stack operation permissions</h4>
+      <h4>Legacy stack operation permissions</h4>
       <p>
         Users also need access to this environment and stack through the
         existing access control settings. An empty policy permits administrators
@@ -48,7 +48,7 @@ export function PolicyEditor({
         Enabling a policy restricts direct Docker changes and consoles to
         administrators across this environment. Operators use the permitted
         stack actions. Editing Compose and images is a trusted deployment
-        permission.
+        permission. Edit requires Deploy and also permits stack deletion.
       </p>
       <div className="overflow-x-auto">
         <table className="table">

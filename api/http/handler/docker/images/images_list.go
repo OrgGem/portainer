@@ -3,6 +3,8 @@ package images
 import (
 	"context"
 	"fmt"
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/http/security"
 	"net/http"
 	"strings"
 
@@ -77,15 +79,23 @@ func (handler *Handler) imagesList(w http.ResponseWriter, r *http.Request) *http
 		}
 	}
 
-	imagesList := make([]ImageResponse, len(images))
+	caller, err := security.RetrieveRestrictedRequestContext(r)
+	if err != nil {
+		return httperror.Forbidden("Authentication required", err)
+	}
+	scoped := caller.Access != nil && caller.Access.Domain != nil
+	imagesList := make([]ImageResponse, 0, len(images))
 	for i, image := range images {
+		if scoped && !caller.Access.Allows("images.view", portainer.AccessResource{Kind: "image", ID: image.ID}) {
+			continue
+		}
 		if len(image.RepoTags) == 0 && len(image.RepoDigests) > 0 {
 			for _, repoDigest := range image.RepoDigests {
 				image.RepoTags = append(image.RepoTags, repoDigest[0:strings.Index(repoDigest, "@")]+":<none>")
 			}
 		}
 
-		imagesList[i] = ImageResponse{
+		imagesList = append(imagesList, ImageResponse{
 			Created: image.Created,
 			// Only works if the order of `images` is not changed between unmarshaling the agent's response
 			// in NodeNameTransport.RoundTrip()  (api/docker/client/client.go)
@@ -96,7 +106,7 @@ func (handler *Handler) imagesList(w http.ResponseWriter, r *http.Request) *http
 			Size:     image.Size,
 			Tags:     image.RepoTags,
 			Used:     imageUsageSet.Contains(image.ID),
-		}
+		})
 	}
 
 	return response.JSON(w, imagesList)

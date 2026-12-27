@@ -157,6 +157,24 @@ func (handler *Handler) updateEndpointGroup(tx dataservices.DataStoreTx, endpoin
 			return nil, httperror.InternalServerError("Unable to retrieve environments from the database", err)
 		}
 
+		state, err := authorization.ReadAccessState(tx)
+		if err != nil {
+			return nil, err
+		}
+		enforced, legacy := false, false
+		for _, ep := range endpoints {
+			if ep.GroupID != endpointGroup.ID {
+				continue
+			}
+			if d := authorization.DomainFor(state, ep.ID); d != nil && d.Mode == "enforced" {
+				enforced = true
+			} else {
+				legacy = true
+			}
+		}
+		if enforced && !legacy {
+			return nil, httperror.Conflict("This group is managed in Access control", nil)
+		}
 		for _, endpoint := range endpoints {
 			if endpoint.GroupID == endpointGroup.ID && endpointutils.IsKubernetesEndpoint(&endpoint) {
 				if err := handler.AuthorizationService.CleanNAPWithOverridePolicies(tx, &endpoint, endpointGroup); err != nil {

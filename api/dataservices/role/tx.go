@@ -19,3 +19,13 @@ func (service ServiceTx) Create(role *portainer.Role) error {
 		},
 	)
 }
+
+func (service ServiceTx) ReadAccessRecord(key string, out any) error {
+	return service.Tx.GetObject(accessBucket, []byte(key), out)
+}
+func (service ServiceTx) WriteAccessRecord(key string, value any) error {
+	return service.Tx.UpdateObject(accessBucket, []byte(key), value)
+}
+func (s ServiceTx) DeleteAccessRecord(key string) error {
+	return s.Tx.DeleteObject(accessBucket, []byte(key))
+}

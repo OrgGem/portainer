@@ -20,8 +20,10 @@ import (
 	"github.com/portainer/portainer/pkg/libhttp/response"
 )
 
-func configurationReady(stack *portainer.Stack, endpoint *portainer.Endpoint, control *portainer.ResourceControl) *httperror.HandlerError {
-	if control == nil || control.StackPolicy == nil {
+func (h *Handler) configurationReady(stack *portainer.Stack, endpoint *portainer.Endpoint, control *portainer.ResourceControl) *httperror.HandlerError {
+	if enforced, err := h.enforcedStackDomain(stack.EndpointID); err != nil {
+		return httperror.InternalServerError("Cannot read access domain", err)
+	} else if !enforced && (control == nil || control.StackPolicy == nil) {
 		return httperror.Conflict("Assign a stack operation policy before managing application configuration", nil)
 	}
 	if err := stackconfig.ValidateEndpoint(stack, endpoint); err != nil {
@@ -41,7 +43,7 @@ func (h *Handler) stackConfigTargets(w http.ResponseWriter, r *http.Request) *ht
 	if !ctx.IsAdmin {
 		return httperror.Forbidden("Only administrators may declare configuration targets", nil)
 	}
-	if herr := configurationReady(stack, endpoint, control); herr != nil {
+	if herr := h.configurationReady(stack, endpoint, control); herr != nil {
 		return herr
 	}
 	var payload struct {
@@ -108,7 +110,7 @@ func (h *Handler) stackConfigUpload(w http.ResponseWriter, r *http.Request) *htt
 	if herr != nil {
 		return herr
 	}
-	if herr := configurationReady(stack, endpoint, control); herr != nil {
+	if herr := h.configurationReady(stack, endpoint, control); herr != nil {
 		return herr
 	}
 	var payload struct {
@@ -181,7 +183,7 @@ func (h *Handler) stackConfigApply(w http.ResponseWriter, r *http.Request) *http
 	if herr != nil {
 		return herr
 	}
-	if herr := configurationReady(stack, endpoint, control); herr != nil {
+	if herr := h.configurationReady(stack, endpoint, control); herr != nil {
 		return herr
 	}
 	if stack.Configuration == nil {
@@ -313,7 +315,7 @@ func (h *Handler) stackConfigRecover(w http.ResponseWriter, r *http.Request) *ht
 	if !ctx.IsAdmin {
 		return httperror.Forbidden("Only administrators may recover an interrupted deployment", nil)
 	}
-	if herr := configurationReady(stack, endpoint, control); herr != nil {
+	if herr := h.configurationReady(stack, endpoint, control); herr != nil {
 		return herr
 	}
 	config := stack.Configuration

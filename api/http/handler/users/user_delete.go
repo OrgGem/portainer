@@ -2,6 +2,7 @@ package users
 
 import (
 	"errors"
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -104,6 +105,9 @@ func (handler *Handler) deleteUser(w http.ResponseWriter, user *portainer.User) 
 			return err
 		}
 
+		if err := roleauth.RemoveAccessPrincipal(tx, user.ID, 0); err != nil {
+			return err
+		}
 		if err := tx.User().Delete(user.ID); err != nil {
 			return err
 		}

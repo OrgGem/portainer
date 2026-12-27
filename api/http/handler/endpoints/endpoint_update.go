@@ -292,7 +292,27 @@ func (handler *Handler) endpointUpdate(w http.ResponseWriter, r *http.Request) *
 		handler.reconcileK8sServiceAccounts(endpoint, oldUserAccessPolicies, oldTeamAccessPolicies)
 	}
 
-	if err := handler.DataStore.Endpoint().UpdateEndpoint(endpoint.ID, endpoint); err != nil {
+	if err := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
+		if authorization.SupportsStandaloneRoles(endpoint) {
+			d, _, err := authorization.ReadAccessDomain(tx, endpoint.ID)
+			if err != nil {
+				return err
+			}
+			if d != nil {
+				current, err := tx.Endpoint().Endpoint(endpoint.ID)
+				if err != nil {
+					return err
+				}
+				if current.URL != endpoint.URL || d.Mode == "enforced" && (!reflect.DeepEqual(endpoint.UserAccessPolicies, current.UserAccessPolicies) || !reflect.DeepEqual(endpoint.TeamAccessPolicies, current.TeamAccessPolicies)) {
+					return httperror.Conflict("This environment is managed in Access control", nil)
+				}
+			}
+		}
+		return tx.Endpoint().UpdateEndpoint(endpoint.ID, endpoint)
+	}); err != nil {
+		if conflict, ok := err.(*httperror.HandlerError); ok {
+			return conflict
+		}
 		if errors.Is(err, dataservices.ErrCollectorRegistered) {
 			return httperror.Conflict(err.Error(), nil)
 		}
@@ -395,6 +415,11 @@ func shouldReloadTLSConfiguration(endpoint *portainer.Endpoint, payload *endpoin
 }
 
 func checkEndpointInfrastructure(tx dataservices.DataStoreTx, endpointID portainer.EndpointID, action string) *httperror.HandlerError {
+	if d, _, err := authorization.ReadAccessDomain(tx, endpointID); err != nil {
+		return httperror.InternalServerError("Cannot verify access domain", err)
+	} else if d != nil {
+		return httperror.Conflict("Return the environment to Legacy in Access control before "+action+" it", nil)
+	}
 	if registered, err := tx.Endpoint().HasTrafficGateway(endpointID); err != nil {
 		return httperror.InternalServerError("Cannot verify traffic gateway registration", err)
 	} else if registered {

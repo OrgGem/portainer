@@ -205,7 +205,7 @@ func (handler *Handler) updateStackInTx(tx dataservices.DataStoreTx, r *http.Req
 		return nil, nil, nil, httperror.InternalServerError("Unable to find the environment associated to the stack inside the database", err)
 	}
 
-	if err := handler.requestBouncer.AuthorizedEndpointOperation(r, endpoint); err != nil {
+	if err := handler.requestBouncer.AuthorizedEndpointOperationTx(tx, r, endpoint); err != nil {
 		return nil, nil, nil, httperror.Forbidden("Permission denied to access environment", err)
 	}
 
@@ -216,7 +216,7 @@ func (handler *Handler) updateStackInTx(tx dataservices.DataStoreTx, r *http.Req
 			return nil, nil, nil, httperror.InternalServerError("Unable to retrieve a resource control associated to the stack", err)
 		}
 
-		if access, err := handler.userCanAccessStack(securityContext, resourceControl); err != nil {
+		if access, err := handler.userCanAccessStack(securityContext, stack, resourceControl); err != nil {
 			return nil, nil, nil, httperror.InternalServerError("Unable to verify user authorizations to validate stack access", err)
 		} else if !access {
 			return nil, nil, nil, httperror.Forbidden("Access denied to resource", httperrors.ErrResourceAccessDenied)

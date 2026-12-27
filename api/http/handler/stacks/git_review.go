@@ -82,7 +82,7 @@ func (h *Handler) reviewStack(r *http.Request, id portainer.StackID) (*reviewTar
 	if err != nil {
 		return nil, httperror.InternalServerError("Cannot read ownership", err)
 	}
-	if ok, err := h.userCanAccessStack(user, control); err != nil || !ok {
+	if ok, err := h.userCanAccessStack(user, s, control); err != nil || !ok {
 		return nil, httperror.Forbidden("Stack access denied", err)
 	}
 	if r.Method != http.MethodGet {

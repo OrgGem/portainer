@@ -1,6 +1,7 @@
 package users
 
 import (
+	"github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
@@ -80,7 +81,11 @@ func (handler *Handler) userList(w http.ResponseWriter, r *http.Request) *httper
 			return httperror.InternalServerError("Unable to retrieve team membership from the database", err)
 		}
 
-		if security.AuthorizedEndpointAccess(endpoint, endpointGroup, user.ID, teamMemberships) {
+		decision, enforced, err := authorization.CheckAccess(handler.DataStore, user.ID, endpoint.ID, "environment.view", portainer.AccessResource{})
+		if err != nil {
+			return httperror.InternalServerError("Cannot resolve access", err)
+		}
+		if (enforced && decision.Status == "allowed") || (!enforced && security.AuthorizedEndpointAccess(endpoint, endpointGroup, user.ID, teamMemberships)) {
 			canAccessEndpoint = append(canAccessEndpoint, sanitizeUser(user))
 		}
 	}
