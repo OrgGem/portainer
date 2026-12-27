@@ -53,11 +53,12 @@ func simulateRecreate(t *testing.T, e *testEngine, h *host, outcome string) {
 		newItem := container.Summary{ID: "new", Names: []string{"/job"}, State: "running", Labels: labels}
 		if outcome == "cleanup" || outcome == "handoff" {
 			e.items = append(e.items, newItem)
+			a.MarkHandoffPending()
 			if outcome == "handoff" {
-				a.MarkHandoffPending()
 				a.MarkRecoveryPending("new", "cannot verify the original after Start")
 			} else {
 				a.MarkCleanupPending("new", "previous container is stopped but removal failed")
+				a.CompleteHandoff()
 			}
 		} else {
 			e.items[i] = newItem
@@ -204,6 +205,23 @@ func TestCleanupOnlyRestrictsVerifiedPair(t *testing.T) {
 			measure(t, c, e, h, p.Samples)
 			simulateRecreate(t, e, h, "cleanup")
 			assertUnrelatedAdmission(t, e, true)
+			// The final Inspect may have failed after a confirmed handoff.
+			// Keep blocking the host until both states and limits are verified.
+			c.handoff = func(portainer.EndpointID, string, string) error {
+				t.Fatal("must not repeat a completed handoff")
+				return nil
+			}
+			if scenario == "bounded" {
+				// The replacement is not stable on the first inventory.
+				replacement := &e.items[len(e.items)-1]
+				replacement.State = "restarting"
+				c.tick(t.Context(), e.info.ID, h)
+				require.True(t, h.Recoveries["job"].CleanupPending)
+				require.False(t, h.Recoveries["job"].HandoffPending)
+				require.Empty(t, h.heldIDs)
+				assertUnrelatedAdmission(t, e, true)
+				replacement.State = "running"
+			}
 			c.open = func(*portainer.Endpoint) (engine, error) { return cleanupEngine{e}, nil }
 			old := e.resources["job"]
 			switch scenario {

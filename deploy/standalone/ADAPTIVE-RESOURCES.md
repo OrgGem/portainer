@@ -223,13 +223,15 @@ Trên host đang phục vụ, giữ **Observe Only**. Với Local và Agent cùn
 
 ### 15N.1 · Kiểm tra lại ngay trước Stop (R13)
 
-Recreate có thể mất thời gian pull image hoặc chờ cấp phát. Portainer giữ riêng dữ liệu ban đầu, ghi ý định dừng khi có nhật ký chính sách rồi đọc lại đúng ID Docker. Nếu tên, tiến trình, trạng thái, mạng, nhãn hoặc cấu hình tài nguyên đã thay đổi, thao tác kết thúc trước Stop. Hãy làm mới thông tin container và xem nguyên nhân trước khi thử lại. Container tự xóa khi dừng (`--rm`) bị từ chối vì không còn bản gốc để phục hồi. Container đang khởi động lại liên tục hoặc đang tạm dừng cũng bị từ chối: hãy **Stop** (hoặc **Resume** nếu đang tạm dừng) rồi mới Recreate.
+Recreate có thể mất thời gian pull image hoặc chờ cấp phát. Portainer giữ riêng dữ liệu ban đầu, ghi ý định dừng khi có nhật ký chính sách rồi đọc lại đúng ID Docker. Nếu tên, tiến trình, trạng thái, mạng, nhãn hoặc cấu hình tài nguyên đã thay đổi, thao tác kết thúc trước Stop. Hãy làm mới thông tin container và xem nguyên nhân trước khi thử lại. Container tự xóa khi dừng (`--rm`) bị từ chối vì không còn bản gốc để phục hồi.
+
+Nếu lần kiểm tra cuối cho thấy container đang khởi động lại liên tục, hãy dùng **Stop** khi có thể gián đoạn dịch vụ. Nếu container đang tạm dừng, hãy dùng **Resume**. Khi Docker báo `dead`, kiểm tra lỗi dọn dẹp trên Docker daemon. Sau khi xử lý, làm mới thông tin rồi mới thử Recreate. Nếu không xác minh được ID hoặc trạng thái, Portainer không gửi Stop.
 
 Docker xử lý Inspect và Stop thành hai lệnh riêng. Khi Stop thành công, Portainer kiểm tra lại ID, tên, trần tài nguyên và trạng thái đã dừng trước khi đổi tên. Nếu tiến trình vừa khởi động lại trong khoảng giữa hai lệnh, mốc tiến trình đã dừng được dùng khi khôi phục. Với cấp phát đang được kiểm soát, Portainer còn xác minh ID, tên, mã thao tác và giới hạn CPU/RAM thực tế của bản mới trước Start.
 
 ### 15N.2 · Khi Docker còn giữ tên (R14)
 
-Nếu mất phản hồi Create, Portainer tra cứu tên rồi đối chiếu ID và mã thao tác. Chỉ dọn bản tạo dở được xác minh, không ép xóa container đang chạy. Khi tên tạm thời chưa dùng được, Portainer thử đổi tên lại tối đa 5 lần trong 8 giây, kiểm tra lại quyền sở hữu tên giữa các lần. Nếu tên thuộc container khác hoặc không xác nhận được mạng, hệ thống giữ trạng thái chờ. Không tự chạy bản gốc dưới tên tạm `-old`. Kiểm tra cả hai ID trước khi xử lý xung đột bằng tay.
+Nếu mất phản hồi Create, Portainer tra cứu tên rồi đối chiếu ID và mã thao tác. Chỉ dọn bản tạo dở được xác minh, không ép xóa container đang chạy. Khi tên tạm thời chưa dùng được, Portainer thử đổi tên lại tối đa 5 lần trong 8 giây, kiểm tra lại quyền sở hữu tên giữa các lần. Khi không nhận được ID từ Create và Docker báo xung đột tên, Portainer tính cả thời gian gọi Docker vào lịch thử lại và dành giây cuối để xác minh kết quả Rename. Nếu tên thuộc container khác hoặc không xác nhận được mạng, hệ thống giữ trạng thái chờ. Không tự chạy bản gốc dưới tên tạm `-old`. Kiểm tra cả hai ID trước khi xử lý xung đột bằng tay.
 
 ### 15N.3 · Stop bị từ chối và Stop chưa rõ kết quả (R15, R16)
 
@@ -246,6 +248,8 @@ Trong nhật ký chính sách, `StoppingSince` là thời điểm bắt đầu t
 ### 15N.5 · Rollback từng phần và chuyển liên kết (R9, R12)
 
 Rollback chuyển chính sách về Observe Only trước. Các workload khác có thể phục hồi CPU trong ngân sách khi đủ bằng chứng. Nếu còn thay đổi chưa hoàn tất, kiểm tra **Rollback incomplete**, chờ mẫu mới, xử lý nguyên nhân rồi thử Rollback lại. Cờ khôi phục Recreate và kết quả Rollback là hai trạng thái riêng.
+
+Nếu Start đã thành công và bản cũ được xác nhận đã dừng nhưng chưa xóa được, Portainer ghi nhận việc dọn dẹp còn chờ ngay cả khi lần Inspect cuối của bản mới gặp lỗi tạm thời. Hệ thống vẫn chặn cấp phát toàn host cho đến khi một lượt đọc mới xác minh được cả hai ID, tên, trạng thái và trần tài nguyên. Phản hồi 404 hoặc ID không khớp không được xem là bằng chứng chuyển giao thành công.
 
 Khi Start đã được xác nhận nhưng chưa chuyển xong quyền truy cập hoặc webhook, Portainer đối chiếu cặp ID ở lần đọc Docker tiếp theo. Bản cũ có thể đã mất hoặc còn dừng đúng tên tạm. Nếu cả hai đang chạy hoặc chưa rõ bản mới, hệ thống giữ nguyên liên kết. Chuyển liên kết không tự xóa bản cũ. Nếu không có nhật ký chính sách, Server lưu riêng tối đa 128 yêu cầu, xử lý luân phiên tối đa 3 yêu cầu mỗi lượt và nghỉ 30 giây sau lượt còn việc. Luồng này chỉ đọc Docker và cập nhật dữ liệu Portainer, có thể tiếp tục sau khi Server khởi động lại.
 

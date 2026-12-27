@@ -48,32 +48,35 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		handoff  = "handoff"
 	)
 	for _, tc := range []struct {
-		step    string
-		outcome string
+		step        string
+		outcome     string
+		wantCleanup bool
 	}{
-		{"stop timeout", restored},
-		{"rename timeout", restored},
-		{"create failed", restored},
-		{"create timeout name occupied", pending},
-		{"failed to restore name", pending},
-		{"start timeout accepted", replaced},
-		{"start timeout unverified", pending},
-		{"start timeout wrong ID", pending},
-		{"start rejected", restored},
-		{"start rejected and cleanup failed", pending},
-		{"start rejected and cleanup timeout", restored},
-		{"both IDs running after timeout", pending},
-		{"old removal failed stopped", replaced},
-		{"old removal failed stopped while replacement restarts", replaced},
-		{"old removal failed running", pending},
-		{"old restart timeout accepted", restored},
-		{"policy changed before Start", restored},
-		{"CPU changed before Start", restored},
-		{"RAM changed before Start", restored},
-		{"final inspection failed", handoff},
-		{"old removal failed then final inspection failed", handoff},
-		{"final inspection different ID", pending},
-		{"final inspection missing", pending},
+		{step: "stop timeout", outcome: restored},
+		{step: "rename timeout", outcome: restored},
+		{step: "create failed", outcome: restored},
+		{step: "create timeout name occupied", outcome: pending},
+		{step: "failed to restore name", outcome: pending},
+		{step: "start timeout accepted", outcome: replaced},
+		{step: "start timeout unverified", outcome: pending},
+		{step: "start timeout wrong ID", outcome: pending},
+		{step: "start rejected", outcome: restored},
+		{step: "start rejected and cleanup failed", outcome: pending},
+		{step: "start rejected and cleanup timeout", outcome: restored},
+		{step: "both IDs running after timeout", outcome: pending},
+		{step: "old removal failed stopped", outcome: replaced, wantCleanup: true},
+		{step: "old removal failed stopped while replacement restarts", outcome: replaced, wantCleanup: true},
+		{step: "old removal failed running", outcome: pending},
+		{step: "old restart timeout accepted", outcome: restored},
+		{step: "policy changed before Start", outcome: restored},
+		{step: "CPU changed before Start", outcome: restored},
+		{step: "RAM changed before Start", outcome: restored},
+		{step: "final inspection failed", outcome: handoff},
+		{step: "old removal failed then final inspection failed", outcome: handoff, wantCleanup: true},
+		{step: "old removal failed then final inspection different ID", outcome: pending},
+		{step: "old removal failed then final inspection missing", outcome: pending},
+		{step: "final inspection different ID", outcome: pending},
+		{step: "final inspection missing", outcome: pending},
 	} {
 		t.Run(tc.step, func(t *testing.T) {
 			_, store := datastore.MustNewTestStore(t, true, false)
@@ -122,11 +125,11 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 					switch {
-					case removed || tc.step == "final inspection missing":
+					case removed || strings.HasSuffix(tc.step, "final inspection missing"):
 						fail(404)
 					case strings.HasSuffix(tc.step, "final inspection failed"):
 						fail(503)
-					case tc.step == "final inspection different ID":
+					case strings.HasSuffix(tc.step, "final inspection different ID"):
 						inspect("another", "/job-0", true)
 					case tc.step == "start timeout unverified":
 						fail(503)
@@ -250,8 +253,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 			ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 			item, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
 			srv.Close()
-			cleanup := strings.HasPrefix(tc.step, "old removal failed stopped")
-			if tc.outcome == pending || cleanup {
+			if tc.outcome == pending || tc.wantCleanup {
 				record, ok := runtimepolicy.RecoveryRecords(daemon)["old"]
 				require.True(t, ok)
 				require.Equal(t, "job-0", record.Name)
@@ -259,7 +261,10 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				if newStarts > 0 {
 					require.Equal(t, "new", record.ReplacementID)
 				}
-				require.Equal(t, cleanup, record.CleanupPending)
+				require.Equal(t, tc.wantCleanup, record.CleanupPending)
+				if tc.wantCleanup {
+					require.False(t, record.HandoffPending)
+				}
 			}
 			var confirmed *docker.RecreateHandoffError
 			require.Equal(t, tc.outcome == handoff, errors.As(err, &confirmed))

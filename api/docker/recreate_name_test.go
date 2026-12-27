@@ -20,8 +20,24 @@ import (
 // After a lost Create response Docker can hold the name for a few seconds
 // before the container shows up. The original must still come back.
 func TestRecreateWaitsForReservedName(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		reservation, latency time.Duration
+	}{
+		{"fast Docker", 3 * time.Second, 0},
+		{"slow Docker", 5900 * time.Millisecond, 390 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			verifyReservedNameRecovery(t, tc.reservation, tc.latency)
+		})
+	}
+}
+
+func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration) {
+	t.Helper()
 	var mu sync.Mutex
-	name, running, starts := "/db", true, 0
+	name, running, starts, restores := "/db", true, 0, 0
 	var reservedUntil time.Time
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -30,6 +46,10 @@ func TestRecreateWaitsForReservedName(t *testing.T) {
 		fail := func(status int) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Docker operation failed"})
+		}
+		// Simulate the time spent in each Docker call after losing Create.
+		if !reservedUntil.IsZero() {
+			time.Sleep(latency)
 		}
 		switch path := strings.TrimPrefix(r.URL.Path, "/v1.51"); path {
 		case "/_ping":
@@ -48,13 +68,16 @@ func TestRecreateWaitsForReservedName(t *testing.T) {
 			running = false
 		case "/containers/old/rename":
 			to := "/" + strings.TrimPrefix(r.URL.Query().Get("name"), "/")
-			if to == "/db" && time.Now().Before(reservedUntil) {
-				fail(409)
-				return
+			if to == "/db" {
+				restores++
+				if time.Now().Before(reservedUntil) {
+					fail(409)
+					return
+				}
 			}
 			name = to
 		case "/containers/create":
-			reservedUntil = time.Now().Add(3 * time.Second)
+			reservedUntil = time.Now().Add(reservation)
 			fail(504)
 			return
 		case "/containers/old/start":
@@ -66,12 +89,14 @@ func TestRecreateWaitsForReservedName(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer srv.Close()
 
 	svc := docker.NewContainerService(client.NewClientFactory(nil, nil), nil)
 	ep := &portainer.Endpoint{Type: portainer.DockerEnvironment, URL: "tcp://" + strings.TrimPrefix(srv.URL, "http://")}
 	_, err := svc.Recreate(t.Context(), ep, "old", false, "", "")
 
+	srv.Close()
+	t.Logf("rename attempts=%d starts=%d running=%t name=%s", restores, starts, running, name)
+	require.LessOrEqual(t, restores, 5)
 	require.ErrorContains(t, err, "create container error")
 	require.NotContains(t, err.Error(), "recovery pending")
 	require.Equal(t, 1, starts)
