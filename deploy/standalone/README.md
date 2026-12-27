@@ -93,6 +93,9 @@ nhãn này. Container đã tạo trước đó cần được rà bằng tay. Bi
 container hạ tầng do Portainer quản lý và Vector ngoài chỉ hiển thị cho admin
 toàn cục.
 
+Khi bật OAuth và ẩn form đăng nhập nội bộ, admin đầu tiên vẫn đăng nhập bằng mật
+khẩu tại `#!/internal-auth` nếu nhà cung cấp danh tính gặp sự cố.
+
 Đã bật policy thì không chuyển stack sang Git hoặc migrate qua API. Những đường
 này cần thiết kế riêng để bảo toàn lịch sử file và kiểm tra quyền.
 

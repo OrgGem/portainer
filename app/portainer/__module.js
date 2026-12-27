@@ -156,6 +156,12 @@ angular
         },
       };
 
+      const internalAuth = {
+        ...authentication,
+        name: 'portainer.internal-auth',
+        url: '/internal-auth',
+      };
+
       const logout = {
         name: 'portainer.logout',
         url: '/logout',
@@ -561,6 +567,7 @@ angular
       $stateRegistryProvider.register(gitCredentialDetail);
       $stateRegistryProvider.register(init);
       $stateRegistryProvider.register(initAdmin);
+      $stateRegistryProvider.register(internalAuth);
       $stateRegistryProvider.register(initEdge);
       $stateRegistryProvider.register(settings);
       $stateRegistryProvider.register(settingsAuthentication);
@@ -574,7 +581,7 @@ angular
   .run(run);
 
 function isTransitionRequiresAuthentication(transition) {
-  const UNAUTHENTICATED_ROUTES = ['portainer.logout', 'portainer.auth'];
+  const UNAUTHENTICATED_ROUTES = ['portainer.logout', 'portainer.auth', 'portainer.internal-auth'];
   if (!transition) {
     return true;
   }

@@ -226,3 +226,36 @@ describe('OAuthHideInternalAuth', () => {
     expect(controller.state.loginInProgress).toBe(false);
   });
 });
+
+describe('onInit with OAuth and the password form hidden', () => {
+  const publicSettings = { AuthenticationMethod: 3, OAuthHideInternalAuth: true, OAuthLoginURI: 'https://idp.test/authorize?client_id=x' };
+
+  it('redirects to the identity provider', async () => {
+    const { controller, $window } = buildController({ publicSettings });
+
+    await controller.onInit();
+
+    expect($window.location.href).toContain('https://idp.test/authorize');
+  });
+
+  it('keeps password login on the internal-auth route', async () => {
+    const { controller, $state, $window } = buildController({ publicSettings });
+    $state.current.name = 'portainer.internal-auth';
+
+    await controller.onInit();
+
+    expect(controller.state.showStandardLogin).toBe(true);
+    expect(controller.state.showOAuthLogin).toBe(false);
+    expect($window.location.href).toBe(AUTH_URL);
+  });
+
+  it('does not loop when the identity provider returns an error', async () => {
+    const { controller, $window } = buildController({ publicSettings });
+    controller.URLHelper.getParameter = (name) => (name === 'error' ? 'access_denied' : null);
+
+    await controller.onInit();
+
+    expect(controller.state.AuthenticationError).toBe('OAuth sign-in failed');
+    expect($window.location.href).toBe(AUTH_URL);
+  });
+});
