@@ -65,7 +65,12 @@ func TestHybridDockerCgroup(t *testing.T) {
 	const ram = (64 << 20) + 2862
 	cfg := &container.Config{
 		Image: image, Cmd: []string{"sleep", "360"}, User: "65534:65534",
-		Labels: map[string]string{runtimepolicy.Label: fmt.Sprintf("%d:%d:0", initial, ram)},
+		Labels: map[string]string{
+			runtimepolicy.Label:              fmt.Sprintf("%d:%d:0", initial, ram),
+			"com.docker.compose.project":     "portainer-cgroup-test",
+			"com.docker.compose.service":     "worker",
+			"com.docker.compose.config-hash": "fixture",
+		},
 	}
 	host := &container.HostConfig{
 		NetworkMode: "none", ReadonlyRootfs: true,
@@ -125,6 +130,21 @@ func TestHybridDockerCgroup(t *testing.T) {
 	check(initial)
 	measure(t, c, e, h, p.Samples)
 	check(90_000_000)
+	// Model an overcommitted host after an actual cgroup reduction. A
+	// Compose redeploy must not undo it, even with the original label.
+	runtimepolicy.SetHostGate(info.ID, h.Policy, time.Now(), "normal", info.MemTotal*3/4>>20, nil, true)
+	admit := func(cpu int64) error {
+		a, err := runtimepolicy.BeginReplacement(ctx, isolatedEngine{cli, tmp.ID}, portainer.DefaultRuntimeResourcePolicy())
+		require.NoError(t, err)
+		require.NotNil(t, a)
+		defer a.Close()
+		a.ReplaceService("portainer-cgroup-test", "worker")
+		next := &container.HostConfig{Resources: container.Resources{NanoCPUs: cpu, Memory: ram}}
+		return a.ApplyTo(next, map[string]string{}, 1, "", "portainer-cgroup-test", "worker")
+	}
+	require.ErrorContains(t, admit(initial), "must not increase")
+	require.NoError(t, admit(90_000_000))
+	t.Log("Compose admission rejected growth and accepted the live CPU ceiling while over budget")
 	e.usage.CPU.Used = resourcemetrics.Number(.1)
 	measure(t, c, e, h, 1)
 	s, err := c.Request(ctx, ep, &Change{Revision: h.Revision}, true)

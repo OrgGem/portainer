@@ -144,6 +144,7 @@ func TestRecreateRetainsBudgetUntilRollbackSample(t *testing.T) {
 				defer up.Close()
 				cfg := &container.HostConfig{Resources: old}
 				up.ReplaceContainer("job-0", cfg)
+				up.ReserveRollbackMemory(true, cfg)
 				require.NoError(t, up.ApplyTo(cfg, map[string]string{}, 1, "job-0", "demo", ""))
 				require.EqualValues(t, 200000000, cfg.NanoCPUs)
 				require.NoError(t, up.ReserveDeployment())

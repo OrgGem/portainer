@@ -105,9 +105,9 @@ func (c *ContainerService) Recreate(ctx context.Context, endpoint *portainer.End
 	if container.HostConfig.AutoRemove {
 		return nil, errors.New("cannot recreate an auto-remove container safely. Aborted before Stop")
 	}
-	for _, net := range container.NetworkSettings.Networks {
-		if net == nil {
-			return nil, errors.New("cannot verify the attached networks before recreation")
+	for name, net := range container.NetworkSettings.Networks {
+		if name == "" || net == nil || net.NetworkID == "" {
+			return nil, errors.New("cannot verify the attached networks before Stop")
 		}
 	}
 	containerId = container.ID

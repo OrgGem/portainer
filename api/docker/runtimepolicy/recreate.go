@@ -125,7 +125,7 @@ func applyRecreateOutcomes(id string, g *hostGate) {
 		// A concurrent observation can list Docker while Recreate is still
 		// active. Only a matched verification may release an uncertain outcome.
 		if v.record.Reason != "" {
-			if !g.HeldIDs[key] {
+			if !g.holds(key) {
 				g.pressure = "unavailable"
 			}
 			continue

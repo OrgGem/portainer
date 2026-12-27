@@ -21,10 +21,10 @@ func (d *engine) ContainerInspect(_ context.Context, id string) (container.Inspe
 		if item.ID != id {
 			continue
 		}
-		_, memory, _ := Allocation(item.Labels)
+		cpu, memory, _ := Allocation(item.Labels)
 		return container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{
 			ID: id, State: &container.State{Running: item.State == "running", StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
-			HostConfig: &container.HostConfig{Resources: container.Resources{Memory: memory}},
+			HostConfig: &container.HostConfig{Resources: container.Resources{NanoCPUs: cpu, Memory: memory}},
 		}}, nil
 	}
 	return container.InspectResponse{}, errors.New("missing container")
@@ -47,6 +47,7 @@ func statsFor(id string, hard, anon int64, key string) (container.StatsResponseR
 
 type measuredEngine struct {
 	*engine
+	resources                                     map[string]container.Resources
 	hard, anon                                    map[string]int64
 	statsKey                                      string
 	restarted, paused, offline, badID, wrongLimit bool
@@ -60,6 +61,9 @@ func (d *measuredEngine) ContainerInspect(ctx context.Context, id string) (conta
 		return x, err
 	}
 	x.HostConfig.Memory = d.hard[id]
+	if res, ok := d.resources[id]; ok {
+		x.HostConfig.Resources = res
+	}
 	x.State.Paused = d.paused
 	if d.restarted {
 		x.State.StartedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -209,4 +213,73 @@ func TestOverBudgetReplacementCannotExpandLowerLiveHardLimit(t *testing.T) {
 	a.ReplaceService("lab", "api")
 	require.ErrorContains(t, a.ApplyTo(&container.HostConfig{}, map[string]string{}, 1, "", "lab", "api"), "must not increase")
 	require.NoError(t, a.ApplyTo(&container.HostConfig{Resources: container.Resources{Memory: 100 * mib}}, map[string]string{}, 1, "", "lab", "api"))
+}
+
+func TestOverBudgetComposeChecksEveryLiveReplica(t *testing.T) {
+	const ram = 100 * mib
+	for _, tc := range []struct {
+		name               string
+		current, requested container.Resources
+		want               string
+	}{
+		{"unchanged", container.Resources{NanoCPUs: 200000000}, container.Resources{NanoCPUs: 200000000}, ""},
+		{"throttled", container.Resources{NanoCPUs: 200000000}, container.Resources{NanoCPUs: 800000000}, "must not increase"},
+		{"CFS default period", container.Resources{CPUQuota: 20000}, container.Resources{CPUQuota: 40000, CPUPeriod: 200000}, ""},
+		{"CFS to nanocores", container.Resources{CPUQuota: 20000}, container.Resources{NanoCPUs: 200000001}, "must not increase"},
+		{"sub-nanocore growth", container.Resources{CPUQuota: 10001, CPUPeriod: 30000}, container.Resources{NanoCPUs: 333366667}, "must not increase"},
+		{"unbounded", container.Resources{}, container.Resources{NanoCPUs: 200000000}, "Cannot verify"},
+		{"ambiguous", container.Resources{CPUQuota: 20000, NanoCPUs: 200000000}, container.Resources{NanoCPUs: 200000000}, "Cannot verify"},
+		{"invalid period", container.Resources{CPUQuota: 20000, CPUPeriod: 50}, container.Resources{NanoCPUs: 200000000}, "Cannot verify"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, p := enforcing(t)
+			// Scale down from two replicas. Compose may keep either ID.
+			d.items = []container.Summary{servingReplica("normal", 1000), servingReplica("throttled", 1000)}
+			tc.current.Memory, tc.requested.Memory = ram, ram
+			live := &measuredEngine{engine: d, resources: map[string]container.Resources{
+				"normal":    {NanoCPUs: 800000000, Memory: ram},
+				"throttled": tc.current,
+			}}
+			SetHostGate(d.info.ID, p, time.Now().Add(-time.Second), "normal", 6000, nil, true)
+			a, err := BeginReplacement(t.Context(), live, enabled())
+			require.NoError(t, err)
+			defer a.Close()
+			a.ReplaceService("lab", "api")
+			labels := map[string]string{}
+			err = a.ApplyTo(&container.HostConfig{Resources: tc.requested}, labels, 1, "", "lab", "api")
+			require.ElementsMatch(t, []string{"normal", "throttled"}, live.reads)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.NotContains(t, labels, Label)
+				require.Zero(t, a.requested)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, a.ReserveDeployment())
+		})
+	}
+}
+
+func TestOverBudgetComposeRetriesRequireFreshInspect(t *testing.T) {
+	d, p := enforcing(t)
+	d.items = []container.Summary{servingReplica("legacy", 100)}
+	delete(d.items[0].Labels, Label)
+	live := &measuredEngine{engine: d, resources: map[string]container.Resources{"legacy": {NanoCPUs: 200000000, Memory: 100 * mib}}}
+	// An unlimited adopted baseline cannot override a newer finite cap.
+	SetHostGate(d.info.ID, p, time.Now().Add(-time.Second), "normal", 6000, map[string]Adopted{"legacy": {}}, true)
+	a, err := BeginReplacement(t.Context(), live, enabled())
+	require.NoError(t, err)
+	defer a.Close()
+	a.ReplaceService("lab", "api")
+	apply := func(cpu, ram int64) error {
+		return a.ApplyTo(&container.HostConfig{Resources: container.Resources{NanoCPUs: cpu, Memory: ram * mib}}, map[string]string{}, 1, "", "lab", "api")
+	}
+	require.ErrorContains(t, apply(300000000, 100), "must not increase")
+	require.ErrorContains(t, apply(200000000, 101), "must not increase")
+	live.paused = true
+	require.ErrorContains(t, apply(200000000, 100), "Cannot verify")
+	live.paused = false
+	require.NoError(t, apply(200000000, 100))
+	require.Len(t, live.reads, 4)
+	require.EqualValues(t, 100*mib, a.requested)
 }

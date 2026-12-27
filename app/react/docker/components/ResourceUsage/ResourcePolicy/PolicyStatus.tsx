@@ -121,6 +121,11 @@ export function PolicyStatus({ status, id }: { status: Status; id: number }) {
             container.
           </p>
           <p>
+            <strong>Compose while over budget</strong> checks each running
+            replica. Keep CPU and memory at or below the lowest current limits
+            across the service, or free capacity before redeploying.
+          </p>
+          <p>
             <strong>Before Recreate</strong> Portainer checks the original
             container again before stopping it. If its state or policy changes,
             refresh and review the latest settings before retrying. Static and

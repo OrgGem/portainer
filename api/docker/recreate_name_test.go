@@ -23,22 +23,28 @@ func TestRecreateWaitsForReservedName(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string
 		reservation, latency time.Duration
+		lateCreate           bool
 	}{
-		{"fast Docker", 3 * time.Second, 0},
-		{"slow Docker", 5900 * time.Millisecond, 390 * time.Millisecond},
+		{"fast Docker", 3 * time.Second, 0, false},
+		{"slow Docker", 5900 * time.Millisecond, 390 * time.Millisecond, false},
+		{"slow confirmation", 5900 * time.Millisecond, 830 * time.Millisecond, false},
+		{"late created ID", 5900 * time.Millisecond, 280 * time.Millisecond, true},
+		{"late created ID over slow Docker", 5900 * time.Millisecond, 610 * time.Millisecond, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			verifyReservedNameRecovery(t, tc.reservation, tc.latency)
+			verifyReservedNameRecovery(t, tc.reservation, tc.latency, tc.lateCreate)
 		})
 	}
 }
 
-func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration) {
+func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration, lateCreate bool) {
 	t.Helper()
 	var mu sync.Mutex
 	name, running, starts, restores := "/db", true, 0, 0
-	var reservedUntil time.Time
+	var reservedUntil, firstRename time.Time
+	var labels map[string]string
+	removed := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -48,6 +54,7 @@ func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration
 			_ = json.NewEncoder(w).Encode(map[string]string{"message": "Docker operation failed"})
 		}
 		// Simulate the time spent in each Docker call after losing Create.
+		when := time.Now()
 		if !reservedUntil.IsZero() {
 			time.Sleep(latency)
 		}
@@ -61,7 +68,14 @@ func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration
 				Config:            &container.Config{Image: "alpine:3.20"}, NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}},
 			})
 			return
-		case "/containers/db/json":
+		case "/containers/db/json", "/containers/new/json":
+			if lateCreate && !removed && time.Now().After(reservedUntil) {
+				_ = json.NewEncoder(w).Encode(container.InspectResponse{
+					ContainerJSONBase: &container.ContainerJSONBase{ID: "new", Name: "/db", State: &container.State{Status: "created"}},
+					Config:            &container.Config{Labels: labels},
+				})
+				return
+			}
 			fail(404)
 			return
 		case "/containers/old/stop":
@@ -70,17 +84,38 @@ func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration
 			to := "/" + strings.TrimPrefix(r.URL.Query().Get("name"), "/")
 			if to == "/db" {
 				restores++
-				if time.Now().Before(reservedUntil) {
+				if firstRename.IsZero() {
+					firstRename = when
+				}
+				if when.Sub(firstRename) >= 8*time.Second {
+					t.Error("Rename issued after the repair window")
+				}
+				if time.Now().Before(reservedUntil) || lateCreate && !removed {
 					fail(409)
 					return
 				}
 			}
 			name = to
+		case "/containers/new":
+			if r.Method != http.MethodDelete || r.URL.Query().Get("force") == "1" || !lateCreate || removed {
+				t.Error("unsafe cleanup")
+				fail(409)
+				return
+			}
+			removed = true
 		case "/containers/create":
+			var cfg container.Config
+			if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil || cfg.Labels["io.portainer.recreate.id"] == "" {
+				t.Error("missing operation marker")
+			}
+			labels = cfg.Labels
 			reservedUntil = time.Now().Add(reservation)
 			fail(504)
 			return
 		case "/containers/old/start":
+			if running || name != "/db" || lateCreate && !removed {
+				t.Error("unsafe restart")
+			}
 			starts++
 			running = true
 		default:
@@ -97,6 +132,7 @@ func verifyReservedNameRecovery(t *testing.T, reservation, latency time.Duration
 	srv.Close()
 	t.Logf("rename attempts=%d starts=%d running=%t name=%s", restores, starts, running, name)
 	require.LessOrEqual(t, restores, 5)
+	require.Equal(t, lateCreate, removed)
 	require.ErrorContains(t, err, "create container error")
 	require.NotContains(t, err.Error(), "recovery pending")
 	require.Equal(t, 1, starts)

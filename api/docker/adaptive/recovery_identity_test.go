@@ -46,6 +46,7 @@ func TestRecreateRollbackKeepsIDUntilVerified(t *testing.T) {
 					defer up.Close()
 					cfg := &container.HostConfig{Resources: old}
 					up.ReplaceContainer("job-0", cfg)
+					up.ReserveRollbackMemory(true, cfg)
 					require.NoError(t, up.ApplyTo(cfg, map[string]string{}, 1, "job-0", "demo", ""))
 					require.NoError(t, up.ReserveDeployment())
 					e.items[0].State = "exited"
@@ -129,6 +130,11 @@ func TestRecreatePersistsBeforeStopAndDefersPolicyAtStart(t *testing.T) {
 	restored.Policy.Rules = nil
 	require.ErrorIs(t, checkRecoveries(restored, e.info.ID, snapshot, time.Now().Add(time.Second)), errRecovery)
 	restored.Policy.Rules = rules
+	require.ErrorIs(t, checkRecoveries(restored, e.info.ID, snapshot, time.Now().Add(time.Second)), errRecovery)
+	require.Contains(t, restored.Recoveries, "job-0")
+	snapshot.inspect = func(id string) (container.InspectResponse, error) {
+		return e.ContainerInspect(t.Context(), id)
+	}
 	require.NoError(t, checkRecoveries(restored, e.info.ID, snapshot, time.Now().Add(time.Second)))
 	require.Empty(t, restored.Recoveries)
 }

@@ -276,7 +276,7 @@ func checkHostUpdate(daemonID string, current container.InspectResponse, update 
 		// Activation waits for this write. Only the retained label applied at entry.
 		g = nil
 	}
-	if g != nil && g.HeldIDs[current.ID] {
+	if g != nil && g.holds(current.ID) {
 		return true, errors.New("Recreate recovery pending for this workload. Finish cleanup before updating limits")
 	}
 	if _, managed := current.Config.Labels[Label]; managed {

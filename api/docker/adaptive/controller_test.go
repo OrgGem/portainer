@@ -19,6 +19,7 @@ import (
 
 type testEngine struct {
 	stats        string
+	started      string
 	info         system.Info
 	items        []container.Summary
 	resources    map[string]container.Resources
@@ -43,7 +44,7 @@ func (e *testEngine) ContainerInspect(_ context.Context, id string) (container.I
 			return container.InspectResponse{
 				ContainerJSONBase: &container.ContainerJSONBase{
 					ID: id, Name: v.Names[0],
-					State:      &container.State{Running: true, StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
+					State:      &container.State{Running: true, StartedAt: e.started},
 					HostConfig: &container.HostConfig{Resources: e.resources[id]},
 				},
 				Config: &container.Config{Labels: v.Labels},
@@ -83,7 +84,7 @@ func fixture(t *testing.T) (*Controller, *testEngine, *portainer.Endpoint, runti
 	info.OSType = "linux"
 	p.Mode = "observe"
 	p.Rules = []runtimepolicy.Rule{{Scope: "service", Target: "lab/worker", Priority: "background"}}
-	e := &testEngine{info: info, resources: map[string]container.Resources{}}
+	e := &testEngine{info: info, started: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano), resources: map[string]container.Resources{}}
 	for _, id := range []string{"worker", "portainer-agent", "collector", "legacy"} {
 		labels := map[string]string{"com.docker.compose.project": "lab", "com.docker.compose.service": id}
 		if id == "worker" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -14,10 +15,61 @@ import (
 // its sample. The callbacks never execute under the registry mutex.
 type GateContext struct {
 	Revision   int64
-	HeldIDs    map[string]bool                      // immutable IDs charged individually while cleanup is pending
+	held       map[string]heldWorkload
 	ReadMemory func(context.Context) (int64, error) // uncached MemAvailable bytes
 	Record     func(Recovery) error
 	Settle     func(Recovery) error // remove only the matching durable journal entry
+}
+
+// Keep a compact copy. The sampler can release a host-wide hold only
+// while the identities and allocations backing that decision still match.
+type heldWorkload struct {
+	name, state, allocation string
+}
+
+func heldSummary(item container.Summary) heldWorkload {
+	if len(item.Names) == 0 {
+		return heldWorkload{}
+	}
+	return heldWorkload{item.Names[0], item.State, item.Labels[Label]}
+}
+
+// CaptureHolds takes the verified list from the sampler. Never retain the
+// Docker list itself or unrelated labels in a published gate.
+func (g *GateContext) CaptureHolds(ids map[string]bool, items []container.Summary) {
+	if len(ids) == 0 {
+		return
+	}
+	g.held = make(map[string]heldWorkload, len(ids))
+	for id := range ids {
+		g.held[id] = heldWorkload{}
+	}
+	for _, item := range items {
+		if ids[item.ID] {
+			g.held[item.ID] = heldSummary(item)
+		}
+	}
+}
+
+func (g *GateContext) holds(id string) bool {
+	_, ok := g.held[id]
+	return ok
+}
+
+func (g *GateContext) holdsMatch(items []container.Summary) bool {
+	if len(g.held) == 0 {
+		return true
+	}
+	remaining := maps.Clone(g.held)
+	for _, item := range items {
+		if expected, ok := g.held[item.ID]; ok {
+			if _, unseen := remaining[item.ID]; !unseen || expected.name == "" || expected.allocation == "" || heldSummary(item) != expected {
+				return false
+			}
+			delete(remaining, item.ID)
+		}
+	}
+	return len(remaining) == 0
 }
 
 // Recovery is written before the first destructive step, so even a Server

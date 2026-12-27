@@ -183,6 +183,18 @@ func currentGate(daemonID string) *hostGate {
 	return &snapshot
 }
 
+// A list can disprove the sample but cannot re-verify a recovery. Keep
+// reservations and pending debits intact until the sampler publishes again.
+func (g *hostGate) invalidateSample(daemonID string) {
+	registry.Lock()
+	defer registry.Unlock()
+	if current := registry.gates[daemonID]; current != nil && current.changed == g.changed {
+		current.pressure = "unavailable"
+		close(current.changed)
+		current.changed = make(chan struct{})
+	}
+}
+
 // ActiveBuildBudget reports the shared BuildKit cgroup once across all slots.
 func ActiveBuildBudget(daemonID string) (cpuNano, memory int64) {
 	registry.Lock()

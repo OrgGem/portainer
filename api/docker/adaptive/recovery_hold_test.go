@@ -73,7 +73,6 @@ func TestLateHandoffWithStoppedOriginal(t *testing.T) {
 }
 
 // Model the actual state reported by Docker while a restart is in flight.
-// testEngine normally assigns a fresh StartedAt on every inspection.
 type holdingEngine struct {
 	*testEngine
 	started string

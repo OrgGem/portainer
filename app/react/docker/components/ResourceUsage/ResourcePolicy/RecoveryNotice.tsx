@@ -20,7 +20,12 @@ export function RecoveryNotice({ recoveries, endpointId }: Props) {
         service health. Confirm which instance should serve traffic to avoid
         running two copies.
         {recoveries.some((item) => item.blocksAdmissions) && (
-          <> Pausing new allocations does not stop running services.</>
+          <>
+            {' '}
+            Pausing new allocations does not stop running services. Check the
+            CPU and memory limits on each remaining container and wait for a
+            fresh host sample before retrying.
+          </>
         )}
       </p>
       <ul className={styles.recoveryList}>

@@ -78,7 +78,7 @@ type Admission struct {
 	requested        int64
 	plan             deployment
 	credits          map[string][]replica
-	verifyMemory     func(*replica)
+	readReplica      func(*replica)
 	repair           *allocation
 	liveCPU          int64 // verified finite limit at direct Recreate
 	deferredCPU      int64 // recovery ceiling carried across IDs during overcommit
@@ -235,6 +235,10 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 	if err != nil {
 		return nil, fmt.Errorf("runtime limits: cannot list Docker host allocations: %w", err)
 	}
+	if g != nil && !g.holdsMatch(items) {
+		g.invalidateSample(info.ID)
+		return nil, errors.New("Recreate recovery changed. Host capacity unavailable until the next verified sample")
+	}
 	for _, d := range pending {
 		if err := a.charge(d.pending(items), 1); err != nil {
 			return nil, fmt.Errorf("in-progress deployments use the host %s budget", err)
@@ -244,7 +248,7 @@ func prepare(ctx context.Context, cli Client, info system.Info, policy portainer
 		}
 	}
 	if g != nil && replacement {
-		a.verifyMemory = replacementReader(ctx, cli, g.sampleAt, info.MemTotal, g.pageSize)
+		a.readReplica = replacementReader(ctx, cli, g.sampleAt, info.MemTotal, g.pageSize)
 		if g.ReadMemory != nil {
 			deadline := time.Now().Add(3 * time.Second)
 			a.recheckMemory = func() (int64, error) {
@@ -390,8 +394,13 @@ func (a *Admission) chargeExisting() error {
 			v = allocation{cpu: value.CPU, memory: value.Memory}
 		}
 		if a.plan.includes(item) {
-			if a.gate != nil && a.gate.HeldIDs[item.ID] {
+			if a.gate != nil && a.gate.holds(item.ID) {
 				return errors.New("Recreate recovery pending for this workload. Finish cleanup before replacing it")
+			}
+			// An unreadable label is not proof of an unlimited adopted
+			// replica. Only direct Recreate has an inspected repair bound.
+			if err != nil && a.gate != nil && a.repair == nil {
+				return fmt.Errorf("%w. Use Recreate with verified limits to repair this workload before deploying it", err)
 			}
 			// Direct recreate and Compose both stop the old replica before
 			// starting its replacement. No available-RAM credit for stopped
@@ -409,7 +418,10 @@ func (a *Admission) chargeExisting() error {
 			if a.repair != nil && a.gate != nil && a.gate.overBudget {
 				continue
 			}
-			return fmt.Errorf("%w. Replace affected replicas together or repair a running container with verified CPU and memory limits under a measured host policy", err)
+			if a.gate != nil {
+				return fmt.Errorf("%w. Use Recreate to repair one running container at a time with verified CPU and memory limits", err)
+			}
+			return fmt.Errorf("%w. Replace affected replicas together", err)
 		}
 		if err := a.chargeExistingAllocation(v); err != nil {
 			return err
@@ -456,7 +468,7 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 	if copies < 1 || labels == nil || host == nil {
 		return errors.New("missing runtime resource configuration or replica count")
 	}
-	if a.gate != nil && a.gate.HeldIDs[a.plan.containerID] {
+	if a.gate != nil && a.gate.holds(a.plan.containerID) {
 		return errors.New("Recreate recovery pending for this workload. Finish cleanup before replacing it")
 	}
 	if err := a.chargeExisting(); err != nil {
@@ -499,7 +511,7 @@ func (a *Admission) ApplyTo(host *container.HostConfig, labels map[string]string
 		a.plan.name = strings.TrimPrefix(name, "/")
 		a.plan.project = stack
 	}
-	if err := a.chargeReplacement(v, int64(copies), service); err != nil {
+	if err := a.chargeReplacement(v, &host.Resources, int64(copies), service); err != nil {
 		if errors.Is(err, errReplacement) {
 			return err
 		}

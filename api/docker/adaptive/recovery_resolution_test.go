@@ -354,6 +354,10 @@ func TestRecoveryRequiresOriginalNetworksAndNewProcessAfterUnknownStop(t *testin
 		item.NetworkSettings.Networks["web"].NetworkID = "unrelated"
 		require.ErrorIs(t, check(), errRecovery)
 		item.NetworkSettings.Networks["web"].NetworkID = "expected"
+		// Process and networks match, but the immutable allocation still
+		// needs a real host capacity before it can be trusted.
+		require.ErrorIs(t, check(), errRecovery)
+		s.info = e.info
 		require.NoError(t, check())
 		require.Empty(t, h.Recoveries)
 	}

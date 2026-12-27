@@ -68,6 +68,11 @@ func (c *Controller) sample(ctx context.Context, id string, h *host) error {
 	}
 	snapshot, err := c.snapshotWorkloads(ctx, cli, h, info)
 	if err != nil {
+		// Invalidate before unlocking the daemon. A queued admission
+		// must not use the previous sample after a failed inventory.
+		if enforcing(h.Policy) {
+			runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
+		}
 		return err
 	}
 	if h.sample.Pressure != s.Pressure {
@@ -228,7 +233,9 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	runtimepolicy.SetPlannedHostGate(info.ID, p, h.sample.At, h.sample.Pressure, h.sample.AvailableMiB, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid, c.gateContext(info.ID, h, info.MemTotal))
+	meta := c.gateContext(info.ID, h, info.MemTotal)
+	meta.CaptureHolds(h.heldIDs, snapshot.items)
+	runtimepolicy.SetPlannedHostGate(info.ID, p, h.sample.At, h.sample.Pressure, h.sample.AvailableMiB, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid, meta)
 	return nil
 }
 

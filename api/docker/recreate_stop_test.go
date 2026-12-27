@@ -25,6 +25,7 @@ func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
 	}{
 		{change: "auto-remove"}, {change: "restart"}, {change: "exited"},
 		{change: "renamed"}, {change: "network ID"}, {change: "network added"},
+		{change: "missing network ID", guidance: "attached networks"},
 		{change: "CPU"}, {change: "RAM"}, {change: "storage"}, {change: "failed read"},
 		{"wrong ID", "", container.StatePaused, "cannot verify"},
 		{"missing state", "", "", "cannot verify"},
@@ -70,6 +71,9 @@ func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
 				old.State.Dead = state == container.StateDead
 				old.State.Running = !old.State.Dead
 				old.HostConfig.AutoRemove = tc.change == "auto-remove"
+				if tc.change == "missing network ID" {
+					old.NetworkSettings.Networks["data"].NetworkID = ""
+				}
 				if inspections > 1 {
 					switch tc.change {
 					case "restart":
@@ -113,7 +117,7 @@ func TestRecreateRejectsDriftBeforeStop(t *testing.T) {
 				require.NotContains(t, strings.ToLower(err.Error()), "unpause")
 				require.NotContains(t, err.Error(), "Resume")
 			}
-			if tc.change == "auto-remove" {
+			if tc.change == "auto-remove" || tc.change == "missing network ID" {
 				require.Equal(t, 1, inspections)
 			} else {
 				require.Equal(t, 2, inspections)

@@ -51,7 +51,7 @@ func increasingCPU(host *container.HostConfig, update *container.Resources) (boo
 	if update.NanoCPUs > 0 {
 		next, den = update.NanoCPUs, nano
 	}
-	// checkUpdateLimits has already filled and validated the requested period.
+	// checkUpdateLimits or Admission.limit has validated the requested period.
 	if next/den != old/period {
 		return next/den > old/period, nil
 	}

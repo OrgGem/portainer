@@ -32,8 +32,9 @@ func runtimeTestDeployer(t *testing.T, existing ...container.Summary) (*ComposeD
 }
 
 type runtimeMemory struct {
-	hard int64
-	anon int64
+	nanoCPUs int64
+	hard     int64
+	anon     int64
 }
 
 func runtimeTestDeployerWithMemory(t *testing.T, live map[string]runtimeMemory, existing ...container.Summary) (*ComposeDeployer, *vaultInjectionCompose, libstack.DeployOptions) {
@@ -58,7 +59,7 @@ func runtimeTestDeployerWithMemory(t *testing.T, live map[string]runtimeMemory, 
 		case known && strings.HasSuffix(r.URL.Path, "/containers/"+id+"/json"):
 			_ = json.NewEncoder(w).Encode(container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{
 				ID: id, State: &container.State{Running: true, StartedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)},
-				HostConfig: &container.HostConfig{Resources: container.Resources{Memory: memory.hard}},
+				HostConfig: &container.HostConfig{Resources: container.Resources{NanoCPUs: memory.nanoCPUs, Memory: memory.hard}},
 			}})
 		case known && strings.HasSuffix(r.URL.Path, "/containers/"+id+"/stats") && r.URL.Query().Get("one-shot") == "1":
 			_ = json.NewEncoder(w).Encode(container.StatsResponse{
@@ -436,4 +437,46 @@ func TestRuntimeObserveTracksComposeThroughPartialFailure(t *testing.T) {
 	require.False(t, during.IsZero())
 	require.True(t, runtimepolicy.WaitingForDeployments(id, during))
 	require.False(t, runtimepolicy.WaitingForDeployments(id, time.Now().Add(time.Second)))
+}
+
+func TestRuntimeComposeOverBudgetChecksLiveLimits(t *testing.T) {
+	const allocation = "800000000:1048576000:268435456"
+	for _, tc := range []struct {
+		name, label, cpu, ram, want string
+		missing                     bool
+	}{
+		{"unchanged", allocation, "0.2", "100M", "", false},
+		{"throttled CPU", allocation, "0.8", "100M", "must not increase", false},
+		{"reduced RAM", allocation, "0.2", "1000M", "must not increase", false},
+		{"broken allocation", "invalid", "0.8", "1000M", "Use Recreate", false},
+		{"missing inspection", allocation, "0.2", "100M", "Cannot verify", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			item := container.Summary{ID: "old", State: "running", Labels: map[string]string{
+				api.ProjectLabel: "runtime", api.ServiceLabel: "api", api.ConfigHashLabel: "previous", runtimepolicy.Label: tc.label,
+			}}
+			live := map[string]runtimeMemory{"old": {nanoCPUs: 200000000, hard: 100 << 20, anon: 50 << 20}}
+			if tc.missing {
+				delete(live, "old")
+			}
+			deployer, up, opts := runtimeTestDeployerWithMemory(t, live, item)
+			file := createFile(t, t.TempDir(), "compose.yaml", "services:\n  api:\n    image: alpine\n    cpus: "+tc.cpu+"\n    mem_limit: "+tc.ram+"\n")
+			p := runtimepolicy.DefaultAdaptivePolicy()
+			p.Mode = "hybrid"
+			id := t.Name()
+			runtimepolicy.SetHostGate(id, p, time.Now().Add(-time.Second), "normal", 6000, nil, true)
+			t.Cleanup(func() { runtimepolicy.RemoveGate(id) })
+			err := deployer.Deploy(t.Context(), []string{file}, opts)
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+				require.Nil(t, up.project, "reject before Compose Up can stop a running service")
+				return
+			}
+			require.NoError(t, err)
+			require.NotNil(t, up.project)
+			service := up.project.Services["api"]
+			require.EqualValues(t, 200000000, int64(service.CPUS*1e9))
+			require.EqualValues(t, 100<<20, service.MemLimit)
+		})
+	}
 }

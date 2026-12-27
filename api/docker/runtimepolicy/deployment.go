@@ -74,8 +74,8 @@ type replica struct {
 	allocation
 	id      string
 	running bool
-	hard    int64 // inspected hard limit, independent of the reservation
-	credit  int64 // verified resident bytes attributable to this replica
+	live    *container.HostConfig // fresh limits, independent of the reservation
+	credit  int64                 // verified resident bytes attributable to this replica
 }
 
 type deployment struct {
@@ -283,12 +283,12 @@ var errReplacement = errors.New("Docker host over budget")
 // Compose reconciles each replica by stopping its predecessor before starting
 // the new container. Credit only verified resident RAM of this exact service.
 // On scale-down, assume the smallest verified amounts to avoid over-credit.
-func (a *Admission) chargeReplacement(v allocation, copies int64, service string) error {
+func (a *Admission) chargeReplacement(v allocation, target *container.Resources, copies int64, service string) error {
 	if a.plan.containerID != "" {
 		service = ""
 	}
 	old := a.credits[service]
-	if a.verifyMemory != nil && len(old) > 0 {
+	if a.readReplica != nil && len(old) > 0 {
 		if err := a.verifyReplacement(old); err != nil {
 			return err
 		}
@@ -304,11 +304,8 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 			if !prev.running {
 				return fmt.Errorf("%w: replacement must be running. Starting an exited service requires free capacity. Reduce running allocations first or deploy only the running services", errReplacement)
 			}
-			if prev.memory > 0 && prev.hard <= 0 {
-				return fmt.Errorf("%w. Cannot verify the existing memory limit", errReplacement)
-			}
-			if prev.cpu > 0 && v.cpu > prev.cpu || prev.memory > 0 && v.memory > min(prev.memory, prev.hard) || prev.disk > 0 && v.disk > prev.disk {
-				return fmt.Errorf("%w. A replacement must not increase existing limits", errReplacement)
+			if err := a.verifyNonExpansion(prev, v, target); err != nil {
+				return err
 			}
 		}
 	}
@@ -333,7 +330,10 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 		// the opening sample, Docker restarts the old ID at its inspected
 		// limit, which can be lower than its immutable reservation.
 		prev := old[0]
-		hard := prev.hard
+		var hard int64
+		if prev.live != nil {
+			hard = prev.live.Memory
+		}
 		if hard <= 0 {
 			hard = max(prev.memory, a.plan.rollbackMemory)
 		}
@@ -345,5 +345,37 @@ func (a *Admission) chargeReplacement(v allocation, copies int64, service string
 	}
 	delete(a.credits, service)
 	a.requested += growth
+	return nil
+}
+
+// A Compose service can replace any replica, including the most throttled
+// one during scale-down. Compare the actual requested CFS ratio before
+// rounding. Direct Recreate verifies its own CPU and may carry an unchanged
+// label above its starting quota for later recovery.
+func (a *Admission) verifyNonExpansion(prev replica, v allocation, target *container.Resources) error {
+	if prev.memory > 0 && (prev.live == nil || prev.live.Memory <= 0) {
+		return fmt.Errorf("%w. Cannot verify the existing memory limit", errReplacement)
+	}
+	growth := prev.cpu > 0 && v.cpu > prev.cpu || prev.memory > 0 && v.memory > prev.memory || prev.disk > 0 && v.disk > prev.disk
+	if prev.live != nil && prev.live.Memory > 0 && v.memory > prev.live.Memory {
+		growth = true
+	}
+	if a.plan.containerID == "" {
+		if prev.live == nil {
+			return fmt.Errorf("%w. Cannot verify the existing Compose replica limits", errReplacement)
+		}
+		cpu, err := CPUCeiling(prev.live.NanoCPUs, prev.live.CPUQuota, prev.live.CPUPeriod)
+		if err != nil || cpu > int64(a.info.NCPU)*nano || cpu == 0 && prev.cpu > 0 {
+			return fmt.Errorf("%w. Cannot verify the existing CPU limit", errReplacement)
+		}
+		increased, err := increasingCPU(prev.live, target)
+		if err != nil {
+			return fmt.Errorf("%w. Cannot verify the existing CPU limit", errReplacement)
+		}
+		growth = growth || increased
+	}
+	if growth {
+		return fmt.Errorf("%w. A replacement must not increase existing limits", errReplacement)
+	}
 	return nil
 }

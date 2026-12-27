@@ -70,6 +70,10 @@ func (op *recreateOperation) inspect(ctx context.Context, id string) (container.
 	if item.ContainerJSONBase == nil || item.ID != id || item.State == nil || item.State.Paused || item.State.Restarting || item.State.Dead {
 		return container.InspectResponse{}, errors.New("cannot confirm container identity or state")
 	}
+	switch item.State.Status {
+	case container.StateDead, container.StatePaused, container.StateRestarting, container.StateRemoving:
+		return container.InspectResponse{}, errors.New("cannot confirm stable container state")
+	}
 	return item, nil
 }
 
@@ -259,6 +263,7 @@ func (op *recreateOperation) waitForStop(ctx context.Context) error {
 }
 
 func (op *recreateOperation) restore(ctx context.Context) error {
+	rollbackStart := time.Now()
 	if err := op.releaseReplacement(ctx); err != nil {
 		return err
 	}
@@ -276,7 +281,7 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 		return op.pending("previous container changed during recreation")
 	}
 	if old.Name != name {
-		old, err = op.restoreName(ctx, old)
+		old, err = op.restoreName(ctx, old, rollbackStart)
 		if err != nil {
 			return err
 		}
@@ -288,6 +293,11 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 		}
 	}
 	if op.original.State.Running && !old.State.Running {
+		// A successful Connect response is not proof of attachment. Never
+		// restart a service with any of its original networks missing.
+		if !op.originalNetworksAttached(old) {
+			return op.pending("cannot restore all previous container networks before Start")
+		}
 		// Verify the outcome even after success. A lost response could
 		// mean the process has already restarted; never issue a second Start.
 		_ = op.cli.ContainerStart(ctx, id, container.StartOptions{})
@@ -299,10 +309,8 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 	if old.Name != name || old.State.Running != op.original.State.Running {
 		return op.pending("cannot confirm the original name and running state")
 	}
-	for key, net := range op.original.NetworkSettings.Networks {
-		if !attached(old, key, net.NetworkID) {
-			return op.pending("cannot restore all previous container networks")
-		}
+	if !op.originalNetworksAttached(old) {
+		return op.pending("cannot restore all previous container networks")
 	}
 	op.admission.CompleteRestore()
 	return nil
@@ -311,43 +319,55 @@ func (op *recreateOperation) restore(ctx context.Context) error {
 // Docker can reserve the name before a Create is visible to Inspect. Let the
 // reservation resolve, then check the operation marker again. Never fall back
 // to starting under "-old": another process may now own the service name.
-func (op *recreateOperation) restoreName(ctx context.Context, old container.InspectResponse) (container.InspectResponse, error) {
+func (op *recreateOperation) restoreName(ctx context.Context, old container.InspectResponse, rollbackStart time.Time) (container.InspectResponse, error) {
 	start := time.Now()
 	repair, cancel := context.WithDeadline(ctx, start.Add(8*time.Second))
 	defer cancel()
-	// Only the reserved-name schedule needs to set aside its last
-	// second for Inspect. Other rollbacks keep their full retry window.
+
+	// After a lost Create we have already looked up the name and inspected
+	// the original ID. Estimate latency from those two calls. A late Create
+	// can require six more calls: lookup, verify ID, delete, inspect the
+	// original, rename, and confirm. Start the lookup one round trip early
+	// if they won't all fit. Only confirmation may outlive the repair window.
+	slots := [...]time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second, 6 * time.Second}
+	roundTrip := start.Sub(rollbackStart) / 2
+	lastProbe := slots[len(slots)-1]
 	deadline, _ := repair.Deadline()
-	reservedRetry, stopRetries := context.WithDeadline(repair, deadline.Add(-time.Second))
-	defer stopRetries()
+	if deadline.Sub(rollbackStart)-lastProbe < 6*roundTrip {
+		lastProbe -= roundTrip
+	}
 
 	id, name := op.original.ID, op.original.Name
 	reserved := false
-	slots := [...]time.Duration{0, 500 * time.Millisecond, 2 * time.Second, 4 * time.Second, 6 * time.Second}
+	var lastRename time.Time
 	for attempt, offset := range slots {
-		retry := repair
 		var err error
 		if attempt > 0 {
-			// Only a conflict after a lost Create merits a longer wait.
-			// Anchor each retry to the start so Docker round trips count
-			// toward the interval instead of extending it.
-			delay := 125 * time.Millisecond << (attempt - 1)
+			// Space attempts from the previous request, not its response.
+			// A slow Rename and its verification already consume that delay.
+			backoff := 125 * time.Millisecond << (attempt - 1)
+			delay := time.Until(lastRename.Add(backoff))
 			if reserved {
-				retry = reservedRetry
-				delay = time.Until(start.Add(offset))
+				// Skip an intermediate probe if another conflict (lookup,
+				// inspect, rename, inspect) would consume the final slot.
+				elapsed := time.Since(rollbackStart)
+				if max(elapsed, offset)+4*roundTrip > lastProbe {
+					offset = lastProbe
+				}
+				delay = offset - elapsed
 			}
 			select {
-			case <-retry.Done():
+			case <-repair.Done():
 				return old, op.pending("cannot restore the previous container name")
 			case <-time.After(delay):
 			}
 			if op.creationID != "" && op.newID == "" {
-				if err := op.releaseReplacement(retry); err != nil {
+				if err := op.releaseReplacement(repair); err != nil {
 					return old, err
 				}
 			}
 			// An operator may have resolved the conflict during backoff.
-			old, err = op.inspect(retry, id)
+			old, err = op.inspect(repair, id)
 			if err != nil || !op.sameOriginal(old) {
 				return old, op.pending("cannot verify the original container before retrying Rename")
 			}
@@ -358,14 +378,17 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 		if old.Name != name+"-old" || old.State.Running {
 			return old, op.pending("previous container changed while restoring its name")
 		}
-		if retry.Err() != nil {
+		if repair.Err() != nil {
 			return old, op.pending("cannot restore the previous container name")
 		}
-		rename, done := context.WithTimeout(retry, 2*time.Second)
+		rename, done := context.WithTimeout(repair, 2*time.Second)
+		lastRename = time.Now()
 		renameErr := op.cli.ContainerRename(rename, id, name)
 		done()
 		reserved = op.creationID != "" && op.newID == "" && errdefs.IsConflict(renameErr)
-		old, err = op.inspect(repair, id)
+		// Even a timed-out Rename may have succeeded. Use the remaining
+		// bounded rollback context for this read, never for another Rename.
+		old, err = op.inspect(ctx, id)
 		if err != nil || !op.sameOriginal(old) {
 			return old, op.pending("cannot verify the original container after Rename")
 		}
@@ -374,6 +397,15 @@ func (op *recreateOperation) restoreName(ctx context.Context, old container.Insp
 		}
 	}
 	return old, op.pending("cannot restore the previous container name")
+}
+
+func (op *recreateOperation) originalNetworksAttached(item container.InspectResponse) bool {
+	for key, net := range op.original.NetworkSettings.Networks {
+		if net.NetworkID == "" || !attached(item, key, net.NetworkID) {
+			return false
+		}
+	}
+	return true
 }
 
 func attached(item container.InspectResponse, key, id string) bool {

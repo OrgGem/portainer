@@ -101,7 +101,7 @@ func TestRepairInvalidLabelsOneAtATime(t *testing.T) {
 	} {
 		a := replace(t, d, enabled())
 		a.ReplaceContainer("web", h)
-		require.ErrorContains(t, a.Apply(&container.HostConfig{}, map[string]string{}, 1), "Replace affected replicas together")
+		require.ErrorContains(t, a.Apply(&container.HostConfig{}, map[string]string{}, 1), "Use Recreate")
 		a.Close()
 	}
 	for _, res := range []container.Resources{
@@ -131,7 +131,7 @@ func TestRepairInvalidLabelsOneAtATime(t *testing.T) {
 	d.items[1].State = "exited"
 	a = replace(t, d, enabled())
 	a.ReplaceContainer("web", current)
-	require.ErrorContains(t, a.Apply(current, map[string]string{}, 1), "Replace affected replicas together")
+	require.ErrorContains(t, a.Apply(current, map[string]string{}, 1), "Use Recreate")
 }
 
 func TestGlobalBudgetAndExitedServicesRequireCapacity(t *testing.T) {

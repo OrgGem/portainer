@@ -51,6 +51,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		step        string
 		outcome     string
 		wantCleanup bool
+		slowRename  bool
 	}{
 		{step: "stop timeout", outcome: restored},
 		{step: "rename timeout", outcome: restored},
@@ -61,7 +62,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 		{step: "start timeout unverified", outcome: pending},
 		{step: "start timeout wrong ID", outcome: pending},
 		{step: "start rejected", outcome: restored},
-		{step: "start rejected and slow rename", outcome: restored},
+		{step: "start rejected and slow rename", outcome: restored, slowRename: true},
 		{step: "start rejected and cleanup failed", outcome: pending},
 		{step: "start rejected and cleanup timeout", outcome: restored},
 		{step: "both IDs running after timeout", outcome: pending},
@@ -118,6 +119,11 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 					_ = json.NewEncoder(w).Encode([]container.Summary{{ID: "old", Names: []string{name}, State: "running"}})
 					return
 				case "/containers/old/json":
+					if tc.slowRename && restoreAttempts == 5 && !oldRunning {
+						// Rename completed within 8s. Confirmation can arrive
+						// after that window without issuing a sixth attempt.
+						time.Sleep(1200 * time.Millisecond)
+					}
 					inspect("old", name, oldRunning)
 					return
 				case "/containers/new/json":
@@ -159,12 +165,13 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 						return
 					}
 				case "/containers/old/rename":
-					if tc.step == "start rejected and slow rename" && name == "/job-0-old" {
+					if tc.slowRename && name == "/job-0-old" {
 						// The replacement ID is known and has already been removed.
-						// Four slow failures leave time for a fifth attempt.
+						// Four slow calls leave time for a fifth attempt only
+						// if their duration counts towards the retry delay.
 						restoreAttempts++
 						if restoreAttempts < 5 {
-							time.Sleep(1300 * time.Millisecond)
+							time.Sleep(1550 * time.Millisecond)
 							fail(500)
 							return
 						}
@@ -210,7 +217,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 					if oldRunning {
 						t.Error("starting replacement with original running")
 					}
-					if strings.HasPrefix(tc.step, "start rejected") {
+					if tc.slowRename || strings.HasPrefix(tc.step, "start rejected") {
 						fail(500)
 						return
 					}
@@ -296,7 +303,7 @@ func TestRecreateReconcilesPartialOperations(t *testing.T) {
 				require.Error(t, err)
 				require.NotContains(t, err.Error(), "recovery pending")
 				require.Equal(t, 1, oldStarts)
-				if tc.step == "start rejected and slow rename" {
+				if tc.slowRename {
 					require.Equal(t, 5, restoreAttempts)
 					require.True(t, removed)
 				}

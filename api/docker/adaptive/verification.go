@@ -23,7 +23,7 @@ var errRecovery = errors.New("Recreate recovery pending")
 // Do not retain clients, request contexts, or endpoint credentials in the gate.
 func (c *Controller) gateContext(id string, h *host, total int64) runtimepolicy.GateContext {
 	revision, owner := h.Revision, h.Owner
-	meta := runtimepolicy.GateContext{Revision: revision, HeldIDs: h.heldIDs}
+	meta := runtimepolicy.GateContext{Revision: revision}
 	if c.memory != nil {
 		// A fresh read can reduce the planning balance, but cannot spend
 		// the amount set aside for an unresolved workload.
@@ -135,12 +135,12 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 		}
 	}
 	checks := maxInspect
-	inspect := func(id string) (container.InspectResponse, error) {
+	inspect := func(r runtimepolicy.Recovery, id string) (container.InspectResponse, error) {
 		if checks <= 0 || snapshot.inspect == nil {
 			return container.InspectResponse{}, errRecovery
 		}
 		checks--
-		return snapshot.inspect(id)
+		return snapshot.inspectRecovery(r, id)
 	}
 	held := map[string]bool{}
 	var heldMiB int64
@@ -168,20 +168,20 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 				unresolved = fmt.Errorf("%w for %s. Check both container IDs and running states", errRecovery, r.Name)
 				continue
 			}
-			previous, oldErr := inspect(id)
-			next, newErr := inspect(r.ReplacementID)
+			previous, oldErr := inspect(r, id)
+			next, newErr := inspect(r, r.ReplacementID)
 			if oldErr != nil || newErr != nil || !matchesContainer(previous, id, "/"+r.Name+"-old", false) ||
 				!matchesContainer(next, r.ReplacementID, "/"+r.Name, true) {
 				unresolved = fmt.Errorf("%w for %s. Cannot verify both container identities", errRecovery, r.Name)
 				continue
 			}
-			if r.HandoffPending && !snapshot.linkPair(h, r) {
-				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
-				continue
-			}
 			oldMiB, newMiB := snapshot.reservedMiB(old, previous), snapshot.reservedMiB(replacement, next)
 			if oldMiB == 0 || newMiB == 0 || oldMiB+newMiB > snapshot.info.MemTotal>>20-heldMiB {
 				unresolved = fmt.Errorf("%w for %s. Cannot confirm finite allocations for both IDs", errRecovery, r.Name)
+				continue
+			}
+			if r.HandoffPending && !snapshot.linkPair(h, r) {
+				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
 				continue
 			}
 			held[id], held[r.ReplacementID] = true, true
@@ -196,17 +196,25 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 				unresolved = fmt.Errorf("%w for %s. Restore the adoption rule for the original container before resuming", errRecovery, r.Name)
 				continue
 			}
-			if r.StopPending || r.OriginalNetworks != "" || r.WasRunning && old.State != "running" {
-				item, err := inspect(id)
+			// A restored original may legitimately be unlabelled. When
+			// managed, its allocation must still cover the actual limits,
+			// even after a new process proves an unknown Stop has finished.
+			_, managed := old.Labels[runtimepolicy.Label]
+			if managed || r.Adopted || r.StopPending || r.OriginalNetworks != "" || r.WasRunning && old.State != "running" {
+				item, err := inspect(r, id)
 				if err != nil || !matchesOriginal(old, item, r) {
 					unresolved = fmt.Errorf("%w for %s. Verify the original container state and network attachments", errRecovery, r.Name)
+					continue
+				}
+				memory := snapshot.reservedMiB(old, item)
+				if managed && memory == 0 {
+					unresolved = fmt.Errorf("%w for %s. Verify the original CPU and memory limits against the allocation", errRecovery, r.Name)
 					continue
 				}
 				if old.State != "running" && r.WasRunning || r.StopPending && !r.ProcessRestarted(item.State.StartedAt) {
 					// Do not acknowledge the receipt. A Stop can still complete
 					// after a timeout. Hold the full immutable allocation even
 					// while the workload is stopped or repeatedly restarting.
-					memory := snapshot.reservedMiB(old, item)
 					if r.Adopted || memory == 0 || memory > snapshot.info.MemTotal>>20-heldMiB {
 						unresolved = fmt.Errorf("%w for %s. Cannot confirm a bounded original workload. Verify the previous stop and restart when safe", errRecovery, r.Name)
 						continue
@@ -217,10 +225,13 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 				}
 			}
 		case other:
-			item, err := inspect(r.ReplacementID)
+			item, err := inspect(r, r.ReplacementID)
 			if replacement.State != "running" || names[r.Name] != r.ReplacementID || err != nil ||
-				!matchesContainer(item, r.ReplacementID, "/"+r.Name, true) ||
-				(!r.CleanupPending || r.HandoffPending) && !snapshot.transfer(h.Owner, r) {
+				!matchesContainer(item, r.ReplacementID, "/"+r.Name, true) || snapshot.reservedMiB(replacement, item) == 0 {
+				unresolved = fmt.Errorf("%w for %s. Verify the replacement identity and its CPU and memory allocation", errRecovery, r.Name)
+				continue
+			}
+			if (!r.CleanupPending || r.HandoffPending) && !snapshot.transfer(h.Owner, r) {
 				unresolved = fmt.Errorf("%w for %s. Verify the replacement and its resource links", errRecovery, r.Name)
 				continue
 			}
@@ -237,6 +248,32 @@ func checkRecoveries(h *host, daemon string, snapshot workloadSnapshot, at time.
 		h.heldIDs, h.heldMiB = held, heldMiB
 	}
 	return unresolved
+}
+
+// Read the running workload for the planner before settling a recovery.
+// An inconsistent second observation must keep the receipt and the entire
+// host on hold. Retain only confirmed limits for this inventory, never the
+// Inspect response (which may contain secrets).
+func (s workloadSnapshot) inspectRecovery(r runtimepolicy.Recovery, id string) (container.InspectResponse, error) {
+	first, err := s.inspect(id)
+	if err != nil || first.ContainerJSONBase == nil || first.State == nil || !first.State.Running || first.State.Restarting {
+		return first, err
+	}
+	if !matchesContainer(first, id, "/"+r.Name, true) || !running(first) || first.Config == nil ||
+		id == r.OriginalID && !r.NetworksRestored(first.NetworkSettings) {
+		return container.InspectResponse{}, errRecovery
+	}
+	limits := LimitsFrom(first.HostConfig)
+	next, err := s.inspect(id)
+	if err != nil || !matchesContainer(next, id, first.Name, true) || !running(next) || next.Config == nil ||
+		first.State.StartedAt != next.State.StartedAt || first.State.Pid != next.State.Pid || first.RestartCount != next.RestartCount ||
+		first.Config.Labels[runtimepolicy.Label] != next.Config.Labels[runtimepolicy.Label] || limits != LimitsFrom(next.HostConfig) {
+		return container.InspectResponse{}, errRecovery
+	}
+	if s.confirmed != nil {
+		s.confirmed[id] = limits
+	}
+	return next, nil
 }
 
 func matchesContainer(item container.InspectResponse, id, name string, wantRunning bool) bool {

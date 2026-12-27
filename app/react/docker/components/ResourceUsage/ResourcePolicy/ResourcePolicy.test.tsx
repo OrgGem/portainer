@@ -195,6 +195,7 @@ test('shows the proposed limit and history then confirms rollback and returns to
   vi.mocked(confirm).mockResolvedValueOnce(true);
   await user.click(screen.getByText('Recommendations (1)'));
   expect(screen.getByText('Recreate while over budget')).toBeVisible();
+  expect(screen.getByText('Compose while over budget')).toBeVisible();
   expect(
     screen.queryByText('Adopted containers with unlimited CPU')
   ).not.toBeInTheDocument();
@@ -401,6 +402,7 @@ test('shows recovery scope and immutable container links from structured records
   expect(notice).toHaveTextContent(
     'Pausing new allocations does not stop running services.'
   );
+  expect(notice).toHaveTextContent('wait for a fresh host sample');
   expect(notice).not.toHaveTextContent('Stop unconfirmed.');
   expect(notice).not.toHaveTextContent('Access and webhook transfer pending.');
   expect(notice).toHaveTextContent('Previous state unknown');
@@ -462,6 +464,7 @@ test('explains unconfirmed stops and delayed transfers on the affected workloads
   expect(queue).toHaveTextContent(/replacement is healthy/);
   expect(queue).not.toHaveTextContent('Stop unconfirmed.');
   expect(screen.queryByText(/Pausing new allocations/)).toBeNull();
+  expect(screen.queryByText(/wait for a fresh host sample/)).toBeNull();
   expect(writes).toEqual([]);
 });
 

@@ -35,7 +35,11 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 		{"stop unknown", 0, 0, false, true},
 		{"lost reconnect reply", 1, 1, false, false},
 		{"transient reconnect failure", 1, 2, false, false},
-		{"one unreachable network", 1, 2, false, true},
+		{"one unreachable network", 0, 2, false, true},
+		{"wrong network ID", 0, 1, false, true},
+		{"new generation during reconnect", 0, 1, false, true},
+		{"restarting during reconnect", 0, 1, false, true},
+		{"network lost after Start", 1, 1, false, true},
 		{"transient rename failure", 1, 1, false, false},
 		{"lost create reply", 1, 1, true, false},
 		{"other name owner", 0, 0, false, true},
@@ -104,7 +108,11 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 							return
 						}
 					}
-					inspect("old", name, "prior-operation", &container.State{Running: running, StartedAt: started})
+					state := &container.State{Running: running, StartedAt: started}
+					if tc.step == "restarting during reconnect" && connects > 0 {
+						state.Status = container.StateRestarting
+					}
+					inspect("old", name, "prior-operation", state)
 					return
 				case "/containers/old/stop":
 					stopRequested = true
@@ -150,6 +158,12 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 						return
 					}
 					attached["back"] = &network.EndpointSettings{NetworkID: "back"}
+					if tc.step == "wrong network ID" {
+						attached["back"].NetworkID = "other"
+					}
+					if tc.step == "new generation during reconnect" {
+						started = "2026-01-01T00:02:00Z"
+					}
 					if tc.step == "lost reconnect reply" {
 						fail(504)
 						return
@@ -192,11 +206,14 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 					}
 					removed = true
 				case "/containers/old/start":
-					if !stopRequested || running || name != "/db" || created && !removed {
+					if !stopRequested || running || name != "/db" || created && !removed || attached["monitor"] == nil || attached["back"] == nil || attached["back"].NetworkID != "back" {
 						t.Error("unsafe restart")
 					}
 					starts++
 					running = true
+					if tc.step == "network lost after Start" {
+						delete(attached, "back")
+					}
 				default:
 					t.Errorf("unexpected %s %s", r.Method, path)
 					fail(500)
@@ -225,7 +242,7 @@ func TestRecreateRestoresUnmanagedContainer(t *testing.T) {
 			if starts > 0 {
 				require.True(t, running)
 				require.NotNil(t, attached["monitor"])
-				require.Equal(t, tc.step != "one unreachable network", attached["back"] != nil)
+				require.Equal(t, tc.step != "network lost after Start", attached["back"] != nil)
 			}
 		})
 	}

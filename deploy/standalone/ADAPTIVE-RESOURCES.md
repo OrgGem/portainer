@@ -1,4 +1,4 @@
-# Bảo vệ tài nguyên Docker host · Phase 15A–15N.6
+# Bảo vệ tài nguyên Docker host · Phase 15A–15O.6
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
@@ -231,7 +231,7 @@ Docker xử lý Inspect và Stop thành hai lệnh riêng. Khi Stop thành công
 
 ### 15N.2 · Khi Docker còn giữ tên (R14)
 
-Nếu mất phản hồi Create, Portainer tra cứu tên rồi đối chiếu ID và mã thao tác. Chỉ dọn bản tạo dở được xác minh, không ép xóa container đang chạy. Khi tên tạm thời chưa dùng được, Portainer thử đổi tên lại tối đa 5 lần trong 8 giây, kiểm tra lại quyền sở hữu tên giữa các lần. Khi không nhận được ID từ Create và Docker báo xung đột tên, Portainer tính cả thời gian gọi Docker vào lịch thử lại và dành giây cuối để xác minh kết quả Rename. Nếu tên thuộc container khác hoặc không xác nhận được mạng, hệ thống giữ trạng thái chờ. Không tự chạy bản gốc dưới tên tạm `-old`. Kiểm tra cả hai ID trước khi xử lý xung đột bằng tay.
+Nếu mất phản hồi Create, Portainer tra cứu tên rồi đối chiếu ID và mã thao tác. Chỉ dọn bản tạo dở được xác minh, không ép xóa container đang chạy. Khi tên tạm thời chưa dùng được, Portainer thử đổi tên lại tối đa 5 lần trong 8 giây, kiểm tra lại quyền sở hữu tên giữa các lần. Khi không nhận được ID từ Create và Docker báo xung đột tên, Portainer ước tính độ trễ từ các lần đọc trước để dành thời gian kiểm tra tên, dọn đúng bản tạo dở và thử Rename. Bước đọc xác nhận kết quả có thể dùng phần thời gian khôi phục còn lại sau cửa sổ đổi tên. Nếu tên thuộc container khác hoặc không xác nhận được mạng, hệ thống giữ trạng thái chờ. Không tự chạy bản gốc dưới tên tạm `-old`. Kiểm tra cả hai ID trước khi xử lý xung đột bằng tay.
 
 ### 15N.3 · Stop bị từ chối và Stop chưa rõ kết quả (R15, R16)
 
@@ -262,3 +262,32 @@ Chỉ chạy nhóm kiểm thử Docker dưới đây trên daemon Linux cách ly
 ```sh
 PORTAINER_TEST_HYBRID_IMAGE=alpine:3.20 go test -mod=readonly -p 1 -count=1 -timeout=10m -run '^Test(RecreateDocker(DelayedStop|RestartBeforeStop)|HybridDocker(Cgroup|Rollback))$' -v ./api/docker ./api/docker/adaptive
 ```
+
+## 15O · Điều kiện mở lại cấp phát
+
+### 15O.1 và 15O.2 · Xác nhận sau Recreate
+
+Khi chỉ còn bản mới, Portainer kiểm tra đúng ID, tên, trạng thái và nhãn cấp phát, sau đó đối chiếu với trần CPU và RAM mà Docker trả về. Bản gốc có nhãn cũng được kiểm tra khi khôi phục. Trần phải hữu hạn và không vượt phần đã đăng ký. Bản gốc không có nhãn vẫn tuân theo quy tắc khôi phục và Adopt hiện có.
+
+Trong cùng kỳ lấy mẫu, hai lần Inspect của container đang chạy phải thống nhất về tiến trình, trạng thái, nhãn và giới hạn. Nếu kết quả mâu thuẫn, Portainer giữ nhật ký khôi phục. Static và Hybrid tạm chặn cấp phát mới trên host. Không cần xóa nhật ký thủ công hoặc bấm Recreate nhiều lần.
+
+Khi **This workload only** đang hiển thị, Portainer vẫn tính đủ ngân sách của các ID đang được giữ. Bước cấp phát đối chiếu các ID này với danh sách Docker vừa lấy. Nếu container đã đổi tên, thay đổi trạng thái, mất nhãn hoặc biến mất, chờ mẫu hợp lệ tiếp theo. Kiểm tra này dùng lại danh sách có sẵn. Việc kiểm tra không thay đổi chu kỳ giám sát.
+
+### 15O.3 · Compose và GitOps khi host vượt ngân sách
+
+Khi thay thế service, Portainer kiểm tra từng replica đang chạy, kể cả khi giảm số lượng replica. Trần CPU và RAM mới phải nằm trong phần cấp phát và không được tăng so với mức đang áp dụng. Ví dụ, nếu một replica có nhãn 0,8 CPU nhưng Hybrid đã giảm xuống 0,2 CPU, redeploy với 0,8 CPU sẽ bị từ chối trước khi dừng service. Có thể giữ mức 0,2 CPU hoặc giải phóng đủ ngân sách rồi thử lại.
+
+- Portainer so sánh trực tiếp tỷ lệ CPU quota/period, kể cả khi cấu hình mới dùng `cpus`. Việc xác minh dùng chung giới hạn 48 lượt đọc replica trong 3 giây với bước kiểm tra RAM.
+- Nếu nhãn cấp phát lỗi khi đang áp chính sách, kiểm tra container được báo lỗi. Dùng Recreate riêng với các trần đã xác minh để sửa. Nếu thiếu bằng chứng, giữ nguyên service đang chạy và kiểm tra lại quyền truy cập Docker, kết nối Agent và tài nguyên host.
+
+### 15O.4 và 15O.5 · Khôi phục tên và mạng
+
+Giới hạn tối đa 5 lần đổi tên trong 8 giây vẫn áp dụng. Với phản hồi Create bị mất, Portainer có thể bỏ qua một lượt thử sớm để dành thời gian cho bản tạo dở xuất hiện. Đọc lại theo ID sau Rename vẫn nằm trong tổng thời hạn khôi phục 30 giây. Nếu thời gian không đủ, hệ thống báo **Recreate recovery pending**. Không tự Start dưới tên tạm.
+
+Trước Stop, Portainer cần xác định được tên và ID của từng mạng gốc. Trước khi tự Start lại bản cũ, Portainer xác minh mọi mạng gốc đã kết nối đúng ID. Nếu thiếu mạng hoặc mạng cùng tên đã được tạo lại với ID khác, kiểm tra cả hai container và khôi phục kết nối phù hợp trước khi can thiệp. Sau Start, kiểm tra health check và đường truy cập của ứng dụng. Trạng thái running chỉ xác nhận tiến trình đang chạy.
+
+### 15O.6 · Kiểm thử và triển khai an toàn
+
+1. Giữ **Observe Only** khi nâng cấp Server và Companion Agent. Ở **Monitoring → Resource management**, đối chiếu Local và Agent trỏ cùng daemon. Kiểm tra revision, đầu mối đo, mẫu mới sau ít nhất 30 giây và **Pending recoveries**.
+2. Trên daemon Linux thử nghiệm cách ly, chạy lệnh ở 15N.6. Ca cgroup giảm CPU thật, kiểm tra Compose từ chối tăng lại khi vượt ngân sách và xác minh rollback. CI yêu cầu cả bốn ca Docker hoàn thành.
+3. Khi Docker không hỗ trợ CPU quota hoặc giới hạn RAM, tiếp tục Observe Only. Trước khi thử Hybrid trên host khác, kiểm tra dung lượng đĩa, RAM dự phòng, trần thực của workload và tình trạng truy cập ứng dụng. Không nâng chế độ khi còn khôi phục chưa xác minh.

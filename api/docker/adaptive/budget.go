@@ -115,6 +115,7 @@ func (b *hostBudget) adopt(v candidate, h *host, info system.Info) {
 
 type workloadSnapshot struct {
 	inspect     func(string) (container.InspectResponse, error)
+	confirmed   map[string]Limits
 	info        system.Info
 	handoff     func(portainer.EndpointID, string, string) error
 	items       []container.Summary
@@ -132,7 +133,8 @@ func (c *Controller) snapshotWorkloads(ctx context.Context, cli engine, h *host,
 		return workloadSnapshot{}, err
 	}
 	snapshot := workloadSnapshot{items: items, deployments: pending, info: info, handoff: c.handoff,
-		inspect: func(id string) (container.InspectResponse, error) { return cli.ContainerInspect(ctx, id) },
+		confirmed: make(map[string]Limits),
+		inspect:   func(id string) (container.InspectResponse, error) { return cli.ContainerInspect(ctx, id) },
 	}
 	// Recovery proof uses the beginning of this list request. CPU increases
 	// still require a recent healthy sample from the current policy owner.
@@ -208,14 +210,19 @@ func inventory(ctx context.Context, cli engine, h *host, snapshot workloadSnapsh
 	}
 	rows := batch[:0]
 	for _, v := range batch {
-		ins, err := cli.ContainerInspect(ctx, v.ID)
-		if err != nil || !running(ins) || ins.ID != v.ID {
+		// Pending Recreate IDs already had their planning read verified
+		// against the recovery evidence, before acknowledging the journal.
+		current, ok := snapshot.confirmed[v.ID]
+		if !ok {
+			current, ok = readLimits(ctx, cli, v.ID)
+		}
+		if !ok {
 			if v.rule.Adopt && !v.Managed {
 				return nil, b, errors.New("adopted container changed")
 			}
 			continue
 		}
-		v.Current = LimitsFrom(ins.HostConfig)
+		v.Current = current
 		if v.Managed || v.rule.Adopt {
 			if _, err := runtimepolicy.CPUCeiling(v.Current.NanoCPUs, v.Current.CPUQuota, v.Current.CPUPeriod); err != nil {
 				return nil, b, err
