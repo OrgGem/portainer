@@ -1,5 +1,9 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import {
+  focusManager,
+  QueryClient,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
 import { notifyError } from '@/portainer/services/notifications';
@@ -25,9 +29,13 @@ vi.mock('@/portainer/services/notifications', () => ({
   notifyError: vi.fn(),
 }));
 
+let client: QueryClient;
+
+afterEach(() => focusManager.setFocused(undefined));
+
 function TestView() {
   // Use the production toast handler and retries, without the backoff delay.
-  const client = useQueryClient();
+  client = useQueryClient();
   client.getQueryCache().config.onError =
     queryClient.getQueryCache().config.onError;
   client.setDefaultOptions({ queries: { retry: 3, retryDelay: 0 } });
@@ -42,15 +50,17 @@ function setup({
   listError = false,
   listReady = Promise.resolve(),
 } = {}) {
-  if (inspect !== 200 || logs !== 200 || listError) {
-    // React Query logs rejected requests even for locally handled HTTP errors.
-    const report = vi
-      .spyOn(console, 'error')
-      .mockImplementationOnce(() => undefined);
-    if (logs !== 200 || listError) {
-      report.mockImplementationOnce(() => undefined);
+  // React Query logs rejected requests even for locally handled HTTP errors.
+  // Match them by message, as React may print other warnings in between.
+  const report = console.error;
+  vi.spyOn(console, 'error').mockImplementation((error, ...rest) => {
+    const message = String((error as Error)?.message ?? error);
+    if (
+      !/status code (403|404|500)|Unable to retrieve container/.test(message)
+    ) {
+      report(error, ...rest);
     }
-  }
+  });
   vi.mocked(notifyError).mockClear();
   const inspections = vi.fn(() =>
     inspect === 200
@@ -190,6 +200,35 @@ it.each(['json-file', ''])(
     expect(lists).toHaveLength(0);
   }
 );
+
+it('keeps the logs when a later inspect fails', async () => {
+  setup({ inspect: 200 });
+  expect(await screen.findByText('service started')).toBeVisible();
+  server.use(
+    http.get(`/api/endpoints/1/docker/containers/${id}/json`, () =>
+      HttpResponse.json({ message: 'Agent unreachable' }, { status: 500 })
+    )
+  );
+
+  // Coming back to the tab refreshes the container details.
+  act(() => {
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+  });
+
+  await waitFor(() =>
+    expect(
+      client
+        .getQueryCache()
+        .findAll()
+        .map((query) => query.state.status)
+    ).toContain('error')
+  );
+  // Let the view render the new status.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  expect(screen.getByText('service started')).toBeVisible();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
 
 it('shows the disabled panel for a known none driver', async () => {
   const { logRequests } = setup({ inspect: 200, driver: 'none' });

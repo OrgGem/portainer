@@ -53,7 +53,8 @@ export function LogView() {
     return <ViewLoading message="Loading container..." />;
   }
 
-  if (containerQuery.isError && !forbidden) {
+  // A failed refresh must not remove the logs which are already shown.
+  if (containerQuery.isError && !forbidden && !containerQuery.data) {
     return (
       <Alert color="error" className="mx-4">
         {parseAxiosError(error, 'Unable to retrieve container').message}
