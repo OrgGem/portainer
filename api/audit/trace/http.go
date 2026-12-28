@@ -17,7 +17,35 @@ import (
 	"github.com/portainer/portainer/api/audit"
 	"github.com/portainer/portainer/pkg/buildtrace"
 	"github.com/portainer/portainer/pkg/libhttp"
+	"golang.org/x/time/rate"
 )
+
+// Anyone can send requests that are rejected without ever signing in. Recording
+// each one would let them push real history out of the journal, so they are
+// sampled and the next sample says how many were skipped.
+var anonymous = newSampler()
+
+type sampler struct {
+	mu      sync.Mutex
+	limiter *rate.Limiter
+	skipped uint64
+}
+
+func newSampler() *sampler {
+	return &sampler{limiter: rate.NewLimiter(rate.Every(time.Minute), 10)}
+}
+
+func (s *sampler) allow(now time.Time) (uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.limiter.AllowN(now, 1) {
+		s.skipped++
+		return 0, false
+	}
+	skipped := s.skipped
+	s.skipped = 0
+	return skipped, true
+}
 
 type requestKey struct{}
 type request struct {
@@ -171,6 +199,15 @@ func capture(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, e au
 			done.Result = "succeeded"
 		default:
 			done.Result = "unknown"
+		}
+		if done.Actor.Type == "unknown" && done.Result != "succeeded" && done.Result != "accepted" {
+			skipped, ok := anonymous.allow(time.Now())
+			if !ok {
+				return
+			}
+			if skipped > 0 {
+				Change(&done, "similarRequestsSkipped", "", strconv.FormatUint(skipped, 10))
+			}
 		}
 		record(done)
 	}()

@@ -6,12 +6,15 @@ import (
 	"crypto/sha256"
 	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"os"
+	"os/signal"
 	"path"
 	"strings"
+	"syscall"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/apikey"
+	"github.com/portainer/portainer/api/audit"
 	"github.com/portainer/portainer/api/chisel"
 	"github.com/portainer/portainer/api/cli"
 	"github.com/portainer/portainer/api/crypto"
@@ -716,6 +719,8 @@ func main() {
 	logs.SetLoggingLevel(*flags.LogLevel)
 	logs.SetLoggingMode(*flags.LogMode)
 
+	closeJournalOnSignal()
+
 	for {
 		shutdownCtx, shutdownTrigger := context.WithCancel(context.Background())
 		server := buildServer(flags, shutdownCtx, shutdownTrigger)
@@ -734,6 +739,23 @@ func main() {
 
 		log.Info().Err(err).Msg("HTTP server exited")
 	}
+}
+
+// closeJournalOnSignal flushes the audit journal when the server is asked to
+// stop. Killed with the journal open, the next start reports lost events and
+// CSV export is refused for that period.
+func closeJournalOnSignal() {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		received := <-signals
+		// A second signal stops the process at once.
+		signal.Reset(os.Interrupt, syscall.SIGTERM)
+		log.Info().Stringer("signal", received).Msg("shutting down")
+		audit.Shutdown()
+		os.Exit(0)
+	}()
 }
 
 // recoverStaleDeployingStacks resets any stack that was left in the Deploying state

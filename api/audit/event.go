@@ -82,7 +82,15 @@ func NewID() string {
 var active atomic.Pointer[Store]
 
 func Activate(s *Store) { active.Store(s) }
-func Enabled() bool     { s := active.Load(); return s != nil && s.cfg.Load().Enabled }
+
+// Shutdown flushes and closes the active journal before the process exits.
+// A journal left open is read as a crash that lost events.
+func Shutdown() {
+	if s := active.Load(); s != nil {
+		s.Close()
+	}
+}
+func Enabled() bool { s := active.Load(); return s != nil && s.cfg.Load().Enabled }
 func EnabledFor(category string) bool {
 	s := active.Load()
 	return s != nil && s.cfg.Load().captures(category)

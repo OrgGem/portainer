@@ -150,6 +150,9 @@ func TestScopedAutomatic(t *testing.T) {
 			require.NoError(t, err)
 			path := filepath.Join(s.ProjectPath, s.EntryPoint)
 			require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+			// Bind mount data that Git does not manage.
+			data := filesystem.JoinPaths(s.ProjectPath, "data")
+			require.NoError(t, os.WriteFile(data, []byte("rows"), 0600))
 			deploy := func() error { return RedeployWhenChanged(t.Context(), s.ID, deployer, db, g, fs) }
 			err = deploy()
 			j, rerr := runs.Read(db, s)
@@ -165,6 +168,9 @@ func TestScopedAutomatic(t *testing.T) {
 			require.NotEqual(t, portainer.StackStatusDeploying, current.Status)
 			b, rerr := os.ReadFile(path)
 			require.NoError(t, rerr)
+			kept, rerr := os.ReadFile(data)
+			require.NoError(t, rerr)
+			require.Equal(t, "rows", string(kept))
 			if tc == "success" {
 				require.NoError(t, err, j.Events[0].Reason)
 				require.Equal(t, g.content, string(b))

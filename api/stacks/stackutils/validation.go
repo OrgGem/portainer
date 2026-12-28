@@ -10,11 +10,13 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker"
+	"github.com/portainer/portainer/api/docker/consts"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
 
 	composeloader "github.com/compose-spec/compose-go/v2/loader"
 	composetypes "github.com/compose-spec/compose-go/v2/types"
+	cerrdefs "github.com/containerd/errdefs"
 	dockerclient "github.com/docker/docker/client"
 	"github.com/pkg/errors"
 )
@@ -121,6 +123,12 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 
 			if isBind {
 				return fmt.Errorf("volume %q: bind-mount disabled for non administrator users", volumeKey)
+			}
+
+			if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+				if err := checkVolumeOwner(ctx, config.DockerClient, volumeConfig.Name, config.StackName); err != nil {
+					return fmt.Errorf("volume %q: %w", volumeKey, err)
+				}
 			}
 		}
 
@@ -230,6 +238,26 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 	}
 
 	return authorizeStackNetworks(ctx, composeConfig, config)
+}
+
+// checkVolumeOwner refuses an existing volume that this project did not create.
+// Its name alone proves nothing: stack "app" with volume "db_data" and stack
+// "app_db" with volume "data" both resolve to "app_db_data", and Compose mounts
+// whatever already has that name.
+func checkVolumeOwner(ctx context.Context, client *dockerclient.Client, name, project string) error {
+	existing, err := client.VolumeInspect(ctx, name)
+	if cerrdefs.IsNotFound(err) {
+		// Compose creates it, labelled with this project.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if existing.Labels[consts.ComposeStackNameLabel] != project {
+		return fmt.Errorf("%q already exists and does not belong to this stack", name)
+	}
+
+	return nil
 }
 
 // hasPrivilegedHook reports whether a lifecycle hook, which Compose runs as an

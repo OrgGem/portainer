@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/registryutils"
 	"github.com/portainer/portainer/api/logs"
@@ -40,6 +42,8 @@ func (handler *Handler) webhookExecute(w http.ResponseWriter, r *http.Request) *
 	} else if err != nil {
 		return httperror.InternalServerError("Unable to retrieve webhook from the database", err)
 	}
+	// The token is good: its failures belong in the audit journal in full.
+	trace.Enrich(r.Context(), func(e *audit.Event) { e.Actor = audit.Actor{Type: "webhook", Name: "Webhook"} })
 
 	resourceID := webhook.ResourceID
 	endpointID := webhook.EndpointID

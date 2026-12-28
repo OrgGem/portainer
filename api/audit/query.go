@@ -219,7 +219,7 @@ func (s *Store) Query(ctx context.Context, q Filter, through uint64, limit int) 
 		page.Partial = page.Partial || status.Partial
 		return page, err
 	}
-	page.SourceStatus.Partial = s.recoveryRequired || (s.partial.Load() && s.gapEnd.Load() >= q.From && (q.To == 0 || q.To > s.gapStart.Load()))
+	page.SourceStatus.Partial = s.recoveryRequired || s.hasGap(q.From, q.To)
 	if page.SourceStatus.Partial {
 		page.SourceStatus.Message = "Some activity records may be missing."
 	}

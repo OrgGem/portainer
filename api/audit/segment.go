@@ -161,6 +161,13 @@ func (s *Store) write(now time.Time, batch [][]byte) error {
 		p.size = info.Size()
 	}
 	if err != nil {
+		if p.count == 0 {
+			// Nothing was committed: leave no half-made segment behind.
+			path := s.db.Path()
+			_ = s.seal()
+			_ = os.Remove(path)
+			s.segments = s.segments[:len(s.segments)-1]
+		}
 		return err
 	}
 	s.seq += uint64(len(batch))
@@ -189,6 +196,7 @@ func (s *Store) prune() {
 	if s.db != nil && s.segments[len(s.segments)-1].day != now.Unix()/86400 {
 		_ = s.seal()
 	}
+	s.expireGaps(now, s.cfg.Load().ActivityDays)
 	if err := s.cleanup(now, writeReserve); err != nil {
 		s.failed.Store(true)
 		s.markGap(time.Now().Unix())

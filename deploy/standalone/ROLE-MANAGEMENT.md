@@ -28,6 +28,8 @@ Ví dụ, Team **Payments** vận hành dịch vụ API trên production và tri
 - Chỉ kế thừa service khi xác định được duy nhất project Compose và service thuộc cấu hình stack. Quyền trên stack không tự cấp quyền đọc file volume. Cần cấp riêng quyền browse, download, upload, edit hoặc mkdir. Kiểm tra cài đặt bảo mật của môi trường nếu thao tác bị từ chối dù role cho phép.
 - Việc tạo role không tự gán thành viên. Với Team đã gán role, quản lý thành viên qua **Group access**. Kết nối LDAP hoặc OAuth default team có thể phát sinh yêu cầu chờ duyệt. Đồng bộ LDAP thành công mới thu hồi liên kết do LDAP đã quản lý. Các thành viên cũ không có dấu nguồn cần admin rà soát thủ công.
 - Các thao tác như thay đổi RBAC, quản trị host, cài đặt hạ tầng, phê duyệt Git và quản lý bí mật chỉ dành cho Portainer administrator. Compose được ủy quyền chịu thêm kiểm tra đường dẫn, quyền container, mạng, volume, nguồn build và cơ chế duyệt của stack. Các cấu hình cũ không làm tăng quyền sau khi bật Enforced.
+- Compose được ủy quyền chỉ dùng volume của chính project. Volume trùng tên đã tồn tại nhưng do project khác hoặc tạo thủ công (không có nhãn `com.docker.compose.project` khớp) làm deploy bị từ chối; hãy đổi tên volume hoặc nhờ administrator triển khai.
+- Docker API qua Portainer chỉ nhận tham số trên query string. Request có body `application/x-www-form-urlencoded` hoặc `multipart/form-data` khác rỗng bị trả 400, trừ multipart khi build image và upload file. Áp dụng cho mọi người dùng, kể cả administrator.
 
 ## Chuyển đổi có kiểm soát
 

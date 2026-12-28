@@ -45,6 +45,9 @@ Lọc theo `correlationId` để theo một chuỗi triển khai qua nhiều bư
 - Tối đa hai truy vấn audit đồng thời, một tác vụ xuất CSV, 50.000 dòng và 50 MiB cho CSV mới. API Authentication cũ giới hạn các lần xuất lớn ở 50.000 dòng. Lọc theo thời gian hoặc dùng API có cursor cho dữ liệu lớn. Khi có cảnh báo nguồn thiếu hoặc snapshot hết hiệu lực, làm mới trang và chọn lại khoảng thời gian.
 - Authentication giữ cơ chế lấy mẫu lỗi 429 toàn Server mỗi 10 giây. Bộ đếm các lần bị lược bỏ nằm trên mẫu kế tiếp. Không dùng số dòng để đếm toàn bộ lần đăng nhập bị giới hạn.
 
+- Yêu cầu không đăng nhập bị từ chối (thiếu hoặc sai token, webhook không tồn tại) chỉ được ghi mẫu: 10 bản ghi đầu, sau đó tối đa một bản ghi mỗi phút cho toàn Server. Bản ghi kế tiếp có `similarRequestsSkipped` là số yêu cầu đã bỏ qua. Yêu cầu của người dùng đã đăng nhập và yêu cầu ẩn danh thành công vẫn được ghi đầy đủ.
+- Cảnh báo thiếu dữ liệu gắn với khoảng thời gian xảy ra sự cố và chỉ chặn xuất CSV khi khoảng lọc chạm vào khoảng đó. Cảnh báo tự hết khi ngày tương ứng ra khỏi thời hạn giữ. `docker stop`, `SIGTERM` hoặc `Ctrl+C` đóng journal đúng cách. `kill -9`, hết bộ nhớ hoặc mất điện vẫn được báo là có thể thiếu dữ liệu. Lần khởi động đầu tiên sau khi nâng cấp từ bản chưa xử lý tín hiệu dừng cũng bị báo một lần.
+
 ## Chuyển tiếp và sự cố
 
 Xem [hướng dẫn Vector, xác thực mTLS, Elasticsearch, Loki và S3](audit-vector/README.md). Tối đa hai đích. Từng đích cần profile tin cậy cấu hình trước trên Server. Thử kết nối chỉ sử dụng dữ liệu tổng hợp. Không bật gửi diện rộng trước khi xác minh phạm vi và quyền tại đích. Managed và External cần receiver riêng cùng đăng ký collector hợp lệ, không thay cấu hình ứng dụng. Không có thao tác tự mở cổng, mount Docker socket hoặc truyền toàn bộ audit tới các Agent.
