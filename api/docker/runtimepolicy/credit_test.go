@@ -51,6 +51,7 @@ type measuredEngine struct {
 	hard, anon                                    map[string]int64
 	statsKey                                      string
 	restarted, paused, offline, badID, wrongLimit bool
+	noID                                          bool
 	reads                                         []string
 }
 
@@ -78,6 +79,9 @@ func (d *measuredEngine) ContainerStatsOneShot(_ context.Context, id string) (co
 	hard, anon := d.hard[id], d.anon[id]
 	if d.badID {
 		id = "something-else"
+	}
+	if d.noID {
+		id = ""
 	}
 	if d.wrongLimit {
 		hard++
@@ -125,6 +129,7 @@ func TestReplacementCreditUsesVerifiedAnonymousRAM(t *testing.T) {
 	}{
 		{"cgroup v2", func(*measuredEngine) {}, 600},
 		{"cgroup v1", func(d *measuredEngine) { d.statsKey = "total_rss" }, 600},
+		{"no ID, as on Docker 28", func(d *measuredEngine) { d.noID = true }, 600},
 		{"cache only", func(d *measuredEngine) { d.statsKey = "cache" }, 1000},
 		{"mismatched stats", func(d *measuredEngine) { d.badID = true }, 1000},
 		{"counter limit changed", func(d *measuredEngine) { d.wrongLimit = true }, 1000},

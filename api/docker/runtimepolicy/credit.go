@@ -85,7 +85,9 @@ func replacementReader(ctx context.Context, cli Client, sampledAt time.Time, tot
 		}
 		defer resp.Body.Close()
 		var stats container.StatsResponse
-		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats) != nil || stats.ID != r.id || child.Err() != nil {
+		// Docker 28 and older leave the ID out of a one-shot reading. The
+		// request names the container, and an ID that is present must match.
+		if json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&stats) != nil || (stats.ID != "" && stats.ID != r.id) || child.Err() != nil {
 			return
 		}
 		// StartedAt and Read use the daemon clock, which may differ from
