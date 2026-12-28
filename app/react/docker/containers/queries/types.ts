@@ -1,7 +1,8 @@
 import { NetworkId } from '../../networks/types';
-import { ContainerStatus } from '../types';
+import { ContainerId, ContainerStatus } from '../types';
 
 export interface Filters {
+  id?: ContainerId[];
   label?: string[];
   name?: string[];
   network?: NetworkId[];
