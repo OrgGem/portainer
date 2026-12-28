@@ -338,3 +338,72 @@ func TestJournalDiscardsSegmentWhoseFirstWriteFailed(t *testing.T) {
 	require.True(t, s.Status().Recording)
 	require.Equal(t, uint64(1), s.Status().Count)
 }
+
+func TestJournalReportsAGapOnlyAfterAnUncleanStop(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(t.Context(), dir, testSettings(), nil)
+	require.NoError(t, err)
+	Activate(s)
+	Record(Event{Category: "stack", Action: "create"})
+	Shutdown()
+
+	s, err = Open(t.Context(), dir, testSettings(), nil)
+	require.NoError(t, err)
+	require.False(t, s.Status().Partial)
+	require.Equal(t, uint64(1), s.Status().Count)
+	s.Close()
+
+	// The marker a killed process leaves in place.
+	db, err := bolt.Open(filesystem.JoinPaths(dir, "journal.meta"), 0600, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bolt.Tx) error { return tx.Bucket([]byte("state")).Put([]byte("open"), []byte{1}) }))
+	require.NoError(t, db.Close())
+
+	s, err = Open(t.Context(), dir, testSettings(), nil)
+	require.NoError(t, err)
+	defer s.Close()
+	require.True(t, s.Status().Partial)
+}
+
+func TestJournalGapsStaySeparateAndExpire(t *testing.T) {
+	dir := t.TempDir()
+	c := testSettings()
+	now := time.Now().Unix()
+	day := int64(86400)
+	s, err := Open(t.Context(), dir, c, nil)
+	require.NoError(t, err)
+	s.markGap(now - 300*day) // past the 30 days of retention
+	s.markGap(now - 20*day)
+	s.markGap(now)
+	partial := func(s *Store, from, to int64) bool {
+		page, err := s.Query(t.Context(), Filter{From: from, To: to}, 1, 1)
+		require.NoError(t, err)
+		return page.SourceStatus.Partial
+	}
+	require.False(t, partial(s, now-12*day, now-8*day), "clean days between two losses")
+	require.True(t, partial(s, now-21*day, now-19*day))
+	s.Close()
+
+	s, err = Open(t.Context(), dir, c, nil)
+	require.NoError(t, err)
+	defer s.Close()
+	require.Eventually(t, func() bool { return !partial(s, now-301*day, now-299*day) }, 3*time.Second, 25*time.Millisecond)
+	require.False(t, partial(s, now-12*day, now-8*day))
+	require.True(t, partial(s, now-21*day, now-19*day))
+	require.True(t, partial(s, now-day, now+day))
+
+	c.ActivityDays = 1
+	s.Apply(c)
+	require.Eventually(t, func() bool { return !partial(s, now-21*day, now-19*day) }, 3*time.Second, 25*time.Millisecond)
+	require.True(t, s.Status().Partial, "today's loss is still within retention")
+}
+
+func TestJournalGapListIsBounded(t *testing.T) {
+	s := &Store{}
+	for i := range int64(3 * maxGaps) {
+		s.markGap(i * 10 * gapJoinSeconds)
+	}
+	require.Len(t, s.gaps, maxGaps)
+	require.True(t, s.hasGap(0, 1), "merging must not forget the oldest loss")
+	require.Equal(t, s.gaps, decodeGaps(s.encodeGaps()))
+}

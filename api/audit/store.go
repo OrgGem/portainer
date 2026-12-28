@@ -72,27 +72,28 @@ type segment struct {
 	oldest, latest     int64
 }
 type Store struct {
-	dir, id                 string
-	auth                    *authlog.Store
-	cfg                     atomic.Pointer[Settings]
-	queue                   chan []byte
-	buffered                atomic.Int64
-	dropped                 atomic.Uint64
-	firstDrop               atomic.Int64
-	generation              atomic.Uint64
-	gapStart, gapEnd        atomic.Int64
-	recoveryRequired        bool
-	partial, failed, closed atomic.Bool
-	free                    atomic.Int64
-	mu                      sync.RWMutex
-	db                      *bolt.DB
-	lock                    *bolt.DB
-	segments                []segment
-	seq                     uint64
-	extra                   int64
-	done                    chan struct{}
-	cancel                  context.CancelFunc
-	wake                    chan struct{}
+	dir, id          string
+	auth             *authlog.Store
+	cfg              atomic.Pointer[Settings]
+	queue            chan []byte
+	buffered         atomic.Int64
+	dropped          atomic.Uint64
+	firstDrop        atomic.Int64
+	generation       atomic.Uint64
+	gapMu            sync.Mutex
+	gaps             []gap
+	recoveryRequired bool
+	failed, closed   atomic.Bool
+	free             atomic.Int64
+	mu               sync.RWMutex
+	db               *bolt.DB
+	lock             *bolt.DB
+	segments         []segment
+	seq              uint64
+	extra            int64
+	done             chan struct{}
+	cancel           context.CancelFunc
+	wake             chan struct{}
 }
 
 func Open(parent context.Context, dir string, c Settings, auth *authlog.Store) (*Store, error) {
@@ -133,11 +134,7 @@ func Open(parent context.Context, dir string, c Settings, auth *authlog.Store) (
 				return err
 			}
 		}
-		if bounds := b.Get([]byte("gap")); len(bounds) == 16 {
-			s.gapStart.Store(int64(decode(bounds[:8])))
-			s.gapEnd.Store(int64(decode(bounds[8:])))
-			s.partial.Store(true)
-		}
+		s.gaps = decodeGaps(b.Get([]byte("gap")))
 		if b.Get([]byte("open")) != nil {
 			s.markGap(time.Now().Unix())
 		}
@@ -167,7 +164,7 @@ func (s *Store) Apply(c Settings) {
 }
 func (s *Store) Status() Status {
 	c := s.cfg.Load()
-	st := Status{Recording: c.Enabled && !s.failed.Load() && !s.closed.Load(), Partial: s.partial.Load(), Buffered: len(s.queue), Dropped: s.dropped.Load(), FreeBytes: s.free.Load(), StartedAt: c.StartedAt}
+	st := Status{Recording: c.Enabled && !s.failed.Load() && !s.closed.Load(), Partial: s.hasGap(0, 0), Buffered: len(s.queue), Dropped: s.dropped.Load(), FreeBytes: s.free.Load(), StartedAt: c.StartedAt}
 	if st.Partial {
 		st.Message = "Some audit events may be missing. Check storage and the dropped event count."
 	}
@@ -226,11 +223,6 @@ func (s *Store) enqueue(e Event) {
 	s.buffered.Add(-n)
 	s.drop(1)
 }
-func (s *Store) markGap(at int64) {
-	s.partial.Store(true)
-	s.gapStart.CompareAndSwap(0, at)
-	s.gapEnd.Store(at)
-}
 func (s *Store) drop(n int) {
 	s.markGap(time.Now().Unix())
 	s.dropped.Add(uint64(n))
@@ -247,10 +239,8 @@ func (s *Store) run(ctx context.Context) {
 		s.mu.Unlock()
 		_ = s.lock.Update(func(tx *bolt.Tx) error {
 			b := tx.Bucket([]byte("state"))
-			if s.partial.Load() {
-				if err := b.Put([]byte("gap"), append(key(uint64(s.gapStart.Load())), key(uint64(s.gapEnd.Load()))...)); err != nil {
-					return err
-				}
+			if err := b.Put([]byte("gap"), s.encodeGaps()); err != nil {
+				return err
 			}
 			return b.Delete([]byte("open"))
 		})

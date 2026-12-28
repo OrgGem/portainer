@@ -196,6 +196,7 @@ func (s *Store) prune() {
 	if s.db != nil && s.segments[len(s.segments)-1].day != now.Unix()/86400 {
 		_ = s.seal()
 	}
+	s.expireGaps(now, s.cfg.Load().ActivityDays)
 	if err := s.cleanup(now, writeReserve); err != nil {
 		s.failed.Store(true)
 		s.markGap(time.Now().Unix())
