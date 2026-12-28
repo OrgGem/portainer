@@ -23,10 +23,14 @@ import (
 	"github.com/portainer/portainer/api/audit"
 	"github.com/portainer/portainer/api/authlog"
 	"github.com/portainer/portainer/api/dataservices"
+	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/http/security"
 )
 
 const policyBucket = "advancedAudit"
+
+// authReserveMiB is the free space below which sign-in records stop being saved.
+const authReserveMiB = 64
 
 var policyKey = []byte("settings")
 
@@ -62,9 +66,17 @@ func Start(ctx context.Context, dir string, b security.BouncerService, store dat
 	c, err := policy(db)
 	var minimum atomic.Int64
 	minimum.Store(max(1024, c.MinFreeMiB))
+	// Sign-in records are small and are the first thing needed after an
+	// incident, so the space reserve of the advanced audit does not apply.
 	var writable atomic.Bool
+	writable.Store(true)
 	auth := authlog.NewWithRetention(dir, c.AuthenticationDays, writable.Load)
-	check := func() { writable.Store(audit.SpaceOK(filepath.Join(dir, "logs", "authentication"), minimum.Load())) }
+	check := func() {
+		full := audit.DiskNearlyFull(filesystem.JoinPaths(dir, "logs", "authentication"), authReserveMiB)
+		if writable.Swap(!full) && full {
+			slog.Warn("disk is almost full, sign-in records are not being saved", "requiredFreeMiB", authReserveMiB)
+		}
+	}
 	check()
 	go func() {
 		timer := time.NewTicker(5 * time.Second)

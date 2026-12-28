@@ -29,6 +29,13 @@ func SpaceOK(path string, minMiB int64) bool {
 	free, total := disk(path)
 	return free >= max(minMiB*MiB, total/20)
 }
+
+// DiskNearlyFull reports whether path has less than mib free. A disk that cannot
+// be measured is not reported as full: the write itself still fails safely.
+func DiskNearlyFull(path string, mib int64) bool {
+	free, total := disk(path)
+	return total > 0 && free < mib*MiB
+}
 func (s *Store) spaceOK(reserve int64) bool {
 	free, total := disk(s.dir)
 	s.free.Store(free)
