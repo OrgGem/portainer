@@ -359,6 +359,11 @@ func redeployWhenChangedSecondStage(
 			if *hash != "" {
 				newHash = *hash
 			}
+			// The clone wrote over the folder, so what Git deleted is still there.
+			removed, _ := RemovedSince(ctx, gitConfig, gitConfig.ConfigHash, newHash)
+			if err := RemoveDeletedFiles(stack.ProjectPath, removed); err != nil {
+				log.Warn().Err(err).Int("stack_id", int(stack.ID)).Msg("cannot remove files that Git deleted")
+			}
 			gitConfig.ConfigHash = newHash
 
 			stack.UpdateDate = time.Now().Unix()

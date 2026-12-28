@@ -195,7 +195,9 @@ test('gates Browse button on actual volumes.files authorization for standalone r
       containers={[container]}
     />
   );
-  expect(screen.queryByRole('link', { name: 'Browse' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('link', { name: 'Browse' })
+  ).not.toBeInTheDocument();
 });
 
 test('shows Browse on local unix Docker environments when authorized and hides it on remote TCP Docker', async () => {
@@ -210,7 +212,11 @@ test('shows Browse on local unix Docker environments when authorized and hides i
 
   const AdminView = wrapped(createMockUser({ Role: 1 }));
   const { unmount } = render(
-    <AdminView environment={localDocker} isError={false} containers={[container]} />
+    <AdminView
+      environment={localDocker}
+      isError={false}
+      containers={[container]}
+    />
   );
   expect(await screen.findByRole('link', { name: 'Browse' })).toBeVisible();
   unmount();
@@ -231,5 +237,45 @@ test('shows Browse on local unix Docker environments when authorized and hides i
       containers={[container]}
     />
   );
-  expect(screen.queryByRole('link', { name: 'Browse' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('link', { name: 'Browse' })
+  ).not.toBeInTheDocument();
+});
+
+test('a custom role does not lift the environment volume browser setting', async () => {
+  const agent = createMockEnvironment({
+    Id: 8,
+    Type: EnvironmentType.AgentOnDocker,
+  });
+  server.use(http.get('/api/endpoints/8', () => HttpResponse.json(agent)));
+  const User = wrapped(
+    createMockUser({
+      Role: 2,
+      StandaloneAccessModes: { 8: 'enforced' },
+      EndpointAuthorizations: { 8: { DockerAgentBrowseList: true } },
+    })
+  );
+  function withSetting(allowed: boolean) {
+    return (
+      <User
+        environment={{
+          ...agent,
+          SecuritySettings: {
+            ...agent.SecuritySettings,
+            allowVolumeBrowserForRegularUsers: allowed,
+          },
+        }}
+        isError={false}
+        containers={[container]}
+      />
+    );
+  }
+
+  const view = render(withSetting(true));
+  expect(await screen.findByRole('link', { name: 'Browse' })).toBeVisible();
+
+  view.rerender(withSetting(false));
+  expect(
+    screen.queryByRole('link', { name: 'Browse' })
+  ).not.toBeInTheDocument();
 });

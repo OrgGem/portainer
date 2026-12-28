@@ -20,6 +20,9 @@ import (
 	"github.com/portainer/portainer/api/gitops/workflows"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/stackutils"
+
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/rs/zerolog/log"
 )
 
 // Only the explicit, delegated path can proceed on a protected daemon. Empty
@@ -148,6 +151,7 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 	}
 	defer os.RemoveAll(temp)
 	dir := filepath.Join(temp, "checkout")
+	deployed := cfg.ConfigHash
 	if s.AutoUpdate != nil && s.AutoUpdate.ForceUpdate {
 		cfg.ConfigHash = ""
 	}
@@ -232,7 +236,8 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		}
 		return nil
 	})
-	err = installAutomatic(s.ProjectPath, dir, func() error {
+	removed, note := RemovedSince(ctx, &cfg, deployed, commit)
+	err = installAutomatic(s.ProjectPath, dir, removed, func() error {
 		return deployer.DeployComposeStack(ctx, s, target.endpoint, registries, true, true, false)
 	})
 	if err != nil {
@@ -280,14 +285,28 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		stackutils.UpdateStackStatusFromDeploymentResult(&previous, errors.New(reason))
 		return "failed", reason, errors.Join(err, db.Stack().Update(s.ID, &previous))
 	}
-	return "success", "Deployment completed", nil
+	return "success", "Deployment completed" + note, nil
 }
 
-func installAutomatic(project, checkout string, deploy func() error) error {
+// RemovedSince lists what Git deleted between the deployed commit and the new
+// one. When that cannot be read the deployment goes on and keeps every file, and
+// the returned note says so.
+func RemovedSince(ctx context.Context, cfg *gittypes.RepoConfig, deployed, commit string) (map[string]plumbing.Hash, string) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	removed, err := git.RemovedFiles(ctx, cfg, deployed, commit)
+	if err != nil {
+		log.Warn().Err(err).Msg("cannot list the files that Git removed, keeping them")
+		return nil, ". Files removed from Git may remain in the stack folder."
+	}
+	return removed, ""
+}
+
+func installAutomatic(project, checkout string, removed map[string]plumbing.Hash, deploy func() error) error {
 	// Keep the backup outside the disposable staging directory so failed
 	// recovery never deletes the previous checkout.
 	backup := project + "-previous-" + filepath.Base(filepath.Dir(checkout))
-	restore, err := InstallCheckout(project, checkout, backup)
+	restore, err := InstallCheckout(project, checkout, backup, removed)
 	if err != nil {
 		return err
 	}

@@ -71,16 +71,21 @@ export function StackVolumes({
   const isLocalUnixDocker =
     environment.Type === EnvironmentType.Docker &&
     Boolean(environment.URL?.startsWith('unix://'));
+  const hasCustomRole =
+    user.StandaloneAccessModes?.[environment.Id] === 'enforced';
   const hasStandaloneRole = Boolean(
-    user.StandaloneEndpointRoles?.[environment.Id] ||
-    user.StandaloneAccessModes?.[environment.Id] === 'enforced'
+    user.StandaloneEndpointRoles?.[environment.Id] || hasCustomRole
   );
+  const allowsRegularUsers =
+    !!environment.SecuritySettings?.allowVolumeBrowserForRegularUsers;
   const canBrowse =
     (isAgent || isLocalUnixDocker) &&
     (isPureAdmin ||
       (hasStandaloneRole
-        ? hasAuthorizations(user, 'DockerAgentBrowseList', environment.Id)
-        : !!environment.SecuritySettings?.allowVolumeBrowserForRegularUsers));
+        ? hasAuthorizations(user, 'DockerAgentBrowseList', environment.Id) &&
+          // A custom role does not lift the environment setting.
+          (!hasCustomRole || allowsRegularUsers)
+        : allowsRegularUsers));
 
   // Picking a container here must never select it for bulk actions. A new
   // checkbox selection in the containers table takes priority over the picker.
