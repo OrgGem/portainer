@@ -26,11 +26,13 @@ export function useContainers<T = ContainerListViewModel[]>(
   environmentId: EnvironmentId | undefined,
   {
     autoRefreshRate,
+    handleErrorsLocally = false,
     select,
     enabled,
     ...params
   }: UseContainers & {
     autoRefreshRate?: number;
+    handleErrorsLocally?: boolean;
     select?: (data: ContainerListViewModel[]) => T;
     enabled?: boolean;
   } = {}
@@ -39,7 +41,9 @@ export function useContainers<T = ContainerListViewModel[]>(
     queryKeys.filters(environmentId!, params),
     () => getContainers(environmentId!, params),
     {
-      ...withError('Unable to retrieve containers'),
+      ...(handleErrorsLocally
+        ? { retry: false }
+        : withError('Unable to retrieve containers')),
       refetchInterval: autoRefreshRate ?? false,
       select,
       enabled: enabled && !!environmentId,
