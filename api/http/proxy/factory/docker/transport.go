@@ -167,6 +167,10 @@ func (transport *Transport) proxyDockerRequest(request *http.Request, fipsMode b
 	}
 
 	unversionedPath := httprequest.TrimDockerVersion(request.URL.Path)
+	// Every check below reads parameters from the query string alone.
+	if response, err := rejectFormBody(request, unversionedPath); response != nil || err != nil {
+		return response, err
+	}
 	if _, _, mutation := containerMutation(unversionedPath); request.Method == http.MethodPost && mutation {
 		if _, err := containerDocument(request); err != nil {
 			return containerDocumentError(err)
