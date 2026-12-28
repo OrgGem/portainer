@@ -2,15 +2,14 @@ package stacks
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
+	"github.com/portainer/portainer/api/stacks/deployments"
 )
 
 func localDocker(endpoint *portainer.Endpoint) bool {
@@ -22,22 +21,7 @@ func standaloneDeploymentSupported(ep *portainer.Endpoint) bool {
 }
 
 func (h *Handler) standaloneHost(ctx context.Context, endpoint *portainer.Endpoint) (string, error) {
-	if h.DockerClientFactory == nil {
-		return "", errors.New("Docker client unavailable")
-	}
-	timeout := 10 * time.Second
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	client, err := h.DockerClientFactory.CreateClient(endpoint, "", &timeout)
-	if err != nil {
-		return "", err
-	}
-	defer client.Close()
-	info, err := client.Info(ctx)
-	if err != nil || info.ID == "" || info.Swarm.LocalNodeState != "inactive" {
-		return "", errors.New("cannot verify Docker Standalone host")
-	}
-	return info.ID, nil
+	return deployments.StandaloneHost(ctx, h.DockerClientFactory, endpoint)
 }
 
 type deploymentPage struct {

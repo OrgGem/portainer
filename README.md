@@ -9,7 +9,7 @@ This fork builds on Portainer CE 2.45.6. The `codex/standalone-stack-controls` b
 | Where to start | What you can do |
 | --- | --- |
 | [App Delivery → Git Credentials](deploy/standalone/gitops/GIT-CREDENTIALS.md) | Reuse a Git account across sources, limit it to a server and repository paths, grant access to users or teams, and rotate a token after checking every linked repository. |
-| [Stacks → Deployments](deploy/standalone/gitops/README.md) | Review changes, enable approval per stack and track deployments on Local and Agent. |
+| [Stacks → Deployments](deploy/standalone/gitops/README.md) | Choose Manual, Automatic or Require approval per Git stack. Run automatic deployments with a scoped user on Docker Local and Agent, including under RBAC Enforced. |
 | [Network map](deploy/standalone/NETWORK-MAP.md) | Explore services, containers, networks and volumes across environments. Share infrastructure diagrams and compare configured routes with traffic observed by [HAProxy](deploy/standalone/traffic/README.md). |
 | [Global Monitoring](deploy/standalone/METRICS.md) | Check host health and rank services by resource usage. Automatic refresh waits at least 30 seconds after the previous request finishes. |
 | [Monitoring → Resource management → Memory protection](deploy/standalone/MEMORY-PROTECTION.md) | Rank workloads to keep running when host memory is low. Preview the stop order in Observe Only and set a minimum number of healthy replicas per service. |

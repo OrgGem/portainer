@@ -1,4 +1,4 @@
-# Triển khai Git Compose có phê duyệt
+# Triển khai Git Compose trên Docker Standalone
 
 Để dùng chung tài khoản và PAT cho nhiều repository, xem [Git Credentials](GIT-CREDENTIALS.md).
 
@@ -6,7 +6,7 @@
 
 Chọn **Stacks → tên stack → Deployments**. Với stack do Portainer quản lý, tab này cũng có thể mở từ liên kết deployment của dịch vụ trong **Traffic**.
 
-- Stack Git dùng quy trình phê duyệt bên dưới. Quyền xem Git Source và thiết lập phê duyệt vẫn áp dụng.
+- Với stack Git, Portainer Admin chọn chế độ triển khai cho từng stack. Người xem cần quyền xem stack, môi trường và Git Source.
 - Stack tạo bằng Editor hoặc upload Compose hiển thị các lần tạo, cập nhật, start và redeploy kể từ khi nâng cấp. Mỗi stack giữ tối đa 100 sự kiện, mỗi trang 10 sự kiện. Giao diện làm mới sau 30 giây hoặc khi chọn **Refresh**. Trạng thái đã lưu vẫn đọc được khi mất kết nối.
 - Với stack Compose đang hoạt động trên Docker Standalone qua Unix socket hoặc Agent thông thường, người có quyền Deploy có thể chọn **Redeploy stack**. Xác nhận sẽ tạo lại container theo file và biến môi trường đã lưu. Có thể gián đoạn dịch vụ và mất dữ liệu nằm ngoài volume. Portainer không ép kéo lại image hoặc xóa service ngoài cấu hình. Compose vẫn tuân theo pull policy trong file.
 - Kết quả thành công của redeploy Compose xác nhận Compose hoàn tất và Docker daemon trả về cùng ID. Kiểm tra health của ứng dụng trong **Containers**. Nếu Agent mất kết nối giữa chừng, kiểm tra trạng thái thực tế trước khi thao tác tiếp.
@@ -14,11 +14,44 @@ Chọn **Stacks → tên stack → Deployments**. Với stack do Portainer quả
 
 Stack external hoặc orphaned cần được Portainer quản lý trước. Tính năng này không chuyển file bind mount của **Configuration & permissions** sang host khác.
 
-## Bật thử trên một stack Git
+## Deployment mode và Deployment identity
+
+Vào **Stacks → tên stack → Deployments** hoặc **App Delivery → Workflows → tên workflow → Deployments**. Chọn chế độ rồi bấm **Save deployment settings**. Chỉ Portainer Admin được thay đổi thiết lập.
+
+| Deployment mode | Khi nhận webhook hoặc đến lịch kiểm tra Git | Khi cần triển khai |
+| --- | --- | --- |
+| **Manual** | Bỏ qua cả hai trigger trên stack này, kể cả khi dùng chung Source có lịch polling. | Người có quyền deploy bấm **Pull and redeploy** ở tab **Stack**. |
+| **Automatic** | Kiểm tra quyền của **Deployment identity** trên từng lần chạy. Khi có commit mới, Portainer lấy mã nguồn, kiểm tra Compose, pull image và chạy Compose Up. | Theo dõi tài khoản, commit và kết quả trong lịch sử. |
+| **Require approval** | Chỉ phát hiện thay đổi và chờ duyệt. | Admin dùng **Check changes**, kiểm tra bản xem trước rồi duyệt. Có thể yêu cầu hai admin hoặc kết quả CI đã ký. |
+
+### Ví dụ bật Automatic cho một stack khi RBAC Enforced
+
+1. Tạo hoặc chọn một tài khoản người dùng thường, ví dụ `release-operator`. Nên dùng tài khoản riêng cho tự động hóa. Không chọn Portainer Admin. Không cần cấp API key cho webhook.
+2. Trong ma trận quyền của Docker host, gán team của tài khoản một role đang bật có `environment.view`, `stacks.view`, `stacks.deploy`, `git.view`, `git.deploy`. Giới hạn phạm vi vào đúng stack. Với Local và Agent trỏ cùng host, cấp đúng từng stack theo environment của nó. Nếu stack có Stack Policy riêng, tài khoản cũng cần được phép Deploy.
+3. Cho tài khoản hoặc team quyền đọc Git Source. Nếu Source dùng Git Credential dùng chung, cấp thêm `credentials.use`. Kiểm tra quyền phù hợp cho network và registry riêng mà Compose sử dụng. **Deployment identity** xác định quyền Portainer khi chạy. Git Source vẫn quản lý thông tin đăng nhập Git.
+4. Đảm bảo endpoint Docker Standalone đang online và có snapshot hiện hành. Chọn **Automatic → Deployment identity → release-operator**, sau đó lưu. Nếu danh sách trống, kiểm tra lại snapshot, phạm vi role và quyền đọc Source. Chỉ hỗ trợ Compose có checkout do Server quản lý, kết nối Unix socket hoặc Agent thông thường. Không hỗ trợ Edge, Swarm, Kubernetes, TCP Docker trực tiếp hoặc stack dùng compose-unpacker với đường dẫn tương đối trên host từ xa.
+5. Bật **App Delivery → Sources → tên Source → Settings → Edit → Polling → Enable polling** và chọn chu kỳ, hoặc bật **Stack → Edit stack settings → Create a Webhook** và cấu hình CI gửi POST sau khi push. Polling áp dụng cho mọi stack liên kết Source. Webhook chỉ áp dụng cho stack đó. Giữ URL webhook bí mật. Khi cả hai đều tắt, lưu Automatic chỉ thiết lập quyền, chưa lên lịch chạy.
+6. Push một commit vào nhánh theo dõi. Kiểm tra **Last detected**, **Last deployment attempt** và **Last successful deployment**. Khi SHA không đổi, mặc định Portainer bỏ qua. Việc đẩy image mới cùng tag lên registry không tạo commit Git. Cấu hình `ForceUpdate` có sẵn vẫn được tôn trọng.
+
+**Khi quyền thay đổi.** Nếu tài khoản bị xóa, mất quyền, được nâng lên Portainer Admin, hoặc Docker host thay đổi, Portainer chặn tự deploy. Hệ thống kiểm tra lại quyền sau khi tải Git và trước Compose Up. Nếu bị chặn trong lúc pull, image có thể đã tải vào cache nhưng Compose Up chưa chạy. Khi đổi môi trường, nguồn, repo, ref, tệp Compose hoặc chuyển giữa RBAC Enforced và quyền cũ, hãy kiểm tra và lưu lại identity. Xoay PAT trên cùng Git Credential không đòi hỏi chọn lại tài khoản. Một khi Compose Up đã bắt đầu, thu hồi quyền không hủy thao tác Docker đang chạy.
+
+**Khi nâng cấp.** Stack hiển thị `(legacy)` giữ nguyên hành vi cũ. Stack cũ có lịch chạy hoặc webhook vẫn bị chặn trong Enforced cho đến khi admin lưu Automatic với identity phù hợp. Lưu Manual để bảo đảm stack không tự chạy khi một Source dùng chung được bật polling sau này. Đổi từ Require approval sang Manual hoặc Automatic sẽ xóa yêu cầu CI đã ký, duyệt kép, promotion và bản xem trước đang chờ của stack đó. Không cần tắt lịch dùng chung. Nếu nhiều admin sửa đồng thời, tải lại trước khi lưu khi có lỗi 409.
+
+### API cho quản trị viên
+
+Đọc `GET /api/stacks/{id}/git/deployments` để lấy `Revision`, `Mode`, `IdentityOptions`, `IdentityValid`, `PollingInterval` và `WebhookEnabled`. `AutomationRestricted` mô tả chính sách chặn tác vụ không có danh tính của môi trường. Các trường về tài khoản được giới hạn cho admin. Ví dụ nội dung gửi tới `POST /api/stacks/{id}/git/review` sau khi kiểm tra quyền và chính sách đang áp dụng, thay ID và revision theo dữ liệu trả về.
+
+```json
+{"Action":"settings","Mode":"automatic","IdentityID":12,"Revision":3,"Enabled":false,"Paths":[],"Policy":{}}
+```
+
+Dùng `Mode` là `manual` hoặc `approval` và `IdentityID` bằng 0 khi không ủy quyền. Nếu truyền `Enabled`, giá trị phải khớp với việc chọn `approval`. `Policy: {}` xóa các yêu cầu duyệt nâng cao, vì vậy chỉ truyền khi muốn xóa hoặc chưa có cấu hình. Yêu cầu theo API cũ chỉ có `Enabled` vẫn áp dụng cho stack legacy. Sau khi chọn chế độ cụ thể, mọi thay đổi cần gửi `Mode` và `Revision`.
+
+## Bật thử phê duyệt trên một stack Git
 
 1. Chọn một stack Compose từ Git trên Docker Standalone qua Unix socket hoặc Portainer Agent thông thường. Dùng một file Compose, một container cho mỗi service. Chọn `build:` để build từ Dockerfile trong repo hoặc `image:` với tên hợp lệ như `nginx`, `nginx:latest` hoặc `ghcr.io/org/app:ci-42-1`. Có thể ghim bằng `@sha256:` nếu muốn. Nên khai báo healthcheck cho từng service. Dùng dữ liệu staging và xác nhận lần deploy đầu tiên đã thành công.
 2. Vào **Workflows → tên workflow → Deployments** hoặc **Stacks → tên stack → Deployments**. Lịch sử cần quyền xem stack, môi trường và Git Source. Chỉ quản trị viên Portainer có quyền quản lý stack và truy cập nguồn mới được thay đổi thiết lập, xem trước hoặc duyệt.
-3. Bật **Review settings → Require manual approval**. Tính năng mặc định tắt. Lịch chạy và webhook chỉ phát hiện thay đổi khi bật. Tắt các lịch cập nhật của stack và Git Source cùng webhook trước khi bỏ yêu cầu duyệt.
+3. Chọn **Deployment mode → Require approval**. Lịch chạy và webhook sẽ chỉ phát hiện thay đổi.
 4. **Watched paths** nhận đường dẫn tương đối, phân cách bằng dấu phẩy, ví dụ `apps/backend, shared`. Để trống để xét cả repo. File Compose và .env liên quan luôn được xét. Với env_file, mounts hay đầu vào chia sẻ chưa phân giải, Portainer xét cả repo để tránh bỏ sót. Không hỗ trợ glob. Danh sách hiển thị tối đa 100 file.
 5. **Check changes** lấy bản Git riêng, so sánh file, service và image với thư mục triển khai hiện tại. Không cập nhật hash và không chạy Compose. Hãy xem diff đầy đủ trong Git trước khi duyệt, đặc biệt với quyền container, mạng, volume, dữ liệu và biến môi trường.
 6. **Approve and deploy** dùng ID một lần, có hiệu lực 15 phút. Bản xem trước mới thay thế bản cũ của cùng stack, trừ trường hợp giữ lượt duyệt đầu tiên ở Phase 5. Nếu nhánh hoặc cấu hình đổi, xem lại bản mới. Nhiều file Compose, include, extends, profiles, provider và cấu hình deploy hoặc scale chưa được hỗ trợ trong chế độ duyệt.
@@ -31,7 +64,7 @@ Sau khi Compose hoàn tất, Portainer kiểm tra trong tối đa 90 giây. Vớ
 
 ## Build trực tiếp từ Dockerfile khi cần duyệt
 
-Bật **Require manual approval** cho stack Git trên Docker Local hoặc Docker Agent. Có thể yêu cầu hai quản trị viên duyệt. Trong **Check changes**, mỗi service cần build hiện đường dẫn Dockerfile, build context theo gốc repo và tên image đầu ra nếu có. Bước xem trước không chạy build. Portainer xét toàn bộ repo để phát hiện cả thay đổi trong mã nguồn khi file Compose giữ nguyên.
+Chọn **Require approval** cho stack Git trên Docker Local hoặc Docker Agent. Có thể yêu cầu hai quản trị viên duyệt. Trong **Check changes**, mỗi service cần build hiện đường dẫn Dockerfile, build context theo gốc repo và tên image đầu ra nếu có. Bước xem trước không chạy build. Portainer xét toàn bộ repo để phát hiện cả thay đổi trong mã nguồn khi file Compose giữ nguyên.
 
 Ví dụ với file Compose ở thư mục gốc của repo
 
@@ -59,7 +92,7 @@ services:
 
 ## Phase 13 · Webhook và phê duyệt trên Agent
 
-**Thiết lập theo từng stack.** Mặc định **Require manual approval** tắt, kể cả khi stack khác dùng chung Git Source đã bật. Khi tắt, các quyền, chính sách, lịch và webhook hiện hữu tiếp tục áp dụng. Admin có thể dùng **Check changes** để xem trước. Khi bật, deploy từ Git cần duyệt. Lưu thay đổi thiết lập sẽ hủy bản xem trước đang chờ.
+**Thiết lập theo từng stack.** Các stack dùng chung Git Source có thể chọn chế độ khác nhau. Lưu thay đổi thiết lập sẽ hủy bản xem trước đang chờ của stack đó.
 
 **Docker Agent.** Dùng Agent kết nối trực tiếp tới Docker Standalone. Edge Agent, Kubernetes, Docker TCP trực tiếp và Swarm nằm ngoài phạm vi. Portainer Server thực hiện checkout, sau đó chạy Compose và kiểm tra dịch vụ qua Agent. Giao diện hiển thị **Docker Agent**. Mỗi lần bật duyệt, tạo bản xem trước hoặc duyệt cần Agent online. Portainer kiểm tra địa chỉ và ID Docker daemon khi duyệt, kiểm tra lại trước khi triển khai và đối chiếu daemon khi xác nhận dịch vụ. Nếu host thay đổi, kiểm tra host đích và tạo preview mới. Nếu mất kết nối trong khi Compose đang chạy, đối chiếu trạng thái thực tế trước khi thử lại. Vẫn đọc được lịch sử khi Agent offline.
 
@@ -85,7 +118,7 @@ Khi một lượt đang xử lý, Portainer bỏ qua bản gửi lại trùng ID
 
 ## Phase 4 — Xác minh bản build đã ký
 
-Trong **Review settings**, bật **Require manual approval** và **Require a signed CI result**. Cấu hình tên repo ứng dụng như `org/app`, workflow như `.github/workflows/staging.yml@refs/heads/main` và khóa công khai Ed25519 dạng raw 32 byte mã hóa base64. Không đưa khóa riêng vào Portainer, Compose hay Git.
+Trong **Deployment mode**, chọn **Require approval** và **Require a signed CI result**. Cấu hình tên repo ứng dụng như `org/app`, workflow như `.github/workflows/staging.yml@refs/heads/main` và khóa công khai Ed25519 dạng raw 32 byte mã hóa base64. Không đưa khóa riêng vào Portainer, Compose hay Git.
 
 Mẫu workflow đọc khóa ký riêng dạng raw 32 byte mã hóa base64 từ Actions secret `CI_SIGNING_KEY` trong bước ghi thông tin image. Giới hạn khóa cho workflow tin cậy, bảo vệ nhánh main và kiểm soát thay đổi đối với cả workflow lẫn script ký. Mẫu cho phép tạo PR không có chữ ký khi chưa cấu hình khóa. Stack bật kiểm tra sẽ chặn bản đó.
 

@@ -9,6 +9,7 @@ import { TimeWindowDisplay } from '@/react/portainer/gitops/TimeWindowDisplay';
 import { GitSourceSelector } from '@/react/portainer/gitops/sources/GitSourceSelector';
 
 import { FormSection } from '@@/form-components/FormSection';
+import { TextTip } from '@@/Tip/TextTip';
 import { validateForm } from '@@/form-components/validate-form';
 
 import { AdditionalFileField } from './AdditionalFilesField';
@@ -98,6 +99,15 @@ export function GitForm({
           isForcePullVisible={isForcePullVisible}
           webhooksDocs={webhooksDocs}
         />
+      )}
+
+      {isDockerStandalone && isAutoUpdateVisible && value.AutoUpdate && (
+        <TextTip className="mb-2">
+          On the stack’s <strong>Deployments</strong> tab, choose how this stack
+          handles polling and webhooks. Automatic mode requires a deployment
+          identity. Check the identity there after changing the source, branch
+          or Compose path.
+        </TextTip>
       )}
 
       <TimeWindowDisplay />

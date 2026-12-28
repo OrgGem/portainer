@@ -134,7 +134,7 @@ func (j *Journal) Put(e Event) {
 	if e.Status == "success" {
 		j.LastSuccess = &e
 	}
-	if e.Status == "success" || e.Status == "failed" || e.Status == "running" {
+	if e.Status == "success" || e.Status == "failed" || e.Status == "running" || (j.LastAttempt != nil && j.LastAttempt.ID == e.ID) {
 		j.LastAttempt = &e
 	}
 }

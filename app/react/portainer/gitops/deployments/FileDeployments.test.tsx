@@ -53,7 +53,8 @@ test('shows Agent history and only sends the saved version after confirmation', 
   vi.mocked(confirm).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
   const calls = setup();
   expect(await screen.findByText('Docker Agent')).toBeVisible();
-  expect(screen.queryByText('Review settings')).toBeNull();
+  expect(screen.queryByRole('radio')).toBeNull();
+  expect(screen.queryByText('Save deployment settings')).toBeNull();
   expect(screen.queryByText('Revision')).toBeNull();
   expect(
     screen.getByRole('link', { name: 'View deployment logs' })

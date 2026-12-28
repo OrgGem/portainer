@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/portainer/portainer/api/gitops/runs"
+	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/deployments"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
@@ -23,6 +25,7 @@ import (
 // @param webhookID path string true "Stack identifier"
 // @success 200 "Success"
 // @failure 400 "Invalid request"
+// @failure 403 "Environment policy prevents unattended deployment"
 // @failure 409 "Autoupdate for the stack isn't available" or "Stack deployment is already in progress"
 // @failure 500 "Server error"
 // @router /stacks/webhooks/{webhookID} [post]
@@ -49,8 +52,14 @@ func (handler *Handler) webhookInvoke(w http.ResponseWriter, r *http.Request) *h
 	push.WebhookID = webhookID.String()
 	if err = deployments.RedeployFromWebhook(context.Background(), stack.ID, handler.StackDeployer, handler.DataStore, handler.GitService, handler.FileService, push); err != nil {
 		var StackAuthorMissingErr *deployments.StackAuthorMissingErr
+		if errors.Is(err, security.ErrStackDockerAccessDenied) {
+			if stack.DeploymentMode == runs.Automatic {
+				return httperror.Conflict("Automatic deployment is unavailable. Check the deployment identity.", nil)
+			}
+			return httperror.Forbidden("Environment policy prevents unattended deployment", nil)
+		}
 		if errors.As(err, &StackAuthorMissingErr) {
-			return httperror.Conflict("Autoupdate for the stack isn't available", err)
+			return httperror.Conflict("Autoupdate for the stack isn't available", nil)
 		}
 
 		return httperror.InternalServerError("Failed to update the stack", err)

@@ -30,7 +30,7 @@ export function AutoUpdateFieldset({
             data-cy="gitops-webhook-switch"
             checked={value.RepositoryAutomaticUpdates}
             label="Create a Webhook"
-            tooltip="Enable a webhook to trigger an immediate redeployment on demand."
+            tooltip="Use a webhook to check for Git changes on demand. Deployment follows the configured policy."
             labelClass="col-sm-3 col-lg-2"
             onChange={(value) =>
               handleChange({ RepositoryAutomaticUpdates: value })

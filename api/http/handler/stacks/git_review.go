@@ -33,6 +33,7 @@ type reviewTarget struct {
 	cfg       *gittypes.RepoConfig
 	sourceID  portainer.SourceID
 	scheduled bool
+	interval  string
 	agentHost string
 }
 
@@ -113,7 +114,7 @@ func (h *Handler) reviewStack(r *http.Request, id portainer.StackID) (*reviewTar
 			return err
 		}
 		t.cfg, t.sourceID = workflows.MergeSourceAndFile(src, file), src.ID
-		t.scheduled = src.Interval != ""
+		t.scheduled, t.interval = src.Interval != "", src.Interval
 		return nil
 	})
 	if err != nil || t.cfg == nil {
@@ -123,6 +124,7 @@ func (h *Handler) reviewStack(r *http.Request, id portainer.StackID) (*reviewTar
 }
 
 type gitDeploymentPage struct {
+	deploymentSettings
 	deploymentPage
 	Policy           *portainer.GitReviewPolicy `json:",omitempty"`
 	AwaitingReview   string                     `json:",omitempty"`
@@ -146,6 +148,10 @@ func (h *Handler) gitDeployments(w http.ResponseWriter, r *http.Request) *httper
 	page.ApprovalRequired = t.stack.GitApprovalRequired
 	page.WatchPaths = t.stack.GitWatchPaths
 	page.CanReview = t.user.IsAdmin && standaloneDeploymentSupported(t.endpoint)
+	page.deploymentSettings, err = h.deploymentSettings(t, page.CanReview)
+	if err != nil {
+		return httperror.InternalServerError("Cannot read deployment settings", err)
+	}
 	if page.CanReview {
 		page.Policy = t.stack.GitReviewPolicy
 		if j.Pending != nil && j.Pending.Expires > time.Now().Unix() {
@@ -164,11 +170,14 @@ func (h *Handler) gitDeployments(w http.ResponseWriter, r *http.Request) *httper
 }
 
 type reviewRequest struct {
-	Policy  *portainer.GitReviewPolicy
-	Action  string
-	ID      string
-	Enabled *bool
-	Paths   []string
+	Mode       string
+	Revision   *int
+	IdentityID portainer.UserID
+	Policy     *portainer.GitReviewPolicy
+	Action     string
+	ID         string
+	Enabled    *bool
+	Paths      []string
 }
 
 func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
@@ -187,6 +196,9 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	event.Ref, event.SourceID = t.cfg.ReferenceName, t.sourceID
 	switch req.Action {
 	case "settings":
+		if e := h.setDeploymentMode(r, t, &req); e != nil {
+			return e
+		}
 		if req.Enabled != nil && *req.Enabled && t.endpoint.Type == portainer.AgentOnDockerEnvironment {
 			if _, err := h.reviewFingerprint(r.Context(), t); err != nil {
 				return httperror.Conflict("Connect the Agent to a Docker Standalone host before enabling approval", nil)

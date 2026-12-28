@@ -81,6 +81,9 @@ func (handler *Handler) stackList(w http.ResponseWriter, r *http.Request) *httpe
 	stacks = authorization.DecorateStacks(stacks, resourceControls)
 
 	if !securityContext.IsAdmin {
+		for i := range stacks {
+			stacks[i].DeploymentIdentity = nil
+		}
 		if filters.IncludeOrphanedStacks {
 			return httperror.Forbidden("Permission denied to access orphaned stacks", httperrors.ErrUnauthorized)
 		}

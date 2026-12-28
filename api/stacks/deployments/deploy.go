@@ -79,17 +79,17 @@ func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer
 		runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Stack is stopped")
 		return nil
 	}
-	// Public hooks and scheduled Git deployments do not carry an authorized
-	// stack action. They must not create arbitrary containers on a protected daemon.
-	if stack.Type == portainer.DockerComposeStack || stack.Type == portainer.DockerSwarmStack {
-		protected, err := security.EndpointHasUnattendedRestrictions(datastore, stack.EndpointID)
-		if err != nil {
-			return err
+	// A source schedule may be shared by many stacks. Decide per stack before
+	// contacting Git, then check again inside the worker after taking the lock.
+	if stack.DeploymentMode == runs.Manual {
+		if isWebhook {
+			runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Manual deployment mode")
 		}
-		if protected && !stack.GitApprovalRequired {
-			runs.Record(datastore, stack, runs.New(trigger, "system"), "blocked", "Environment requires an authorized user")
-			return security.ErrStackDockerAccessDenied
-		}
+		return nil
+	}
+	if err := checkTriggerMode(datastore, stack); err != nil {
+		runs.Record(datastore, stack, runs.New(trigger, "system"), "blocked", "Environment requires an authorized user")
+		return err
 	}
 
 	// Webhook
@@ -127,7 +127,16 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 
 	author := cmp.Or(stack.UpdatedBy, stack.CreatedBy)
 
-	user, err := datastore.User().UserByUsername(author)
+	var user *portainer.User
+	if stack.DeploymentMode == runs.Automatic {
+		user, err = ResolveDeploymentIdentity(datastore, stack)
+		if err != nil {
+			runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "blocked", "Deployment identity or scope no longer valid")
+			return security.ErrStackDockerAccessDenied
+		}
+	} else {
+		user, err = datastore.User().UserByUsername(author)
+	}
 	if err != nil {
 		log.Warn().
 			Int("stack_id", int(stack.ID)).
@@ -222,8 +231,12 @@ func redeployWhenChangedSecondStage(
 	// A queued refresh can follow a successful deployment with a newer
 	// UpdateDate. Only use the live configuration under the same registration,
 	// workflow, author and approval mode. Resolve the source again below.
+	if live.DeploymentMode != stack.DeploymentMode || live.DeploymentRevision != stack.DeploymentRevision {
+		reason = "Deployment settings changed"
+		return nil
+	}
 	if webhook && (live.AutoUpdate == nil || (stack.AutoUpdate != nil && live.AutoUpdate.Webhook != stack.AutoUpdate.Webhook) ||
-		live.GitApprovalRequired != stack.GitApprovalRequired || cmp.Or(live.UpdatedBy, live.CreatedBy) != user.Username) {
+		live.GitApprovalRequired != stack.GitApprovalRequired || (live.DeploymentMode != runs.Automatic && cmp.Or(live.UpdatedBy, live.CreatedBy) != user.Username)) {
 		reason = "Stack webhook or approval settings changed"
 		return nil
 	}
@@ -232,12 +245,14 @@ func redeployWhenChangedSecondStage(
 		return nil
 	}
 	stack = live
-	if !stack.GitApprovalRequired && (stack.Type == portainer.DockerComposeStack || stack.Type == portainer.DockerSwarmStack) {
-		protected, err := security.EndpointHasUnattendedRestrictions(datastore, stack.EndpointID)
-		if err != nil || protected {
-			status, reason = "blocked", "Environment restricts automatic deployment"
-			return security.ErrStackDockerAccessDenied
-		}
+	if err := checkTriggerMode(datastore, stack); err != nil {
+		status, reason = "blocked", "Environment restricts automatic deployment"
+		return err
+	}
+	if stack.DeploymentMode == runs.Automatic {
+		e.Actor = user.Username
+		status, reason, err = runAutomatic(ctx, datastore, stack, deployer, gitService, fileService, webhook, push, &e)
+		return err
 	}
 	reason = "Git source unavailable"
 	var (

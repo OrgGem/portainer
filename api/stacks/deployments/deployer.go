@@ -79,6 +79,11 @@ func (d *stackDeployer) DeployComposeStack(ctx context.Context, stack *portainer
 		}
 	}
 
+	if check, ok := ctx.Value(beforeAutomaticUp{}).(func(context.Context, *portainer.ComposeOptions) error); ok {
+		if err := check(ctx, &options); err != nil {
+			return err
+		}
+	}
 	return d.composeStackManager.Up(ctx, stack, endpoint, portainer.ComposeUpOptions{
 		ComposeOptions: options,
 		VaultEnv:       vaultinject.Environment(ctx),

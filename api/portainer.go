@@ -1295,8 +1295,20 @@ type (
 		PromoteFrom  StackID
 	}
 
+	// DeploymentIdentity delegates scheduled and webhook Git updates for one stack.
+	// Binding is a fingerprint of the approved deployment scope, never a credential.
+	DeploymentIdentity struct {
+		UserID   UserID
+		DaemonID string
+		Binding  string
+	}
+
 	// Stack represents a Docker stack created via docker stack deploy
 	Stack struct {
+		// An empty mode preserves the original polling/webhook and approval behavior.
+		DeploymentMode      string              `json:"DeploymentMode,omitempty"`
+		DeploymentRevision  int                 `json:"DeploymentRevision,omitempty"`
+		DeploymentIdentity  *DeploymentIdentity `json:"DeploymentIdentity,omitempty"`
 		GitReviewPolicy     *GitReviewPolicy    `json:"GitReviewPolicy,omitempty"`
 		GitApprovalRequired bool                `json:"GitApprovalRequired,omitempty"`
 		GitWatchPaths       []string            `json:"GitWatchPaths,omitempty"`

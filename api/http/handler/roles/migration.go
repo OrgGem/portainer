@@ -309,7 +309,14 @@ func (pl *plan) automation(tx dataservices.DataStoreTx, d *p.AccessDomain, b *ba
 			continue
 		}
 		add := func(kind string) {
-			pl.Automation = append(pl.Automation, automation{s.EndpointID, id, s.Name, kind, impact(s.EndpointID, s.GitApprovalRequired)})
+			effect := impact(s.EndpointID, s.GitApprovalRequired)
+			switch s.DeploymentMode {
+			case "manual":
+				effect = "Manual mode ignores unattended triggers."
+			case "automatic":
+				effect = "Save the deployment identity again after switching enforcement mode."
+			}
+			pl.Automation = append(pl.Automation, automation{s.EndpointID, id, s.Name, kind, effect})
 		}
 		if s.AutoUpdate != nil && s.AutoUpdate.Webhook != "" {
 			add("Public Git webhook")

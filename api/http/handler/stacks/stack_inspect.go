@@ -99,6 +99,9 @@ func (handler *Handler) stackInspect(w http.ResponseWriter, r *http.Request) *ht
 		}
 	}
 
+	if !securityContext.IsAdmin {
+		stack.DeploymentIdentity = nil
+	}
 	if securityContext.Access != nil && securityContext.Access.Domain != nil {
 		redactDomainStack(stack, securityContext.Access)
 	} else if !securityContext.IsAdmin && securityContext.StandaloneRole != "" {

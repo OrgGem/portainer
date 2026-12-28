@@ -3,18 +3,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { GitCommit, History, ShieldCheck } from 'lucide-react';
 
 import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { notifySuccess } from '@/portainer/services/notifications';
 import { queryKeys } from '@/react/common/stacks/queries/query-keys';
 
 import { Alert } from '@@/Alert';
 import { Button } from '@@/buttons';
 
-interface Policy {
-  DualApproval: boolean;
-  Repository: string;
-  Workflow: string;
-  PublicKey: string;
-  PromoteFrom: number;
-}
+import {
+  DeploymentSettings,
+  DeploymentSettingsData,
+  DeploymentSettingsRequest,
+  modeLabels,
+} from './DeploymentSettings';
 
 interface Promotion {
   StackID: number;
@@ -52,13 +52,10 @@ export interface HistoryPage {
   Total: number;
   GrafanaLinks?: Record<string, string>;
 }
-interface Page extends HistoryPage {
-  Policy?: Policy;
+interface Page extends HistoryPage, DeploymentSettingsData {
   AwaitingReview?: string;
   Deployed: string;
   CanReview: boolean;
-  ApprovalRequired: boolean;
-  WatchPaths: string[] | null;
   LastDetected?: Run;
 }
 interface Preview {
@@ -84,7 +81,7 @@ interface Preview {
   Warnings: string[] | null;
 }
 type Request =
-  | { Action: 'settings'; Enabled: boolean; Paths: string[]; Policy: Policy }
+  | DeploymentSettingsRequest
   | { Action: 'preview' }
   | { Action: 'approve' | 'retry' | 'reject' | 'endorse'; ID: string };
 
@@ -113,7 +110,12 @@ export function Deployments({ stackId }: { stackId: number }) {
       }
     },
     onMutate: () => setPreview(undefined),
-    onSuccess: (data) => setPreview(data),
+    onSuccess: (data, input) => {
+      setPreview(data);
+      if (input.Action === 'settings') {
+        notifySuccess('Deployment settings saved', modeLabels[input.Mode]);
+      }
+    },
     onSettled: () => {
       setOffset(0);
       return client.invalidateQueries(queryKeys.stack(stackId));
@@ -137,12 +139,16 @@ export function Deployments({ stackId }: { stackId: number }) {
         <h3 className="m-0 flex items-center gap-2 text-base font-semibold">
           <GitCommit size={18} /> Git deployments
         </h3>
-        <span className="flex items-center gap-2 text-sm">
+        <span className="flex flex-wrap items-center gap-2 break-all text-sm">
           {data.Agent && <span>Docker Agent</span>}
           <ShieldCheck size={16} />
-          {data.ApprovalRequired
-            ? 'Manual approval required'
-            : 'Standard Git updates'}
+          <span>
+            Deployment mode · {modeLabels[data.Mode]}
+            {data.LegacyMode && ' (legacy)'}
+          </span>
+          {data.CanReview && data.Mode === 'automatic' && data.IdentityName && (
+            <span>· {data.IdentityName}</span>
+          )}
         </span>
       </div>
       <div className="grid gap-3 sm:grid-cols-3">
@@ -175,11 +181,12 @@ export function Deployments({ stackId }: { stackId: number }) {
               administrator must check changes and approve the deployment.
             </div>
           )}
-          <Settings
+          <DeploymentSettings
             key={JSON.stringify([
-              data.ApprovalRequired,
-              data.WatchPaths,
-              data.Policy,
+              stackId,
+              data.Revision,
+              data.Mode,
+              data.IdentityID,
             ])}
             data={data}
             busy={action.isLoading}
@@ -194,8 +201,7 @@ export function Deployments({ stackId }: { stackId: number }) {
           </Button>
           {!data.ApprovalRequired && (
             <span className="ml-3 text-sm">
-              Enable manual approval in review settings to deploy from a
-              preview.
+              Choose Require approval to deploy from a preview.
             </span>
           )}
           {action.isLoading && <p role="status">Git operation in progress…</p>}
@@ -410,168 +416,6 @@ function Revision({
         </div>
       )}
     </div>
-  );
-}
-
-function Settings({
-  data,
-  busy,
-  save,
-}: {
-  data: Page;
-  busy: boolean;
-  save: (input: Request) => void;
-}) {
-  const [enabled, setEnabled] = useState(data.ApprovalRequired);
-  const [dual, setDual] = useState(!!data.Policy?.DualApproval);
-  const [signed, setSigned] = useState(!!data.Policy?.PublicKey);
-  const [repo, setRepo] = useState(data.Policy?.Repository || '');
-  const [workflow, setWorkflow] = useState(
-    data.Policy?.Workflow || '.github/workflows/staging.yml@refs/heads/main'
-  );
-  const [publicKey, setPublicKey] = useState(data.Policy?.PublicKey || '');
-  const [staging, setStaging] = useState(
-    data.Policy?.PromoteFrom ? String(data.Policy.PromoteFrom) : ''
-  );
-  const invalidTrust =
-    enabled &&
-    signed &&
-    (!repo.trim() ||
-      !workflow.trim() ||
-      !publicKey.trim() ||
-      (!!staging &&
-        (!Number.isSafeInteger(Number(staging)) || Number(staging) < 1)));
-
-  const [paths, setPaths] = useState(data.WatchPaths?.join(', ') || '');
-  return (
-    <details className="rounded-lg border border-solid border-gray-3 p-3 th-dark:border-gray-8">
-      <summary className="cursor-pointer font-medium">Review settings</summary>
-      <div className="mt-3 space-y-3">
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
-          />{' '}
-          Require manual approval
-        </label>
-        <p>
-          This setting applies only to this stack. When enabled, schedules and
-          webhooks detect changes and wait for approval. Disable automatic
-          updates on the stack and Git source before turning approval off.
-        </p>
-        {data.Agent && (
-          <p>
-            Approval requires an online Docker Standalone Agent. If the Docker
-            host changes, check changes again before deploying.
-          </p>
-        )}
-        <label className="block">
-          Watched paths
-          <input
-            className="form-control mt-1"
-            placeholder="apps/api, shared"
-            value={paths}
-            onChange={(e) => setPaths(e.target.value)}
-          />
-        </label>
-        <p>
-          Separate repository paths with commas. Leave blank for the whole
-          repository. Compose files are always checked.
-        </p>
-        {enabled && (
-          <fieldset className="space-y-3">
-            <legend className="text-sm font-semibold">
-              Release requirements
-            </legend>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={dual}
-                onChange={(e) => setDual(e.target.checked)}
-              />
-              Require two different administrators
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={signed}
-                onChange={(e) => setSigned(e.target.checked)}
-              />
-              Require a signed CI result
-            </label>
-            {signed && (
-              <div className="grid gap-3 md:grid-cols-2">
-                <label>
-                  Application repository
-                  <input
-                    className="form-control mt-1"
-                    value={repo}
-                    placeholder="owner/repository"
-                    onChange={(e) => setRepo(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Trusted workflow and branch
-                  <input
-                    className="form-control mt-1"
-                    value={workflow}
-                    onChange={(e) => setWorkflow(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Ed25519 public key (base64)
-                  <input
-                    className="form-control mt-1"
-                    value={publicKey}
-                    onChange={(e) => setPublicKey(e.target.value)}
-                  />
-                </label>
-                <label>
-                  Promote from staging stack ID (optional)
-                  <input
-                    type="number"
-                    min={1}
-                    className="form-control mt-1"
-                    value={staging}
-                    placeholder="Leave blank for staging"
-                    onChange={(e) => setStaging(e.target.value)}
-                  />
-                </label>
-                <p className="md:col-span-2">
-                  Only enter the public key. Promotion requires the same signed
-                  build and images as the latest successful staging deployment.
-                </p>
-              </div>
-            )}
-          </fieldset>
-        )}
-        <Button
-          data-cy="git-save"
-          color="light"
-          disabled={busy || invalidTrust}
-          onClick={() =>
-            save({
-              Action: 'settings',
-              Enabled: enabled,
-              Policy: {
-                DualApproval: enabled && dual,
-                Repository: enabled && signed ? repo.trim() : '',
-                Workflow: enabled && signed ? workflow.trim() : '',
-                PublicKey: enabled && signed ? publicKey.trim() : '',
-                PromoteFrom: enabled && signed && staging ? Number(staging) : 0,
-              },
-              Paths: paths
-                .split(',')
-                .map((p) => p.trim())
-                .filter(Boolean),
-            })
-          }
-        >
-          Save review settings
-        </Button>
-      </div>
-    </details>
   );
 }
 

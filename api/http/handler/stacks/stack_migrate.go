@@ -71,6 +71,9 @@ func (handler *Handler) stackMigrate(w http.ResponseWriter, r *http.Request) *ht
 	if stack.VaultMappings != nil && stack.VaultMappings.InjectOnDeploy && portainer.EndpointID(payload.EndpointID) != stack.EndpointID {
 		return httperror.Conflict("Disable Vault injection before changing the stack environment", nil)
 	}
+	if stack.DeploymentIdentity != nil {
+		return httperror.Conflict("Set the deployment mode to Manual before migrating this stack", nil)
+	}
 	if stack.GitApprovalRequired {
 		return httperror.Conflict("Disable Git approval before migrating this stack", nil)
 	}

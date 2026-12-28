@@ -23,6 +23,9 @@ func (h *Handler) writeRoleStackResponse(w http.ResponseWriter, r *http.Request,
 	if err != nil {
 		return httperror.InternalServerError("Unable to read access context", err)
 	}
+	if !ctx.IsAdmin {
+		copy.DeploymentIdentity = nil
+	}
 	if ctx.Access != nil && ctx.Access.Domain != nil {
 		redactDomainStack(&copy, ctx.Access)
 	} else if !ctx.IsAdmin && ctx.StandaloneRole != "" {

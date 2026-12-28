@@ -93,7 +93,7 @@ func (handler *Handler) stackUpdateGit(w http.ResponseWriter, r *http.Request) *
 		return httperror.InternalServerError("Unable to retrieve info from request context", err)
 	}
 
-	if stack.GitApprovalRequired && !securityContext.IsAdmin {
+	if (stack.GitApprovalRequired || stack.DeploymentIdentity != nil) && !securityContext.IsAdmin {
 		return httperror.Forbidden("Administrator required to edit a protected Git stack", nil)
 	}
 
@@ -109,8 +109,8 @@ func (handler *Handler) stackUpdateGit(w http.ResponseWriter, r *http.Request) *
 	if httpErr != nil {
 		return httpErr
 	}
-	if resolvedEndpointID != stack.EndpointID && stack.GitApprovalRequired {
-		return httperror.Conflict("Disable Git approval before changing the stack environment", nil)
+	if resolvedEndpointID != stack.EndpointID && (stack.GitApprovalRequired || stack.DeploymentIdentity != nil) {
+		return httperror.Conflict("Set the deployment mode to Manual before changing the stack environment", nil)
 	}
 	stack.EndpointID = resolvedEndpointID
 

@@ -23,7 +23,7 @@ func (h *Handler) reviewSettings(w http.ResponseWriter, r *http.Request, t *revi
 	if req.Enabled == nil || !runs.ValidPaths(req.Paths) {
 		return httperror.BadRequest("Use repository-relative paths without traversal", nil)
 	}
-	if !*req.Enabled && s.GitApprovalRequired && (s.AutoUpdate != nil || t.scheduled) {
+	if req.Mode == "" && !*req.Enabled && s.GitApprovalRequired && (s.AutoUpdate != nil || t.scheduled) {
 		return httperror.Conflict("Turn off stack and source automatic updates before disabling approval", nil)
 	}
 	if s.GitReviewPolicy != nil && req.Policy == nil {
@@ -45,10 +45,15 @@ func (h *Handler) reviewSettings(w http.ResponseWriter, r *http.Request, t *revi
 	if err := runs.Update(h.DataStore, s, func(j *runs.Journal) error { j.Pending = nil; return nil }); err != nil {
 		return httperror.InternalServerError("Cannot expire preview", err)
 	}
+	s.DeploymentRevision++
 	if err := h.DataStore.Stack().Update(s.ID, s); err != nil {
 		return httperror.InternalServerError("Cannot save review settings", err)
 	}
-	runs.Record(h.DataStore, s, event, "configured", "Review settings updated")
+	reason := "Review settings updated"
+	if req.Mode != "" {
+		reason = "Deployment mode set to " + s.DeploymentMode
+	}
+	runs.Record(h.DataStore, s, event, "configured", reason)
 	return response.Empty(w)
 }
 
