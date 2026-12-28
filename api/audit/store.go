@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/portainer/portainer/api/authlog"
+	"github.com/portainer/portainer/api/filesystem"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -331,8 +332,18 @@ func (s *Store) load() error {
 			s.extra += info.Size()
 			continue
 		}
+		if info.Size() == 0 {
+			// The process stopped between creating the file and initializing it.
+			_ = os.Remove(filesystem.JoinPaths(s.dir, entry.Name()))
+			continue
+		}
 		seg := segment{name: entry.Name(), day: day, first: first, size: info.Size()}
 		err = s.view(seg, func(tx *bolt.Tx) error {
+			// The first batch creates the buckets. A file without any stopped
+			// before that commit and holds nothing.
+			if k, _ := tx.Cursor().First(); k == nil {
+				return nil
+			}
 			b := tx.Bucket(rows)
 			if b == nil || tx.Bucket(index) == nil {
 				return errors.New("invalid segment")

@@ -161,6 +161,13 @@ func (s *Store) write(now time.Time, batch [][]byte) error {
 		p.size = info.Size()
 	}
 	if err != nil {
+		if p.count == 0 {
+			// Nothing was committed: leave no half-made segment behind.
+			path := s.db.Path()
+			_ = s.seal()
+			_ = os.Remove(path)
+			s.segments = s.segments[:len(s.segments)-1]
+		}
 		return err
 	}
 	s.seq += uint64(len(batch))

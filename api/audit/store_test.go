@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/portainer/portainer/api/authlog"
+	"github.com/portainer/portainer/api/filesystem"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
 )
@@ -281,4 +282,59 @@ func TestAuditDroppedWindowDoesNotBlockNewerExports(t *testing.T) {
 	page, err := s.Query(t.Context(), Filter{From: time.Now().AddDate(0, 0, -1).Unix()}, 1, 25)
 	require.NoError(t, err)
 	require.False(t, page.SourceStatus.Partial)
+}
+
+func TestJournalRecoversFromSegmentsThatNeverCommitted(t *testing.T) {
+	// A process that stops while starting a segment leaves one of these.
+	for name, create := range map[string]func(t *testing.T, path string){
+		"empty file": func(t *testing.T, path string) {
+			require.NoError(t, os.WriteFile(path, nil, 0600))
+		},
+		"database without buckets": func(t *testing.T, path string) {
+			db, err := bolt.Open(path, 0600, nil)
+			require.NoError(t, err)
+			require.NoError(t, db.Close())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			now := time.Now()
+			s, err := Open(t.Context(), dir, testSettings(), nil)
+			require.NoError(t, err)
+			e := Event{Category: "stack", Action: "before"}
+			require.NoError(t, s.write(now, [][]byte{e.encode()}))
+			s.Close()
+			half := filesystem.JoinPaths(dir, segmentName(now.Unix()/86400, 2))
+			create(t, half)
+
+			s, err = Open(t.Context(), dir, testSettings(), nil)
+			require.NoError(t, err)
+			defer s.Close()
+			require.NoFileExists(t, half)
+			require.True(t, s.Status().Recording)
+			require.False(t, s.Status().Partial)
+			s.Record(Event{Category: "stack", Action: "after"})
+			require.Eventually(t, func() bool { return s.Status().Count == 2 }, 3*time.Second, 25*time.Millisecond)
+		})
+	}
+}
+
+func TestJournalDiscardsSegmentWhoseFirstWriteFailed(t *testing.T) {
+	dir := t.TempDir()
+	s, err := Open(t.Context(), dir, testSettings(), nil)
+	require.NoError(t, err)
+	now := time.Now()
+	require.Error(t, s.write(now.AddDate(0, 0, -1), [][]byte{[]byte("not an event")}))
+	names, err := filepath.Glob(filesystem.JoinPaths(dir, "*.bolt"))
+	require.NoError(t, err)
+	require.Empty(t, names)
+	e := Event{Category: "stack", Action: "next day"}
+	require.NoError(t, s.write(now, [][]byte{e.encode()}))
+	s.Close()
+
+	s, err = Open(t.Context(), dir, testSettings(), nil)
+	require.NoError(t, err)
+	defer s.Close()
+	require.True(t, s.Status().Recording)
+	require.Equal(t, uint64(1), s.Status().Count)
 }
