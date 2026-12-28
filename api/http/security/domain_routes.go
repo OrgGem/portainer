@@ -260,6 +260,9 @@ func allowsDomainRequest(r *http.Request, access *authorization.StandaloneAccess
 		if strings.HasPrefix(path, "/docker/"+strconv.Itoa(int(ep))+"/containers/") && strings.HasSuffix(path, "/gpus") && strings.Count(path, "/") == 5 {
 			return r.Method == http.MethodGet && access.AllowsFeature("containers.inspect")
 		}
+		if strings.HasPrefix(path, "/docker/"+strconv.Itoa(int(ep))+"/containers/") && strings.HasSuffix(path, "/logs") && strings.Count(path, "/") == 5 {
+			return r.Method == http.MethodGet && access.AllowsFeature("containers.logs")
+		}
 		switch path {
 		case "/docker/" + strconv.Itoa(int(ep)) + "/dashboard":
 			return r.Method == http.MethodGet

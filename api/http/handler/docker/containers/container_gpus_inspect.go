@@ -48,7 +48,7 @@ func (handler *Handler) containerGpusInspect(w http.ResponseWriter, r *http.Requ
 
 	agentTargetHeader := r.Header.Get(portainer.PortainerAgentTargetHeader)
 
-	container, accessErr := handler.inspectAuthorizedContainer(r, endpoint, containerRef, agentTargetHeader, "Permission denied to access the container")
+	container, accessErr := handler.inspectAuthorizedContainer(r, endpoint, containerRef, agentTargetHeader, "", "Permission denied to access the container")
 	if accessErr != nil {
 		return accessErr
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	p "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/dataservices"
 	dockertypes "github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/http/proxy/factory/utils"
 	"github.com/portainer/portainer/api/http/security"
@@ -27,6 +28,16 @@ type dockerAccess struct {
 	action     string
 	scope      *security.WorkloadScope
 	collectors []security.ExternalCollectorResources
+}
+
+// AllowsContainer applies the proxy's custom role rules to a container which a
+// Portainer API reads for the user instead of forwarding the request.
+func AllowsContainer(ctx context.Context, store dataservices.DataStore, access *authorization.StandaloneAccess, cli *client.Client, action string, item container.InspectResponse) (bool, error) {
+	a, err := (&Transport{dataStore: store}).newDockerAccess(access, action)
+	if err != nil {
+		return false, err
+	}
+	return a.verifiedDaemon(ctx, cli) && a.allowsContainer(item), nil
 }
 
 func requestAccess(r *http.Request) *dockerAccess {

@@ -69,7 +69,7 @@ func (handler *Handler) containerLogs(w http.ResponseWriter, r *http.Request) *h
 
 	agentTargetHeader := r.Header.Get(portainer.PortainerAgentTargetHeader)
 
-	container, accessErr := handler.inspectAuthorizedContainer(r, endpoint, containerRef, agentTargetHeader, "Permission denied to read the container logs")
+	container, accessErr := handler.inspectAuthorizedContainer(r, endpoint, containerRef, agentTargetHeader, "containers.logs", "Permission denied to read the container logs")
 	if accessErr != nil {
 		return accessErr
 	}
