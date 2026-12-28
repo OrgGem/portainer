@@ -56,7 +56,8 @@ func (e memoryPressurePair) available(ctx context.Context, ceiling int64) (int64
 			return 0, err
 		}
 		usage := counters.MemoryStats.Usage
-		if counters.ID != item.ID || usage == 0 || usage > 96<<20 {
+		// Docker 28 and older leave the ID out of a one-shot reading.
+		if (counters.ID != "" && counters.ID != item.ID) || usage == 0 || usage > 96<<20 {
 			return 0, fmt.Errorf("invalid test memory counters for %s", item.ID)
 		}
 		if item.ID == e.exception {
