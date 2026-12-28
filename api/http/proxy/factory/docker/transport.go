@@ -12,7 +12,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/swarm"
+	dockerclient "github.com/docker/docker/client"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/docker/client"
 	"github.com/portainer/portainer/api/http/proxy/factory/dockerhub"
@@ -27,10 +32,6 @@ import (
 	httprequest "github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
 	"github.com/portainer/portainer/pkg/volumebrowser"
-
-	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/swarm"
-	dockerclient "github.com/docker/docker/client"
 	"github.com/rs/zerolog/log"
 	"github.com/segmentio/encoding/json"
 )
@@ -398,6 +399,11 @@ func (transport *Transport) agentBrowseOperation(r *http.Request, volumeID strin
 		return transport.administratorOperation(r)
 	}
 
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		if trace.IsDockerName(volumeID) {
+			e.TargetID = volumeID
+		}
+	})
 	resourceID, err := transport.getVolumeResourceID(volumeID)
 	if err != nil {
 		return nil, err
@@ -531,6 +537,7 @@ func (transport *Transport) CanAccessExecContainer(request *http.Request, nodeNa
 		}
 	}
 
+	trace.Enrich(request.Context(), func(e *audit.Event) { e.ContainerID = execInspect.ContainerID })
 	return transport.canAccessResource(request, nodeName, execInspect.ContainerID, execInspect.ContainerID, portainer.ContainerResourceControl, false)
 }
 
@@ -1159,6 +1166,14 @@ func (transport *Transport) decorateGenericResourceCreationResponse(response *ht
 	}
 
 	resourceID := responseObject[resourceIdentifierAttribute].(string)
+	if response.Request != nil {
+		trace.Enrich(response.Request.Context(), func(e *audit.Event) {
+			e.TargetID = resourceID
+			if resourceType == portainer.ContainerResourceControl {
+				e.ContainerID = resourceID
+			}
+		})
+	}
 
 	resourceControl, err := transport.createPrivateResourceControl(resourceID, resourceType, userID)
 	if err != nil {

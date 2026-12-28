@@ -5,7 +5,11 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/containerd/errdefs"
+	"github.com/gorilla/websocket"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
@@ -13,9 +17,6 @@ import (
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/validate"
-
-	"github.com/containerd/errdefs"
-	"github.com/gorilla/websocket"
 	"github.com/segmentio/encoding/json"
 )
 
@@ -85,6 +86,11 @@ func (handler *Handler) websocketExec(w http.ResponseWriter, r *http.Request) *h
 		return httperror.Forbidden("Permission denied to access container", httperrors.ErrResourceAccessDenied)
 	}
 
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		e.EnvironmentID = int(endpoint.ID)
+		e.TargetID = execID
+		e.TargetType = "exec"
+	})
 	query := r.URL.Query()
 	query.Set("id", execID)
 	r.URL.RawQuery = query.Encode()

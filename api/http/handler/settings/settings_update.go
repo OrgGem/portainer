@@ -7,7 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pkg/errors"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/filesystem"
 	"github.com/portainer/portainer/api/internal/edge"
@@ -18,8 +21,6 @@ import (
 	"github.com/portainer/portainer/pkg/libhttp/response"
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
 	"github.com/portainer/portainer/pkg/validate"
-
-	"github.com/pkg/errors"
 	"golang.org/x/oauth2"
 )
 
@@ -162,22 +163,30 @@ func (handler *Handler) settingsUpdate(w http.ResponseWriter, r *http.Request) *
 	}
 
 	var settings *portainer.Settings
+	var before policySnapshot
 	if err = handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
-		settings, err = handler.updateSettings(tx, payload)
+		settings, err = handler.updateSettingsAudit(tx, payload, &before)
 
 		return err
 	}); err != nil {
 		return response.TxErrorResponse(err)
 	}
 
+	trace.Enrich(r.Context(), func(e *audit.Event) { before.compare(e, policies(settings)) })
 	hideFields(settings)
 	return response.JSON(w, settings)
 }
 
 func (handler *Handler) updateSettings(tx dataservices.DataStoreTx, payload settingsUpdatePayload) (*portainer.Settings, error) {
+	return handler.updateSettingsAudit(tx, payload, nil)
+}
+func (handler *Handler) updateSettingsAudit(tx dataservices.DataStoreTx, payload settingsUpdatePayload, before *policySnapshot) (*portainer.Settings, error) {
 	settings, err := tx.Settings().Settings()
 	if err != nil {
 		return nil, httperror.InternalServerError("Unable to retrieve the settings from the database", err)
+	}
+	if before != nil && audit.EnabledFor("settings") {
+		*before = policies(settings)
 	}
 	if payload.ComposeBuildPolicy != nil {
 		normalized := payload.ComposeBuildPolicy.Normalized()

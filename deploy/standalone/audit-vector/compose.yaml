@@ -1,0 +1,28 @@
+# Attach only to a private network reachable by the Portainer Server.
+# Set AUDIT_NETWORK, AUDIT_TLS_DIR, AUDIT_SINK_FILE and AUDIT_DATA_DIR.
+services:
+  audit-vector:
+    image: timberio/vector@sha256:de96ff111a4a060b655d75d0d2a3ced2e6d8c83399803b726e4800fc2a1dd343
+    command: ["--config", "/etc/receiver.yaml", "--config", "/etc/sink.yaml", "--threads", "1"]
+    restart: unless-stopped
+    networks: [audit]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 0.5
+    mem_limit: 256m
+    pids_limit: 96
+    volumes:
+      - ./receiver.yaml:/etc/receiver.yaml:ro
+      - ${AUDIT_SINK_FILE:?Select an audit sink}:/etc/sink.yaml:ro
+      - ${AUDIT_TLS_DIR:?Mount receiver credentials}:/etc/audit:ro
+      - ${AUDIT_DATA_DIR:?Mount a quota-limited buffer directory}:/var/lib/vector
+    logging:
+      driver: json-file
+      options:
+        max-size: 5m
+        max-file: "2"
+networks:
+  audit:
+    external: true
+    name: ${AUDIT_NETWORK:?Use a private network}

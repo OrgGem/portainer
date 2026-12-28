@@ -6,9 +6,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/pkg/errors"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
+	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/gitops/workflows"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
@@ -16,8 +18,6 @@ import (
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
-
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -156,8 +156,9 @@ func (handler *Handler) stackUpdate(w http.ResponseWriter, r *http.Request) *htt
 		log.Warn().Err(err).Msg("source scheduler reconcile failed after stack update")
 	}
 
+	runs.StackTarget(r.Context(), stack)
 	if stack.Type == portainer.DockerComposeStack && stack.WorkflowID == 0 {
-		handler.queueFileDeployment(stack, deploymentConfig, postDeploy, "update")
+		handler.queueFileDeployment(r.Context(), stack, deploymentConfig, postDeploy, "update")
 	} else {
 		go stackDeploy(handler.DataStore, stack.ID, deploymentConfig, postDeploy)
 	}
@@ -437,7 +438,11 @@ func (handler *Handler) updateSwarmStack(tx dataservices.DataStoreTx, r *http.Re
 }
 
 func stackDeploy(dataStore dataservices.DataStore, stackID portainer.StackID, stackDeploymentConfig deployments.StackDeploymentConfiger, postDeploy postDeployFunc) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	return stackDeployContext(context.Background(), dataStore, stackID, stackDeploymentConfig, postDeploy)
+}
+
+func stackDeployContext(parent context.Context, dataStore dataservices.DataStore, stackID portainer.StackID, stackDeploymentConfig deployments.StackDeploymentConfiger, postDeploy postDeployFunc) error {
+	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
 
 	shouldUndeploy := false

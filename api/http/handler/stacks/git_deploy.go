@@ -32,6 +32,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	}
 	stackutils.PrepareStackStatusForDeployment(s)
 	if err = h.DataStore.Stack().Update(s.ID, s); err != nil {
+		runs.Record(h.DataStore, s, event, "failed", "Cannot mark deployment in progress")
 		return httperror.InternalServerError("Cannot mark deployment in progress", err)
 	}
 	runs.Record(h.DataStore, s, event, "running", "Applying approved checkout")
@@ -52,6 +53,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 					review.Sources[svc.Name] = *svc.Build
 				}
 			}
+			ctx = event.DeploymentContext(ctx, s)
 			ctx = libstack.WithBuildReview(ctx, review)
 			reason = "Compose deployment failed. Check running services before retrying."
 			if len(review.Sources) > 0 {

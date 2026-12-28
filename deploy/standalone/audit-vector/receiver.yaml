@@ -1,0 +1,33 @@
+# Load with exactly one of the sink files in this directory.
+data_dir: /var/lib/vector
+timezone: UTC
+sources:
+  audit_ingress:
+    type: http_server
+    address: 0.0.0.0:8688
+    method: POST
+    path: /audit
+    strict_path: true
+    response_code: 200
+    framing:
+      method: newline_delimited
+      newline_delimited:
+        max_length: 8192
+    decoding:
+      codec: json
+    tls:
+      enabled: true
+      ca_file: /etc/audit/clients.pem
+      crt_file: /etc/audit/server.pem
+      key_file: /etc/audit/server.key
+      verify_certificate: true
+
+transforms:
+  audit_v1:
+    type: remap
+    inputs: [audit_ingress]
+    source: |
+      del(.host)
+      del(.path)
+      del(.source_type)
+      .timestamp = from_unix_timestamp!(to_int!(.timestamp))

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
@@ -134,12 +136,15 @@ func (handler *Handler) userUpdate(w http.ResponseWriter, r *http.Request) *http
 	}
 
 	var updatedUser *portainer.User
+	var beforeRole portainer.UserRole
+	var beforeName string
 	if err := handler.DataStore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 		current, err := tx.User().Read(user.ID)
 		if err != nil {
 			return err
 		}
 
+		beforeRole, beforeName = current.Role, current.Username
 		wasAdmin := current.Role == portainer.AdministratorRole
 		applyUserUpdate(current, payload, hashedPassword)
 
@@ -164,6 +169,14 @@ func (handler *Handler) userUpdate(w http.ResponseWriter, r *http.Request) *http
 	// hide the password field in the response payload
 	updatedUser.Password = ""
 
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		e.TargetName = updatedUser.Username
+		trace.ChangeInt(e, "role", int(beforeRole), int(updatedUser.Role))
+		trace.Change(e, "username", beforeName, updatedUser.Username)
+		if hashedPassword != "" {
+			trace.Change(e, "password", "", "changed")
+		}
+	})
 	return response.JSON(w, updatedUser)
 }
 

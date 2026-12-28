@@ -212,6 +212,7 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		return "blocked", revoked, err
 	}
 	runs.Record(db, s, *event, "running", "Deploying Compose")
+	ctx = event.DeploymentContext(ctx, s)
 	ctx = context.WithValue(ctx, beforeAutomaticUp{}, func(ctx context.Context, options *portainer.ComposeOptions) error {
 		if err := check(ctx); err != nil {
 			return err

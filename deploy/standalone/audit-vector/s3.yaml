@@ -1,0 +1,25 @@
+sinks:
+  audit_s3:
+    type: aws_s3
+    inputs: [audit_v1]
+    acknowledgements:
+      enabled: true
+    bucket: example-audit-bucket
+    region: us-east-1
+    key_prefix: portainer-audit/%Y/%m/%d/%H/
+    filename_extension: jsonl.gz
+    compression: gzip
+    encoding:
+      codec: json
+    framing:
+      method: newline_delimited
+    batch:
+      max_bytes: 262144
+      timeout_secs: 4
+    request:
+      concurrency: 1
+      timeout_secs: 8
+    buffer:
+      type: disk
+      max_size: 314572800
+      when_full: block

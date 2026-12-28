@@ -1,7 +1,6 @@
 import { useState } from 'react';
 
-import { PageHeader } from '@@/PageHeader';
-
+import { AuditPage } from '../audit/AuditPage';
 import {
   LogSelectFilter,
   LogsFilterBar,
@@ -38,6 +37,14 @@ const statuses = [
 ];
 
 export function ActivityLogsView() {
+  return (
+    <AuditPage source="activity">
+      <LegacyLogs />
+    </AuditPage>
+  );
+}
+
+function LegacyLogs() {
   const table = useLogTableState();
   const [range, setRange] = useState<DateRange | undefined>(() =>
     getLastDaysRange(7)
@@ -66,103 +73,96 @@ export function ActivityLogsView() {
   const exportLogs = useExportLogs('logs');
 
   return (
-    <>
-      <PageHeader
-        title="User activity logs"
-        breadcrumbs="User activity logs"
-        reload
-      />
-      <div className="mx-4">
-        <LogsFilterBar
-          range={range}
-          onRangeChange={(value) => {
-            setRange(value);
+    <div className="mx-4">
+      <LogsFilterBar
+        range={range}
+        onRangeChange={(value) => {
+          setRange(value);
+          table.resetPage();
+        }}
+        username={username}
+        onUsernameChange={(value) => {
+          setUsername(value);
+          table.resetPage();
+        }}
+        allowAllDates
+        description="Configuration history contains at most 200 existing events. Deployment entries show the current deployment status, not service health or a deployment history. Stack create and last-update entries are metadata snapshots; deleted stacks no longer appear."
+        sourceStatus={logs.data?.sourceStatus}
+        isCheckingSource={logs.isFetching}
+        queryError={logs.error}
+        exportError={exportLogs.error}
+        isExporting={exportLogs.isLoading}
+        onExport={() => exportLogs.mutate(query)}
+        exportDataCy="activity-logs-export-csv-button"
+      >
+        <LogTextFilter
+          id="activity-endpoint"
+          label="Environment ID"
+          value={endpointId}
+          onChange={(value) => {
+            setEndpointId(value);
             table.resetPage();
           }}
-          username={username}
-          onUsernameChange={(value) => {
-            setUsername(value);
+          placeholder="Exact environment ID"
+          numeric
+        />
+        <LogTextFilter
+          id="activity-stack"
+          label="Stack ID"
+          value={stackId}
+          onChange={(value) => {
+            setStackId(value);
             table.resetPage();
           }}
-          allowAllDates
-          description="Configuration history contains at most 200 existing events. Deployment entries show the current deployment status, not service health or a deployment history. Stack create and last-update entries are metadata snapshots; deleted stacks no longer appear."
-          sourceStatus={logs.data?.sourceStatus}
-          isCheckingSource={logs.isFetching}
-          queryError={logs.error}
-          exportError={exportLogs.error}
-          isExporting={exportLogs.isLoading}
-          onExport={() => exportLogs.mutate(query)}
-          exportDataCy="activity-logs-export-csv-button"
-        >
-          <LogTextFilter
-            id="activity-endpoint"
-            label="Environment ID"
-            value={endpointId}
-            onChange={(value) => {
-              setEndpointId(value);
-              table.resetPage();
-            }}
-            placeholder="Exact environment ID"
-            numeric
-          />
-          <LogTextFilter
-            id="activity-stack"
-            label="Stack ID"
-            value={stackId}
-            onChange={(value) => {
-              setStackId(value);
-              table.resetPage();
-            }}
-            placeholder="Exact stack ID"
-            numeric
-          />
-          <LogSelectFilter
-            id="activity-source"
-            label="Source"
-            value={source}
-            onChange={(value) => {
-              setSource(value);
-              table.resetPage();
-            }}
-            options={sources}
-          />
-          <LogSelectFilter
-            id="activity-action"
-            label="Action"
-            value={action}
-            onChange={(value) => {
-              setAction(value);
-              table.resetPage();
-            }}
-            options={actions}
-          />
-          <LogSelectFilter
-            id="activity-status"
-            label="Status"
-            value={status}
-            onChange={(value) => {
-              setStatus(value);
-              table.resetPage();
-            }}
-            options={statuses}
-          />
-        </LogsFilterBar>
-        {!logs.isError && logs.data?.sourceStatus.available !== false && (
-          <ActivityLogsTable
-            dataset={logs.data?.logs}
-            isLoading={logs.isLoading}
-            currentPage={table.page}
-            onChangePage={table.setPage}
-            limit={table.limit}
-            onChangeLimit={table.setLimit}
-            keyword={table.keyword}
-            onChangeKeyword={table.setKeyword}
-            sort={table.sort}
-            onChangeSort={table.setSort}
-            totalItems={logs.data?.totalCount || 0}
-          />
-        )}
-      </div>
-    </>
+          placeholder="Exact stack ID"
+          numeric
+        />
+        <LogSelectFilter
+          id="activity-source"
+          label="Source"
+          value={source}
+          onChange={(value) => {
+            setSource(value);
+            table.resetPage();
+          }}
+          options={sources}
+        />
+        <LogSelectFilter
+          id="activity-action"
+          label="Action"
+          value={action}
+          onChange={(value) => {
+            setAction(value);
+            table.resetPage();
+          }}
+          options={actions}
+        />
+        <LogSelectFilter
+          id="activity-status"
+          label="Status"
+          value={status}
+          onChange={(value) => {
+            setStatus(value);
+            table.resetPage();
+          }}
+          options={statuses}
+        />
+      </LogsFilterBar>
+      {!logs.isError && logs.data?.sourceStatus.available !== false && (
+        <ActivityLogsTable
+          dataset={logs.data?.logs}
+          isLoading={logs.isLoading}
+          currentPage={table.page}
+          onChangePage={table.setPage}
+          limit={table.limit}
+          onChangeLimit={table.setLimit}
+          keyword={table.keyword}
+          onChangeKeyword={table.setKeyword}
+          sort={table.sort}
+          onChangeSort={table.setSort}
+          totalItems={logs.data?.totalCount || 0}
+        />
+      )}
+    </div>
   );
 }

@@ -408,6 +408,7 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		h.saved = old
 		return Status{}, err
 	}
+	policyAudit(ctx, info.ID, old, h.saved)
 	h.protection = MemoryStatus{Sync: "disabled", Inventory: h.protection.Inventory, InventoryToken: h.protection.InventoryToken, Incident: h.MemoryState.Incident}
 	h.healthySince = time.Time{}
 	if p.MemoryProtection != nil && p.Mode != "inherit" {
@@ -467,6 +468,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 	original := h.saved
 	original.Changes = maps.Clone(h.Changes)
 	original.Recoveries = maps.Clone(h.Recoveries)
+	previousPressure := h.sample.Pressure
 	err := c.sample(ctx, id, h)
 	if errors.Is(err, errHostBusy) {
 		h.healthySince = time.Time{}
@@ -504,6 +506,7 @@ func (c *Controller) tick(ctx context.Context, id string, h *host) {
 		runtimepolicy.SetGate(id, h.Policy, time.Time{}, "unavailable", 0)
 		log.Debug().Err(err).Int("endpoint", int(h.Owner)).Msg("Docker resource sample unavailable")
 	}
+	h.auditPressure(id, previousPressure)
 	if h.needsSave || original.MemoryState.Incident != h.MemoryState.Incident || !maps.Equal(h.Recoveries, original.Recoveries) || !slices.Equal(original.History, h.History) || !maps.Equal(original.Changes, h.Changes) {
 		err := c.save(id, h.saved)
 		h.needsSave = err != nil

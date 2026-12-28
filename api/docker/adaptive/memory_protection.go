@@ -12,6 +12,8 @@ import (
 	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/errdefs"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	"github.com/portainer/portainer/pkg/memorypriority"
@@ -63,6 +65,7 @@ func (c *Controller) protectMemory(ctx context.Context, ep *portainer.Endpoint, 
 		if !h.healthySince.IsZero() && h.sample.At.Sub(h.healthySince) >= time.Duration(p.RecoveryStableSeconds)*time.Second {
 			status.Incident = false
 			h.MemoryState.Incident = false
+			audit.Record(h.resourceEvent(info.ID, "host.memory.recovered", "", "", "succeeded"))
 			h.event("Host", "memory recovered", "Memory stabilized. Quarantined containers still require manual release.")
 			return false
 		}
@@ -101,6 +104,7 @@ func (c *Controller) protectMemory(ctx context.Context, ep *portainer.Endpoint, 
 	}
 	if err := c.quarantineOne(ctx, ep, cli, info, h, s, v, *p); err != nil {
 		status.Message = err.Error()
+		audit.Record(h.resourceEvent(info.ID, "container.quarantine", v.ID, v.Name, "unknown"))
 		h.event(v.Name, "memory hold", status.Message)
 	} else {
 		status.Message = "Stopped " + v.Name + ". Waiting for a fresh host sample before another decision."
@@ -153,6 +157,7 @@ func (c *Controller) confirmQuarantines(ctx context.Context, cli engine, daemon 
 		if c.commitJournal(daemon, h, q) != nil {
 			return false
 		}
+		audit.Record(h.resourceEvent(daemon, "container.quarantine", q.ID, q.Name, "succeeded"))
 		h.event(q.Name, "quarantined", "Verified the previous memory stop. Manual release required.")
 		return false
 	}
@@ -187,6 +192,15 @@ func (c *Controller) releaseMemory(ctx context.Context, cli engine, h *host, inf
 	if err := c.save(info.ID, eventHost.saved); err != nil {
 		return Status{}, err
 	}
+	trace.Enrich(ctx, func(e *audit.Event) {
+		e.Action = "container.quarantine.release"
+		e.TargetType = "container"
+		e.TargetID = q.ID
+		e.ContainerID = q.ID
+		e.TargetName = q.Name
+		e.HostID = info.ID
+		e.Revision = fmt.Sprint(next.Revision)
+	})
 	h.saved = eventHost.saved
 	h.MemoryState.publish(info.ID)
 	h.needsSave = false
@@ -305,6 +319,7 @@ func (c *Controller) quarantineOne(ctx context.Context, ep *portainer.Endpoint, 
 	if err := c.commitJournal(info.ID, h, q); err != nil {
 		return err
 	}
+	audit.Record(h.resourceEvent(info.ID, "container.quarantine", q.ID, q.Name, "succeeded"))
 	h.event(q.Name, "quarantined", q.Reason+". Manual release required.")
 	return nil
 }

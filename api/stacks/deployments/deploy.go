@@ -76,19 +76,19 @@ func redeployForTrigger(ctx context.Context, stackID portainer.StackID, deployer
 	}
 	if !isWebhook && stack.Status == portainer.StackStatusInactive {
 		log.Debug().Int("stack_id", int(stack.ID)).Msg("skipping the redeploy of an inactive stack")
-		runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Stack is stopped")
+		runs.Record(datastore, stack, runs.NewOperation(ctx, trigger, "system"), "skipped", "Stack is stopped")
 		return nil
 	}
 	// A source schedule may be shared by many stacks. Decide per stack before
 	// contacting Git, then check again inside the worker after taking the lock.
 	if stack.DeploymentMode == runs.Manual {
 		if isWebhook {
-			runs.Record(datastore, stack, runs.New(trigger, "system"), "skipped", "Manual deployment mode")
+			runs.Record(datastore, stack, runs.NewOperation(ctx, trigger, "system"), "skipped", "Manual deployment mode")
 		}
 		return nil
 	}
 	if err := checkTriggerMode(datastore, stack); err != nil {
-		runs.Record(datastore, stack, runs.New(trigger, "system"), "blocked", "Environment requires an authorized user")
+		runs.Record(datastore, stack, runs.NewOperation(ctx, trigger, "system"), "blocked", "Environment requires an authorized user")
 		return err
 	}
 
@@ -131,7 +131,7 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 	if stack.DeploymentMode == runs.Automatic {
 		user, err = ResolveDeploymentIdentity(datastore, stack)
 		if err != nil {
-			runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "blocked", "Deployment identity or scope no longer valid")
+			runs.Record(datastore, stack, runs.NewOperation(ctx, triggerName(webhook), "system"), "blocked", "Deployment identity or scope no longer valid")
 			return security.ErrStackDockerAccessDenied
 		}
 	} else {
@@ -145,12 +145,12 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 			Int("endpoint_id", int(stack.EndpointID)).
 			Msg("cannot auto update a stack, stack author user is missing")
 
-		runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "blocked", "Stack author unavailable")
+		runs.Record(datastore, stack, runs.NewOperation(ctx, triggerName(webhook), "system"), "blocked", "Stack author unavailable")
 		return &StackAuthorMissingErr{int(stack.ID), author}
 	}
 
 	if !isEnvironmentOnline(endpoint) {
-		runs.Record(datastore, stack, runs.New(triggerName(webhook), "system"), "skipped", "Environment offline")
+		runs.Record(datastore, stack, runs.NewOperation(ctx, triggerName(webhook), "system"), "skipped", "Environment offline")
 		return nil
 	}
 
@@ -165,7 +165,7 @@ func redeployWhenChanged(ctx context.Context, stack *portainer.Stack, deployer S
 				return err
 			}
 			if src != nil && file != nil && push.unrelated(file.Ref) {
-				event := runs.New("webhook", "system")
+				event := runs.NewOperation(ctx, "webhook", "system")
 				event.Ref, event.SourceID = file.Ref, src.ID
 				runs.Record(datastore, stack, event, "skipped", "Push to another branch")
 				return nil
@@ -216,8 +216,11 @@ func redeployWhenChangedSecondStage(
 	if err != nil {
 		return err
 	}
-	e := runs.New(triggerName(webhook), "system")
+	e := runs.NewOperation(ctx, triggerName(webhook), "system")
 	status, reason := "skipped", "No Git changes"
+	if user != nil {
+		e.ExecutingUser(user)
+	}
 	defer func() {
 		if result != nil && status != "blocked" {
 			if reason == "Git fetch failed" || reason == "Git source unavailable" {
@@ -374,6 +377,7 @@ func redeployWhenChangedSecondStage(
 	}
 	reason = "Deployment preparation failed"
 	runs.Record(datastore, stack, e, "running", "Deploying Compose")
+	ctx = e.DeploymentContext(ctx, stack)
 
 	if err := datastore.UpdateTx(func(tx dataservices.DataStoreTx) error {
 		stackutils.PrepareStackStatusForDeployment(stack)

@@ -1,0 +1,171 @@
+{
+  "index_patterns": [
+    "portainer-audit-*"
+  ],
+  "template": {
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "id": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "category": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "action": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "result": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "reasonCode": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "targetType": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "targetId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "targetName": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "containerId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "hostId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "correlationId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "parentEventId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "runId": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "commit": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "revision": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "method": {
+          "type": "keyword",
+          "ignore_above": 512
+        },
+        "timestamp": {
+          "type": "date",
+          "format": "strict_date_optional_time||epoch_second"
+        },
+        "recordedAt": {
+          "type": "date",
+          "format": "strict_date_optional_time||epoch_second"
+        },
+        "schemaVersion": {
+          "type": "long"
+        },
+        "durationMs": {
+          "type": "long"
+        },
+        "stackId": {
+          "type": "long"
+        },
+        "environmentId": {
+          "type": "long"
+        },
+        "statusCode": {
+          "type": "long"
+        },
+        "suppressedRateLimited": {
+          "type": "long"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "rateLimited": {
+          "type": "boolean"
+        },
+        "actor": {
+          "properties": {
+            "type": {
+              "type": "keyword"
+            },
+            "id": {
+              "type": "long"
+            },
+            "name": {
+              "type": "keyword",
+              "ignore_above": 512
+            }
+          }
+        },
+        "initiatedBy": {
+          "properties": {
+            "type": {
+              "type": "keyword"
+            },
+            "id": {
+              "type": "long"
+            },
+            "name": {
+              "type": "keyword",
+              "ignore_above": 512
+            }
+          }
+        },
+        "approvedBy": {
+          "properties": {
+            "type": {
+              "type": "keyword"
+            },
+            "id": {
+              "type": "long"
+            },
+            "name": {
+              "type": "keyword",
+              "ignore_above": 512
+            }
+          }
+        },
+        "executedAs": {
+          "properties": {
+            "type": {
+              "type": "keyword"
+            },
+            "id": {
+              "type": "long"
+            },
+            "name": {
+              "type": "keyword",
+              "ignore_above": 512
+            }
+          }
+        },
+        "origin": {
+          "type": "ip",
+          "ignore_malformed": true
+        },
+        "changes": {
+          "type": "flattened"
+        }
+      }
+    }
+  }
+}

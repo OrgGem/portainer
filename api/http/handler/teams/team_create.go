@@ -3,8 +3,11 @@ package teams
 import (
 	"errors"
 	"net/http"
+	"strconv"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
@@ -54,6 +57,12 @@ func (handler *Handler) teamCreate(w http.ResponseWriter, r *http.Request) *http
 		return err
 	})
 
+	if err == nil && team != nil {
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			e.TargetID = strconv.Itoa(int(team.ID))
+			e.TargetName = team.Name
+		})
+	}
 	return response.TxResponse(w, team, err)
 }
 

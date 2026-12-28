@@ -8,13 +8,12 @@ import (
 	"io"
 	"net/http"
 
-	portainer "github.com/portainer/portainer/api"
-
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/network"
-
 	"github.com/docker/docker/client"
-
+	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/http/proxy/factory/utils"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/authorization"
@@ -78,6 +77,11 @@ func (transport *Transport) networkConnectionOperation(request *http.Request, ne
 	}
 
 	if connection.Container != "" {
+		trace.Enrich(request.Context(), func(e *audit.Event) {
+			if trace.IsDockerName(connection.Container) {
+				e.ContainerID = connection.Container
+			}
+		})
 		cli, err := getClient()
 		if err != nil {
 			return nil, err

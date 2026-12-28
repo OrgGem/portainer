@@ -8,16 +8,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pkg/errors"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/apikey"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"github.com/portainer/portainer/pkg/featureflags"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/schedule"
-
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -432,6 +432,7 @@ func (bouncer *RequestBouncer) mwAuthenticateFirst(tokenLookups []tokenLookup, n
 			return
 		}
 
+		trace.Identify(r.Context(), int(token.ID), token.Username, hasAPIKey)
 		if !slices.Contains(allowedScopes, token.Scope) {
 			httperror.WriteError(w, http.StatusForbidden, "Access denied", ErrTokenScopeNotAllowed)
 

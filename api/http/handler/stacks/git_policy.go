@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/gitops/runs"
@@ -102,12 +103,20 @@ func promotionRun(p runs.Preview) string {
 // extending the deadline or losing the first approval.
 func savePreview(j *runs.Journal, t *reviewTarget, p *runs.Preview, event runs.Event, fingerprint string) {
 	event.Status, event.Reason = p.Outcome(t.stack)
+	if audit.EnabledFor("deployment") {
+		event.FollowDetection(j.LastDetected, t.stack)
+	}
 	c := j.Pending
 	j.Pending = nil
 	if event.Status == "detected" && t.stack.GitApprovalRequired {
 		if !t.dual() || c == nil || c.EndorserID == 0 || c.Expires <= time.Now().Unix() || c.Commit != p.Commit ||
 			c.Fingerprint != fingerprint || c.PromotionRun != promotionRun(*p) {
 			c = &runs.Candidate{ID: uuid.NewString(), Commit: p.Commit, Expires: time.Now().Add(15 * time.Minute).Unix(), Fingerprint: fingerprint, PromotionRun: promotionRun(*p)}
+			if audit.EnabledFor("deployment") {
+				event.Remember(c)
+			}
+		} else {
+			event.Continue(c)
 		}
 		j.Pending = c
 		p.ID, p.Expires, p.EndorsedBy = c.ID, c.Expires, c.EndorsedBy

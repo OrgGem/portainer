@@ -163,6 +163,125 @@ export type AdaptiveWorkload = {
   stack?: string;
 };
 
+export type AuditActor = {
+  id?: number;
+  name?: string;
+  type?: string;
+};
+
+export type AuditChange = {
+  after?: string;
+  before?: string;
+};
+
+export type AuditDestination = {
+  authentication?: boolean;
+  categories?: Array<string>;
+  enabled?: boolean;
+  environmentId?: number;
+  hideIP?: boolean;
+  id?: string;
+  mode?: string;
+  name?: string;
+  profile?: string;
+  url?: string;
+};
+
+export type AuditEvent = {
+  action?: string;
+  actor?: AuditActor;
+  approvedBy?: AuditActor;
+  category?: string;
+  changes?: {
+    [key: string]: AuditChange;
+  };
+  commit?: string;
+  containerId?: string;
+  correlationId?: string;
+  durationMs?: number;
+  environmentId?: number;
+  executedAs?: AuditActor;
+  hostId?: string;
+  id?: string;
+  initiatedBy?: AuditActor;
+  method?: string;
+  origin?: string;
+  parentEventId?: string;
+  rateLimited?: boolean;
+  reasonCode?: string;
+  recordedAt?: number;
+  result?: string;
+  revision?: string;
+  runId?: string;
+  schemaVersion?: number;
+  stackId?: number;
+  statusCode?: number;
+  suppressedRateLimited?: number;
+  targetId?: string;
+  targetName?: string;
+  targetType?: string;
+  timestamp?: number;
+  truncated?: boolean;
+};
+
+export type AuditPage = {
+  items?: Array<AuditEvent>;
+  nextCursor?: string;
+  partial?: boolean;
+  snapshot?: string;
+  sourceStatus?: AuthlogSourceStatus;
+};
+
+export type AuditPreview = {
+  bytes?: number;
+  count?: number;
+  files?: number;
+  token?: string;
+  unknown?: boolean;
+  unsent?: number;
+};
+
+export type AuditReplayJob = {
+  destinationId?: string;
+  error?: string;
+  from?: number;
+  id?: string;
+  sent?: number;
+  state?: string;
+  to?: number;
+};
+
+export type AuditSettings = {
+  activityDays?: number;
+  authenticationDays?: number;
+  categories?: Array<string>;
+  destinations?: Array<AuditDestination>;
+  enabled?: boolean;
+  minFreeMiB?: number;
+  quotaMiB?: number;
+  startedAt?: number;
+  version?: number;
+};
+
+export type AuditVectorStatus = {
+  activityLag?: number;
+  authenticationPending?: boolean;
+  gap?: boolean;
+  id?: string;
+  job?: AuditReplayJob;
+  lastAck?: number;
+  lastError?: string;
+  paused?: boolean;
+  rejected?: number;
+  retryAt?: number;
+  sent?: number;
+  state?: string;
+};
+
+export type AuditVectorTest = {
+  state?: string;
+};
+
 export type AuthAuthenticatePayload = {
   /**
    * Password
@@ -186,6 +305,12 @@ export type AuthOauthPayload = {
    * OAuth code returned from OAuth Provided
    */
   Code?: string;
+};
+
+export type AuthlogSourceStatus = {
+  available?: boolean;
+  message?: string;
+  partial?: boolean;
 };
 
 export type AuthorizationRoleFeature = {
@@ -3157,6 +3282,12 @@ export type PortainerCustomTemplateVariableDefinition = {
   name?: string;
 };
 
+export type PortainerDeploymentIdentity = {
+  Binding?: string;
+  DaemonID?: string;
+  UserID?: number;
+};
+
 export type PortainerDeploymentPolicy = {
   CooldownSeconds?: number;
   Enabled?: boolean;
@@ -4444,6 +4575,12 @@ export type PortainerStack = {
    * CurrentDeploymentInfo records the git repository state at the time of the last actual deployment.
    */
   CurrentDeploymentInfo?: PortainerStackDeploymentInfo;
+  DeploymentIdentity?: PortainerDeploymentIdentity;
+  /**
+   * An empty mode preserves the original polling/webhook and approval behavior.
+   */
+  DeploymentMode?: string;
+  DeploymentRevision?: number;
   /**
    * DeploymentStartStatus is the stack status captured when the current
    * deployment starts. It is used by deployment logic during the current
@@ -6899,6 +7036,12 @@ export type StacksStackResponse = {
    * CurrentDeploymentInfo records the git repository state at the time of the last actual deployment.
    */
   CurrentDeploymentInfo?: PortainerStackDeploymentInfo;
+  DeploymentIdentity?: PortainerDeploymentIdentity;
+  /**
+   * An empty mode preserves the original polling/webhook and approval behavior.
+   */
+  DeploymentMode?: string;
+  DeploymentRevision?: number;
   /**
    * DeploymentStartStatus is the stack status captured when the current
    * deployment starts. It is used by deployment logic during the current
@@ -7295,6 +7438,41 @@ export type UnstructuredUnstructured = {
   Object?: {
     [key: string]: unknown;
   };
+};
+
+export type UseractivityAuditStatus = {
+  buffered?: number;
+  count?: number;
+  destinations?: Array<AuditVectorStatus>;
+  dropped?: number;
+  freeBytes?: number;
+  lastWrite?: number;
+  message?: string;
+  oldest?: number;
+  partial?: boolean;
+  recording?: boolean;
+  startedAt?: number;
+  usedBytes?: number;
+};
+
+export type UseractivityReplayRequest = {
+  from?: number;
+  id?: string;
+  to?: number;
+  token?: string;
+};
+
+export type UseractivityUpdatePayload = {
+  activityDays?: number;
+  authenticationDays?: number;
+  categories?: Array<string>;
+  destinations?: Array<AuditDestination>;
+  enabled?: boolean;
+  minFreeMiB?: number;
+  previewToken?: string;
+  quotaMiB?: number;
+  startedAt?: number;
+  version?: number;
 };
 
 export const UsersAccessLocation = {
@@ -15206,6 +15384,8 @@ export type WorkflowsWorkflowStatusObject = {
   target?: WorkflowsWorkflowPhaseStatus;
 };
 
+export type UseractivityReplayRequest2 = UseractivityReplayRequest;
+
 export type KubernetesK8sDeploymentWriteRequest2 =
   KubernetesK8sDeploymentWriteRequest;
 
@@ -15218,6 +15398,8 @@ export type RolesChange2 = RolesChange;
  */
 export type KubernetesK8sIngressControllerArray =
   Array<KubernetesK8sIngressController>;
+
+export type UseractivityUpdatePayload2 = UseractivityUpdatePayload;
 
 export type EndpointsEndpointDeleteBatchPayload2 =
   EndpointsEndpointDeleteBatchPayload;
@@ -27727,6 +27909,10 @@ export type WebhookInvokeErrors = {
    */
   400: unknown;
   /**
+   * Environment policy prevents unattended deployment
+   */
+  403: unknown;
+  /**
    * Autoupdate for the stack isn't available" or "Stack deployment is already in progress
    */
   409: unknown;
@@ -28516,6 +28702,669 @@ export type UploadTlsResponses = {
 };
 
 export type UploadTlsResponse = UploadTlsResponses[keyof UploadTlsResponses];
+
+export type GetUseractivityAuditEventsData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Source
+     */
+    source?: 'activity' | 'authentication';
+    /**
+     * from
+     */
+    from?: number;
+    /**
+     * to
+     */
+    to?: number;
+    /**
+     * environmentId
+     */
+    environmentId?: number;
+    /**
+     * stackId
+     */
+    stackId?: number;
+    /**
+     * actorId
+     */
+    actorId?: number;
+    /**
+     * q
+     */
+    q?: string;
+    /**
+     * actor
+     */
+    actor?: string;
+    /**
+     * actorType
+     */
+    actorType?: string;
+    /**
+     * containerId
+     */
+    containerId?: string;
+    /**
+     * category
+     */
+    category?: string;
+    /**
+     * action
+     */
+    action?: string;
+    /**
+     * result
+     */
+    result?: string;
+    /**
+     * correlationId
+     */
+    correlationId?: string;
+    /**
+     * origin
+     */
+    origin?: string;
+    /**
+     * method
+     */
+    method?: string;
+    /**
+     * snapshot
+     */
+    snapshot?: string;
+    /**
+     * limit
+     */
+    limit?: number;
+    /**
+     * cursor
+     */
+    cursor?: string;
+  };
+  url: '/useractivity/audit/events';
+};
+
+export type GetUseractivityAuditEventsErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditEventsResponses = {
+  /**
+   * OK
+   */
+  200: AuditPage;
+};
+
+export type GetUseractivityAuditEventsResponse =
+  GetUseractivityAuditEventsResponses[keyof GetUseractivityAuditEventsResponses];
+
+export type GetUseractivityAuditEventsCsvData = {
+  body?: never;
+  path?: never;
+  query?: {
+    /**
+     * Source
+     */
+    source?: 'activity' | 'authentication';
+    /**
+     * from
+     */
+    from?: number;
+    /**
+     * to
+     */
+    to?: number;
+    /**
+     * environmentId
+     */
+    environmentId?: number;
+    /**
+     * stackId
+     */
+    stackId?: number;
+    /**
+     * actorId
+     */
+    actorId?: number;
+    /**
+     * q
+     */
+    q?: string;
+    /**
+     * actor
+     */
+    actor?: string;
+    /**
+     * actorType
+     */
+    actorType?: string;
+    /**
+     * containerId
+     */
+    containerId?: string;
+    /**
+     * category
+     */
+    category?: string;
+    /**
+     * action
+     */
+    action?: string;
+    /**
+     * result
+     */
+    result?: string;
+    /**
+     * correlationId
+     */
+    correlationId?: string;
+    /**
+     * origin
+     */
+    origin?: string;
+    /**
+     * method
+     */
+    method?: string;
+    /**
+     * snapshot
+     */
+    snapshot?: string;
+  };
+  url: '/useractivity/audit/events.csv';
+};
+
+export type GetUseractivityAuditEventsCsvErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditEventsCsvResponses = {
+  /**
+   * OK
+   */
+  200: string;
+};
+
+export type GetUseractivityAuditEventsCsvResponse =
+  GetUseractivityAuditEventsCsvResponses[keyof GetUseractivityAuditEventsCsvResponses];
+
+export type GetUseractivityAuditEventsByIdData = {
+  body?: never;
+  path: {
+    /**
+     * Identifier
+     */
+    id: string;
+  };
+  query?: {
+    /**
+     * Source
+     */
+    source?: 'activity' | 'authentication';
+  };
+  url: '/useractivity/audit/events/{id}';
+};
+
+export type GetUseractivityAuditEventsByIdErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditEventsByIdResponses = {
+  /**
+   * OK
+   */
+  200: AuditEvent;
+};
+
+export type GetUseractivityAuditEventsByIdResponse =
+  GetUseractivityAuditEventsByIdResponses[keyof GetUseractivityAuditEventsByIdResponses];
+
+export type GetUseractivityAuditJobsByIdData = {
+  body?: never;
+  path: {
+    /**
+     * Identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/useractivity/audit/jobs/{id}';
+};
+
+export type GetUseractivityAuditJobsByIdErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditJobsByIdResponses = {
+  /**
+   * OK
+   */
+  200: AuditReplayJob;
+};
+
+export type GetUseractivityAuditJobsByIdResponse =
+  GetUseractivityAuditJobsByIdResponses[keyof GetUseractivityAuditJobsByIdResponses];
+
+export type PostUseractivityAuditJobsByIdCancelData = {
+  body?: never;
+  path: {
+    /**
+     * Identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/useractivity/audit/jobs/{id}/cancel';
+};
+
+export type PostUseractivityAuditJobsByIdCancelErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PostUseractivityAuditJobsByIdCancelResponses = {
+  /**
+   * OK
+   */
+  200: {
+    [key: string]: unknown;
+  };
+};
+
+export type PostUseractivityAuditJobsByIdCancelResponse =
+  PostUseractivityAuditJobsByIdCancelResponses[keyof PostUseractivityAuditJobsByIdCancelResponses];
+
+export type PostUseractivityAuditRetentionPreviewData = {
+  /**
+   * Audit request
+   */
+  body: UseractivityUpdatePayload2;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/retention/preview';
+};
+
+export type PostUseractivityAuditRetentionPreviewErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PostUseractivityAuditRetentionPreviewResponses = {
+  /**
+   * OK
+   */
+  200: AuditPreview;
+};
+
+export type PostUseractivityAuditRetentionPreviewResponse =
+  PostUseractivityAuditRetentionPreviewResponses[keyof PostUseractivityAuditRetentionPreviewResponses];
+
+export type GetUseractivityAuditSettingsData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/settings';
+};
+
+export type GetUseractivityAuditSettingsErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditSettingsResponses = {
+  /**
+   * OK
+   */
+  200: AuditSettings;
+};
+
+export type GetUseractivityAuditSettingsResponse =
+  GetUseractivityAuditSettingsResponses[keyof GetUseractivityAuditSettingsResponses];
+
+export type PutUseractivityAuditSettingsData = {
+  /**
+   * Audit request
+   */
+  body: UseractivityUpdatePayload2;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/settings';
+};
+
+export type PutUseractivityAuditSettingsErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PutUseractivityAuditSettingsResponses = {
+  /**
+   * OK
+   */
+  200: AuditSettings;
+};
+
+export type PutUseractivityAuditSettingsResponse =
+  PutUseractivityAuditSettingsResponses[keyof PutUseractivityAuditSettingsResponses];
+
+export type GetUseractivityAuditStatusData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/status';
+};
+
+export type GetUseractivityAuditStatusErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type GetUseractivityAuditStatusResponses = {
+  /**
+   * OK
+   */
+  200: UseractivityAuditStatus;
+};
+
+export type GetUseractivityAuditStatusResponse =
+  GetUseractivityAuditStatusResponses[keyof GetUseractivityAuditStatusResponses];
+
+export type PostUseractivityAuditVectorReplayData = {
+  /**
+   * Audit request
+   */
+  body: UseractivityReplayRequest2;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/vector/replay';
+};
+
+export type PostUseractivityAuditVectorReplayErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PostUseractivityAuditVectorReplayResponses = {
+  /**
+   * OK
+   */
+  200: AuditReplayJob;
+};
+
+export type PostUseractivityAuditVectorReplayResponse =
+  PostUseractivityAuditVectorReplayResponses[keyof PostUseractivityAuditVectorReplayResponses];
+
+export type PostUseractivityAuditVectorReplayPreviewData = {
+  /**
+   * Audit request
+   */
+  body: UseractivityReplayRequest2;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/vector/replay/preview';
+};
+
+export type PostUseractivityAuditVectorReplayPreviewErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PostUseractivityAuditVectorReplayPreviewResponses = {
+  /**
+   * OK
+   */
+  200: AuditPreview;
+};
+
+export type PostUseractivityAuditVectorReplayPreviewResponse =
+  PostUseractivityAuditVectorReplayPreviewResponses[keyof PostUseractivityAuditVectorReplayPreviewResponses];
+
+export type PostUseractivityAuditVectorTestData = {
+  /**
+   * Audit request
+   */
+  body: AuditDestination;
+  path?: never;
+  query?: never;
+  url: '/useractivity/audit/vector/test';
+};
+
+export type PostUseractivityAuditVectorTestErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Portainer administrator required
+   */
+  403: unknown;
+  /**
+   * Expired preview or snapshot
+   */
+  409: unknown;
+  /**
+   * Request limit reached
+   */
+  429: unknown;
+  /**
+   * Journal unavailable
+   */
+  503: unknown;
+};
+
+export type PostUseractivityAuditVectorTestResponses = {
+  /**
+   * OK
+   */
+  200: AuditVectorTest;
+};
+
+export type PostUseractivityAuditVectorTestResponse =
+  PostUseractivityAuditVectorTestResponses[keyof PostUseractivityAuditVectorTestResponses];
 
 export type UserListData = {
   body?: never;

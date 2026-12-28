@@ -71,12 +71,14 @@ jobs:
           previous=$(sed -n 's/^previous=//p' deploy/standalone/logstore/run.sh)
           docker pull "$previous"
           bash deploy/standalone/tests/logstore_lifecycle.sh
+      - name: Verify isolated audit receiver contracts
+        run: python3 deploy/standalone/audit-vector/test_receivers.py
       - name: Test standalone controls, appearance, and logs
         env:
           CGO_ENABLED: '0'
         run: |
           go test -mod=readonly -p 2 -count=1 -timeout=10m \
-            ./api ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
+            ./api ./api/audit/... ./api/authlog ./api/oauth ./api/exec ./api/git ./api/git/update \
             ./api/datastore ./api/dataservices/source ./api/gitops/credentials ./api/gitops/runs ./api/gitops/workflows \
             ./api/internal/authorization ./api/traffic ./api/cmd/traffic-helper \
             ./api/docker ./api/docker/images ./api/docker/runtimeoptions ./api/docker/resourcemetrics ./api/docker/runtimepolicy ./api/docker/adaptive ./api/docker/client ./api/docker/containerlogs \
@@ -182,7 +184,7 @@ jobs:
         run: |
           # Keep all activation, rotating inventory and final recovery checks under the race detector.
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
-            ./pkg/memorypriority/... ./api/docker/adaptive ./api/docker/runtimepolicy \
+            ./api/audit/... ./api/authlog ./pkg/memorypriority/... ./api/docker/adaptive ./api/docker/runtimepolicy \
             ./api/docker/resourcemetrics ./api/docker/client
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
             -run '^(TestRecreate|TestRuntimeComposeOverBudget)' \

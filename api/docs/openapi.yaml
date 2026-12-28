@@ -12306,6 +12306,8 @@ paths:
           description: Success
         "400":
           description: Invalid request
+        "403":
+          description: Environment policy prevents unattended deployment
         "409":
           description: Autoupdate for the stack isn't available" or "Stack deployment is
             already in progress
@@ -13043,6 +13045,525 @@ paths:
       summary: Upload TLS files
       tags:
         - upload
+  /useractivity/audit/events:
+    get:
+      parameters:
+        - description: Source
+          in: query
+          name: source
+          schema:
+            type: string
+            enum:
+              - activity
+              - authentication
+        - description: from
+          in: query
+          name: from
+          schema:
+            type: integer
+        - description: to
+          in: query
+          name: to
+          schema:
+            type: integer
+        - description: environmentId
+          in: query
+          name: environmentId
+          schema:
+            type: integer
+        - description: stackId
+          in: query
+          name: stackId
+          schema:
+            type: integer
+        - description: actorId
+          in: query
+          name: actorId
+          schema:
+            type: integer
+        - description: q
+          in: query
+          name: q
+          schema:
+            type: string
+        - description: actor
+          in: query
+          name: actor
+          schema:
+            type: string
+        - description: actorType
+          in: query
+          name: actorType
+          schema:
+            type: string
+        - description: containerId
+          in: query
+          name: containerId
+          schema:
+            type: string
+        - description: category
+          in: query
+          name: category
+          schema:
+            type: string
+        - description: action
+          in: query
+          name: action
+          schema:
+            type: string
+        - description: result
+          in: query
+          name: result
+          schema:
+            type: string
+        - description: correlationId
+          in: query
+          name: correlationId
+          schema:
+            type: string
+        - description: origin
+          in: query
+          name: origin
+          schema:
+            type: string
+        - description: method
+          in: query
+          name: method
+          schema:
+            type: string
+        - description: snapshot
+          in: query
+          name: snapshot
+          schema:
+            type: string
+        - description: limit
+          in: query
+          name: limit
+          schema:
+            type: integer
+        - description: cursor
+          in: query
+          name: cursor
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Page"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Query audit events
+      tags:
+        - audit
+  /useractivity/audit/events.csv:
+    get:
+      parameters:
+        - description: Source
+          in: query
+          name: source
+          schema:
+            type: string
+            enum:
+              - activity
+              - authentication
+        - description: from
+          in: query
+          name: from
+          schema:
+            type: integer
+        - description: to
+          in: query
+          name: to
+          schema:
+            type: integer
+        - description: environmentId
+          in: query
+          name: environmentId
+          schema:
+            type: integer
+        - description: stackId
+          in: query
+          name: stackId
+          schema:
+            type: integer
+        - description: actorId
+          in: query
+          name: actorId
+          schema:
+            type: integer
+        - description: q
+          in: query
+          name: q
+          schema:
+            type: string
+        - description: actor
+          in: query
+          name: actor
+          schema:
+            type: string
+        - description: actorType
+          in: query
+          name: actorType
+          schema:
+            type: string
+        - description: containerId
+          in: query
+          name: containerId
+          schema:
+            type: string
+        - description: category
+          in: query
+          name: category
+          schema:
+            type: string
+        - description: action
+          in: query
+          name: action
+          schema:
+            type: string
+        - description: result
+          in: query
+          name: result
+          schema:
+            type: string
+        - description: correlationId
+          in: query
+          name: correlationId
+          schema:
+            type: string
+        - description: origin
+          in: query
+          name: origin
+          schema:
+            type: string
+        - description: method
+          in: query
+          name: method
+          schema:
+            type: string
+        - description: snapshot
+          in: query
+          name: snapshot
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            text/csv:
+              schema:
+                type: string
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Download filtered audit events
+      tags:
+        - audit
+  "/useractivity/audit/events/{id}":
+    get:
+      parameters:
+        - description: Identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - description: Source
+          in: query
+          name: source
+          schema:
+            type: string
+            enum:
+              - activity
+              - authentication
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Event"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Inspect a saved event
+      tags:
+        - audit
+  "/useractivity/audit/jobs/{id}":
+    get:
+      parameters:
+        - description: Identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.ReplayJob"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Read replay status
+      tags:
+        - audit
+  "/useractivity/audit/jobs/{id}/cancel":
+    post:
+      parameters:
+        - description: Identifier
+          in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Cancel replay
+      tags:
+        - audit
+  /useractivity/audit/retention/preview:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/useractivity.updatePayload"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Preview"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Preview a retention change
+      tags:
+        - audit
+  /useractivity/audit/settings:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Settings"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Read audit settings
+      tags:
+        - audit
+    put:
+      requestBody:
+        $ref: "#/components/requestBodies/useractivity.updatePayload"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Settings"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Update audit settings
+      tags:
+        - audit
+  /useractivity/audit/status:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/useractivity.auditStatus"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Read audit storage and forwarding health
+      tags:
+        - audit
+  /useractivity/audit/vector/replay:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/useractivity.replayRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.ReplayJob"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Replay retained events
+      tags:
+        - audit
+  /useractivity/audit/vector/replay/preview:
+    post:
+      requestBody:
+        $ref: "#/components/requestBodies/useractivity.replayRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.Preview"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Preview bounded replay
+      tags:
+        - audit
+  /useractivity/audit/vector/test:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/audit.Destination"
+        description: Audit request
+        required: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/audit.VectorTest"
+        "400":
+          description: Invalid request
+        "403":
+          description: Portainer administrator required
+        "409":
+          description: Expired preview or snapshot
+        "429":
+          description: Request limit reached
+        "503":
+          description: Journal unavailable
+      security:
+        - jwt: []
+      summary: Test a trusted Vector receiver
+      tags:
+        - audit
   /users:
     get:
       description: >-
@@ -14087,6 +14608,13 @@ servers:
   - url: /api
 components:
   requestBodies:
+    useractivity.replayRequest:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/useractivity.replayRequest"
+      description: Audit request
+      required: true
     kubernetes.K8sDeploymentWriteRequest:
       content:
         application/json:
@@ -14116,6 +14644,13 @@ components:
               $ref: "#/components/schemas/kubernetes.K8sIngressController"
             type: array
       description: Ingress controllers
+      required: true
+    useractivity.updatePayload:
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/useractivity.updatePayload"
+      description: Audit request
       required: true
     endpoints.endpointDeleteBatchPayload:
       content:
@@ -14478,6 +15013,220 @@ components:
         stack:
           type: string
       type: object
+    audit.Actor:
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        type:
+          type: string
+      type: object
+    audit.Change:
+      properties:
+        after:
+          type: string
+        before:
+          type: string
+      type: object
+    audit.Destination:
+      properties:
+        authentication:
+          type: boolean
+        categories:
+          items:
+            type: string
+          type: array
+        enabled:
+          type: boolean
+        environmentId:
+          type: integer
+        hideIP:
+          type: boolean
+        id:
+          type: string
+        mode:
+          type: string
+        name:
+          type: string
+        profile:
+          type: string
+        url:
+          type: string
+      type: object
+    audit.Event:
+      properties:
+        action:
+          type: string
+        actor:
+          $ref: "#/components/schemas/audit.Actor"
+        approvedBy:
+          $ref: "#/components/schemas/audit.Actor"
+        category:
+          type: string
+        changes:
+          additionalProperties:
+            $ref: "#/components/schemas/audit.Change"
+          type: object
+        commit:
+          type: string
+        containerId:
+          type: string
+        correlationId:
+          type: string
+        durationMs:
+          type: integer
+        environmentId:
+          type: integer
+        executedAs:
+          $ref: "#/components/schemas/audit.Actor"
+        hostId:
+          type: string
+        id:
+          type: string
+        initiatedBy:
+          $ref: "#/components/schemas/audit.Actor"
+        method:
+          type: string
+        origin:
+          type: string
+        parentEventId:
+          type: string
+        rateLimited:
+          type: boolean
+        reasonCode:
+          type: string
+        recordedAt:
+          type: integer
+        result:
+          type: string
+        revision:
+          type: string
+        runId:
+          type: string
+        schemaVersion:
+          type: integer
+        stackId:
+          type: integer
+        statusCode:
+          type: integer
+        suppressedRateLimited:
+          type: integer
+        targetId:
+          type: string
+        targetName:
+          type: string
+        targetType:
+          type: string
+        timestamp:
+          type: integer
+        truncated:
+          type: boolean
+      type: object
+    audit.Page:
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/audit.Event"
+          type: array
+        nextCursor:
+          type: string
+        partial:
+          type: boolean
+        snapshot:
+          type: string
+        sourceStatus:
+          $ref: "#/components/schemas/authlog.SourceStatus"
+      type: object
+    audit.Preview:
+      properties:
+        bytes:
+          type: integer
+        count:
+          type: integer
+        files:
+          type: integer
+        token:
+          type: string
+        unknown:
+          type: boolean
+        unsent:
+          type: integer
+      type: object
+    audit.ReplayJob:
+      properties:
+        destinationId:
+          type: string
+        error:
+          type: string
+        from:
+          type: integer
+        id:
+          type: string
+        sent:
+          type: integer
+        state:
+          type: string
+        to:
+          type: integer
+      type: object
+    audit.Settings:
+      properties:
+        activityDays:
+          type: integer
+        authenticationDays:
+          type: integer
+        categories:
+          items:
+            type: string
+          type: array
+        destinations:
+          items:
+            $ref: "#/components/schemas/audit.Destination"
+          type: array
+        enabled:
+          type: boolean
+        minFreeMiB:
+          type: integer
+        quotaMiB:
+          type: integer
+        startedAt:
+          type: integer
+        version:
+          type: integer
+      type: object
+    audit.VectorStatus:
+      properties:
+        activityLag:
+          type: integer
+        authenticationPending:
+          type: boolean
+        gap:
+          type: boolean
+        id:
+          type: string
+        job:
+          $ref: "#/components/schemas/audit.ReplayJob"
+        lastAck:
+          type: integer
+        lastError:
+          type: string
+        paused:
+          type: boolean
+        rejected:
+          type: integer
+        retryAt:
+          type: integer
+        sent:
+          type: integer
+        state:
+          type: string
+      type: object
+    audit.VectorTest:
+      properties:
+        state:
+          type: string
+      type: object
     auth.authenticatePayload:
       properties:
         Password:
@@ -14504,6 +15253,15 @@ components:
         Code:
           description: OAuth code returned from OAuth Provided
           type: string
+      type: object
+    authlog.SourceStatus:
+      properties:
+        available:
+          type: boolean
+        message:
+          type: string
+        partial:
+          type: boolean
       type: object
     authorization.RoleFeature:
       properties:
@@ -19240,6 +19998,15 @@ components:
           example: MY_VAR
           type: string
       type: object
+    portainer.DeploymentIdentity:
+      properties:
+        Binding:
+          type: string
+        DaemonID:
+          type: string
+        UserID:
+          type: integer
+      type: object
     portainer.DeploymentPolicy:
       properties:
         CooldownSeconds:
@@ -20832,6 +21599,14 @@ components:
             - $ref: "#/components/schemas/portainer.StackDeploymentInfo"
           description: CurrentDeploymentInfo records the git repository state at the time
             of the last actual deployment.
+        DeploymentIdentity:
+          $ref: "#/components/schemas/portainer.DeploymentIdentity"
+        DeploymentMode:
+          description: An empty mode preserves the original polling/webhook and approval
+            behavior.
+          type: string
+        DeploymentRevision:
+          type: integer
         DeploymentStartStatus:
           allOf:
             - $ref: "#/components/schemas/portainer.StackStatus"
@@ -24209,6 +24984,14 @@ components:
             - $ref: "#/components/schemas/portainer.StackDeploymentInfo"
           description: CurrentDeploymentInfo records the git repository state at the time
             of the last actual deployment.
+        DeploymentIdentity:
+          $ref: "#/components/schemas/portainer.DeploymentIdentity"
+        DeploymentMode:
+          description: An empty mode preserves the original polling/webhook and approval
+            behavior.
+          type: string
+        DeploymentRevision:
+          type: integer
         DeploymentStartStatus:
           allOf:
             - $ref: "#/components/schemas/portainer.StackStatus"
@@ -24782,6 +25565,73 @@ components:
 
             children.
           type: object
+      type: object
+    useractivity.auditStatus:
+      properties:
+        buffered:
+          type: integer
+        count:
+          type: integer
+        destinations:
+          items:
+            $ref: "#/components/schemas/audit.VectorStatus"
+          type: array
+        dropped:
+          type: integer
+        freeBytes:
+          type: integer
+        lastWrite:
+          type: integer
+        message:
+          type: string
+        oldest:
+          type: integer
+        partial:
+          type: boolean
+        recording:
+          type: boolean
+        startedAt:
+          type: integer
+        usedBytes:
+          type: integer
+      type: object
+    useractivity.replayRequest:
+      properties:
+        from:
+          type: integer
+        id:
+          type: string
+        to:
+          type: integer
+        token:
+          type: string
+      type: object
+    useractivity.updatePayload:
+      properties:
+        activityDays:
+          type: integer
+        authenticationDays:
+          type: integer
+        categories:
+          items:
+            type: string
+          type: array
+        destinations:
+          items:
+            $ref: "#/components/schemas/audit.Destination"
+          type: array
+        enabled:
+          type: boolean
+        minFreeMiB:
+          type: integer
+        previewToken:
+          type: string
+        quotaMiB:
+          type: integer
+        startedAt:
+          type: integer
+        version:
+          type: integer
       type: object
     users.AccessLocation:
       enum:

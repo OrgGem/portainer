@@ -27,6 +27,7 @@ import (
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker/runtimepolicy"
+	"github.com/portainer/portainer/pkg/buildtrace"
 	"github.com/portainer/portainer/pkg/libstack"
 	"github.com/rs/zerolog/log"
 )
@@ -437,10 +438,20 @@ func recreateManagedBuilder(ctx context.Context, cli *command.DockerCli, name st
 }
 
 // build selects the Compose build path without changing process-wide builder settings.
-func (c *ComposeDeployer) build(ctx context.Context, cli *command.DockerCli, service api.Compose, project *types.Project) (func(), error) {
+func (c *ComposeDeployer) build(ctx context.Context, cli *command.DockerCli, service api.Compose, project *types.Project) (release func(), result error) {
 	if !hasComposeBuild(project) {
 		return func() {}, nil
 	}
+	defer func() {
+		status := "succeeded"
+		if result != nil {
+			status = "failed"
+			if errors.Is(result, context.Canceled) {
+				status = "cancelled"
+			}
+		}
+		buildtrace.Stage(ctx, "build.run", status, "")
+	}()
 	policy, err := c.buildPolicy()
 	if err != nil {
 		return nil, err
@@ -689,6 +700,7 @@ func buildAndPinImages(ctx context.Context, cli *command.DockerCli, service api.
 			cleanup()
 		}
 	}()
+	buildtrace.Stage(ctx, "build.run", "accepted", "")
 	if err := service.Build(ctx, project, options); err != nil {
 		return nil, err
 	}

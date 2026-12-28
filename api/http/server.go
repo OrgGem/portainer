@@ -10,7 +10,6 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/adminmonitor"
 	"github.com/portainer/portainer/api/apikey"
-	"github.com/portainer/portainer/api/authlog"
 	"github.com/portainer/portainer/api/crypto"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/docker"
@@ -134,11 +133,11 @@ func (server *Server) Start(ctx context.Context) error {
 	offlineGate := offlinegate.NewOfflineGate()
 
 	passwordStrengthChecker := security.NewPasswordStrengthChecker(server.DataStore.Settings())
-	authLogs := authlog.NewStore(server.FileService.GetDatastorePath())
-	authLogs.Start(ctx)
+	activityHandler, closeJournal := useractivity.Start(ctx, server.FileService.GetDatastorePath(), requestBouncer, server.DataStore)
+	defer closeJournal()
 
 	var authHandler = auth.NewHandler(requestBouncer, rateLimiter, passwordStrengthChecker, server.KubernetesClientFactory)
-	authHandler.AuthLog = authLogs
+	authHandler.AuthLog = activityHandler.AuthLogs
 	authHandler.DataStore = server.DataStore
 	authHandler.CryptoService = server.CryptoService
 	authHandler.JWTService = server.JWTService
@@ -354,7 +353,7 @@ func (server *Server) Start(ctx context.Context) error {
 		TemplatesHandler:       templatesHandler,
 		UploadHandler:          uploadHandler,
 		UserHandler:            userHandler,
-		UserActivityHandler:    useractivity.NewHandler(requestBouncer, server.DataStore, authLogs),
+		UserActivityHandler:    activityHandler,
 		WebSocketHandler:       websocketHandler,
 		WebhookHandler:         webhookHandler,
 	}

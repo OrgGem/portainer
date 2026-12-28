@@ -156,6 +156,7 @@ func (c *Controller) apply(ctx context.Context, cli engine, id string, h *host, 
 		v.Reason = "Update not confirmed. Rechecking Docker before retry."
 		return nil
 	}
+	h.auditLimits(id, "container.limits.update", v.Workload)
 	v.Current = v.Proposed
 	h.event(v.Name, "updated", fmt.Sprintf("%s · %.3f CPU · shares %d · RAM %d MiB · reservation %d MiB", v.Reason, float64(cpuLimit(v.Proposed))/nanoPerCPU, v.Proposed.CPUShares, v.Proposed.Memory>>20, v.Proposed.MemoryReservation>>20))
 	return nil
@@ -292,6 +293,7 @@ func (c *Controller) restore(ctx context.Context, ep *portainer.Endpoint, info s
 				h.event(cp.Name, "rollback pending", "Could not confirm the requested limits. Retry rollback.")
 				continue
 			}
+			h.auditLimits(info.ID, "container.limits.rollback", v.Workload)
 		}
 		if deferred {
 			h.event(cp.Name, "rollback pending", reason)

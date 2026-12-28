@@ -9,6 +9,8 @@ import (
 
 	"github.com/gorilla/mux"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/traffic"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -71,6 +73,9 @@ func (h *Handler) trafficAPI(w http.ResponseWriter, r *http.Request) *httperror.
 	} else {
 		req.Action = "status"
 	}
+	if r.Method != "GET" {
+		trace.Enrich(r.Context(), func(e *audit.Event) { e.Action = "haproxy." + req.Action })
+	}
 	timeout := 120 * time.Second
 	ctx := r.Context()
 	if r.Method != "GET" {
@@ -98,9 +103,24 @@ func (h *Handler) trafficAPI(w http.ResponseWriter, r *http.Request) *httperror.
 		accepted := make(chan string)
 		done := make(chan error, 1)
 		req.Accepted = accepted
-		go func() { _, err := execute(); done <- err }()
+		// Snapshot before handing work to the goroutine. The HTTP response
+		// acknowledges acceptance only; the worker owns the final result.
+		entry := trace.Snapshot(ctx)
+		go func() {
+			v, err := execute()
+			if entry.Action != "" && v.OperationID != "" {
+				entry.Result = "succeeded"
+				if err != nil {
+					entry.Result = "failed"
+				}
+				entry.RunID = v.OperationID
+				audit.Record(entry)
+			}
+			done <- err
+		}()
 		select {
 		case op := <-accepted:
+			trace.Enrich(r.Context(), func(e *audit.Event) { e.RunID = op })
 			w.Header().Set("Location", "operations/"+op)
 			return response.JSONWithStatus(w, map[string]string{"OperationID": op, "Status": "Applying"}, http.StatusAccepted)
 		case err := <-done:

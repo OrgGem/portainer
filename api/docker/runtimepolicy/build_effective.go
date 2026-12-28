@@ -8,6 +8,7 @@ import (
 
 	"github.com/docker/docker/api/types/system"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/pkg/buildtrace"
 )
 
 // BuildPlan contains the limits that must stay valid until BuildKit starts.
@@ -63,6 +64,7 @@ func (w *BuildWait) Wait(ctx context.Context, err error) error {
 	}
 	if w.deadline.IsZero() {
 		w.deadline = time.Now().Add(90 * time.Second)
+		buildtrace.Stage(ctx, "build.capacity", "waiting", "host_capacity")
 	}
 	ctx, cancel := context.WithDeadline(ctx, w.deadline)
 	defer cancel()

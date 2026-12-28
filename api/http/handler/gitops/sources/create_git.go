@@ -3,9 +3,12 @@ package sources
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	gittypes "github.com/portainer/portainer/api/git/types"
@@ -14,7 +17,6 @@ import (
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
 	"github.com/portainer/portainer/pkg/validate"
-
 	"github.com/rs/zerolog/log"
 )
 
@@ -123,6 +125,12 @@ func (h *Handler) gitSourceCreate(w http.ResponseWriter, r *http.Request) *httpe
 
 	src.Git = gittypes.SanitizeGitSource(src.Git)
 
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		e.TargetID = strconv.Itoa(int(src.ID))
+		if payload.CredentialID != nil {
+			trace.ChangeInt(e, "credentialId", 0, *payload.CredentialID)
+		}
+	})
 	return response.JSONWithStatus(w, src, http.StatusCreated)
 }
 

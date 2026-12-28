@@ -71,6 +71,7 @@ func (handler *Handler) stackDelete(w http.ResponseWriter, r *http.Request) *htt
 		return httperror.BadRequest("Invalid query parameter: endpointId", err)
 	}
 
+	runs.StackTarget(r.Context(), stack)
 	isOrphaned := portainer.EndpointID(endpointID) != stack.EndpointID
 
 	if isOrphaned && !securityContext.IsAdmin {

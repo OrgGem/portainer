@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/filesystem"
@@ -192,10 +195,12 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	if err := dec.Decode(&req); err != nil {
 		return httperror.BadRequest("Invalid review request", err)
 	}
-	event := runs.New(req.Action, t.user.User.Username)
+	runs.StackTarget(r.Context(), s)
+	event := runs.NewOperation(r.Context(), req.Action, t.user.User.Username)
 	event.Ref, event.SourceID = t.cfg.ReferenceName, t.sourceID
 	switch req.Action {
 	case "settings":
+		oldMode, oldApproval, oldIdentity := s.DeploymentMode, s.GitApprovalRequired, s.DeploymentIdentity
 		if e := h.setDeploymentMode(r, t, &req); e != nil {
 			return e
 		}
@@ -204,7 +209,24 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 				return httperror.Conflict("Connect the Agent to a Docker Standalone host before enabling approval", nil)
 			}
 		}
-		return h.reviewSettings(w, r, t, req, event)
+		err := h.reviewSettings(w, r, t, req, event)
+		if err == nil {
+			trace.Enrich(r.Context(), func(e *audit.Event) {
+				e.Action = "deployment.settings"
+				trace.Change(e, "deploymentMode", oldMode, s.DeploymentMode)
+				trace.Change(e, "approvalRequired", strconv.FormatBool(oldApproval), strconv.FormatBool(s.GitApprovalRequired))
+				var oldID, newID int
+				if oldIdentity != nil {
+					oldID = int(oldIdentity.UserID)
+				}
+				if s.DeploymentIdentity != nil {
+					newID = int(s.DeploymentIdentity.UserID)
+				}
+				trace.ChangeInt(e, "deploymentIdentityId", oldID, newID)
+				e.Revision = strconv.Itoa(s.DeploymentRevision)
+			})
+		}
+		return err
 	case "preview", "endorse", "reject", "approve", "retry":
 	default:
 		return httperror.BadRequest("Unknown review action", nil)
@@ -229,12 +251,19 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 			return httperror.Conflict("Review expired, changed, used or requires another administrator. Check changes again.", nil)
 		}
 		candidate = j.Pending
+		event.Continue(candidate)
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			e.Action = "deployment." + req.Action
+			e.CorrelationID = event.CorrelationID
+			e.RunID = event.ID
+		})
 		event.Commit, event.EndorsedBy = candidate.Commit, candidate.EndorsedBy
 		if req.Action == "reject" {
 			event.Status, event.Reason = "rejected", "Review rejected"
 			if err := runs.Update(h.DataStore, s, func(j *runs.Journal) error { j.Pending = nil; j.Put(event); return nil }); err != nil {
 				return httperror.InternalServerError("Cannot reject review", err)
 			}
+			trace.Handled(r.Context())
 			return response.Empty(w)
 		}
 		if req.Action != "endorse" {
@@ -254,17 +283,20 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	defer cancel()
 	sha, err := git.CheckoutForReview(ctx, dir, t.cfg)
 	if err != nil {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "fetch failed", "Unable to check out source")
 		return httperror.BadRequest("Git checkout failed. Check the source and branch.", nil)
 	}
 	if candidate != nil && event.Commit != sha {
 		event.Commit = sha
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", "Branch moved after preview")
 		return httperror.Conflict("Branch moved. Review the latest commit.", nil)
 	}
 	event.Commit = sha
 	preview, err := runs.Compare(s, dir, sha)
 	if err != nil {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", "Repository comparison failed")
 		return httperror.BadRequest("Cannot compare the repository with the deployed checkout", nil)
 	}
@@ -296,9 +328,11 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 		if err != nil {
 			return httperror.InternalServerError("Cannot save preview", err)
 		}
+		trace.Handled(r.Context())
 		return response.JSON(w, preview)
 	}
 	if preview.Blocked != "" {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", preview.Blocked)
 		return httperror.Conflict(preview.Blocked, nil)
 	}
@@ -308,10 +342,12 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 	}
 	current, err := h.reviewFingerprint(r.Context(), live)
 	if err != nil || current != fingerprint || live.endpoint.URL != t.endpoint.URL {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", "Stack changed during checkout")
 		return httperror.Conflict("Stack changed during checkout. Review again.", nil)
 	}
 	if candidate.Expires <= time.Now().Unix() || candidate.PromotionRun != promotionRun(preview) {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", "Review expired or staging deployment changed")
 		return httperror.Conflict("Review expired or staging changed. Check changes again.", nil)
 	}
@@ -321,11 +357,14 @@ func (h *Handler) gitReview(w http.ResponseWriter, r *http.Request) *httperror.H
 		if err := runs.Update(h.DataStore, s, func(j *runs.Journal) error { j.Pending = candidate; j.Put(event); return nil }); err != nil {
 			return httperror.InternalServerError("Cannot save first approval", err)
 		}
+		trace.Handled(r.Context())
 		return response.Empty(w)
 	}
 	if t.dual() && !h.validEndorser(live, candidate) {
+		trace.Handled(r.Context())
 		runs.Record(h.DataStore, s, event, "blocked", "First approval no longer authorized")
 		return httperror.Conflict("First approval no longer authorized. Review again.", nil)
 	}
+	trace.Handled(r.Context())
 	return h.deployReviewed(w, live, event, dir, preview.Services)
 }

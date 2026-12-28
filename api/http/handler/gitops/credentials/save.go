@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/dataservices/team"
 	users "github.com/portainer/portainer/api/dataservices/user"
@@ -218,6 +221,16 @@ func (h *Handler) save(w http.ResponseWriter, r *http.Request, user source.UserC
 	if err != nil {
 		return h.failure(err)
 	}
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		e.TargetID = strconv.Itoa(ch.next.ID)
+		e.Revision = fmt.Sprint(ch.next.Version)
+		if p.Token != "" {
+			if id != 0 {
+				e.Action = "git_credential.rotate"
+			}
+			trace.Change(e, "token", "", "changed")
+		}
+	})
 	status := http.StatusOK
 	if id == 0 {
 		status = http.StatusCreated
@@ -289,6 +302,15 @@ func (h *Handler) assign(w http.ResponseWriter, r *http.Request, user source.Use
 	}
 	result := h.validate(r.Context(), ch, inUse)
 	if p.DryRun || !result.Success {
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			if p.DryRun {
+				e.Action = "git_credential.assignment.preview"
+			}
+			if !result.Success {
+				e.Result = "failed"
+				e.ReasonCode = "source_validation_failed"
+			}
+		})
 		return response.JSON(w, result)
 	}
 	err = h.db.Connection().UpdateTx(func(tx portainer.Transaction) error {

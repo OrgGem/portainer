@@ -14,6 +14,8 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/client"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/logexport"
 	"github.com/portainer/portainer/api/stacks/stackconfig"
@@ -479,6 +481,13 @@ func (h *Handler) changeLogMapping(w http.ResponseWriter, r *http.Request, ep *p
 	if dec.Decode(&change) != nil || !errors.Is(dec.Decode(new(any)), io.EOF) {
 		return httperror.BadRequest("Invalid request", nil)
 	}
+	trace.Enrich(r.Context(), func(entry *audit.Event) {
+		entry.EnvironmentID = int(ep.ID)
+		switch change.Action {
+		case "destination", "bind-s3", "save", "start", "start-search", "stop", "delete":
+			entry.Action = "log.mapping." + change.Action
+		}
+	})
 	if change.Action == "destination" && !e.Global {
 		return httperror.Forbidden("Only global administrators can define destinations", nil)
 	}

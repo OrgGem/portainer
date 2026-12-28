@@ -14,6 +14,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử 
 - [Git deployments](gitops/README.md) lưu lịch sử triển khai, xem trước thay đổi và bật phê duyệt riêng từng stack trên Docker Local và Agent.
 - [Network map](NETWORK-MAP.md) liên kết stack, service, container, volume và network giữa các môi trường. Có thể lưu và chia sẻ sơ đồ **Infrastructure**, xem trạng thái tài nguyên và theo dõi lưu lượng thực tế qua HAProxy.
 - [Global Monitoring và Monitoring](METRICS.md) hiển thị CPU, RAM, dung lượng, trạng thái host và các service có tải cao. Tự làm mới sau ít nhất 30 giây kể từ khi nhận kết quả trước.
+- [Advanced Audit Logs](ADVANCED-AUDIT.md) ghi hoạt động quản trị vào Logs, cấu hình retention, tra cứu sau khi xóa stack và chuyển sự kiện qua [Vector](audit-vector/README.md).
 - [Log mappings](LOG-MAPPINGS.md) hỗ trợ xem trước raw text và trường có cấu trúc, cấu hình [retention](LOG-MAPPINGS.md#retention-cho-file-host), tra cứu **View logs** theo thời gian và container trong archive Host, đồng bộ [file theo ngày](LOG-DAILY.md). Có thể dùng [Managed Vector](LOG-AGENT.md) hoặc [External Vector](LOG-EXTERNAL-VECTOR.md) và xuất log tới [S3](LOG-S3.md), [Loki](observability/README.md) hoặc [Elasticsearch](LOG-ELASTICSEARCH.md).
 - [Volumes](VOLUME-TEXT-EDITOR.md) liệt kê volume liên quan trong stack và lọc theo container. **Browse** hỗ trợ sửa file văn bản, tạo nhiều cấp thư mục và tải nhiều file cùng lúc.
 

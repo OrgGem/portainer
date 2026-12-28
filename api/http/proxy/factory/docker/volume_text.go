@@ -20,6 +20,8 @@ import (
 	"unicode/utf8"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 )
 
 const maxVolumeTextBytes = 1 << 20
@@ -138,6 +140,7 @@ func (t *Transport) proxyVolumeText(r *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
+	trace.Enrich(r.Context(), func(e *audit.Event) { e.TargetID = volume })
 	resourceID, err := t.getVolumeResourceID(volume)
 	if err != nil {
 		return nil, err

@@ -1,0 +1,30 @@
+secret:
+  audit_es:
+    type: file
+    path: /etc/audit/elastic.json
+sinks:
+  audit_elasticsearch:
+    type: elasticsearch
+    inputs: [audit_v1]
+    acknowledgements:
+      enabled: true
+    endpoints: ["https://elasticsearch:9200"]
+    api_version: v8
+    id_key: id
+    mode: bulk
+    bulk:
+      index: portainer-audit-%Y.%m.%d
+      action: index
+    request_retry_partial: true
+    batch:
+      max_bytes: 262144
+      timeout_secs: 1
+    request:
+      headers:
+        Authorization: "ApiKey SECRET[audit_es.key]"
+      concurrency: 1
+      timeout_secs: 8
+    buffer:
+      type: disk
+      max_size: 314572800
+      when_full: block

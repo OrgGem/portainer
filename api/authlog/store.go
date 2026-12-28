@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -61,10 +62,21 @@ type Store struct {
 	partial      bool
 	readers      map[string]int
 	pendingPrune map[string]bool
+	tail         atomic.Uint64
+	generation   uint64
+	cutoff       time.Time
+	lookup       detailCache
+	days         int
+	canWrite     func() bool
 }
 
 func NewStore(datastorePath string) *Store {
-	s := &Store{dir: filepath.Join(datastorePath, "logs", "authentication")}
+	return NewWithRetention(datastorePath, 30, nil)
+}
+
+// A zero retention disables pruning when the saved policy is unreadable.
+func NewWithRetention(datastorePath string, days int, canWrite func() bool) *Store {
+	s := &Store{dir: filepath.Join(datastorePath, "logs", "authentication"), days: days, canWrite: canWrite}
 	s.mu.Lock()
 	if err := os.MkdirAll(s.dir, 0700); err != nil {
 		s.recordFailure()
@@ -72,6 +84,7 @@ func NewStore(datastorePath string) *Store {
 		s.recordFailure()
 	}
 	s.mu.Unlock()
+	s.refreshTail()
 	return s
 }
 
@@ -92,6 +105,7 @@ func (s *Store) Start(ctx context.Context) {
 					s.recordFailure()
 				}
 				s.mu.Unlock()
+				s.refreshTail()
 			}
 		}
 	}()
@@ -111,6 +125,10 @@ func (s *Store) Append(event Event) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.canWrite != nil && !s.canWrite() {
+		s.partial = true
+		return errors.New("insufficient space for authentication log")
+	}
 	if event.Timestamp == 0 {
 		event.Timestamp = time.Now().UTC().Unix()
 	}
@@ -161,6 +179,11 @@ func (s *Store) Append(event Event) error {
 	}
 	if err != nil {
 		s.recordFailure()
+	} else {
+		offset := DayStart(event.Timestamp) + uint64(info.Size()+int64(len(data)))
+		if offset > s.tail.Load() {
+			s.tail.Store(offset)
+		}
 	}
 	return err
 }
@@ -253,7 +276,7 @@ func (s *Store) snapshot(ctx context.Context) ([]snapshotFile, SourceStatus, err
 		return nil, SourceStatus{Available: false, Partial: s.partial, Message: "Authentication log storage is unavailable."}, nil
 	}
 	files := make([]snapshotFile, 0, len(entries))
-	cutoff := retentionCutoff(time.Now())
+	cutoff := s.retentionCutoff(time.Now())
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			for _, file := range files {
@@ -361,17 +384,20 @@ func isLogFile(name string) bool {
 	return err == nil && parsed.Format("2006-01-02") == date
 }
 
-func retentionCutoff(now time.Time) time.Time {
+func (s *Store) retentionCutoff(now time.Time) time.Time {
+	if s.days < 1 || s.days > 365 {
+		return time.Time{}
+	}
 	now = now.UTC()
-	return time.Date(now.Year(), now.Month(), now.Day()-29, 0, 0, 0, 0, time.UTC)
+	return time.Date(now.Year(), now.Month(), now.Day()-s.days+1, 0, 0, 0, 0, time.UTC)
 }
 
 func (s *Store) pruneLocked(now time.Time) error {
+	cutoff := s.observeCutoffLocked(now)
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return err
 	}
-	cutoff := retentionCutoff(now)
 	var result error
 	for _, entry := range entries {
 		if entry.IsDir() || !isLogFile(entry.Name()) {

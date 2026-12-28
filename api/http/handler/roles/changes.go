@@ -16,6 +16,8 @@ import (
 
 	"github.com/gorilla/mux"
 	p "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/pkg/authorization"
@@ -182,6 +184,33 @@ func (h *Handler) change(w http.ResponseWriter, r *http.Request, apply bool, act
 	})
 	if err != nil {
 		return response.TxErrorResponse(err)
+	}
+	if apply {
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			switch c.Action {
+			case "role.create", "role.update", "role.delete", "assign", "select", "member.add", "member.remove", "member.reject", "compare", "enforce", "rollback", "link", "discard":
+				e.Action = "rbac." + c.Action
+			}
+			e.EnvironmentID = int(c.EndpointID)
+			id := c.RoleID
+			if c.Role != nil {
+				id = c.Role.ID
+			}
+			if id > 0 {
+				e.TargetType = "role"
+				e.TargetID = strconv.Itoa(id)
+			}
+			if c.TeamID > 0 {
+				trace.ChangeInt(e, "teamId", 0, int(c.TeamID))
+			}
+			if c.UserID > 0 {
+				trace.ChangeInt(e, "userId", 0, int(c.UserID))
+			}
+			trace.ChangeInt(e, "assignments", 0, len(c.Assignments))
+			trace.ChangeInt(e, "affectedUsers", 0, len(result.Changes))
+			trace.ChangeInt(e, "revision", c.Revision, result.Revision)
+			e.Revision = strconv.Itoa(result.Revision)
+		})
 	}
 	if apply && h.ReconcileMemberships != nil && (c.Action == "member.add" || c.Action == "member.remove") {
 		h.ReconcileMemberships(c.UserID, c.TeamID)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/gitops/runs"
@@ -17,7 +18,6 @@ import (
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
-
 	"github.com/rs/zerolog/log"
 )
 
@@ -55,6 +55,7 @@ func (handler *Handler) stackStart(w http.ResponseWriter, r *http.Request) *http
 		return httperror.InternalServerError("Unable to find a stack with the specified identifier inside the database", err)
 	}
 
+	runs.StackTarget(r.Context(), stack)
 	if stack.Type == portainer.KubernetesStack {
 		return httperror.BadRequest("Starting a kubernetes stack is not supported", err)
 	}
@@ -147,10 +148,17 @@ func (handler *Handler) stackStart(w http.ResponseWriter, r *http.Request) *http
 	recordStart := stack.Type == portainer.DockerComposeStack && stack.WorkflowID == 0 && stack.EndpointID == endpoint.ID
 	var event runs.Event
 	if recordStart {
-		event = runs.New("start", securityContext.User.Username)
+		event = runs.NewOperation(r.Context(), "start", securityContext.User.Username)
 		runs.Record(handler.DataStore, stack, event, "running", "Starting Compose stack")
 	}
-	if err := handler.startStack(context.TODO(), securityContext.UserID, stack, endpoint, securityContext); err != nil {
+	startCtx := context.Background()
+	if recordStart {
+		startCtx = event.DeploymentContext(startCtx, stack)
+		trace.Handled(r.Context())
+	} else {
+		startCtx = trace.WithOperation(startCtx, trace.Snapshot(r.Context()))
+	}
+	if err := handler.startStack(startCtx, securityContext.UserID, stack, endpoint, securityContext); err != nil {
 		if recordStart {
 			runs.Record(handler.DataStore, stack, event, "failed", "Stack start failed. Check running services.")
 		}

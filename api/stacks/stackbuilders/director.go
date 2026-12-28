@@ -5,11 +5,12 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
-
 	"github.com/rs/zerolog/log"
 )
 
@@ -49,7 +50,11 @@ func BuildAndAsyncDeploy(ctx context.Context, dataStore dataservices.DataStore, 
 		return nil, httperror.InternalServerError("Failed to save stack", err)
 	}
 
-	go deploy(dataStore, builder, stack.ID, endpoint)
+	if stack.Type == portainer.DockerComposeStack {
+		runs.StackTarget(ctx, stack)
+		trace.Enrich(ctx, func(e *audit.Event) { e.Result = "accepted" })
+	}
+	go deploy(dataStore, builder, stack.ID, endpoint, trace.Snapshot(ctx))
 
 	return stack, nil
 }
@@ -104,7 +109,7 @@ func BuildAndDeploy(ctx context.Context, dataStore dataservices.DataStore, build
 	return stack, nil
 }
 
-func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID portainer.StackID, endpoint *portainer.Endpoint) {
+func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID portainer.StackID, endpoint *portainer.Endpoint, req audit.Event) {
 	unlock := runs.Lock(stackID)
 	defer unlock()
 
@@ -126,6 +131,8 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 				}
 			}
 		}
+		event.Bind(req)
+		ctx = event.DeploymentContext(ctx, initial)
 		initialEvent = &event
 		runs.Record(dataStore, initial, event, "running", "Initial deployment in progress")
 	}
@@ -151,6 +158,7 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 			Int("stack_id", int(stackID)).
 			Str("context", "deploy").
 			Msg("Failed to update stack status after async deployment")
+		trace.Stage(ctx, "deployment.run", "unknown", "status_not_persisted")
 
 		return
 	}
@@ -161,6 +169,7 @@ func deploy(dataStore dataservices.DataStore, builder stackBuildProcess, stackID
 			event = *initialEvent
 		} else {
 			event = runs.New("create", stack.CreatedBy)
+			event.Bind(req)
 		}
 		if deployErr == nil {
 			runs.Record(dataStore, stack, event, "success", "Initial deployment completed")

@@ -3,9 +3,12 @@ package users
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
@@ -61,6 +64,12 @@ func (handler *Handler) userCreate(w http.ResponseWriter, r *http.Request) *http
 		return err
 	})
 
+	if err == nil && user != nil {
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			e.TargetID = strconv.Itoa(int(user.ID))
+			e.TargetName = user.Username
+		})
+	}
 	return response.TxResponse(w, user, err)
 }
 

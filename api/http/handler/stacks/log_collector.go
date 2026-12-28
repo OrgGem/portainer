@@ -23,6 +23,8 @@ import (
 	"github.com/docker/go-units"
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/docker/images"
 	"github.com/portainer/portainer/api/docker/runtimeoptions"
@@ -131,6 +133,10 @@ func (h *Handler) logCollectorAPI(w http.ResponseWriter, r *http.Request) *httpe
 		if !slices.Contains([]string{"install", "sync", "stop", "start", "remove", "preflight", "migrate", "accept", "revert", "return", "upgrade", "downgrade", "configure", "check-external", "connect", "disconnect"}, action) || q.Get("hostId") == "" {
 			return httperror.BadRequest("Select a collector action and Docker host", nil)
 		}
+		trace.Enrich(r.Context(), func(e *audit.Event) {
+			e.Action = "vector." + action
+			e.EnvironmentID = id
+		})
 		if r.Body != nil {
 			raw, readErr := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
 			if readErr != nil {

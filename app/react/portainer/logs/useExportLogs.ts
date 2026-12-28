@@ -8,7 +8,7 @@ import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 import { LogQuery } from './types';
 import { LogEndpoint } from './useLogsQuery';
 
-export function useExportLogs(endpoint: LogEndpoint) {
+export function useExportLogs(endpoint: LogEndpoint | 'audit/events') {
   const controllers = useRef(new Set<AbortController>());
 
   useEffect(() => {
@@ -20,7 +20,11 @@ export function useExportLogs(endpoint: LogEndpoint) {
   }, []);
 
   return useMutation({
-    mutationFn: async (query: LogQuery) => {
+    mutationFn: async (
+      query:
+        | LogQuery
+        | { source: string; snapshot?: string; offset?: number; limit?: number }
+    ) => {
       const controller = new AbortController();
       controllers.current.add(controller);
       // CSV always includes all matching rows, regardless of the table page.
@@ -37,7 +41,7 @@ export function useExportLogs(endpoint: LogEndpoint) {
             data,
             filenameFromHeader(
               headers['content-disposition'],
-              `${endpoint}.csv`
+              endpoint === 'audit/events' ? 'audit.csv' : `${endpoint}.csv`
             )
           );
         }

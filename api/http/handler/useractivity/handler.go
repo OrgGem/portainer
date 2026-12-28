@@ -71,27 +71,19 @@ func (h *Handler) serveLogs(w http.ResponseWriter, r *http.Request, auth, export
 }
 
 func (h *Handler) authLogs(w http.ResponseWriter, r *http.Request, q query, export bool) *httperror.HandlerError {
-	rows, status, err := h.AuthLogs.Read(r.Context())
-	if err != nil {
-		return cancellation(err)
-	}
-	if export && (!status.Available || status.Partial) {
+	// Bound memory even when an operator extends authentication retention
+	// to a year. Older callers still receive totalCount and the same ordering.
+	if h.AuthLogs == nil {
 		return sourceError()
 	}
-	filtered := make([]authlog.Event, 0, len(rows))
-	for _, row := range rows {
-		if err := r.Context().Err(); err != nil {
-			return cancellation(err)
-		}
-		if !q.matchesTime(row.Timestamp) || len(q.contexts) > 0 && !q.contexts[row.Context] || len(q.types) > 0 && !q.types[row.Type] {
-			continue
-		}
-		if !q.matchesText(row.Username, row.Username, methodName(row.Context), eventName(row.Type), row.Origin, strconv.Itoa(row.StatusCode)) {
-			continue
-		}
-		filtered = append(filtered, row)
+	total := 0
+	const maxRows = 50000
+	keep := maxRows
+	if !export && q.offset <= maxRows-q.limit {
+		keep = q.offset + q.limit
 	}
-	sort.Slice(filtered, func(i, j int) bool {
+	filtered := make([]authlog.Event, 0, min(keep, 128))
+	before := func(i, j int) bool {
 		a, b := filtered[i], filtered[j]
 		var comparison int
 		switch q.sortBy {
@@ -107,14 +99,42 @@ func (h *Handler) authLogs(w http.ResponseWriter, r *http.Request, q query, expo
 			comparison = compareInt(a.Timestamp, b.Timestamp)
 		}
 		return less(comparison, a.ID, b.ID, q.sortDesc)
-	})
-	if err := r.Context().Err(); err != nil {
-		return cancellation(err)
 	}
+	var overflow bool
+	status, err := h.AuthLogs.Visit(r.Context(), 0, ^uint64(0), false, func(_ uint64, row authlog.Event) bool {
+		if !q.matchesTime(row.Timestamp) || len(q.contexts) > 0 && !q.contexts[row.Context] || len(q.types) > 0 && !q.types[row.Type] {
+			return true
+		}
+		if !q.matchesText(row.Username, row.Username, methodName(row.Context), eventName(row.Type), row.Origin, strconv.Itoa(row.StatusCode)) {
+			return true
+		}
+		total++
+		if (export || q.offset > maxRows-q.limit) && total > maxRows {
+			overflow = true
+			return false
+		}
+		filtered = append(filtered, row)
+		if len(filtered) >= 2*keep {
+			sort.Slice(filtered, before)
+			clear(filtered[keep:])
+			filtered = filtered[:keep]
+		}
+		return true
+	})
+	if r.Context().Err() != nil {
+		return cancellation(r.Context().Err())
+	}
+	if err != nil || export && (!status.Available || status.Partial) {
+		return sourceError()
+	}
+	if overflow {
+		return httperror.BadRequest("Narrow the authentication log range or use audit cursors", errQuery)
+	}
+	sort.Slice(filtered, before)
 	if export {
 		return writeAuthCSV(w, r, filtered)
 	}
-	return response.JSON(w, result[authlog.Event]{Logs: page(filtered, q), TotalCount: len(filtered), SourceStatus: status})
+	return response.JSON(w, result[authlog.Event]{Logs: page(filtered, q), TotalCount: total, SourceStatus: status})
 }
 
 func (h *Handler) activityLogs(w http.ResponseWriter, r *http.Request, q query, export bool) *httperror.HandlerError {

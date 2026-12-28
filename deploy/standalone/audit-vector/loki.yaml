@@ -1,0 +1,30 @@
+secret:
+  audit_loki:
+    type: file
+    path: /etc/audit/loki.json
+sinks:
+  audit_loki:
+    type: loki
+    inputs: [audit_v1]
+    acknowledgements:
+      enabled: true
+    endpoint: https://loki:3100
+    labels:
+      source: portainer-audit
+      category: "{{ category }}"
+      result: "{{ result }}"
+    auth:
+      strategy: bearer
+      token: "SECRET[audit_loki.token]"
+    encoding:
+      codec: json
+    batch:
+      max_bytes: 262144
+      timeout_secs: 1
+    request:
+      concurrency: 1
+      timeout_secs: 8
+    buffer:
+      type: disk
+      max_size: 314572800
+      when_full: block

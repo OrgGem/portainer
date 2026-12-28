@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/rs/zerolog/log"
 )
@@ -17,19 +18,22 @@ const Bucket = "gitDeploymentRuns"
 const limit = 100
 
 type Event struct {
-	ID         string
-	Trigger    string
-	Actor      string
-	Status     string
-	Reason     string
-	Commit     string
-	Ref        string
-	SourceID   portainer.SourceID
-	CI         *BuildInfo `json:",omitempty"`
-	EndorsedBy string     `json:",omitempty"`
-	Promotion  *Promotion `json:",omitempty"`
-	Started    int64
-	Finished   int64
+	CorrelationID              string `json:",omitempty"`
+	actor, initiator, executor audit.Actor
+	origin                     string
+	ID                         string
+	Trigger                    string
+	Actor                      string
+	Status                     string
+	Reason                     string
+	Commit                     string
+	Ref                        string
+	SourceID                   portainer.SourceID
+	CI                         *BuildInfo `json:",omitempty"`
+	EndorsedBy                 string     `json:",omitempty"`
+	Promotion                  *Promotion `json:",omitempty"`
+	Started                    int64
+	Finished                   int64
 }
 
 type Journal struct {
@@ -41,13 +45,15 @@ type Journal struct {
 }
 
 type Candidate struct {
-	ID           string
-	Commit       string
-	Fingerprint  string
-	EndorserID   portainer.UserID
-	EndorsedBy   string
-	PromotionRun string
-	Expires      int64
+	CorrelationID string
+	InitiatedBy   audit.Actor
+	ID            string
+	Commit        string
+	Fingerprint   string
+	EndorserID    portainer.UserID
+	EndorsedBy    string
+	PromotionRun  string
+	Expires       int64
 }
 
 func key(s *portainer.Stack) []byte {
@@ -73,16 +79,31 @@ func Read(db dataservices.DataStore, s *portainer.Stack) (j Journal, err error) 
 }
 
 func Update(db dataservices.DataStore, s *portainer.Stack, f func(*Journal) error) error {
-	return db.Connection().UpdateTx(func(tx portainer.Transaction) error {
+	// Audit only the committed transition, including approvals that write
+	// directly through Update. Coalesced polls retain their old ID.
+	var transition *Event
+	err := db.Connection().UpdateTx(func(tx portainer.Transaction) error {
 		j, err := read(tx, s)
 		if err != nil {
 			return err
 		}
+		var oldID, oldStatus string
+		if len(j.Events) > 0 {
+			oldID, oldStatus = j.Events[0].ID, j.Events[0].Status
+		}
 		if err = f(&j); err != nil {
 			return err
 		}
+		if len(j.Events) > 0 && (oldID != j.Events[0].ID || oldStatus != j.Events[0].Status) {
+			transition = &j.Events[0]
+		}
 		return tx.UpdateObject(Bucket, key(s), &j)
 	})
+	if err == nil && transition != nil && transition.Status != "configured" && audit.EnabledFor("deployment") &&
+		!(transition.Trigger == "schedule" && transition.Status == "skipped") {
+		audit.Record(transition.operation(s))
+	}
+	return err
 }
 
 func Delete(db dataservices.DataStore, s *portainer.Stack) error {

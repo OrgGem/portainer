@@ -8,14 +8,15 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/deployments"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
-
-	"github.com/google/uuid"
 )
 
 // @id WebhookInvoke
@@ -45,12 +46,14 @@ func (handler *Handler) webhookInvoke(w http.ResponseWriter, r *http.Request) *h
 		return httperror.NewError(statusCode, "Unable to find the stack by webhook ID", err)
 	}
 
+	runs.StackTarget(r.Context(), stack)
+	trace.Enrich(r.Context(), func(e *audit.Event) { e.Actor = audit.Actor{Type: "webhook", Name: "Webhook"} })
 	push, err := readGitPush(r)
 	if err != nil {
 		return httperror.BadRequest("Cannot read webhook payload", err)
 	}
 	push.WebhookID = webhookID.String()
-	if err = deployments.RedeployFromWebhook(context.Background(), stack.ID, handler.StackDeployer, handler.DataStore, handler.GitService, handler.FileService, push); err != nil {
+	if err = deployments.RedeployFromWebhook(trace.WithOperation(context.Background(), trace.Snapshot(r.Context())), stack.ID, handler.StackDeployer, handler.DataStore, handler.GitService, handler.FileService, push); err != nil {
 		var StackAuthorMissingErr *deployments.StackAuthorMissingErr
 		if errors.Is(err, security.ErrStackDockerAccessDenied) {
 			if stack.DeploymentMode == runs.Automatic {

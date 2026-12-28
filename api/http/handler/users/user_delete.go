@@ -2,13 +2,15 @@ package users
 
 import (
 	"errors"
-	roleauth "github.com/portainer/portainer/pkg/authorization"
 	"net/http"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/internal/endpointutils"
+	roleauth "github.com/portainer/portainer/pkg/authorization"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
@@ -57,6 +59,7 @@ func (handler *Handler) userDelete(w http.ResponseWriter, r *http.Request) *http
 		return httperror.InternalServerError("Unable to find a user with the specified identifier inside the database", err)
 	}
 
+	trace.Enrich(r.Context(), func(e *audit.Event) { e.TargetName = user.Username })
 	if user.Role == portainer.AdministratorRole {
 		return handler.deleteAdminUser(w, user)
 	}

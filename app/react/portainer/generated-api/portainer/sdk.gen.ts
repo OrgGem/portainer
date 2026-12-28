@@ -507,6 +507,24 @@ import type {
   GetKubernetesVolumesInNamespaceData,
   GetKubernetesVolumesInNamespaceErrors,
   GetKubernetesVolumesInNamespaceResponses,
+  GetUseractivityAuditEventsByIdData,
+  GetUseractivityAuditEventsByIdErrors,
+  GetUseractivityAuditEventsByIdResponses,
+  GetUseractivityAuditEventsCsvData,
+  GetUseractivityAuditEventsCsvErrors,
+  GetUseractivityAuditEventsCsvResponses,
+  GetUseractivityAuditEventsData,
+  GetUseractivityAuditEventsErrors,
+  GetUseractivityAuditEventsResponses,
+  GetUseractivityAuditJobsByIdData,
+  GetUseractivityAuditJobsByIdErrors,
+  GetUseractivityAuditJobsByIdResponses,
+  GetUseractivityAuditSettingsData,
+  GetUseractivityAuditSettingsErrors,
+  GetUseractivityAuditSettingsResponses,
+  GetUseractivityAuditStatusData,
+  GetUseractivityAuditStatusErrors,
+  GetUseractivityAuditStatusResponses,
   GetWebhooksData,
   GetWebhooksErrors,
   GetWebhooksResponses,
@@ -708,12 +726,30 @@ import type {
   PostEndpointsByIdDockerV2BrowsePutData,
   PostEndpointsByIdDockerV2BrowsePutErrors,
   PostEndpointsByIdDockerV2BrowsePutResponses,
+  PostUseractivityAuditJobsByIdCancelData,
+  PostUseractivityAuditJobsByIdCancelErrors,
+  PostUseractivityAuditJobsByIdCancelResponses,
+  PostUseractivityAuditRetentionPreviewData,
+  PostUseractivityAuditRetentionPreviewErrors,
+  PostUseractivityAuditRetentionPreviewResponses,
+  PostUseractivityAuditVectorReplayData,
+  PostUseractivityAuditVectorReplayErrors,
+  PostUseractivityAuditVectorReplayPreviewData,
+  PostUseractivityAuditVectorReplayPreviewErrors,
+  PostUseractivityAuditVectorReplayPreviewResponses,
+  PostUseractivityAuditVectorReplayResponses,
+  PostUseractivityAuditVectorTestData,
+  PostUseractivityAuditVectorTestErrors,
+  PostUseractivityAuditVectorTestResponses,
   PostWebhooksByIdData,
   PostWebhooksByIdErrors,
   PostWebhooksByIdResponses,
   PostWebhooksData,
   PostWebhooksErrors,
   PostWebhooksResponses,
+  PutUseractivityAuditSettingsData,
+  PutUseractivityAuditSettingsErrors,
+  PutUseractivityAuditSettingsResponses,
   PutWebhooksByIdData,
   PutWebhooksByIdErrors,
   PutWebhooksByIdResponses,
@@ -1403,6 +1439,17 @@ import {
   zGetKubernetesVolumesInNamespacePath,
   zGetKubernetesVolumesInNamespaceQuery,
   zGetKubernetesVolumesInNamespaceResponse,
+  zGetUseractivityAuditEventsByIdPath,
+  zGetUseractivityAuditEventsByIdQuery,
+  zGetUseractivityAuditEventsByIdResponse,
+  zGetUseractivityAuditEventsCsvQuery,
+  zGetUseractivityAuditEventsCsvResponse,
+  zGetUseractivityAuditEventsQuery,
+  zGetUseractivityAuditEventsResponse,
+  zGetUseractivityAuditJobsByIdPath,
+  zGetUseractivityAuditJobsByIdResponse,
+  zGetUseractivityAuditSettingsResponse,
+  zGetUseractivityAuditStatusResponse,
   zGetWebhooksQuery,
   zGetWebhooksResponse,
   zGetWebsocketAttachQuery,
@@ -1560,9 +1607,21 @@ import {
   zPostEndpointsByIdDockerV2BrowsePutPath,
   zPostEndpointsByIdDockerV2BrowsePutQuery,
   zPostEndpointsByIdDockerV2BrowsePutResponse,
+  zPostUseractivityAuditJobsByIdCancelPath,
+  zPostUseractivityAuditJobsByIdCancelResponse,
+  zPostUseractivityAuditRetentionPreviewBody,
+  zPostUseractivityAuditRetentionPreviewResponse,
+  zPostUseractivityAuditVectorReplayBody,
+  zPostUseractivityAuditVectorReplayPreviewBody,
+  zPostUseractivityAuditVectorReplayPreviewResponse,
+  zPostUseractivityAuditVectorReplayResponse,
+  zPostUseractivityAuditVectorTestBody,
+  zPostUseractivityAuditVectorTestResponse,
   zPostWebhooksBody,
   zPostWebhooksByIdPath,
   zPostWebhooksResponse,
+  zPutUseractivityAuditSettingsBody,
+  zPutUseractivityAuditSettingsResponse,
   zPutWebhooksByIdBody,
   zPutWebhooksByIdPath,
   zPutWebhooksByIdResponse,
@@ -13523,6 +13582,418 @@ export const uploadTls = <ThrowOnError extends boolean = true>(
     ...options,
     headers: {
       'Content-Type': null,
+      ...options.headers,
+    },
+  });
+
+/**
+ * Query audit events
+ */
+export const getUseractivityAuditEvents = <ThrowOnError extends boolean = true>(
+  options?: Options<GetUseractivityAuditEventsData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditEventsResponses,
+  GetUseractivityAuditEventsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetUseractivityAuditEventsResponses,
+    GetUseractivityAuditEventsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zGetUseractivityAuditEventsQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditEventsResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/events',
+    ...options,
+  });
+
+/**
+ * Download filtered audit events
+ */
+export const getUseractivityAuditEventsCsv = <
+  ThrowOnError extends boolean = true,
+>(
+  options?: Options<GetUseractivityAuditEventsCsvData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditEventsCsvResponses,
+  GetUseractivityAuditEventsCsvErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetUseractivityAuditEventsCsvResponses,
+    GetUseractivityAuditEventsCsvErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: zGetUseractivityAuditEventsCsvQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'text',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditEventsCsvResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/events.csv',
+    ...options,
+  });
+
+/**
+ * Inspect a saved event
+ */
+export const getUseractivityAuditEventsById = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<GetUseractivityAuditEventsByIdData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditEventsByIdResponses,
+  GetUseractivityAuditEventsByIdErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetUseractivityAuditEventsByIdResponses,
+    GetUseractivityAuditEventsByIdErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zGetUseractivityAuditEventsByIdPath,
+          query: zGetUseractivityAuditEventsByIdQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditEventsByIdResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/events/{id}',
+    ...options,
+  });
+
+/**
+ * Read replay status
+ */
+export const getUseractivityAuditJobsById = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<GetUseractivityAuditJobsByIdData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditJobsByIdResponses,
+  GetUseractivityAuditJobsByIdErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    GetUseractivityAuditJobsByIdResponses,
+    GetUseractivityAuditJobsByIdErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zGetUseractivityAuditJobsByIdPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditJobsByIdResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/jobs/{id}',
+    ...options,
+  });
+
+/**
+ * Cancel replay
+ */
+export const postUseractivityAuditJobsByIdCancel = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostUseractivityAuditJobsByIdCancelData, ThrowOnError>
+): RequestResult<
+  PostUseractivityAuditJobsByIdCancelResponses,
+  PostUseractivityAuditJobsByIdCancelErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostUseractivityAuditJobsByIdCancelResponses,
+    PostUseractivityAuditJobsByIdCancelErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zPostUseractivityAuditJobsByIdCancelPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPostUseractivityAuditJobsByIdCancelResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/jobs/{id}/cancel',
+    ...options,
+  });
+
+/**
+ * Preview a retention change
+ */
+export const postUseractivityAuditRetentionPreview = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostUseractivityAuditRetentionPreviewData, ThrowOnError>
+): RequestResult<
+  PostUseractivityAuditRetentionPreviewResponses,
+  PostUseractivityAuditRetentionPreviewErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostUseractivityAuditRetentionPreviewResponses,
+    PostUseractivityAuditRetentionPreviewErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zPostUseractivityAuditRetentionPreviewBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPostUseractivityAuditRetentionPreviewResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/retention/preview',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read audit settings
+ */
+export const getUseractivityAuditSettings = <
+  ThrowOnError extends boolean = true,
+>(
+  options?: Options<GetUseractivityAuditSettingsData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditSettingsResponses,
+  GetUseractivityAuditSettingsErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetUseractivityAuditSettingsResponses,
+    GetUseractivityAuditSettingsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditSettingsResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/settings',
+    ...options,
+  });
+
+/**
+ * Update audit settings
+ */
+export const putUseractivityAuditSettings = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PutUseractivityAuditSettingsData, ThrowOnError>
+): RequestResult<
+  PutUseractivityAuditSettingsResponses,
+  PutUseractivityAuditSettingsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).put<
+    PutUseractivityAuditSettingsResponses,
+    PutUseractivityAuditSettingsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zPutUseractivityAuditSettingsBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPutUseractivityAuditSettingsResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/settings',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Read audit storage and forwarding health
+ */
+export const getUseractivityAuditStatus = <ThrowOnError extends boolean = true>(
+  options?: Options<GetUseractivityAuditStatusData, ThrowOnError>
+): RequestResult<
+  GetUseractivityAuditStatusResponses,
+  GetUseractivityAuditStatusErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    GetUseractivityAuditStatusResponses,
+    GetUseractivityAuditStatusErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zGetUseractivityAuditStatusResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/status',
+    ...options,
+  });
+
+/**
+ * Replay retained events
+ */
+export const postUseractivityAuditVectorReplay = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostUseractivityAuditVectorReplayData, ThrowOnError>
+): RequestResult<
+  PostUseractivityAuditVectorReplayResponses,
+  PostUseractivityAuditVectorReplayErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostUseractivityAuditVectorReplayResponses,
+    PostUseractivityAuditVectorReplayErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zPostUseractivityAuditVectorReplayBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPostUseractivityAuditVectorReplayResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/vector/replay',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Preview bounded replay
+ */
+export const postUseractivityAuditVectorReplayPreview = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostUseractivityAuditVectorReplayPreviewData, ThrowOnError>
+): RequestResult<
+  PostUseractivityAuditVectorReplayPreviewResponses,
+  PostUseractivityAuditVectorReplayPreviewErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostUseractivityAuditVectorReplayPreviewResponses,
+    PostUseractivityAuditVectorReplayPreviewErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zPostUseractivityAuditVectorReplayPreviewBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPostUseractivityAuditVectorReplayPreviewResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/vector/replay/preview',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Test a trusted Vector receiver
+ */
+export const postUseractivityAuditVectorTest = <
+  ThrowOnError extends boolean = true,
+>(
+  options: Options<PostUseractivityAuditVectorTestData, ThrowOnError>
+): RequestResult<
+  PostUseractivityAuditVectorTestResponses,
+  PostUseractivityAuditVectorTestErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    PostUseractivityAuditVectorTestResponses,
+    PostUseractivityAuditVectorTestErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zPostUseractivityAuditVectorTestBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zPostUseractivityAuditVectorTestResponse.parseAsync(data),
+    security: [{ name: 'Authorization', type: 'apiKey' }],
+    url: '/useractivity/audit/vector/test',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
       ...options.headers,
     },
   });

@@ -6,7 +6,11 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/containerd/errdefs"
+	"github.com/gorilla/websocket"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	httperrors "github.com/portainer/portainer/api/http/errors"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
@@ -15,9 +19,6 @@ import (
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/validate"
 	"github.com/rs/zerolog/log"
-
-	"github.com/containerd/errdefs"
-	"github.com/gorilla/websocket"
 )
 
 // @summary Attach a websocket
@@ -80,6 +81,11 @@ func (handler *Handler) websocketAttach(w http.ResponseWriter, r *http.Request) 
 		return httperror.Forbidden("Permission denied to access container", httperrors.ErrResourceAccessDenied)
 	}
 
+	trace.Enrich(r.Context(), func(e *audit.Event) {
+		e.EnvironmentID = int(endpoint.ID)
+		e.TargetID = containerID
+		e.ContainerID = containerID
+	})
 	query := r.URL.Query()
 	query.Set("id", containerID)
 	r.URL.RawQuery = query.Encode()

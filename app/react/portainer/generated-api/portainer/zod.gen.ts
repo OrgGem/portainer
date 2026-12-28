@@ -104,6 +104,115 @@ export const zAdaptiveWorkload = z.object({
   stack: z.string().optional(),
 });
 
+export const zAuditActor = z.object({
+  id: z.int().optional(),
+  name: z.string().optional(),
+  type: z.string().optional(),
+});
+
+export const zAuditChange = z.object({
+  after: z.string().optional(),
+  before: z.string().optional(),
+});
+
+export const zAuditDestination = z.object({
+  authentication: z.boolean().optional(),
+  categories: z.array(z.string()).optional(),
+  enabled: z.boolean().optional(),
+  environmentId: z.int().optional(),
+  hideIP: z.boolean().optional(),
+  id: z.string().optional(),
+  mode: z.string().optional(),
+  name: z.string().optional(),
+  profile: z.string().optional(),
+  url: z.string().optional(),
+});
+
+export const zAuditEvent = z.object({
+  action: z.string().optional(),
+  actor: zAuditActor.optional(),
+  approvedBy: zAuditActor.optional(),
+  category: z.string().optional(),
+  changes: z.record(z.string(), zAuditChange).optional(),
+  commit: z.string().optional(),
+  containerId: z.string().optional(),
+  correlationId: z.string().optional(),
+  durationMs: z.int().optional(),
+  environmentId: z.int().optional(),
+  executedAs: zAuditActor.optional(),
+  hostId: z.string().optional(),
+  id: z.string().optional(),
+  initiatedBy: zAuditActor.optional(),
+  method: z.string().optional(),
+  origin: z.string().optional(),
+  parentEventId: z.string().optional(),
+  rateLimited: z.boolean().optional(),
+  reasonCode: z.string().optional(),
+  recordedAt: z.int().optional(),
+  result: z.string().optional(),
+  revision: z.string().optional(),
+  runId: z.string().optional(),
+  schemaVersion: z.int().optional(),
+  stackId: z.int().optional(),
+  statusCode: z.int().optional(),
+  suppressedRateLimited: z.int().optional(),
+  targetId: z.string().optional(),
+  targetName: z.string().optional(),
+  targetType: z.string().optional(),
+  timestamp: z.int().optional(),
+  truncated: z.boolean().optional(),
+});
+
+export const zAuditPreview = z.object({
+  bytes: z.int().optional(),
+  count: z.int().optional(),
+  files: z.int().optional(),
+  token: z.string().optional(),
+  unknown: z.boolean().optional(),
+  unsent: z.int().optional(),
+});
+
+export const zAuditReplayJob = z.object({
+  destinationId: z.string().optional(),
+  error: z.string().optional(),
+  from: z.int().optional(),
+  id: z.string().optional(),
+  sent: z.int().optional(),
+  state: z.string().optional(),
+  to: z.int().optional(),
+});
+
+export const zAuditSettings = z.object({
+  activityDays: z.int().optional(),
+  authenticationDays: z.int().optional(),
+  categories: z.array(z.string()).optional(),
+  destinations: z.array(zAuditDestination).optional(),
+  enabled: z.boolean().optional(),
+  minFreeMiB: z.int().optional(),
+  quotaMiB: z.int().optional(),
+  startedAt: z.int().optional(),
+  version: z.int().optional(),
+});
+
+export const zAuditVectorStatus = z.object({
+  activityLag: z.int().optional(),
+  authenticationPending: z.boolean().optional(),
+  gap: z.boolean().optional(),
+  id: z.string().optional(),
+  job: zAuditReplayJob.optional(),
+  lastAck: z.int().optional(),
+  lastError: z.string().optional(),
+  paused: z.boolean().optional(),
+  rejected: z.int().optional(),
+  retryAt: z.int().optional(),
+  sent: z.int().optional(),
+  state: z.string().optional(),
+});
+
+export const zAuditVectorTest = z.object({
+  state: z.string().optional(),
+});
+
 export const zAuthAuthenticatePayload = z.object({
   Password: z.string(),
   Username: z.string(),
@@ -115,6 +224,20 @@ export const zAuthAuthenticateResponse = z.object({
 
 export const zAuthOauthPayload = z.object({
   Code: z.string().optional(),
+});
+
+export const zAuthlogSourceStatus = z.object({
+  available: z.boolean().optional(),
+  message: z.string().optional(),
+  partial: z.boolean().optional(),
+});
+
+export const zAuditPage = z.object({
+  items: z.array(zAuditEvent).optional(),
+  nextCursor: z.string().optional(),
+  partial: z.boolean().optional(),
+  snapshot: z.string().optional(),
+  sourceStatus: zAuthlogSourceStatus.optional(),
 });
 
 export const zAuthorizationRoleFeature = z.object({
@@ -1889,6 +2012,12 @@ export const zCustomtemplatesCustomTemplateUpdatePayload = z.object({
   Variables: z.array(zPortainerCustomTemplateVariableDefinition).optional(),
 });
 
+export const zPortainerDeploymentIdentity = z.object({
+  Binding: z.string().optional(),
+  DaemonID: z.string().optional(),
+  UserID: z.int().optional(),
+});
+
 export const zPortainerDeploymentPolicy = z.object({
   CooldownSeconds: z.int().gte(0).lte(3600).optional(),
   Enabled: z.boolean().optional(),
@@ -2950,6 +3079,9 @@ export const zPortainerStack = z.object({
   CreatedBy: z.string().optional(),
   CreationDate: z.int().optional(),
   CurrentDeploymentInfo: zPortainerStackDeploymentInfo.optional(),
+  DeploymentIdentity: zPortainerDeploymentIdentity.optional(),
+  DeploymentMode: z.string().optional(),
+  DeploymentRevision: z.int().optional(),
   DeploymentStartStatus: zPortainerStackStatus.optional(),
   DeploymentStatus: z.array(zPortainerStackDeploymentStatus).optional(),
   EndpointId: z.int().optional(),
@@ -4341,6 +4473,9 @@ export const zStacksStackResponse = z.object({
   CreatedBy: z.string().optional(),
   CreationDate: z.int().optional(),
   CurrentDeploymentInfo: zPortainerStackDeploymentInfo.optional(),
+  DeploymentIdentity: zPortainerDeploymentIdentity.optional(),
+  DeploymentMode: z.string().optional(),
+  DeploymentRevision: z.int().optional(),
   DeploymentStartStatus: zPortainerStackStatus.optional(),
   DeploymentStatus: z.array(zPortainerStackDeploymentStatus).optional(),
   EndpointId: z.int().optional(),
@@ -4642,6 +4777,41 @@ export const zReleaseRelease = z.object({
   namespace: z.string().optional(),
   stackID: z.int().optional(),
   values: zReleaseValues.optional(),
+  version: z.int().optional(),
+});
+
+export const zUseractivityAuditStatus = z.object({
+  buffered: z.int().optional(),
+  count: z.int().optional(),
+  destinations: z.array(zAuditVectorStatus).optional(),
+  dropped: z.int().optional(),
+  freeBytes: z.int().optional(),
+  lastWrite: z.int().optional(),
+  message: z.string().optional(),
+  oldest: z.int().optional(),
+  partial: z.boolean().optional(),
+  recording: z.boolean().optional(),
+  startedAt: z.int().optional(),
+  usedBytes: z.int().optional(),
+});
+
+export const zUseractivityReplayRequest = z.object({
+  from: z.int().optional(),
+  id: z.string().optional(),
+  to: z.int().optional(),
+  token: z.string().optional(),
+});
+
+export const zUseractivityUpdatePayload = z.object({
+  activityDays: z.int().optional(),
+  authenticationDays: z.int().optional(),
+  categories: z.array(z.string()).optional(),
+  destinations: z.array(zAuditDestination).optional(),
+  enabled: z.boolean().optional(),
+  minFreeMiB: z.int().optional(),
+  previewToken: z.string().optional(),
+  quotaMiB: z.int().optional(),
+  startedAt: z.int().optional(),
   version: z.int().optional(),
 });
 
@@ -6666,6 +6836,8 @@ export const zWorkflowsWorkflow = z.object({
   status: zWorkflowsWorkflowStatusObject,
 });
 
+export const zUseractivityReplayRequest2 = zUseractivityReplayRequest;
+
 export const zKubernetesK8sDeploymentWriteRequest2 =
   zKubernetesK8sDeploymentWriteRequest;
 
@@ -6679,6 +6851,8 @@ export const zRolesChange2 = zRolesChange;
 export const zKubernetesK8sIngressControllerArray = z.array(
   zKubernetesK8sIngressController
 );
+
+export const zUseractivityUpdatePayload2 = zUseractivityUpdatePayload;
 
 export const zEndpointsEndpointDeleteBatchPayload2 =
   zEndpointsEndpointDeleteBatchPayload;
@@ -10486,6 +10660,155 @@ export const zUploadTlsPath = z.object({
  * Success
  */
 export const zUploadTlsResponse = z.void();
+
+export const zGetUseractivityAuditEventsQuery = z.object({
+  source: z.enum(['activity', 'authentication']).optional(),
+  from: z.int().optional(),
+  to: z.int().optional(),
+  environmentId: z.int().optional(),
+  stackId: z.int().optional(),
+  actorId: z.int().optional(),
+  q: z.string().optional(),
+  actor: z.string().optional(),
+  actorType: z.string().optional(),
+  containerId: z.string().optional(),
+  category: z.string().optional(),
+  action: z.string().optional(),
+  result: z.string().optional(),
+  correlationId: z.string().optional(),
+  origin: z.string().optional(),
+  method: z.string().optional(),
+  snapshot: z.string().optional(),
+  limit: z.int().optional(),
+  cursor: z.string().optional(),
+});
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditEventsResponse = zAuditPage;
+
+export const zGetUseractivityAuditEventsCsvQuery = z.object({
+  source: z.enum(['activity', 'authentication']).optional(),
+  from: z.int().optional(),
+  to: z.int().optional(),
+  environmentId: z.int().optional(),
+  stackId: z.int().optional(),
+  actorId: z.int().optional(),
+  q: z.string().optional(),
+  actor: z.string().optional(),
+  actorType: z.string().optional(),
+  containerId: z.string().optional(),
+  category: z.string().optional(),
+  action: z.string().optional(),
+  result: z.string().optional(),
+  correlationId: z.string().optional(),
+  origin: z.string().optional(),
+  method: z.string().optional(),
+  snapshot: z.string().optional(),
+});
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditEventsCsvResponse = z.string();
+
+export const zGetUseractivityAuditEventsByIdPath = z.object({
+  id: z.string(),
+});
+
+export const zGetUseractivityAuditEventsByIdQuery = z.object({
+  source: z.enum(['activity', 'authentication']).optional(),
+});
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditEventsByIdResponse = zAuditEvent;
+
+export const zGetUseractivityAuditJobsByIdPath = z.object({
+  id: z.string(),
+});
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditJobsByIdResponse = zAuditReplayJob;
+
+export const zPostUseractivityAuditJobsByIdCancelPath = z.object({
+  id: z.string(),
+});
+
+/**
+ * OK
+ */
+export const zPostUseractivityAuditJobsByIdCancelResponse = z.record(
+  z.string(),
+  z.unknown()
+);
+
+/**
+ * Audit request
+ */
+export const zPostUseractivityAuditRetentionPreviewBody =
+  zUseractivityUpdatePayload2;
+
+/**
+ * OK
+ */
+export const zPostUseractivityAuditRetentionPreviewResponse = zAuditPreview;
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditSettingsResponse = zAuditSettings;
+
+/**
+ * Audit request
+ */
+export const zPutUseractivityAuditSettingsBody = zUseractivityUpdatePayload2;
+
+/**
+ * OK
+ */
+export const zPutUseractivityAuditSettingsResponse = zAuditSettings;
+
+/**
+ * OK
+ */
+export const zGetUseractivityAuditStatusResponse = zUseractivityAuditStatus;
+
+/**
+ * Audit request
+ */
+export const zPostUseractivityAuditVectorReplayBody =
+  zUseractivityReplayRequest2;
+
+/**
+ * OK
+ */
+export const zPostUseractivityAuditVectorReplayResponse = zAuditReplayJob;
+
+/**
+ * Audit request
+ */
+export const zPostUseractivityAuditVectorReplayPreviewBody =
+  zUseractivityReplayRequest2;
+
+/**
+ * OK
+ */
+export const zPostUseractivityAuditVectorReplayPreviewResponse = zAuditPreview;
+
+/**
+ * Audit request
+ */
+export const zPostUseractivityAuditVectorTestBody = zAuditDestination;
+
+/**
+ * OK
+ */
+export const zPostUseractivityAuditVectorTestResponse = zAuditVectorTest;
 
 export const zUserListQuery = z.object({
   environmentId: z.int().optional(),

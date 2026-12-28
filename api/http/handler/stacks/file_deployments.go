@@ -10,6 +10,8 @@ import (
 	"time"
 
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/gitops/runs"
 	"github.com/portainer/portainer/api/http/security"
@@ -111,7 +113,8 @@ func (h *Handler) redeployFileStack(w http.ResponseWriter, r *http.Request) *htt
 	if err := h.DataStore.Stack().Update(s.ID, s); err != nil {
 		return httperror.InternalServerError("Cannot mark deployment in progress", err)
 	}
-	event := h.queueFileDeployment(s, verifiedRedeployment{config, func(ctx context.Context) error {
+	runs.StackTarget(r.Context(), s)
+	event := h.queueFileDeployment(r.Context(), s, verifiedRedeployment{config, func(ctx context.Context) error {
 		if current, err := h.standaloneHost(ctx, ep); err != nil || current != host {
 			return errors.New("Docker host changed or became unavailable. Check running services")
 		}
@@ -132,9 +135,13 @@ func (v verifiedRedeployment) Deploy(ctx context.Context) error {
 	return v.verify(ctx)
 }
 
-func (h *Handler) queueFileDeployment(stack *portainer.Stack, config deployments.StackDeploymentConfiger, postDeploy postDeployFunc, trigger string) runs.Event {
+func (h *Handler) queueFileDeployment(ctx context.Context, stack *portainer.Stack, config deployments.StackDeploymentConfiger, postDeploy postDeployFunc, trigger string) runs.Event {
 	s := *stack
-	event := runs.New(trigger, s.UpdatedBy)
+	event := runs.NewOperation(ctx, trigger, s.UpdatedBy)
+	trace.Enrich(ctx, func(e *audit.Event) { e.Result = "accepted"; e.RunID = event.ID })
+	if trigger == "redeploy" {
+		trace.Handled(ctx)
+	}
 	runs.Record(h.DataStore, &s, event, "running", "Applying Compose configuration")
 	deployUnlock, ok := h.tryLockStackDeploy(s.ID)
 	go func() {
@@ -143,7 +150,7 @@ func (h *Handler) queueFileDeployment(stack *portainer.Stack, config deployments
 			mu.Lock()
 			deployUnlock = mu.Unlock
 		}
-		err := stackDeploy(h.DataStore, s.ID, config, postDeploy)
+		err := stackDeployContext(event.DeploymentContext(context.Background(), &s), h.DataStore, s.ID, config, postDeploy)
 		unlock := runs.Lock(s.ID)
 		if err != nil {
 			runs.Record(h.DataStore, &s, event, "failed", "Deployment failed. Check running services.")

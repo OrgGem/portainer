@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/pkg/errors"
 	portainer "github.com/portainer/portainer/api"
+	"github.com/portainer/portainer/api/audit/trace"
 	"github.com/portainer/portainer/api/dataservices"
 	"github.com/portainer/portainer/api/dataservices/source"
 	"github.com/portainer/portainer/api/git"
@@ -22,8 +24,6 @@ import (
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
 	"github.com/portainer/portainer/pkg/libhttp/response"
-
-	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 )
 
@@ -158,9 +158,11 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 		return httperror.Forbidden(errMsg, errors.New(errMsg))
 	}
 
-	event := runs.New("manual", securityContext.User.Username)
+	runs.StackTarget(r.Context(), stack)
+	event := runs.NewOperation(r.Context(), "manual", securityContext.User.Username)
 	event.SourceID, event.Ref = sourceID, gitConfig.ReferenceName
 	if stack.GitApprovalRequired {
+		trace.Handled(r.Context())
 		runs.Record(handler.DataStore, stack, event, "blocked", "Approval required")
 		return httperror.Conflict("Review changes in Deployments before deploying", nil)
 	}
@@ -223,6 +225,9 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 			status := "failed"
 			if failure == "Git fetch failed" {
 				status = "fetch failed"
+			}
+			if stack.Type == portainer.DockerComposeStack {
+				trace.Handled(r.Context())
 			}
 			runs.Record(handler.DataStore, stack, event, status, failure)
 		}
@@ -353,7 +358,10 @@ func (handler *Handler) stackGitRedeploy(w http.ResponseWriter, r *http.Request)
 	if deploymentConfig != nil {
 		handedOff = true
 		runs.Record(handler.DataStore, stack, event, "running", "Deploying Compose")
-		go stackDeploy(handler.DataStore, stack.ID, deploymentConfig, postDeploy)
+		if stack.Type == portainer.DockerComposeStack {
+			trace.Handled(r.Context())
+		}
+		go stackDeployContext(event.DeploymentContext(context.Background(), stack), handler.DataStore, stack.ID, deploymentConfig, postDeploy)
 	}
 
 	return handler.writeRoleStackResponse(w, r, stack, nil)
