@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/portainer/portainer/api/filesystem"
+
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/stretchr/testify/require"
 )
 
@@ -52,7 +54,7 @@ func TestInstallCheckout(t *testing.T) {
 		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
 		require.NoError(t, err)
 
-		_, err = InstallCheckout(project, checkout, backup)
+		_, err = InstallCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 
 		requireFile(t, project, "compose.yaml", "new")
@@ -70,7 +72,7 @@ func TestInstallCheckout(t *testing.T) {
 
 	t.Run("restore returns every local file", func(t *testing.T) {
 		project, checkout, backup := swapDirs(t, old, next)
-		restore, err := InstallCheckout(project, checkout, backup)
+		restore, err := InstallCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 		// Containers of the failed deployment wrote to old and new directories.
 		writeTree(t, project, map[string]string{"data/db/001": "more", "added/runtime": "state", "fresh/state": "state"})
@@ -94,7 +96,7 @@ func TestInstallCheckout(t *testing.T) {
 			map[string]string{"compose.yaml": "old", "a/keep": "kept", "data/db": "rows"},
 			map[string]string{"compose.yaml": "new", "data": "file"})
 
-		_, err := InstallCheckout(project, checkout, backup)
+		_, err := InstallCheckout(project, checkout, backup, nil)
 		require.ErrorIs(t, err, ErrKeepFiles)
 		require.NotErrorIs(t, err, ErrCheckoutRecovery)
 
@@ -113,7 +115,7 @@ func TestInstallCheckout(t *testing.T) {
 		require.NoError(t, os.Symlink("/etc/passwd", filesystem.JoinPaths(project, "stack.env")))
 		require.NoError(t, os.Symlink("compose.yaml", filesystem.JoinPaths(project, "link")))
 
-		_, err := InstallCheckout(project, checkout, backup)
+		_, err := InstallCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 
 		for _, name := range []string{".env", "stack.env"} {
@@ -124,4 +126,201 @@ func TestInstallCheckout(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "compose.yaml", target)
 	})
+}
+
+// deletedByGit describes files as git.RemovedFiles does.
+func deletedByGit(files map[string]string) map[string]plumbing.Hash {
+	removed := map[string]plumbing.Hash{}
+	for name, content := range files {
+		removed[name] = plumbing.ComputeHash(plumbing.BlobObject, []byte(content))
+	}
+	return removed
+}
+
+func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
+	old := map[string]string{
+		"compose.yaml":     "old",
+		"src/main.go":      "main",
+		"src/old.go":       "renamed away",
+		"src/edited.go":    "changed on the host",
+		"hooks/run.sh":     "hook",
+		"data/.gitkeep":    "",
+		"data/db/000":      "rows",
+		"tools/a/b/gone":   "gone",
+		"module/part/file": "part",
+	}
+	next := map[string]string{"compose.yaml": "new", "src/main.go": "main", "src/new.go": "renamed", "module": "now a file"}
+	removed := deletedByGit(map[string]string{
+		"src/old.go":       "renamed away",
+		"src/edited.go":    "as committed",
+		"hooks/run.sh":     "hook",
+		"data/.gitkeep":    "",
+		"tools/a/b/gone":   "gone",
+		"module/part/file": "part",
+		"never/there":      "x",
+	})
+
+	t.Run("after a deployment", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, old, next)
+		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
+		require.NoError(t, err)
+
+		_, err = InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+
+		requireFile(t, project, "src/new.go", "renamed")
+		requireFile(t, project, "module", "now a file")
+		requireFile(t, project, "data/db/000", "rows")
+		// Not what Git wrote any more, so it is no longer Git's to delete.
+		requireFile(t, project, "src/edited.go", "changed on the host")
+		for _, name := range []string{"src/old.go", "hooks/run.sh", "data/.gitkeep", "tools/a/b/gone"} {
+			require.NoFileExists(t, filesystem.JoinPaths(project, name))
+		}
+		kept, err := os.Stat(filesystem.JoinPaths(project, "data"))
+		require.NoError(t, err)
+		require.True(t, os.SameFile(mounted, kept))
+	})
+
+	t.Run("after a failed deployment", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, old, next)
+		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
+		require.NoError(t, err)
+		restore, err := InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+
+		require.NoError(t, restore())
+
+		for name, content := range old {
+			requireFile(t, project, name, content)
+		}
+		require.NoFileExists(t, filesystem.JoinPaths(project, "src/new.go"))
+		kept, err := os.Stat(filesystem.JoinPaths(project, "data"))
+		require.NoError(t, err)
+		require.True(t, os.SameFile(mounted, kept))
+	})
+
+	t.Run("a linked directory is not followed", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on Windows")
+		}
+		outside := t.TempDir()
+		writeTree(t, outside, map[string]string{"run.sh": "hook"})
+		project, checkout, backup := swapDirs(t, map[string]string{"compose.yaml": "old"}, next)
+		require.NoError(t, os.Symlink(outside, filesystem.JoinPaths(project, "hooks")))
+
+		_, err := InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+		requireFile(t, outside, "run.sh", "hook")
+	})
+
+	t.Run("after a deployment that filled the removed paths", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, old, next)
+		restore, err := InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+		// Docker creates a directory where compose mounts a missing file, and a
+		// container may write a file of its own.
+		require.NoError(t, os.MkdirAll(filesystem.JoinPaths(project, "hooks/run.sh"), 0o700))
+		writeTree(t, project, map[string]string{"src/old.go": "written by the new version", "data/db/001": "more"})
+
+		require.NoError(t, restore())
+
+		requireFile(t, project, "compose.yaml", "old")
+		requireFile(t, project, "hooks/run.sh", "hook")
+		requireFile(t, project, "src/old.go", "written by the new version")
+		requireFile(t, project, "data/db/000", "rows")
+		requireFile(t, project, "data/db/001", "more")
+		require.NoDirExists(t, backup)
+	})
+
+	t.Run("a mounted directory keeps its mode when Git drops its only file", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, map[string]string{"compose.yaml": "old", "uploads/.gitkeep": ""}, map[string]string{"compose.yaml": "new"})
+		uploads := filesystem.JoinPaths(project, "uploads")
+		require.NoError(t, os.Chmod(uploads, 0o777))
+		before, err := os.Stat(uploads)
+		require.NoError(t, err)
+		kept := func() {
+			t.Helper()
+			after, err := os.Stat(uploads)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(before, after))
+			require.Equal(t, before.Mode(), after.Mode())
+		}
+
+		restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"uploads/.gitkeep": ""}))
+		require.NoError(t, err)
+		kept()
+		require.NoFileExists(t, filesystem.JoinPaths(uploads, ".gitkeep"))
+		require.NoError(t, restore())
+		kept()
+		requireFile(t, project, "uploads/.gitkeep", "")
+	})
+
+	t.Run("a file that Git turned into a directory", func(t *testing.T) {
+		for _, written := range []bool{false, true} {
+			project, checkout, backup := swapDirs(t, map[string]string{"conf": "old file"}, map[string]string{"conf/app": "new"})
+			restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"conf": "old file"}))
+			require.NoError(t, err)
+			requireFile(t, project, "conf/app", "new")
+			if written {
+				writeTree(t, project, map[string]string{"conf/runtime": "state"})
+			}
+
+			require.NoError(t, restore())
+			if written {
+				// What the failed deployment wrote is worth more than a file Git has.
+				requireFile(t, project, "conf/runtime", "state")
+			} else {
+				requireFile(t, project, "conf", "old file")
+			}
+		}
+	})
+
+	t.Run("a directory that Git turned into a file", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, map[string]string{"a/b/c": "old"}, map[string]string{"a": "new"})
+		restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"a/b/c": "old"}))
+		require.NoError(t, err)
+		requireFile(t, project, "a", "new")
+
+		require.NoError(t, restore())
+		requireFile(t, project, "a/b/c", "old")
+	})
+
+	t.Run("a restore that cannot finish leaves the previous folder whole", func(t *testing.T) {
+		project, checkout, backup := swapDirs(t, old, next)
+		restore, err := InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+		// The checkout cannot go back to where it was, so the swap fails.
+		writeTree(t, checkout, map[string]string{"in-the-way": ""})
+
+		require.ErrorIs(t, restore(), ErrCheckoutRecovery)
+		requireFile(t, backup, "src/old.go", "renamed away")
+		requireFile(t, backup, "hooks/run.sh", "hook")
+		requireFile(t, backup, "data/db/000", "rows")
+	})
+
+	t.Run("a link inside bind mount data stays", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("symlinks need privileges on Windows")
+		}
+		project, checkout, backup := swapDirs(t, map[string]string{"compose.yaml": "old", "data/shared/.env": "A=1"}, next)
+		require.NoError(t, os.MkdirAll(filesystem.JoinPaths(project, "data/app"), 0o700))
+		require.NoError(t, os.Symlink("../shared/.env", filesystem.JoinPaths(project, "data/app/.env")))
+
+		_, err := InstallCheckout(project, checkout, backup, removed)
+		require.NoError(t, err)
+		requireFile(t, project, "data/app/.env", "A=1")
+	})
+}
+
+func TestRemoveDeletedFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, map[string]string{"compose.yaml": "new", "hooks/run.sh": "hook", "conf/edited": "mine", "conf/local": "mine"})
+
+	require.NoError(t, RemoveDeletedFiles(dir, deletedByGit(map[string]string{"hooks/run.sh": "hook", "conf/edited": "theirs", "gone": "x"})))
+
+	require.NoFileExists(t, filesystem.JoinPaths(dir, "hooks/run.sh"))
+	require.DirExists(t, filesystem.JoinPaths(dir, "hooks"))
+	requireFile(t, dir, "compose.yaml", "new")
+	requireFile(t, dir, "conf/edited", "mine")
+	requireFile(t, dir, "conf/local", "mine")
 }

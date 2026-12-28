@@ -39,7 +39,8 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	projectPath := filepath.Clean(s.ProjectPath)
 	backup := projectPath + ".previous-" + event.ID
 	reason := "Unable to install approved checkout"
-	restore, err := deployments.InstallCheckout(projectPath, dir, backup)
+	removed, note := deployments.RemovedSince(context.Background(), t.cfg, t.cfg.ConfigHash, event.Commit)
+	restore, err := deployments.InstallCheckout(projectPath, dir, backup, removed)
 	if errors.Is(err, deployments.ErrKeepFiles) {
 		reason = "Cannot keep the local files of the stack folder. Nothing was deployed."
 	}
@@ -99,6 +100,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		runs.Record(h.DataStore, s, event, "failed", reason)
 		return httperror.InternalServerError("Unable to record deployment. Check running state.", err)
 	}
+	reason += note
 	if err = os.RemoveAll(backup); err != nil {
 		reason += " Previous checkout retained."
 	}
