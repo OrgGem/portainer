@@ -238,7 +238,14 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 	if err != nil {
 		reason := "Compose deployment failed. Check the running services."
 		status := "failed"
-		if errors.Is(err, errIdentityDenied) {
+		if errors.Is(err, ErrCheckoutRecovery) {
+			reason = "Checkout recovery required. Inspect the previous directory before retrying."
+			stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
+		} else if errors.Is(err, ErrKeepFiles) {
+			// Nothing was deployed.
+			reason = "Cannot keep the local files of the stack folder. Nothing was deployed."
+			stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
+		} else if errors.Is(err, errIdentityDenied) {
 			// Pull completed but Compose Up never started.
 			reason, status = revoked, "blocked"
 			*s = original
@@ -280,17 +287,12 @@ func installAutomatic(project, checkout string, deploy func() error) error {
 	// Keep the backup outside the disposable staging directory so failed
 	// recovery never deletes the previous checkout.
 	backup := project + "-previous-" + filepath.Base(filepath.Dir(checkout))
-	if err := os.Rename(project, backup); err != nil {
+	restore, err := InstallCheckout(project, checkout, backup)
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(checkout, project); err != nil {
-		return errors.Join(err, os.Rename(backup, project))
-	}
 	if err := deploy(); err != nil {
-		if moveErr := os.Rename(project, checkout); moveErr != nil {
-			return errors.Join(err, moveErr)
-		}
-		return errors.Join(err, os.Rename(backup, project))
+		return errors.Join(err, restore())
 	}
 	_ = os.RemoveAll(backup)
 	return nil

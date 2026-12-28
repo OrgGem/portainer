@@ -38,42 +38,33 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	runs.Record(h.DataStore, s, event, "running", "Applying approved checkout")
 	projectPath := filepath.Clean(s.ProjectPath)
 	backup := projectPath + ".previous-" + event.ID
-	moved := false
-	installed := false
 	reason := "Unable to install approved checkout"
-	if err = os.Rename(projectPath, backup); err == nil {
-		moved = true
-		if err = os.Rename(dir, projectPath); err == nil {
-			installed = true
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-			defer cancel()
-			review := &libstack.BuildReview{Sources: make(map[string]libstack.BuildSource)}
-			for _, svc := range services {
-				if svc.Build != nil {
-					review.Sources[svc.Name] = *svc.Build
-				}
+	restore, err := deployments.InstallCheckout(projectPath, dir, backup)
+	if errors.Is(err, deployments.ErrKeepFiles) {
+		reason = "Cannot keep the local files of the stack folder. Nothing was deployed."
+	}
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+		defer cancel()
+		review := &libstack.BuildReview{Sources: make(map[string]libstack.BuildSource)}
+		for _, svc := range services {
+			if svc.Build != nil {
+				review.Sources[svc.Name] = *svc.Build
 			}
-			ctx = event.DeploymentContext(ctx, s)
-			ctx = libstack.WithBuildReview(ctx, review)
-			reason = "Compose deployment failed. Check running services before retrying."
-			if len(review.Sources) > 0 {
-				reason = "Compose build or deployment failed. Check the Dockerfile, build policy and running services before retrying."
-			}
-			if err = config.Deploy(ctx); err == nil {
-				reason, err = h.waitReviewed(ctx, t, services, review.ImageIDs)
-			}
+		}
+		ctx = event.DeploymentContext(ctx, s)
+		ctx = libstack.WithBuildReview(ctx, review)
+		reason = "Compose deployment failed. Check running services before retrying."
+		if len(review.Sources) > 0 {
+			reason = "Compose build or deployment failed. Check the Dockerfile, build policy and running services before retrying."
+		}
+		if err = config.Deploy(ctx); err == nil {
+			reason, err = h.waitReviewed(ctx, t, services, review.ImageIDs)
 		}
 	}
 	if err != nil {
-		if moved {
-			if installed {
-				err = os.Rename(projectPath, dir)
-			} else {
-				err = nil
-			}
-			if err != nil || os.Rename(backup, projectPath) != nil {
-				reason = "Checkout recovery required. Inspect the previous directory before retrying."
-			}
+		if errors.Is(err, deployments.ErrCheckoutRecovery) || (restore != nil && restore() != nil) {
+			reason = "Checkout recovery required. Inspect the previous directory before retrying."
 		}
 		stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
 		runs.Record(h.DataStore, s, event, "failed", reason)
