@@ -14,6 +14,7 @@ export const usersModule = angular
     'effectiveAccessViewer',
     r2a(withUIRouter(withReactQuery(withCurrentUser(EffectiveAccessViewer))), [
       'userId',
+      'environmentIds',
     ])
   )
   .component(
