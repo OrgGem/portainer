@@ -45,6 +45,19 @@ describe('formatLogs', () => {
   });
 
   it.each([
+    ['numeric level', '{"level":30,"msg":"ready"}', '30'],
+    ['object level', '{"level":{"n":1},"message":"ready"}', '{"n":1}'],
+    ['object time', '{"time":{"s":1},"message":"ready"}', '{"s":1}'],
+    ['plain stack trace', '{"stack_trace":["at main"],"message":"ready"}', ''],
+  ])('writes a JSON %s as text', (_, raw, expected) => {
+    const lines = formatLogs(raw);
+    const texts = lines.flatMap((line) => line.spans.map((span) => span.text));
+
+    texts.forEach((text) => expect(typeof text).toBe('string'));
+    expect(lines[0].line).toContain(expected);
+  });
+
+  it.each([
     ['JSON', '{"level":"info","message":"done","a":1,"b":"two","c":3}'],
     ['zerolog', '2022/02/01 04:30AM INF x/y/z.go:12 > done | a=1 b=two c=3'],
   ])('writes each field of a %s line once', (_, raw) => {

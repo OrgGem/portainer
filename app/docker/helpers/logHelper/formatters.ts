@@ -5,6 +5,12 @@ import { Span, Level, Colors, JSONStackTrace, FormattedLine } from './types';
 
 const spaceSpan: Span = { text: ' ' };
 
+// A log field can hold any JSON value, such as the numeric levels of pino and
+// bunyan, but a span is searched and rendered as text.
+function toText(value: unknown): string {
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
+}
+
 function logLevelToSpan(level: Level): Span {
   switch (level) {
     case 'debug':
@@ -36,7 +42,7 @@ function logLevelToSpan(level: Level): Span {
         fontWeight: 'bold',
       };
     default:
-      return { text: level };
+      return { text: toText(level) };
   }
 }
 
@@ -56,7 +62,7 @@ export function formatTime(
       const timestampInMilliseconds = time > 253402214400 ? time : time * 1000;
       date = format(new Date(timestampInMilliseconds), 'Y/MM/dd hh:mmaa');
     } else {
-      date = time;
+      date = toText(time);
     }
     spans.push({ fgColor: Colors.Grey, text: date }, spaceSpan);
     nl += `${date} `;
@@ -152,7 +158,7 @@ export function formatStackTrace(
         spaceSpan,
         spaceSpan,
         { text: 'at ', fgColor: Colors.Grey },
-        { text: func, fgColor: Colors.Red },
+        { text: toText(func), fgColor: Colors.Red },
         { text: `(${source}:${lineNumber})`, fgColor: Colors.Grey },
       ];
       lines.push({ line, spans });

@@ -104,3 +104,30 @@ it('shows why a search failed', async () => {
   );
   expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible();
 });
+
+it('searches a log with numeric levels', async () => {
+  server.use(
+    http.get('/api/docker/1/containers/abc/logs', () =>
+      HttpResponse.json({
+        lines: [line(1, '{"level":30,"msg":"hello"}', true)],
+        matches: 1,
+        found: 1,
+        scanned: 1,
+        more: false,
+        partial: false,
+      })
+    )
+  );
+  const Component = withTestQueryProvider(ContainerLogs);
+  render(<Component environmentId={1} containerId="abc" containerName="web" />);
+  const user = userEvent.setup();
+
+  await user.type(screen.getByLabelText('Keyword'), 'hello');
+  await user.click(screen.getByRole('button', { name: 'Search' }));
+
+  await waitFor(() =>
+    expect(screen.getByTestId('container-log-output')).toContainHTML(
+      '<mark>hello</mark>'
+    )
+  );
+});
