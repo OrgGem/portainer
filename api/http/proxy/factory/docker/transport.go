@@ -931,6 +931,13 @@ func (transport *Transport) canAccessResource(request *http.Request, nodeName st
 		if access == nil || access.Domain == nil || access.CustomRole == nil || (a != nil && access.Decision.Revision != a.access.Decision.Revision) {
 			return false, nil
 		}
+		// A role grants capabilities; it does not lift the environment's own
+		// protection of volume contents.
+		if volumeBrowseRestrictionCheck {
+			if allowed, err := transport.volumeBrowserAllowed(); err != nil || !allowed {
+				return false, err
+			}
+		}
 		if a == nil {
 			path := strings.TrimPrefix(request.URL.Path, "/api")
 			if path != "/websocket/attach" && path != "/websocket/exec" {
@@ -948,13 +955,8 @@ func (transport *Transport) canAccessResource(request *http.Request, nodeName st
 	}
 
 	if volumeBrowseRestrictionCheck {
-		securitySettings, err := transport.fetchEndpointSecuritySettings()
-		if err != nil {
+		if allowed, err := transport.volumeBrowserAllowed(); err != nil || !allowed {
 			return false, err
-		}
-
-		if !securitySettings.AllowVolumeBrowserForRegularUsers {
-			return false, nil
 		}
 	}
 
@@ -1369,6 +1371,16 @@ func (transport *Transport) standaloneAccess(r *http.Request) (*roleauth.Standal
 		return nil, err
 	}
 	return security.EndpointStandaloneAccess(r, transport.dataStore, endpoint)
+}
+
+// volumeBrowserAllowed reports whether users who are not administrators may
+// browse volumes on this environment.
+func (transport *Transport) volumeBrowserAllowed() (bool, error) {
+	settings, err := transport.fetchEndpointSecuritySettings()
+	if err != nil {
+		return false, err
+	}
+	return settings.AllowVolumeBrowserForRegularUsers, nil
 }
 
 func (transport *Transport) fetchEndpointSecuritySettings() (*portainer.EndpointSecuritySettings, error) {
