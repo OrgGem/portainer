@@ -159,3 +159,51 @@ func BenchmarkCaptureUnpersisted(b *testing.B) {
 		capture(rr, r, h, classify(r), func(audit.Event) {})
 	}
 }
+
+func TestAnonymousRejectionsAreSampled(t *testing.T) {
+	previous := anonymous
+	anonymous = newSampler()
+	t.Cleanup(func() { anonymous = previous })
+
+	var rows []audit.Event
+	send := func(status, userID int) {
+		r := httptest.NewRequest(http.MethodPost, "/api/users", nil)
+		capture(httptest.NewRecorder(), r, func(w http.ResponseWriter, r *http.Request) {
+			if userID > 0 {
+				Identify(r.Context(), userID, "Alice", false)
+			}
+			w.WriteHeader(status)
+		}, classify(r), func(e audit.Event) { rows = append(rows, e) })
+	}
+
+	for range 500 {
+		send(http.StatusUnauthorized, 0)
+		send(http.StatusNotFound, 0)
+	}
+	require.Len(t, rows, 10)
+
+	// Signed in users and anonymous requests that did something are all kept.
+	for range 20 {
+		send(http.StatusForbidden, 7)
+	}
+	send(http.StatusNoContent, 0)
+	require.Len(t, rows, 31)
+}
+
+func TestSamplerReportsWhatItSkipped(t *testing.T) {
+	s := newSampler()
+	now := time.Now()
+	for range 10 {
+		_, ok := s.allow(now)
+		require.True(t, ok)
+	}
+	for range 25 {
+		_, ok := s.allow(now)
+		require.False(t, ok)
+	}
+	skipped, ok := s.allow(now.Add(time.Minute))
+	require.True(t, ok)
+	require.Equal(t, uint64(25), skipped)
+	_, ok = s.allow(now.Add(time.Minute))
+	require.False(t, ok)
+}
