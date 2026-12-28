@@ -30,6 +30,13 @@ The workflow uses the repository's `GITHUB_TOKEN` with `packages: write`. The re
 
 For an existing Compose deployment, set `PORTAINER_IMAGE` to the published server image and run `docker compose -f deploy/standalone/compose.yaml pull` followed by `docker compose -f deploy/standalone/compose.yaml up -d --no-build`. Preserve the project name, data volume, settings, storage mounts and [Git credential encryption key](gitops/GIT-CREDENTIALS.md#sao-lưu-và-khôi-phục). Update the companion Agent on each remote host. The published server references the matching logsync image for [scheduled daily files](LOG-DAILY.md).
 
+## 2.45.5-custom.9
+
+- **Host resources.** Use [Resource Policies](RESOURCE-POLICIES.md) to coordinate CPU and memory budgets for Compose builds, deployments and running containers on the same Docker host. Upgrade the Server and Companion Agent together. Start with **Observe Only** and check [memory protection priorities](MEMORY-PROTECTION.md) before enabling automatic stops in Hybrid.
+- **Access control.** Assign [custom roles](ROLE-MANAGEMENT.md) to teams per Docker host. Container log access can be granted independently of inspect access. Custom roles now respect the environment's Volume Browser setting.
+- **Git deployments.** Choose Manual, Automatic or Require approval per stack and configure a [deployment identity](gitops/README.md) for automatic updates. Redeployments can remove files deleted in Git when comparison succeeds and the local copy is unchanged. Keep writable data in named volumes or host directories outside the checkout. A running container can lose writes when a redeployment replaces its mounted directory.
+- **Audit and logs.** [Advanced Audit Logs](ADVANCED-AUDIT.md) now supports retention controls, storage limits, CSV export and optional Vector forwarding. Sign-in logs use a separate 64 MiB free-space threshold. Users without administrator privileges can run up to two container log searches at once.
+
 ## 2.45.5-custom.8
 
 - **S3 backups.** Before saving a new destination or enabling a schedule, mount a passphrase file in the Portainer Server container and set `PORTAINER_BACKUP_PASSWORD_FILE` to its path. Keep a copy of the passphrase off the server for restores. Existing schedules continue to upload unencrypted archives until a passphrase is configured. After saving settings or running a backup with a passphrase, Portainer requires encryption even after restoring that backup. Settings now distinguishes blocked uploads from unencrypted uploads.
