@@ -12,6 +12,8 @@ import (
 )
 
 func hideFields(settings *portainer.Settings) {
+	deploymentPolicy := settings.EffectiveDeploymentPolicy()
+	settings.DeploymentPolicy = &deploymentPolicy
 	policy := settings.EffectiveComposeBuildPolicy()
 	settings.ComposeBuildPolicy = &policy
 	runtimePolicy := settings.EffectiveRuntimeResourcePolicy()

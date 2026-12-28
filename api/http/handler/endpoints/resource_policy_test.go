@@ -64,6 +64,7 @@ func TestResourcePolicyPersistsAcrossServerRestart(t *testing.T) {
 	h.DockerClientFactory = client.NewClientFactory(nil, nil)
 	p := runtimepolicy.DefaultAdaptivePolicy()
 	p.Mode = "observe"
+	p.Overrides = runtimepolicy.Overrides{BuildCPUPercent: 22}
 	p.MemoryProtection = &memorypriority.Policy{Mode: "observe", RecoveryStableSeconds: 60,
 		ThresholdsMiB: memorypriority.Thresholds{Standard: 2048, Priority: 1024, LastResort: 512, RecoverAbove: 3072},
 		KeepOrder:     []memorypriority.Rule{{Target: memorypriority.Target{Scope: "service", Value: "app/api"}, Tier: "standard", MinRunning: 1}}}
@@ -96,6 +97,34 @@ func TestResourcePolicyPersistsAcrossServerRestart(t *testing.T) {
 		require.False(t, s.Supported)
 		require.Len(t, s.History, 1)
 		require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+		require.Equal(t, p.Overrides, s.Policy.Overrides)
+		require.NotNil(t, s.Effective)
+		require.Equal(t, 22, s.Effective.Preview.BuildCPUPercent)
+		require.Equal(t, s.Effective.Applied, s.Effective.Global)
+	}
+	// Older clients omit overrides from a full policy PUT. An explicit
+	// empty object from a newer client clears all saved host overrides.
+	p.Overrides = runtimepolicy.Overrides{}
+	for _, clear := range []bool{false, true} {
+		rev := int64(1)
+		if clear {
+			rev++
+		}
+		body, err := json.Marshal(adaptive.Change{Policy: p, Revision: rev})
+		require.NoError(t, err)
+		raw := string(body)
+		if clear {
+			raw = strings.Replace(raw, `"policy":{`, `"policy":{"overrides":{},`, 1)
+		}
+		r := topologyRequest("1", "", portainer.AdministratorRole, portainer.AdministratorRole, 1)
+		r.Method = "PUT"
+		r.Body = io.NopCloser(strings.NewReader(raw))
+		w := httptest.NewRecorder()
+		require.Nil(t, h.resourcePolicy(w, r.WithContext(context.WithoutCancel(r.Context()))))
+		var status adaptive.Status
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &status))
+		require.Equal(t, rev+1, status.Revision)
+		require.Equal(t, clear, status.Policy.Overrides == (runtimepolicy.Overrides{}))
 	}
 }
 

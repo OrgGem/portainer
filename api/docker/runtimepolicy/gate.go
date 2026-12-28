@@ -356,13 +356,7 @@ func HostBudget(info system.Info, p portainer.RuntimeResourcePolicy, policy Adap
 }
 
 func (g *hostGate) effectivePolicy(p portainer.RuntimeResourcePolicy) portainer.RuntimeResourcePolicy {
-	p = p.Normalized()
-	p.Enabled = true
-	p.HostCPUPercent = min(p.HostCPUPercent, 100-g.policy.ReserveCPU)
-	p.HostMemoryPercent = min(p.HostMemoryPercent, 100-g.policy.ReserveMemory)
-	p.CPUPercent = min(p.CPUPercent, p.HostCPUPercent)
-	p.MemoryPercent = min(p.MemoryPercent, p.HostMemoryPercent)
-	return p
+	return PlannedRuntimePolicy(p, g.policy)
 }
 
 // Legacy Compose and direct Docker builds cannot guarantee a shared cgroup
@@ -388,11 +382,10 @@ func CheckUnmanagedBuild(ctx context.Context, cli Client) error {
 // sleep with the admission lock held. Repeated high samples must not extend
 // the deadline, and every publication wakes pending builders.
 func WaitBuild(ctx context.Context, daemonID string) error {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
+	var wait BuildWait
 	for {
 		if err := ctx.Err(); err != nil {
-			return fmt.Errorf("waiting for host pressure to fall before building: %w", err)
+			return err
 		}
 		g := currentGate(daemonID)
 		if g == nil {
@@ -401,12 +394,12 @@ func WaitBuild(ctx context.Context, daemonID string) error {
 		if err := g.validate(); err != nil {
 			return err
 		}
-		if g.policy.Mode != "hybrid" || (g.pressure != "high" && g.pressure != "critical") {
+		err := g.buildPressure()
+		if err == nil {
 			return nil
 		}
-		select {
-		case <-ctx.Done():
-		case <-g.changed:
+		if err := wait.Wait(ctx, err); err != nil {
+			return err
 		}
 	}
 }
@@ -414,6 +407,9 @@ func WaitBuild(ctx context.Context, daemonID string) error {
 // ReserveBuild is called at the head of the managed build queue. One shared
 // BuildKit container serves concurrent slots, so charge its limits only once.
 func ReserveBuild(ctx context.Context, cli Client, info system.Info, p portainer.RuntimeResourcePolicy, cpuNano, memory int64) (func(), error) {
+	if err := CheckBuildCapacity(info, p, cpuNano, memory); err != nil {
+		return nil, err
+	}
 	a, err := beginOnHost(ctx, cli, info, p, reserveBuilder)
 	if err != nil {
 		return nil, err
@@ -428,14 +424,15 @@ func ReserveBuild(ctx context.Context, cli Client, info system.Info, p portainer
 			return nil, errors.New("missing managed builder CPU or memory limit")
 		}
 		if err := a.chargeNew(budget, 1); err != nil {
-			return nil, fmt.Errorf("managed builder exceeds remaining host budget; lower build limits in Settings: %w", err)
+			return nil, &buildShortage{fmt.Errorf("managed builder exceeds remaining host budget: %w", err), a.gate.changed}
 		}
 	}
 	// Track active builds even before enabling a gate. A new policy must
 	// account for jobs already running when the administrator enables it.
 	registry.Lock()
 	defer registry.Unlock()
-	if a == nil && registry.gates[info.ID] != nil {
+	g := registry.gates[info.ID]
+	if (a == nil && g != nil) || (a != nil && (g == nil || g.changed != a.gate.changed)) {
 		return nil, errors.New("host protection changed during builder setup; retry the build")
 	}
 	lease := registry.builds[info.ID]

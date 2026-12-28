@@ -14170,6 +14170,35 @@ components:
       name: Authorization
       type: apiKey
   schemas:
+    adaptive.Capacity:
+      properties:
+        availableMiB:
+          type: integer
+        budgetCPUCores:
+          type: number
+        budgetMemoryMiB:
+          type: integer
+        cpuCores:
+          type: integer
+        fresh:
+          type: boolean
+        memoryMiB:
+          type: integer
+        reason:
+          type: string
+        remainingCPUCores:
+          type: number
+        remainingMemoryMiB:
+          type: integer
+        reservedCPUCores:
+          type: number
+        reservedMemoryMiB:
+          type: integer
+      required:
+        - cpuCores
+        - fresh
+        - memoryMiB
+      type: object
     adaptive.Change:
       properties:
         memoryInventoryToken:
@@ -14183,6 +14212,38 @@ components:
           type: integer
       required:
         - revision
+      type: object
+    adaptive.EffectivePolicy:
+      properties:
+        applied:
+          $ref: "#/components/schemas/adaptive.PolicyValues"
+        capacity:
+          $ref: "#/components/schemas/adaptive.Capacity"
+        deploymentEnabled:
+          type: boolean
+        enforcing:
+          type: boolean
+        global:
+          $ref: "#/components/schemas/adaptive.PolicyValues"
+        legacyBuild:
+          type: boolean
+        preview:
+          $ref: "#/components/schemas/adaptive.PolicyValues"
+        runtimeEnabled:
+          type: boolean
+        warnings:
+          items:
+            type: string
+          type: array
+      required:
+        - applied
+        - capacity
+        - deploymentEnabled
+        - enforcing
+        - global
+        - legacyBuild
+        - preview
+        - runtimeEnabled
       type: object
     adaptive.Event:
       properties:
@@ -14256,6 +14317,40 @@ components:
         sync:
           type: string
       type: object
+    adaptive.PolicyValues:
+      properties:
+        buildCPUPercent:
+          type: integer
+        buildMemoryBasis:
+          $ref: "#/components/schemas/portainer.ComposeBuildMemoryBasis"
+        buildMemoryPercent:
+          type: integer
+        cpuPercent:
+          type: integer
+        deploymentCooldownSeconds:
+          type: integer
+        hostCPUPercent:
+          type: integer
+        hostMemoryPercent:
+          type: integer
+        maxConcurrentBuilds:
+          type: integer
+        maxConcurrentDeployments:
+          type: integer
+        memoryPercent:
+          type: integer
+      required:
+        - buildCPUPercent
+        - buildMemoryBasis
+        - buildMemoryPercent
+        - cpuPercent
+        - deploymentCooldownSeconds
+        - hostCPUPercent
+        - hostMemoryPercent
+        - maxConcurrentBuilds
+        - maxConcurrentDeployments
+        - memoryPercent
+      type: object
     adaptive.QuarantineStatus:
       properties:
         at:
@@ -14323,6 +14418,8 @@ components:
       properties:
         canRollback:
           type: boolean
+        effective:
+          $ref: "#/components/schemas/adaptive.EffectivePolicy"
         history:
           items:
             $ref: "#/components/schemas/adaptive.Event"
@@ -19143,6 +19240,19 @@ components:
           example: MY_VAR
           type: string
       type: object
+    portainer.DeploymentPolicy:
+      properties:
+        CooldownSeconds:
+          maximum: 3600
+          minimum: 0
+          type: integer
+        Enabled:
+          type: boolean
+        MaxConcurrentDeployments:
+          maximum: 8
+          minimum: 1
+          type: integer
+      type: object
     portainer.DiagnosticsData:
       properties:
         DNS:
@@ -20541,6 +20651,8 @@ components:
           type: array
         ComposeBuildPolicy:
           $ref: "#/components/schemas/portainer.ComposeBuildPolicy"
+        DeploymentPolicy:
+          $ref: "#/components/schemas/portainer.DeploymentPolicy"
         DisplayDonationHeader:
           description: Deprecated fields
           type: boolean
@@ -22543,6 +22655,8 @@ components:
         mode:
           description: inherit, observe, static, hybrid
           type: string
+        overrides:
+          $ref: "#/components/schemas/runtimepolicy.Overrides"
         reserveCPU:
           type: integer
         reserveMemory:
@@ -22554,6 +22668,37 @@ components:
         samples:
           type: integer
         stepPercent:
+          type: integer
+      type: object
+    runtimepolicy.Overrides:
+      properties:
+        buildCPUPercent:
+          maximum: 50
+          minimum: 0
+          type: integer
+        buildMemoryPercent:
+          maximum: 90
+          minimum: 0
+          type: integer
+        cpuPercent:
+          maximum: 100
+          minimum: 0
+          type: integer
+        deploymentCooldownSeconds:
+          maximum: 3600
+          minimum: 0
+          type: integer
+        maxConcurrentBuilds:
+          maximum: 8
+          minimum: 0
+          type: integer
+        maxConcurrentDeployments:
+          maximum: 8
+          minimum: 0
+          type: integer
+        memoryPercent:
+          maximum: 100
+          minimum: 0
           type: integer
       type: object
     runtimepolicy.Rule:
@@ -22747,6 +22892,11 @@ components:
           type: array
         ComposeBuildPolicy:
           $ref: "#/components/schemas/portainer.ComposeBuildPolicy"
+        DeploymentPolicy:
+          allOf:
+            - $ref: "#/components/schemas/portainer.DeploymentPolicy"
+          description: DeploymentPolicy replaces the complete deployment policy when
+            supplied.
         EdgeAgentCheckinInterval:
           example: 5
           type: integer

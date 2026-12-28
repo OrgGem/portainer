@@ -81,6 +81,9 @@ func (c *ComposeDeployer) withComposeClient(
 // Deploy creates and starts containers
 func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, options libstack.DeployOptions) error {
 	return c.withComposeClient(ctx, filePaths, options.Options, func(composeService api.Compose, project *types.Project, cli *command.DockerCli) error {
+		if err := runtimepolicy.AdmitComposePhase(ctx, cli.Client()); err != nil {
+			return err
+		}
 		addServiceLabels(project, false, options.EdgeStackID)
 
 		project = project.WithoutUnnecessaryResources()
@@ -298,7 +301,10 @@ func (c *ComposeDeployer) Remove(ctx context.Context, projectName string, filePa
 
 // Pull pulls images
 func (c *ComposeDeployer) Pull(ctx context.Context, filePaths []string, options libstack.Options) error {
-	if err := c.withComposeService(ctx, filePaths, options, func(composeService api.Compose, project *types.Project) error {
+	if err := c.withComposeClient(ctx, filePaths, options, func(composeService api.Compose, project *types.Project, cli *command.DockerCli) error {
+		if err := runtimepolicy.AdmitComposePhase(ctx, cli.Client()); err != nil {
+			return err
+		}
 		return composeService.Pull(ctx, project, api.PullOptions{IgnoreBuildable: libstack.BuildReviewFromContext(ctx) != nil})
 	}); err != nil {
 		return fmt.Errorf("compose pull operation failed: %w", err)

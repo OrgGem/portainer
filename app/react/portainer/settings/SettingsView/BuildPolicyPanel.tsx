@@ -4,6 +4,7 @@ import { boolean, mixed, number, object, SchemaOf } from 'yup';
 
 import { notifySuccess } from '@/portainer/services/notifications';
 
+import { Alert } from '@@/Alert';
 import { Widget } from '@@/Widget';
 import { LoadingButton } from '@@/buttons';
 import { FormControl } from '@@/form-components/FormControl';
@@ -98,7 +99,8 @@ export function BuildPolicyPanel({ policy }: { policy?: ComposeBuildPolicy }) {
           }
         >
           {({ errors, touched, isValid, dirty, values, setFieldValue }) => {
-            const maxMemoryPercent = values.MemoryBasis === 'available' ? 90 : 50;
+            const maxMemoryPercent =
+              values.MemoryBasis === 'available' ? 90 : 50;
             return (
               <Form className="form-horizontal">
                 <SwitchField
@@ -113,9 +115,16 @@ export function BuildPolicyPanel({ policy }: { policy?: ComposeBuildPolicy }) {
                   Portainer Standalone. The managed CPU and memory limits, build
                   queue, and host-network setting below do not apply. Existing
                   managed builds finish with their original settings. Services
-                  built in this deployment use their freshly built images without
-                  pulling again, regardless of their pull policy.
+                  built in this deployment use their freshly built images
+                  without pulling again, regardless of their pull policy.
                 </p>
+                {values.UseLegacyBuild && (
+                  <Alert color="warn" title="Legacy builds bypass build limits">
+                    Static and Hybrid hosts reject deployments that require a
+                    legacy build. Disable this option to use managed builds on
+                    those hosts.
+                  </Alert>
+                )}
                 <SwitchField
                   label="Allow host networking for managed builds"
                   name="AllowHostNetwork"
@@ -126,11 +135,12 @@ export function BuildPolicyPanel({ policy }: { policy?: ComposeBuildPolicy }) {
                 <p>
                   Allows a stack to request host networking with{' '}
                   <code>build.network: host</code> or the{' '}
-                  <code>network.host</code> build entitlement. The build can then
-                  reach services on the Docker host&apos;s loopback address. Other
-                  builds use an isolated network. Host networking for a running
-                  service is configured separately. Builds using different network
-                  modes wait for each other when switching the builder.
+                  <code>network.host</code> build entitlement. The build can
+                  then reach services on the Docker host&apos;s loopback
+                  address. Other builds use an isolated network. Host networking
+                  for a running service is configured separately. Builds using
+                  different network modes wait for each other when switching the
+                  builder.
                 </p>
                 <FormControl
                   label="CPU limit (%)"
@@ -221,19 +231,19 @@ export function BuildPolicyPanel({ policy }: { policy?: ComposeBuildPolicy }) {
                   }
                 />
                 <p>
-                  Off by default. When enabled on a cgroup v2 host, Portainer may
-                  recreate its idle managed builder with a private cgroup
-                  namespace, preserving the build cache and limits. Docker daemon
-                  settings and application containers are unchanged; Docker and
-                  the host are never restarted. Cgroup v1 hosts remain unsupported
-                  for managed builds.
+                  Off by default. When enabled on a cgroup v2 host, Portainer
+                  may recreate its idle managed builder with a private cgroup
+                  namespace, preserving the build cache and limits. Docker
+                  daemon settings and application containers are unchanged;
+                  Docker and the host are never restarted. Cgroup v1 hosts
+                  remain unsupported for managed builds.
                 </p>
                 <p>
                   Concurrent builds share the same budget. Changes take effect
-                  when the host&apos;s active builds finish. Builds fail if limits
-                  cannot be enforced; a build that exceeds its memory limit may
-                  fail with an out-of-memory error. Queue wait and build time
-                  together are limited to one hour.
+                  when the host&apos;s active builds finish. Builds fail if
+                  limits cannot be enforced; a build that exceeds its memory
+                  limit may fail with an out-of-memory error. Queue wait and
+                  build time together are limited to one hour.
                 </p>
                 <LoadingButton
                   type="submit"

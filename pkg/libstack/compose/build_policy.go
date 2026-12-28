@@ -38,6 +38,13 @@ var errLegacyBuildSelected = errors.New("legacy Compose build selected")
 
 type buildBudget struct{ Memory, Quota int64 }
 
+// BuildKit uses a 100000 microsecond CPU period.
+func buildCPUQuota(info system.Info, policy portainer.ComposeBuildPolicy) int64 {
+	return int64(info.NCPU) * 1000 * int64(policy.CPUPercent)
+}
+
+func (b buildBudget) nanoCPUs() int64 { return b.Quota * 10000 }
+
 type buildBudgetResolver func(ctx context.Context, info system.Info, policy portainer.ComposeBuildPolicy, first bool) (buildBudget, error)
 
 func validateBuildHost(info system.Info, policy portainer.ComposeBuildPolicy) error {
@@ -81,7 +88,7 @@ func calculateBuildBudgetWithMemoryBase(info system.Info, policy portainer.Compo
 	if err := validateBuildHost(info, policy); err != nil {
 		return buildBudget{}, err
 	}
-	b := buildBudget{Memory: memoryBaseBytes / 100 * int64(policy.MemoryPercent), Quota: int64(info.NCPU) * 1000 * int64(policy.CPUPercent)}
+	b := buildBudget{Memory: memoryBaseBytes / 100 * int64(policy.MemoryPercent), Quota: buildCPUQuota(info, policy)}
 	if b.Memory < 6*1024*1024 {
 		if policy.EffectiveMemoryBasis() == portainer.ComposeBuildMemoryBasisAvailable {
 			return buildBudget{}, fmt.Errorf("host available build memory budget (%d bytes from %d bytes available) is below Docker's minimum", b.Memory, memoryBaseBytes)
@@ -101,7 +108,6 @@ type hostBuildQueue struct {
 	policy      portainer.ComposeBuildPolicy
 	budget      buildBudget
 	initialized bool
-	preparing   bool
 }
 
 var hostBuildQueues sync.Map
@@ -120,15 +126,35 @@ func (q *hostBuildQueue) acquireWithBudget(ctx context.Context, readPolicy func(
 	q.mu.Lock()
 	q.waiters = append(q.waiters, ticket)
 	q.mu.Unlock()
-	remove := func() {
-		for i, item := range q.waiters {
-			if item == ticket {
-				q.waiters = slices.Delete(q.waiters, i, i+1)
-				break
-			}
+	defer func() {
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		if i := slices.Index(q.waiters, ticket); i >= 0 {
+			q.waiters = slices.Delete(q.waiters, i, i+1)
+			q.signal()
 		}
-		q.signal()
+	}()
+	// Only the head reads settings and prepares the builder. Its ticket stays
+	// first until this function returns, including during probes and waits.
+	waitChange := func(changed <-chan struct{}) error {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-changed:
+			return nil
+		}
 	}
+	q.mu.Lock()
+	for q.waiters[0] != ticket {
+		changed := q.changed
+		q.mu.Unlock()
+		if err := waitChange(changed); err != nil {
+			return nil, portainer.ComposeBuildPolicy{}, buildBudget{}, err
+		}
+		q.mu.Lock()
+	}
+	q.mu.Unlock()
+	var wait runtimepolicy.BuildWait
 	for {
 		p, err := readPolicy()
 		if err == nil {
@@ -144,16 +170,13 @@ func (q *hostBuildQueue) acquireWithBudget(ctx context.Context, readPolicy func(
 		if err == nil {
 			err = ctx.Err()
 		}
-		q.mu.Lock()
 		if err != nil {
-			remove()
-			q.mu.Unlock()
 			return nil, p, buildBudget{}, err
 		}
+		q.mu.Lock()
 		canJoinActive := q.active > 0 && q.policy == p && q.active < p.MaxConcurrentBuilds &&
 			(!hasStaticBudget || q.budget == staticBudget)
-		if !q.preparing && q.waiters[0] == ticket && (q.active == 0 || canJoinActive) {
-			q.preparing = true
+		if q.active == 0 || canJoinActive {
 			first := !q.initialized
 			idle := q.active == 0
 			activeBudget := q.budget
@@ -174,33 +197,30 @@ func (q *hostBuildQueue) acquireWithBudget(ctx context.Context, readPolicy func(
 			if err == nil {
 				err = prepare(p, b, first)
 			}
-			q.mu.Lock()
-			q.preparing = false
-			if err == nil {
-				err = ctx.Err()
-			}
+			// Keep this ticket at the front, but hold neither the queue mutex nor
+			// the host lock while waiting. Re-read both policies and recompute
+			// the budget on wake, including a fresh idle MemAvailable probe.
 			if err != nil {
-				remove()
-				q.mu.Unlock()
+				err = wait.Wait(ctx, err)
+				if err != nil {
+					return nil, p, buildBudget{}, err
+				}
+				continue
+			}
+			if err := ctx.Err(); err != nil {
 				return nil, p, buildBudget{}, err
 			}
+			q.mu.Lock()
 			q.initialized = true
 			q.policy, q.budget = p, b
 			q.active++
-			remove()
 			q.mu.Unlock()
-			var once sync.Once
-			return func() { once.Do(func() { q.mu.Lock(); q.active--; q.signal(); q.mu.Unlock() }) }, p, b, nil
+			return sync.OnceFunc(func() { q.mu.Lock(); q.active--; q.signal(); q.mu.Unlock() }), p, b, nil
 		}
 		changed := q.changed
 		q.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			q.mu.Lock()
-			remove()
-			q.mu.Unlock()
-			return nil, p, buildBudget{}, ctx.Err()
-		case <-changed:
+		if err := waitChange(changed); err != nil {
+			return nil, p, buildBudget{}, err
 		}
 	}
 }
@@ -256,13 +276,13 @@ func prepareManagedBuilder(ctx context.Context, cli *command.DockerCli, ng *stor
 	if err != nil && !errdefs.IsNotFound(err) {
 		return err
 	}
+	if errdefs.IsNotFound(err) && !idle {
+		return fmt.Errorf("managed Compose builder disappeared during active builds")
+	}
 	if errdefs.IsNotFound(err) && !defaultPrivate && !allowRepair {
 		return fmt.Errorf("managed Compose builds require a private default cgroup namespace or an existing private builder; automatic builder configuration is disabled")
 	}
 	if errdefs.IsNotFound(err) && hostNetwork {
-		if !idle {
-			return fmt.Errorf("managed Compose builder disappeared during active builds")
-		}
 		if err := checkHostBuildNetwork(ctx, cli); err != nil {
 			return fmt.Errorf("cannot configure managed host-network build: %w; resolve the conflict or use legacy Compose build", err)
 		}
@@ -310,6 +330,9 @@ func prepareManagedBuilder(ctx context.Context, cli *command.DockerCli, ng *stor
 			return prepareManagedBuilder(ctx, cli, ng, b, false, idle, false, defaultPrivate, hostNetwork)
 		}
 		if !builderResourcesMatch(current.HostConfig, b) {
+			if !idle {
+				return fmt.Errorf("managed Compose builder limits changed during active builds")
+			}
 			update := container.UpdateConfig{Resources: container.Resources{
 				CPUPeriod: 100000, CPUQuota: b.Quota, Memory: b.Memory, MemorySwap: b.Memory,
 			}}
@@ -484,6 +507,48 @@ func requestsHostBuildNetwork(project *types.Project) bool {
 	return false
 }
 
+func (c *ComposeDeployer) buildPlan(daemonID string, project *types.Project) (runtimepolicy.BuildPlan, error) {
+	global, err := c.buildPolicy()
+	if err != nil {
+		return runtimepolicy.BuildPlan{}, err
+	}
+	if global.UseLegacyBuild {
+		return runtimepolicy.BuildPlan{}, errLegacyBuildSelected
+	}
+	plan, err := runtimepolicy.DaemonBuildPlan(daemonID, global, c.runtimePolicy)
+	if err != nil {
+		return plan, err
+	}
+	_, err = validateManagedBuild(project, plan.Build)
+	// Jobs with different builder network modes wait for each other so one
+	// managed container continues to enforce the shared host budget.
+	plan.Build.AllowHostNetwork = plan.Build.AllowHostNetwork && requestsHostBuildNetwork(project)
+	return plan, err
+}
+
+// Agent URLs are ephemeral. Confirm the original daemon and capacity after
+// waiting and before using the builder, including after a slow image pull.
+func (c *ComposeDeployer) verifyBuildPlan(ctx context.Context, cli runtimepolicy.Client, info system.Info, project *types.Project, plan runtimepolicy.BuildPlan) error {
+	fresh, err := cli.Info(ctx)
+	if err != nil {
+		return fmt.Errorf("unable to verify Docker build host: %w", err)
+	}
+	if fresh.ID != info.ID || fresh.MemTotal != info.MemTotal || fresh.NCPU != info.NCPU {
+		return errors.New("Docker build host or capacity changed during builder setup; retry the build")
+	}
+	if err := validateBuildHost(fresh, plan.Build); err != nil {
+		return err
+	}
+	latest, err := c.buildPlan(info.ID, project)
+	if err != nil && !errors.Is(err, errLegacyBuildSelected) {
+		return err
+	}
+	if err != nil || latest != plan {
+		return errors.New("resource policy changed during builder setup; retry the build")
+	}
+	return nil
+}
+
 // managedBuild deliberately does not use process-wide BUILDX_BUILDER, which
 // would race between environments.
 func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerCli, service api.Compose, project *types.Project) (func(), error) {
@@ -526,25 +591,20 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 	value, _ := hostBuildQueues.LoadOrStore(info.ID, &hostBuildQueue{changed: make(chan struct{})})
 	q := value.(*hostBuildQueue)
 	log.Info().Str("host", info.ID).Str("stack", project.Name).Msg("Waiting for managed Compose build slot")
+	var plan runtimepolicy.BuildPlan
 	readPolicy := func() (portainer.ComposeBuildPolicy, error) {
-		if err := runtimepolicy.WaitBuild(ctx, info.ID); err != nil {
-			return portainer.ComposeBuildPolicy{}, err
-		}
-		policy, err := c.buildPolicy()
-		if err != nil {
-			return policy, err
-		}
-		policy = policy.Normalized()
-		if policy.UseLegacyBuild {
-			return policy, errLegacyBuildSelected
-		}
-		_, err = validateManagedBuild(project, policy)
-		// Jobs with different builder network modes wait for each other so one
-		// managed container continues to enforce the shared host budget.
-		policy.AllowHostNetwork = policy.AllowHostNetwork && requestsHostBuildNetwork(project)
-		return policy, err
+		var err error
+		plan, err = c.buildPlan(info.ID, project)
+		return plan.Build, err
 	}
 	resolveBudget := func(ctx context.Context, info system.Info, policy portainer.ComposeBuildPolicy, first bool) (buildBudget, error) {
+		probe := buildBudget{Quota: buildCPUQuota(info, policy)}
+		if err := runtimepolicy.CheckBuildCapacity(info, plan.Runtime, probe.nanoCPUs(), 0); err != nil {
+			return buildBudget{}, err
+		}
+		if err := c.verifyBuildPlan(ctx, cli.Client(), info, project, plan); err != nil {
+			return buildBudget{}, err
+		}
 		if first {
 			if err := stopOrphanedManagedBuilder(ctx, cli, driver.BuilderName(ng.Nodes[0].Name)); err != nil {
 				return buildBudget{}, err
@@ -568,16 +628,11 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 		}
 	}()
 	release, p, b, err := q.acquireWithBudget(ctx, readPolicy, info, resolveBudget, func(policy portainer.ComposeBuildPolicy, b buildBudget, first bool) error {
-		var runtime portainer.RuntimeResourcePolicy
-		var err error
-		if runtimepolicy.HasGates() {
-			runtime, err = c.runtimePolicy()
-			if err != nil {
-				return err
-			}
+		if err := c.verifyBuildPlan(ctx, cli.Client(), info, project, plan); err != nil {
+			return err
 		}
-		// CPU period below is 100000 microseconds.
-		releaseResources, err = runtimepolicy.ReserveBuild(ctx, cli.Client(), info, runtime, b.Quota*10000, b.Memory)
+		var err error
+		releaseResources, err = runtimepolicy.ReserveBuild(ctx, cli.Client(), info, plan.Runtime, b.nanoCPUs(), b.Memory)
 		if err != nil {
 			return err
 		}
@@ -598,8 +653,15 @@ func (c *ComposeDeployer) managedBuild(ctx context.Context, cli *command.DockerC
 	if err != nil {
 		return nil, fmt.Errorf("unable to enforce Compose build policy: %w", err)
 	}
+	if err := c.verifyBuildPlan(ctx, cli.Client(), info, project, plan); err != nil {
+		return nil, err
+	}
+	if err := runtimepolicy.CheckBuildCapacity(info, plan.Runtime, b.nanoCPUs(), b.Memory); err != nil {
+		return nil, err
+	}
 	log.Info().
 		Str("host", info.ID).
+		Int("maxConcurrentBuilds", p.MaxConcurrentBuilds).
 		Int("cpuPercent", p.CPUPercent).
 		Int("memoryPercent", p.MemoryPercent).
 		Str("memoryBasis", string(p.EffectiveMemoryBasis())).

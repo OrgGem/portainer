@@ -271,6 +271,7 @@ func (c *Controller) reconcile(ctx context.Context, cli engine, info system.Info
 	if err := c.finishRecoveries(info.ID, h, snapshot); err != nil {
 		return err
 	}
+	h.captureCapacity(info, limits, budget, available-held)
 	meta := c.gateContext(info.ID, h, info.MemTotal)
 	meta.CaptureHolds(h.heldIDs, snapshot.items)
 	runtimepolicy.SetPlannedHostGate(info.ID, p, h.sample.At, h.sample.Pressure, h.sample.AvailableMiB, available, h.sample.pageSize, budget.adopted, budget.over(), budget.invalid, meta)

@@ -8,6 +8,7 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
 	dockerclient "github.com/portainer/portainer/api/docker/client"
+	"github.com/portainer/portainer/api/docker/runtimepolicy"
 	k "github.com/portainer/portainer/api/kubernetes"
 	"github.com/portainer/portainer/api/stacks/vaultinject"
 )
@@ -70,6 +71,17 @@ func (d *stackDeployer) DeployComposeStack(ctx context.Context, stack *portainer
 		return err
 	}
 
+	if runtimepolicy.Eligible(endpoint) && d.dataStore != nil {
+		settings, err := d.dataStore.Settings().Settings()
+		if err != nil && !dataservices.IsErrObjectNotFound(err) {
+			return errors.Wrap(err, "cannot read deployment resource settings")
+		}
+		if err == nil {
+			var finish func()
+			ctx, finish = runtimepolicy.WithComposeDeployment(ctx, settings.EffectiveDeploymentPolicy())
+			defer finish()
+		}
+	}
 	options := portainer.ComposeOptions{Registries: registries}
 
 	// --force-recreate doesn't pull updated images

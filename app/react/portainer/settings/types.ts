@@ -5,6 +5,12 @@ import { Appearance } from '@/react/portainer/appearance/appearance';
 
 export type ComposeBuildMemoryBasis = 'total' | 'available';
 
+export interface DeploymentPolicy {
+  Enabled: boolean;
+  MaxConcurrentDeployments: number;
+  CooldownSeconds: number;
+}
+
 export interface ComposeBuildPolicy {
   CPUPercent: number;
   MemoryPercent: number;
@@ -109,6 +115,7 @@ export interface ExperimentalFeatures {}
 export interface Settings {
   Appearance?: Appearance;
   ComposeBuildPolicy?: ComposeBuildPolicy;
+  DeploymentPolicy?: DeploymentPolicy;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   LogoURL: string;
   CustomLoginBanner: string;

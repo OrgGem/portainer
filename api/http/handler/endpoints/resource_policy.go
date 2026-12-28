@@ -101,6 +101,15 @@ func (h *Handler) resourcePolicy(w http.ResponseWriter, r *http.Request) *httper
 			if err := policyDecoder.Decode(&change.Policy); err != nil {
 				return httperror.BadRequest("Invalid resource policy", nil)
 			}
+			// Legacy clients PUT the whole policy without the new member.
+			// Only an explicit object (including {}) may replace overrides.
+			var members struct {
+				Overrides *json.RawMessage `json:"overrides"`
+			}
+			if err := json.Unmarshal(*input.Policy, &members); err != nil {
+				return httperror.BadRequest("Invalid resource policy", nil)
+			}
+			change.PreserveOverrides = members.Overrides == nil
 			if err := change.Policy.Validate(); err != nil {
 				return httperror.BadRequest(err.Error(), nil)
 			}

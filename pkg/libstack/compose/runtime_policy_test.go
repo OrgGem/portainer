@@ -480,3 +480,23 @@ func TestRuntimeComposeOverBudgetChecksLiveLimits(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentSlotCoversPullAndForceRecreate(t *testing.T) {
+	deployer, _, options := runtimeTestDeployer(t)
+	service := &reviewCompose{}
+	deployer.createComposeServiceFn = func(command.Cli, ...dockercompose.Option) api.Compose { return service }
+	files := []string{createFile(t, t.TempDir(), "compose.yml", "services:\n  app:\n    image: alpine\n")}
+	config := portainer.DeploymentPolicy{Enabled: true, MaxConcurrentDeployments: 1}
+	a, finish := runtimepolicy.WithComposeDeployment(t.Context(), config)
+	defer finish()
+	b, done := runtimepolicy.WithComposeDeployment(t.Context(), config)
+	defer done()
+	require.NoError(t, deployer.Pull(a, files, options.Options))
+	options.ForceRecreate = true
+	require.ErrorContains(t, deployer.Deploy(b, files, options), "concurrent deployments")
+	require.Nil(t, service.started)
+	require.NoError(t, deployer.Deploy(a, files, options))
+	require.NotEmpty(t, service.started)
+	finish()
+	require.NoError(t, deployer.Deploy(b, files, options))
+}

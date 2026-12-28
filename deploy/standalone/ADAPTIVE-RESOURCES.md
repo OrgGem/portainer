@@ -4,6 +4,8 @@ Xem [Phase 16 · Thứ tự dừng container khi host thiếu bộ nhớ](MEMORY
 
 **Docker Standalone trên Linux**, kết nối Local hoặc Portainer Agent. Chỉ quản trị viên toàn hệ thống được đổi chính sách. Vào **Environment → Monitoring → Resource management → Manage**. Các trang container và stack có liên kết mở phần cấu hình tương ứng.
 
+Xem [Phase 18A · Resource Policies](RESOURCE-POLICIES.md) để cấu hình giới hạn chung cho CI/CD, build và runtime, sau đó đối chiếu chính sách riêng của từng Docker host.
+
 ## 15A · Cấu hình và phạm vi
 
 | Chế độ | Tạo container và build | Container đang chạy |

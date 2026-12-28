@@ -294,6 +294,7 @@ func (v candidate) ceilings(info system.Info, limits portainer.RuntimeResourcePo
 	if !v.Managed {
 		return v.cpu, v.mem
 	}
+	limits = runtimepolicy.PlannedRuntimePolicy(limits, p)
 	cpu, mem := runtimepolicy.HostBudget(info, limits, p)
 	total := int64(info.NCPU) * nanoPerCPU
 	cpu = ceiling(min(cpu, v.cpu, part(total, limits.CPUPercent)), total, 0, v.rule.MaxCPUPercent)

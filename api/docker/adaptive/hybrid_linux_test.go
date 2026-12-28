@@ -169,6 +169,36 @@ func TestHybridDockerCgroup(t *testing.T) {
 	require.False(t, s.CanRollback)
 	require.Equal(t, "observe", s.Policy.Mode)
 	check(initial)
+
+	// Exercise deployment slots and managed builder accounting against the
+	// real daemon without replacing or throttling the running workload.
+	p.Mode = "static"
+	p.Overrides = runtimepolicy.Overrides{MaxConcurrentDeployments: 1, BuildCPUPercent: 10, BuildMemoryPercent: 10}
+	runtimepolicy.SetGate(info.ID, p, time.Now(), "normal", info.MemTotal*3/4>>20)
+	policy := portainer.DeploymentPolicy{Enabled: true, MaxConcurrentDeployments: 2}
+	first, done := runtimepolicy.WithComposeDeployment(ctx, policy)
+	defer done()
+	next, finish := runtimepolicy.WithComposeDeployment(ctx, policy)
+	defer finish()
+	require.NoError(t, runtimepolicy.AdmitComposePhase(first, cli))
+	require.ErrorContains(t, runtimepolicy.AdmitComposePhase(next, cli), "concurrent deployments")
+	plan, err := runtimepolicy.DaemonBuildPlan(info.ID, portainer.DefaultComposeBuildPolicy(), func() (portainer.RuntimeResourcePolicy, error) { return portainer.DefaultRuntimeResourcePolicy(), nil })
+	require.NoError(t, err)
+	require.Equal(t, 10, plan.Build.CPUPercent)
+	require.Equal(t, 10, plan.Build.MemoryPercent)
+	quota := int64(info.NCPU) * 100000000
+	budget := info.MemTotal / 100 * 10
+	release, err := runtimepolicy.ReserveBuild(ctx, cli, info, plan.Runtime, quota, budget)
+	require.NoError(t, err)
+	defer release()
+	cpu, mem := runtimepolicy.ActiveBuildBudget(info.ID)
+	require.Equal(t, quota, cpu)
+	require.Equal(t, budget, mem)
+	release()
+	done()
+	require.NoError(t, runtimepolicy.AdmitComposePhase(next, cli))
+	check(initial)
+	t.Log("Compose host overrides and builder reservation verified without changing the running workload")
 }
 
 // An out-of-band Docker update leaves the immutable allocation label behind.

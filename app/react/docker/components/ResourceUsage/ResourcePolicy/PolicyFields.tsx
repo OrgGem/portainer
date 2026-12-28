@@ -73,8 +73,12 @@ export function PolicyFields({
         Save Observe Only and wait for a successful sample on this environment
         before enabling Static or Hybrid. Both modes use the per-container
         limits in{' '}
-        <Link to="portainer.settings" data-cy="resource-policy-settings">
-          Settings
+        <Link
+          to="portainer.settings"
+          params={{ '#': 'resource-policies' }}
+          data-cy="resource-policy-settings"
+        >
+          Settings → Resource Policies
         </Link>{' '}
         even if global limits are off. Stricter limits apply. Inherit and
         Observe Only leave global enforcement and existing limits in place.

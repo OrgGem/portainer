@@ -11,6 +11,7 @@ import (
 // AdaptivePolicy is scoped to a Docker daemon. Percentages are relative to
 // the Docker host, except stepPercent, which is relative to the CPU ceiling.
 type AdaptivePolicy struct {
+	Overrides         Overrides              `json:"overrides,omitzero"`
 	MemoryProtection  *memorypriority.Policy `json:"memoryProtection,omitempty"`
 	Mode              string                 `json:"mode"` // inherit, observe, static, hybrid
 	ReserveCPU        int                    `json:"reserveCPU"`
@@ -51,6 +52,9 @@ func DefaultAdaptivePolicy() AdaptivePolicy {
 var resourceTarget = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 func (p AdaptivePolicy) Validate() error {
+	if err := p.Overrides.validate(); err != nil {
+		return err
+	}
 	if m := p.MemoryProtection; m != nil {
 		if err := m.Validate(); err != nil {
 			return err

@@ -10,16 +10,25 @@ import type {
 
 import type { MemoryProtection, MemoryStatus } from './memoryPriority';
 
+export type {
+  AdaptiveEffectivePolicy as EffectivePolicy,
+  AdaptivePolicyValues as PolicyValues,
+  RuntimepolicyOverrides as HostOverrides,
+} from '@api/types.gen';
+
 // The controller always returns a complete policy and explicit limit values.
-// Older servers can omit the structured recovery and rollback fields.
+// Older servers can omit effective limits and structured recovery fields.
 export interface Rule extends Required<RuntimepolicyRule> {
   scope: 'stack' | 'service' | 'container';
   priority: 'critical' | 'high' | 'normal' | 'low' | 'background';
 }
 
-export interface Policy extends Required<
-  Omit<RuntimepolicyAdaptivePolicy, 'memoryProtection'>
-> {
+export interface Policy
+  extends
+    Required<
+      Omit<RuntimepolicyAdaptivePolicy, 'memoryProtection' | 'overrides'>
+    >,
+    Pick<RuntimepolicyAdaptivePolicy, 'overrides'> {
   memoryProtection?: MemoryProtection;
   mode: 'inherit' | 'observe' | 'static' | 'hybrid';
   rules: Rule[];
@@ -32,12 +41,12 @@ interface Recommendation extends Required<AdaptiveWorkload> {
   proposed: Limits;
 }
 
-type RecoveryFields = 'recoveries' | 'rollbackPending';
+type OptionalFields = 'recoveries' | 'rollbackPending' | 'effective';
 
 export interface Status
   extends
-    Required<Omit<AdaptiveStatus, RecoveryFields | 'memoryProtection'>>,
-    Pick<AdaptiveStatus, RecoveryFields> {
+    Required<Omit<AdaptiveStatus, OptionalFields | 'memoryProtection'>>,
+    Pick<AdaptiveStatus, OptionalFields> {
   memoryProtection?: MemoryStatus;
   policy: Policy;
   sample: AdaptiveSample &

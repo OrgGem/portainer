@@ -232,6 +232,8 @@ jobs:
             app/react/sidebar/sidebarStore.test.ts \
             app/react/portainer/settings/SettingsView/RuntimeResourcePolicyPanel.test.tsx \
             app/react/portainer/settings/SettingsView/BuildPolicyPanel.test.tsx \
+            app/react/portainer/settings/SettingsView/ResourcePolicies.test.tsx \
+            app/react/portainer/settings/SettingsView/SettingsView.test.tsx \
             app/portainer/views/auth/authController.test.js \
             app/react/portainer/users/RolesView \
             app/react/portainer/environments/environment-groups/ItemView/tabs/AccessTab.test.tsx \

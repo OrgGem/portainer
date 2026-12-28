@@ -24,6 +24,8 @@ import (
 )
 
 type settingsUpdatePayload struct {
+	// DeploymentPolicy replaces the complete deployment policy when supplied.
+	DeploymentPolicy      *portainer.DeploymentPolicy
 	ComposeBuildPolicy    *portainer.ComposeBuildPolicy
 	RuntimeResourcePolicy *portainer.RuntimeResourcePolicy
 	// Appearance is replaced as a complete object when supplied.
@@ -72,6 +74,11 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 	}
 	if payload.ComposeBuildPolicy != nil {
 		if err := payload.ComposeBuildPolicy.Validate(); err != nil {
+			return err
+		}
+	}
+	if payload.DeploymentPolicy != nil {
+		if err := payload.DeploymentPolicy.Validate(); err != nil {
 			return err
 		}
 	}
@@ -175,6 +182,9 @@ func (handler *Handler) updateSettings(tx dataservices.DataStoreTx, payload sett
 	if payload.ComposeBuildPolicy != nil {
 		normalized := payload.ComposeBuildPolicy.Normalized()
 		settings.ComposeBuildPolicy = &normalized
+	}
+	if payload.DeploymentPolicy != nil {
+		settings.DeploymentPolicy = payload.DeploymentPolicy
 	}
 	if payload.RuntimeResourcePolicy != nil {
 		normalized := payload.RuntimeResourcePolicy.Normalized()

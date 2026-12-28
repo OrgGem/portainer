@@ -4,6 +4,7 @@ import {
   waitFor,
   fireEvent,
   act,
+  within,
 } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { HttpResponse } from 'msw';
@@ -21,7 +22,7 @@ import { useResourcePolicy } from './useResourcePolicy';
 import { defaultProtection } from './memoryPriority';
 import { mockStatus } from './mockStatus';
 import { validate } from './policy';
-import { Status } from './types';
+import { EffectivePolicy, Status } from './types';
 
 vi.mock('@@/modals/confirm', () => ({ confirm: vi.fn() }));
 vi.mock('@uirouter/react', async (original: () => Promise<object>) => ({
@@ -30,6 +31,42 @@ vi.mock('@uirouter/react', async (original: () => Promise<object>) => ({
 }));
 
 const url = '/api/endpoints/1/resource-policy';
+
+const globalLimits = {
+  cpuPercent: 15,
+  memoryPercent: 30,
+  hostCPUPercent: 65,
+  hostMemoryPercent: 90,
+  buildCPUPercent: 45,
+  buildMemoryPercent: 60,
+  buildMemoryBasis: 'available',
+  maxConcurrentBuilds: 2,
+  maxConcurrentDeployments: 3,
+  deploymentCooldownSeconds: 60,
+} as const;
+
+const effective: EffectivePolicy = {
+  global: globalLimits,
+  applied: globalLimits,
+  preview: { ...globalLimits, hostMemoryPercent: 80 },
+  runtimeEnabled: true,
+  deploymentEnabled: true,
+  legacyBuild: false,
+  enforcing: false,
+  capacity: {
+    cpuCores: 4,
+    memoryMiB: 4096,
+    budgetCPUCores: 2.6,
+    budgetMemoryMiB: 3072,
+    reservedCPUCores: 0.6,
+    reservedMemoryMiB: 3072,
+    remainingCPUCores: 2,
+    remainingMemoryMiB: 0,
+    availableMiB: 1536,
+    reason: 'Insufficient memory for another deployment.',
+    fresh: true,
+  },
+};
 
 function Panel() {
   const source = useResourcePolicy(1, true, 30000);
@@ -300,6 +337,160 @@ test('previews the stricter global ceilings and preserves edits through Inherit'
     'critical'
   );
   expect(screen.getByLabelText('CPU reserve (%)')).toHaveValue(60);
+});
+
+test('keeps the effective limits separate from host overrides in Observe Only', async () => {
+  const { user, writes, save } = await setup({
+    effective: {
+      ...effective,
+      preview: { ...effective.preview, buildCPUPercent: 25 },
+    },
+    policy: { ...mockStatus.policy, overrides: { buildCPUPercent: 25 } },
+  });
+  const limits = within(screen.getByRole('table', { name: 'Resource limits' }));
+  const build = within(limits.getByRole('row', { name: /Build CPU/ }));
+  expect(build.getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+    '45',
+    '',
+    '45',
+    '25',
+  ]);
+  expect(build.getByRole('spinbutton')).toHaveValue(25);
+  expect(screen.getByText(/percentage of available host memory/)).toBeVisible();
+  const capacity = within(screen.getByRole('table', { name: 'Host capacity' }));
+  const memory = within(capacity.getByRole('row', { name: /Memory/ }));
+  expect(memory.getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+    '4.0 GiB',
+    '3.0 GiB',
+    '3.0 GiB',
+    '0 B',
+  ]);
+  expect(
+    screen.getByText('Insufficient memory for another deployment.')
+  ).toBeVisible();
+  expect(save).toBeDisabled();
+
+  await user.clear(build.getByRole('spinbutton'));
+  expect(
+    screen.getByRole('columnheader', { name: 'Draft preview' })
+  ).toBeVisible();
+  expect(build.getAllByRole('cell').map((cell) => cell.textContent)).toEqual([
+    '45',
+    '',
+    '45',
+    '45',
+  ]);
+  await user.click(save);
+  expect(await screen.findByText('Revision 8')).toBeVisible();
+  expect(writes).toEqual([
+    { revision: 7, policy: { ...mockStatus.policy, overrides: {} } },
+  ]);
+});
+
+test('only allows tighter host limits and a longer deployment cooldown on the same revision', async () => {
+  const { user, writes, save } = await setup({ effective });
+  const cpu = screen.getByLabelText('Host override · CPU per container (%)');
+  const cooldown = screen.getByLabelText(
+    'Host override · Deployment cooldown (s)'
+  );
+  const deployments = screen.getByLabelText(
+    'Host override · Concurrent deployments'
+  );
+  fireEvent.change(cpu, { target: { value: '16' } });
+  fireEvent.change(cooldown, { target: { value: '59' } });
+  fireEvent.change(deployments, { target: { value: '1.5' } });
+  expect(cpu).toBeInvalid();
+  expect(cooldown).toBeInvalid();
+  expect(deployments).toBeInvalid();
+  expect(save).toBeDisabled();
+  await user.click(screen.getByRole('radio', { name: 'Inherit' }));
+  expect(
+    screen.queryByLabelText('Host override · Concurrent deployments')
+  ).toBeNull();
+  expect(save).toBeDisabled();
+  await user.click(screen.getByRole('radio', { name: 'Observe Only' }));
+  fireEvent.change(
+    screen.getByLabelText('Host override · CPU per container (%)'),
+    { target: { value: '0' } }
+  );
+  fireEvent.change(
+    screen.getByLabelText('Host override · Deployment cooldown (s)'),
+    { target: { value: '120' } }
+  );
+  fireEvent.change(
+    screen.getByLabelText('Host override · Concurrent deployments'),
+    { target: { value: '1' } }
+  );
+  expect(writes).toEqual([]);
+  await user.click(save);
+  expect(await screen.findByText('Revision 8')).toBeVisible();
+  expect(writes).toEqual([
+    {
+      revision: 7,
+      policy: {
+        ...mockStatus.policy,
+        overrides: {
+          maxConcurrentDeployments: 1,
+          deploymentCooldownSeconds: 120,
+        },
+      },
+    },
+  ]);
+});
+
+test('reports stale capacity and a superseded override without blocking unrelated edits', async () => {
+  const { user, writes, save } = await setup({
+    effective: {
+      ...effective,
+      warnings: ['The global build CPU limit takes precedence.'],
+      capacity: {
+        cpuCores: 4,
+        memoryMiB: 4096,
+        fresh: false,
+        reason: 'Host data is unavailable.',
+      },
+    },
+    policy: { ...mockStatus.policy, overrides: { buildCPUPercent: 50 } },
+  });
+  expect(
+    screen.getByText('The global build CPU limit takes precedence.')
+  ).toBeVisible();
+  expect(screen.getByText('Waiting for fresh data')).toBeVisible();
+  expect(screen.getByText('Host data is unavailable.')).toBeVisible();
+  const capacity = within(screen.getByRole('table', { name: 'Host capacity' }));
+  expect(capacity.getAllByText('—')).toHaveLength(6);
+  fireEvent.change(screen.getByLabelText('Host override · Build memory (%)'), {
+    target: { value: '55' },
+  });
+  await user.click(save);
+  expect(await screen.findByText('Revision 8')).toBeVisible();
+  expect(writes).toEqual([
+    {
+      revision: 7,
+      policy: {
+        ...mockStatus.policy,
+        overrides: { buildCPUPercent: 50, buildMemoryPercent: 55 },
+      },
+    },
+  ]);
+});
+
+test('keeps host overrides in the draft if global limits become unavailable', async () => {
+  const { user, save, writes } = await setup({ effective });
+  const input = 'Host override · Concurrent builds';
+  fireEvent.change(screen.getByLabelText(input), { target: { value: '1' } });
+  server.use(http.get(url, () => HttpResponse.json(mockStatus)));
+  await user.click(screen.getByText('Refresh host fixture'));
+  expect(await screen.findByText(/Host overrides are hidden/)).toBeVisible();
+  expect(save).toBeDisabled();
+  expect(screen.queryByText(/Preview for Static and Hybrid/)).toBeNull();
+  server.use(
+    http.get(url, () => HttpResponse.json({ ...mockStatus, effective }))
+  );
+  await user.click(screen.getByText('Refresh host fixture'));
+  expect(await screen.findByLabelText(input)).toHaveValue(1);
+  expect(save).toBeEnabled();
+  expect(writes).toEqual([]);
 });
 
 test.each([200, 502])(

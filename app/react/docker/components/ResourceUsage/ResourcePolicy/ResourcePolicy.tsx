@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useCurrentStateAndParams } from '@uirouter/react';
 import { ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import { isEqual } from 'lodash';
@@ -17,6 +17,8 @@ import common from '../Monitoring.module.css';
 import { useResourcePolicy } from './useResourcePolicy';
 import { MemoryProtectionPanel } from './MemoryProtectionPanel';
 import { MemoryStatusPanel } from './MemoryStatusPanel';
+import { EffectiveResourcePolicy } from './EffectiveResourcePolicy';
+import { overrideErrors } from './hostOverrides';
 import { matchRules, Quarantine } from './memoryPriority';
 import { PolicyFields } from './PolicyFields';
 import { WorkloadRules } from './WorkloadRules';
@@ -40,7 +42,9 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
   const { query, mutation } = source;
   const status = query.data;
   const latest = useRef(status);
-  latest.current = query.isError ? undefined : status;
+  useLayoutEffect(() => {
+    latest.current = query.isError ? undefined : status;
+  }, [query.isError, status]);
   const [reviewRequired, setReviewRequired] = useState(false);
   if (!status)
     return (
@@ -50,7 +54,7 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
       </section>
     );
 
-  const { revision, sample, supported, ownerId } = status;
+  const { revision, sample, supported, ownerId, effective } = status;
   const saved = { ...status.policy, rules: status.policy.rules || [] };
   const policy = draft?.policy ?? saved;
   const dirty = !!draft && !isEqual(policy, saved);
@@ -75,8 +79,19 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
     active?.matches.flatMap((items, index) =>
       keepOrder[index].tier === 'locked' ? [] : items
     ) || [];
+  const conflicts = effective
+    ? overrideErrors(policy, saved, effective.global)
+    : {};
+  const missingLimits = !effective && !!(policy.overrides || saved.overrides);
   const error =
     validate(policy, totalMiB) ||
+    (missingLimits &&
+      !isEqual(policy.overrides, saved.overrides) &&
+      'Wait for global settings to refresh before saving host overrides.') ||
+    (Object.keys(conflicts).length &&
+      (policy.mode === 'inherit'
+        ? 'Return to Observe Only to correct host overrides or discard edits.'
+        : 'Correct the highlighted host overrides before saving.')) ||
     (restricted &&
       `Lock or exclude ${restricted.name} before enabling stops. Registered collectors require their own container rule.`) ||
     (armed &&
@@ -121,6 +136,12 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
       };
     }
     if (!updated.memoryProtection) delete updated.memoryProtection;
+    if (
+      !saved.overrides &&
+      updated.overrides &&
+      !Object.keys(updated.overrides).length
+    )
+      delete updated.overrides;
     setDraft({
       revision: draft?.revision ?? revision,
       policy: updated,
@@ -341,9 +362,25 @@ export function ResourcePolicy({ id, source, workloads, host }: Props) {
                 supported={supported}
                 change={change}
               />
+              {effective && !query.isError && (
+                <EffectiveResourcePolicy
+                  effective={effective}
+                  policy={policy}
+                  previewDraft={dirty && !error}
+                  errors={conflicts}
+                  change={change}
+                />
+              )}
               {policy.mode !== 'inherit' && (
                 <>
-                  {!error && <Capacity policy={policy} host={host} />}
+                  {missingLimits && (
+                    <p role="status">
+                      Host overrides are hidden until global settings refresh.
+                    </p>
+                  )}
+                  {!effective && !missingLimits && !error && (
+                    <Capacity policy={policy} host={host} />
+                  )}
                   <MemoryProtectionPanel
                     protection={policy.memoryProtection}
                     status={protection}

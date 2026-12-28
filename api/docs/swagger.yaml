@@ -1,5 +1,34 @@
 basePath: /api
 definitions:
+  adaptive.Capacity:
+    properties:
+      availableMiB:
+        type: integer
+      budgetCPUCores:
+        type: number
+      budgetMemoryMiB:
+        type: integer
+      cpuCores:
+        type: integer
+      fresh:
+        type: boolean
+      memoryMiB:
+        type: integer
+      reason:
+        type: string
+      remainingCPUCores:
+        type: number
+      remainingMemoryMiB:
+        type: integer
+      reservedCPUCores:
+        type: number
+      reservedMemoryMiB:
+        type: integer
+    required:
+    - cpuCores
+    - fresh
+    - memoryMiB
+    type: object
   adaptive.Change:
     properties:
       memoryInventoryToken:
@@ -13,6 +42,38 @@ definitions:
         type: integer
     required:
     - revision
+    type: object
+  adaptive.EffectivePolicy:
+    properties:
+      applied:
+        $ref: '#/definitions/adaptive.PolicyValues'
+      capacity:
+        $ref: '#/definitions/adaptive.Capacity'
+      deploymentEnabled:
+        type: boolean
+      enforcing:
+        type: boolean
+      global:
+        $ref: '#/definitions/adaptive.PolicyValues'
+      legacyBuild:
+        type: boolean
+      preview:
+        $ref: '#/definitions/adaptive.PolicyValues'
+      runtimeEnabled:
+        type: boolean
+      warnings:
+        items:
+          type: string
+        type: array
+    required:
+    - applied
+    - capacity
+    - deploymentEnabled
+    - enforcing
+    - global
+    - legacyBuild
+    - preview
+    - runtimeEnabled
     type: object
   adaptive.Event:
     properties:
@@ -86,6 +147,40 @@ definitions:
       sync:
         type: string
     type: object
+  adaptive.PolicyValues:
+    properties:
+      buildCPUPercent:
+        type: integer
+      buildMemoryBasis:
+        $ref: '#/definitions/portainer.ComposeBuildMemoryBasis'
+      buildMemoryPercent:
+        type: integer
+      cpuPercent:
+        type: integer
+      deploymentCooldownSeconds:
+        type: integer
+      hostCPUPercent:
+        type: integer
+      hostMemoryPercent:
+        type: integer
+      maxConcurrentBuilds:
+        type: integer
+      maxConcurrentDeployments:
+        type: integer
+      memoryPercent:
+        type: integer
+    required:
+    - buildCPUPercent
+    - buildMemoryBasis
+    - buildMemoryPercent
+    - cpuPercent
+    - deploymentCooldownSeconds
+    - hostCPUPercent
+    - hostMemoryPercent
+    - maxConcurrentBuilds
+    - maxConcurrentDeployments
+    - memoryPercent
+    type: object
   adaptive.QuarantineStatus:
     properties:
       at:
@@ -153,6 +248,8 @@ definitions:
     properties:
       canRollback:
         type: boolean
+      effective:
+        $ref: '#/definitions/adaptive.EffectivePolicy'
       history:
         items:
           $ref: '#/definitions/adaptive.Event'
@@ -4786,6 +4883,19 @@ definitions:
         example: MY_VAR
         type: string
     type: object
+  portainer.DeploymentPolicy:
+    properties:
+      CooldownSeconds:
+        maximum: 3600
+        minimum: 0
+        type: integer
+      Enabled:
+        type: boolean
+      MaxConcurrentDeployments:
+        maximum: 8
+        minimum: 1
+        type: integer
+    type: object
   portainer.DiagnosticsData:
     properties:
       DNS:
@@ -6168,6 +6278,8 @@ definitions:
         type: array
       ComposeBuildPolicy:
         $ref: '#/definitions/portainer.ComposeBuildPolicy'
+      DeploymentPolicy:
+        $ref: '#/definitions/portainer.DeploymentPolicy'
       DisplayDonationHeader:
         description: Deprecated fields
         type: boolean
@@ -8137,6 +8249,8 @@ definitions:
       mode:
         description: inherit, observe, static, hybrid
         type: string
+      overrides:
+        $ref: '#/definitions/runtimepolicy.Overrides'
       reserveCPU:
         type: integer
       reserveMemory:
@@ -8148,6 +8262,37 @@ definitions:
       samples:
         type: integer
       stepPercent:
+        type: integer
+    type: object
+  runtimepolicy.Overrides:
+    properties:
+      buildCPUPercent:
+        maximum: 50
+        minimum: 0
+        type: integer
+      buildMemoryPercent:
+        maximum: 90
+        minimum: 0
+        type: integer
+      cpuPercent:
+        maximum: 100
+        minimum: 0
+        type: integer
+      deploymentCooldownSeconds:
+        maximum: 3600
+        minimum: 0
+        type: integer
+      maxConcurrentBuilds:
+        maximum: 8
+        minimum: 0
+        type: integer
+      maxConcurrentDeployments:
+        maximum: 8
+        minimum: 0
+        type: integer
+      memoryPercent:
+        maximum: 100
+        minimum: 0
         type: integer
     type: object
   runtimepolicy.Rule:
@@ -8339,6 +8484,11 @@ definitions:
         type: array
       ComposeBuildPolicy:
         $ref: '#/definitions/portainer.ComposeBuildPolicy'
+      DeploymentPolicy:
+        allOf:
+        - $ref: '#/definitions/portainer.DeploymentPolicy'
+        description: DeploymentPolicy replaces the complete deployment policy when
+          supplied.
       EdgeAgentCheckinInterval:
         example: 5
         type: integer

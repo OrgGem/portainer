@@ -70,6 +70,7 @@ type saved struct {
 }
 
 type host struct {
+	capacity     capacitySample
 	protection   MemoryStatus
 	healthySince time.Time
 	managed      map[string]managedCheck // verified limits for this daemon and policy revision
@@ -92,6 +93,7 @@ type host struct {
 
 type Reader func(context.Context, *portainer.Endpoint, system.Info) (resourcemetrics.Usage, error)
 type Controller struct {
+	settings   func() (*portainer.Settings, error)
 	syncMemory func(context.Context, *portainer.Endpoint, string, int64, memorypriority.Policy) error
 	handoff    func(portainer.EndpointID, string, string) error
 	hosts      sync.Map // Docker daemon ID -> *host. Never hold a global lock over I/O.
@@ -112,6 +114,7 @@ func New(store dataservices.DataStore, factory *client.ClientFactory, read Reade
 	if len(memory) > 0 {
 		c.memory = memory[0]
 	}
+	c.settings = func() (*portainer.Settings, error) { return store.Settings().Settings() }
 	c.endpoint = store.Endpoint().Endpoint
 	c.syncMemory = factory.SyncMemoryPriority
 	c.handoff = func(ep portainer.EndpointID, oldID, newID string) error {
@@ -293,7 +296,7 @@ func enforcing(p runtimepolicy.AdaptivePolicy) bool { return p.Mode == "hybrid" 
 
 // Request resolves aliases to the daemon before reading a policy. Only the
 // background sampler changes running containers, except for explicit rollback.
-func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change *Change, rollback bool) (Status, error) {
+func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change *Change, rollback bool) (status Status, resultErr error) {
 	if !runtimepolicy.Eligible(ep) {
 		return Status{}, ErrConflict
 	}
@@ -313,6 +316,21 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	h := entry.(*host)
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// A settings outage must not prevent emergency rollback to Observe Only.
+	settings := &portainer.Settings{}
+	if c.settings != nil {
+		settings, err = c.settings()
+		if dataservices.IsErrObjectNotFound(err) {
+			settings = &portainer.Settings{}
+		} else if err != nil {
+			settings = nil
+		}
+	}
+	defer func() {
+		if resultErr == nil && settings != nil {
+			status.Effective = h.effective(info, settings)
+		}
+	}()
 	if change == nil {
 		return h.status(info), nil
 	}
@@ -320,6 +338,9 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 		return Status{}, fmt.Errorf("%w: reload the latest policy before saving", ErrConflict)
 	}
 	p := clonePolicy(change.Policy)
+	if change.PreserveOverrides {
+		p.Overrides = h.Policy.Overrides
+	}
 	if rollback {
 		p = h.Policy
 		p.Mode = "observe"
@@ -339,6 +360,14 @@ func (c *Controller) Request(ctx context.Context, ep *portainer.Endpoint, change
 	}
 	if err := p.Validate(); err != nil {
 		return Status{}, err
+	}
+	if p.Overrides != h.Policy.Overrides {
+		if settings == nil {
+			return Status{}, fmt.Errorf("%w: cannot verify global limits", ErrConflict)
+		}
+		if err := p.Overrides.Conflict(h.Policy.Overrides, settings); err != nil {
+			return Status{}, fmt.Errorf("%w: %s", ErrConflict, err)
+		}
 	}
 	if enforcing(p) {
 		if reason := unsupported(info); reason != "" {

@@ -22,6 +22,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử 
 
 - [Container resource limits](RUNTIME-LIMITS.md) cho phép admin tự động giới hạn CPU, RAM, lớp ghi và log Docker khi tạo container hay deploy Compose. Ngân sách dùng chung theo Docker host trên Local và Agent. Mặc định tắt.
 
+- [Settings → Resource Policies](RESOURCE-POLICIES.md) hướng dẫn giới hạn Compose build, deploy và runtime dùng chung giữa Local và Agent.
 - [Bảo vệ tài nguyên Docker host](ADAPTIVE-RESOURCES.md) hướng dẫn Observe Only, Static, Hybrid, điều chỉnh CPU/RAM và kiểm soát build tại Monitoring.
 - [Memory protection](MEMORY-PROTECTION.md) hướng dẫn xếp thứ tự giữ container, mô phỏng thiếu RAM, đồng bộ với Agent và mở cách ly thủ công.
 - Chính sách build Compose được quản lý: tối đa 50% CPU/RAM mỗi Docker host,

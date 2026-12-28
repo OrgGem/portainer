@@ -56,6 +56,7 @@ type RecoveryStatus struct {
 }
 
 type Status struct {
+	Effective        *EffectivePolicy             `json:"effective,omitempty"`
 	MemoryProtection *MemoryStatus                `json:"memoryProtection,omitempty"`
 	Recoveries       []RecoveryStatus             `json:"recoveries"`
 	RollbackPending  bool                         `json:"rollbackPending"`
@@ -71,6 +72,7 @@ type Status struct {
 }
 
 type Change struct {
+	PreserveOverrides    bool                         `json:"-"`
 	MemoryInventoryToken string                       `json:"memoryInventoryToken,omitempty"`
 	ReleaseID            string                       `json:"releaseId,omitempty"`
 	Revision             int64                        `json:"revision" binding:"required" minimum:"0"`

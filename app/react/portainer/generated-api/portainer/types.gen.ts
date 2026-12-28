@@ -4,11 +4,37 @@ export type ClientOptions = {
   baseURL: `${string}://${string}/api` | (string & {});
 };
 
+export type AdaptiveCapacity = {
+  availableMiB?: number;
+  budgetCPUCores?: number;
+  budgetMemoryMiB?: number;
+  cpuCores: number;
+  fresh: boolean;
+  memoryMiB: number;
+  reason?: string;
+  remainingCPUCores?: number;
+  remainingMemoryMiB?: number;
+  reservedCPUCores?: number;
+  reservedMemoryMiB?: number;
+};
+
 export type AdaptiveChange = {
   memoryInventoryToken?: string;
   policy?: RuntimepolicyAdaptivePolicy;
   releaseId?: string;
   revision: number;
+};
+
+export type AdaptiveEffectivePolicy = {
+  applied: AdaptivePolicyValues;
+  capacity: AdaptiveCapacity;
+  deploymentEnabled: boolean;
+  enforcing: boolean;
+  global: AdaptivePolicyValues;
+  legacyBuild: boolean;
+  preview: AdaptivePolicyValues;
+  runtimeEnabled: boolean;
+  warnings?: Array<string>;
 };
 
 export type AdaptiveEvent = {
@@ -51,6 +77,19 @@ export type AdaptiveMemoryStatus = {
   sync?: string;
 };
 
+export type AdaptivePolicyValues = {
+  buildCPUPercent: number;
+  buildMemoryBasis: PortainerComposeBuildMemoryBasis;
+  buildMemoryPercent: number;
+  cpuPercent: number;
+  deploymentCooldownSeconds: number;
+  hostCPUPercent: number;
+  hostMemoryPercent: number;
+  maxConcurrentBuilds: number;
+  maxConcurrentDeployments: number;
+  memoryPercent: number;
+};
+
 export type AdaptiveQuarantineStatus = {
   at?: string;
   id?: string;
@@ -89,6 +128,7 @@ export type AdaptiveSample = {
 
 export type AdaptiveStatus = {
   canRollback?: boolean;
+  effective?: AdaptiveEffectivePolicy;
   history?: Array<AdaptiveEvent>;
   memoryProtection?: AdaptiveMemoryStatus;
   message?: string;
@@ -3117,6 +3157,12 @@ export type PortainerCustomTemplateVariableDefinition = {
   name?: string;
 };
 
+export type PortainerDeploymentPolicy = {
+  CooldownSeconds?: number;
+  Enabled?: boolean;
+  MaxConcurrentDeployments?: number;
+};
+
 export type PortainerDiagnosticsData = {
   DNS?: {
     [key: string]: string;
@@ -4240,6 +4286,7 @@ export type PortainerSettings = {
    */
   BlackListedLabels?: Array<PortainerPair>;
   ComposeBuildPolicy?: PortainerComposeBuildPolicy;
+  DeploymentPolicy?: PortainerDeploymentPolicy;
   /**
    * Deprecated fields
    */
@@ -5881,11 +5928,22 @@ export type RuntimepolicyAdaptivePolicy = {
    * inherit, observe, static, hybrid
    */
   mode?: string;
+  overrides?: RuntimepolicyOverrides;
   reserveCPU?: number;
   reserveMemory?: number;
   rules?: Array<RuntimepolicyRule>;
   samples?: number;
   stepPercent?: number;
+};
+
+export type RuntimepolicyOverrides = {
+  buildCPUPercent?: number;
+  buildMemoryPercent?: number;
+  cpuPercent?: number;
+  deploymentCooldownSeconds?: number;
+  maxConcurrentBuilds?: number;
+  maxConcurrentDeployments?: number;
+  memoryPercent?: number;
 };
 
 export type RuntimepolicyRule = {
@@ -6038,6 +6096,10 @@ export type SettingsSettingsUpdatePayload = {
    */
   BlackListedLabels?: Array<PortainerPair>;
   ComposeBuildPolicy?: PortainerComposeBuildPolicy;
+  /**
+   * DeploymentPolicy replaces the complete deployment policy when supplied.
+   */
+  DeploymentPolicy?: PortainerDeploymentPolicy;
   EdgeAgentCheckinInterval?: number;
   /**
    * EdgePortainerURL is the URL that is exposed to edge agents

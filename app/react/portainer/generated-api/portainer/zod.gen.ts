@@ -2,6 +2,20 @@
 
 import * as z from 'zod';
 
+export const zAdaptiveCapacity = z.object({
+  availableMiB: z.int().optional(),
+  budgetCPUCores: z.number().optional(),
+  budgetMemoryMiB: z.int().optional(),
+  cpuCores: z.int(),
+  fresh: z.boolean(),
+  memoryMiB: z.int(),
+  reason: z.string().optional(),
+  remainingCPUCores: z.number().optional(),
+  remainingMemoryMiB: z.int().optional(),
+  reservedCPUCores: z.number().optional(),
+  reservedMemoryMiB: z.int().optional(),
+});
+
 export const zAdaptiveEvent = z.object({
   action: z.string().optional(),
   at: z.string().optional(),
@@ -1768,6 +1782,31 @@ export const zPortainerAzureCredentials = z.object({
 
 export const zPortainerComposeBuildMemoryBasis = z.enum(['total', 'available']);
 
+export const zAdaptivePolicyValues = z.object({
+  buildCPUPercent: z.int(),
+  buildMemoryBasis: zPortainerComposeBuildMemoryBasis,
+  buildMemoryPercent: z.int(),
+  cpuPercent: z.int(),
+  deploymentCooldownSeconds: z.int(),
+  hostCPUPercent: z.int(),
+  hostMemoryPercent: z.int(),
+  maxConcurrentBuilds: z.int(),
+  maxConcurrentDeployments: z.int(),
+  memoryPercent: z.int(),
+});
+
+export const zAdaptiveEffectivePolicy = z.object({
+  applied: zAdaptivePolicyValues,
+  capacity: zAdaptiveCapacity,
+  deploymentEnabled: z.boolean(),
+  enforcing: z.boolean(),
+  global: zAdaptivePolicyValues,
+  legacyBuild: z.boolean(),
+  preview: zAdaptivePolicyValues,
+  runtimeEnabled: z.boolean(),
+  warnings: z.array(z.string()).optional(),
+});
+
 export const zPortainerComposeBuildPolicy = z.object({
   AllowHostNetwork: z.boolean().optional(),
   AutoConfigureBuilderCgroup: z.boolean().optional(),
@@ -1848,6 +1887,12 @@ export const zCustomtemplatesCustomTemplateUpdatePayload = z.object({
   Title: z.string(),
   Type: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   Variables: z.array(zPortainerCustomTemplateVariableDefinition).optional(),
+});
+
+export const zPortainerDeploymentPolicy = z.object({
+  CooldownSeconds: z.int().gte(0).lte(3600).optional(),
+  Enabled: z.boolean().optional(),
+  MaxConcurrentDeployments: z.int().gte(1).lte(8).optional(),
 });
 
 export const zPortainerDiagnosticsData = z.object({
@@ -2494,6 +2539,7 @@ export const zPortainerSettings = z.object({
   AuthenticationMethod: zPortainerAuthenticationMethod.optional(),
   BlackListedLabels: z.array(zPortainerPair).optional(),
   ComposeBuildPolicy: zPortainerComposeBuildPolicy.optional(),
+  DeploymentPolicy: zPortainerDeploymentPolicy.optional(),
   DisplayDonationHeader: z.boolean().optional(),
   DisplayExternalContributors: z.boolean().optional(),
   Edge: zPortainerEdge.optional(),
@@ -3371,6 +3417,16 @@ export const zRuntimeoptionsOptions = z.object({
   NetworkID: z.string().optional(),
 });
 
+export const zRuntimepolicyOverrides = z.object({
+  buildCPUPercent: z.int().gte(0).lte(50).optional(),
+  buildMemoryPercent: z.int().gte(0).lte(90).optional(),
+  cpuPercent: z.int().gte(0).lte(100).optional(),
+  deploymentCooldownSeconds: z.int().gte(0).lte(3600).optional(),
+  maxConcurrentBuilds: z.int().gte(0).lte(8).optional(),
+  maxConcurrentDeployments: z.int().gte(0).lte(8).optional(),
+  memoryPercent: z.int().gte(0).lte(100).optional(),
+});
+
 export const zRuntimepolicyRule = z.object({
   adopt: z.boolean().optional(),
   maxCPUPercent: z.int().optional(),
@@ -3393,6 +3449,7 @@ export const zRuntimepolicyAdaptivePolicy = z.object({
   memoryThresholds: z.array(z.int()).optional(),
   minAvailableMiB: z.int().optional(),
   mode: z.string().optional(),
+  overrides: zRuntimepolicyOverrides.optional(),
   reserveCPU: z.int().optional(),
   reserveMemory: z.int().optional(),
   rules: z.array(zRuntimepolicyRule).optional(),
@@ -3409,6 +3466,7 @@ export const zAdaptiveChange = z.object({
 
 export const zAdaptiveStatus = z.object({
   canRollback: z.boolean().optional(),
+  effective: zAdaptiveEffectivePolicy.optional(),
   history: z.array(zAdaptiveEvent).optional(),
   memoryProtection: zAdaptiveMemoryStatus.optional(),
   message: z.string().optional(),
@@ -3486,6 +3544,7 @@ export const zSettingsSettingsUpdatePayload = z.object({
   AuthenticationMethod: z.int().optional(),
   BlackListedLabels: z.array(zPortainerPair).optional(),
   ComposeBuildPolicy: zPortainerComposeBuildPolicy.optional(),
+  DeploymentPolicy: zPortainerDeploymentPolicy.optional(),
   EdgeAgentCheckinInterval: z.int().optional(),
   EdgePortainerURL: z.string().optional(),
   EnableEdgeComputeFeatures: z.boolean().optional(),

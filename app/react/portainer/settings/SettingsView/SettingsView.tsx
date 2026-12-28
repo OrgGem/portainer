@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import angular from 'angular';
+import { Gauge } from 'lucide-react';
 
 import { StateManager } from '@/portainer/services/types';
 
 import { PageHeader } from '@@/PageHeader';
+import { Button } from '@@/buttons';
 
 import { useSettings } from '../queries';
 import { Settings } from '../types';
@@ -17,21 +19,26 @@ import { HiddenContainersPanel } from './HiddenContainersPanel/HiddenContainersP
 import { KubeSettingsPanel } from './KubeSettingsPanel';
 import { SSLSettingsPanelWrapper } from './SSLSettingsPanel/SSLSettingsPanel';
 import { ExperimentalFeatures } from './ExperimentalFeatures';
-import { BuildPolicyPanel } from './BuildPolicyPanel';
-import { RuntimeResourcePolicyPanel } from './RuntimeResourcePolicyPanel';
+import { ResourcePolicies } from './ResourcePolicies';
 
 export function SettingsView() {
   const settingsQuery = useSettings();
 
+  const loaded = !!settingsQuery.data;
   useEffect(() => {
-    if (settingsQuery.data) {
-      const regEx = /#!.*#(.*)/;
-      const match = window.location.hash.match(regEx);
-      if (match && match[1]) {
-        document.getElementById(match[1])?.scrollIntoView();
+    if (!loaded) {
+      return undefined;
+    }
+    function scrollToHash() {
+      const id = window.location.hash.match(/#!.*#(.*)/)?.[1];
+      if (id) {
+        document.getElementById(id)?.scrollIntoView();
       }
     }
-  }, [settingsQuery.data]);
+    scrollToHash();
+    window.addEventListener('hashchange', scrollToHash);
+    return () => window.removeEventListener('hashchange', scrollToHash);
+  }, [loaded]);
 
   return (
     <>
@@ -40,6 +47,20 @@ export function SettingsView() {
       <div className="mx-4 space-y-4">
         {settingsQuery.data && (
           <>
+            <Button
+              color="link"
+              icon={Gauge}
+              data-cy="settings-resource-policies"
+              aria-controls="resource-policies"
+              onClick={() => {
+                const section = document.getElementById('resource-policies');
+                section?.focus({ preventScroll: true });
+                section?.scrollIntoView();
+              }}
+            >
+              Jump to Resource Policies
+            </Button>
+
             <AppearancePanel
               settings={settingsQuery.data}
               isRefreshing={settingsQuery.isFetching}
@@ -50,10 +71,7 @@ export function SettingsView() {
             />
 
             <KubeSettingsPanel settings={settingsQuery.data} />
-            <RuntimeResourcePolicyPanel
-              policy={settingsQuery.data.RuntimeResourcePolicy}
-            />
-            <BuildPolicyPanel policy={settingsQuery.data.ComposeBuildPolicy} />
+            <ResourcePolicies settings={settingsQuery.data} />
           </>
         )}
 

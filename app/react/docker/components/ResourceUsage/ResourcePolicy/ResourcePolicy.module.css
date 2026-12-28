@@ -133,6 +133,22 @@
 .log table {
   min-width: 740px;
 }
+.policyTable :is(th, td) {
+  padding: 6px 10px;
+}
+.policyTable th[scope='row'] {
+  white-space: normal;
+  min-width: 155px;
+}
+.body .policyTable input[type='number'] {
+  width: 100px;
+  margin-top: 0;
+}
+.policyTable p[role='alert'] {
+  font-size: 12px;
+  max-width: 24ch;
+  margin-top: 5px;
+}
 .budget {
   justify-content: flex-start;
   gap: 8px 20px;

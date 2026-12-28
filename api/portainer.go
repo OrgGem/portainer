@@ -1192,6 +1192,7 @@ type (
 
 	// Settings represents the application settings
 	Settings struct {
+		DeploymentPolicy      *DeploymentPolicy      `json:"DeploymentPolicy,omitempty"`
 		ComposeBuildPolicy    *ComposeBuildPolicy    `json:"ComposeBuildPolicy,omitempty"`
 		RuntimeResourcePolicy *RuntimeResourcePolicy `json:"RuntimeResourcePolicy,omitempty"`
 		// Appearance controls instance-wide branding and presentation.
