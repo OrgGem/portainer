@@ -1,8 +1,4 @@
-import {
-  focusManager,
-  QueryClient,
-  useQueryClient,
-} from '@tanstack/react-query';
+import { focusManager, useQueryClient } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
@@ -29,13 +25,11 @@ vi.mock('@/portainer/services/notifications', () => ({
   notifyError: vi.fn(),
 }));
 
-let client: QueryClient;
-
 afterEach(() => focusManager.setFocused(undefined));
 
 function TestView() {
   // Use the production toast handler and retries, without the backoff delay.
-  client = useQueryClient();
+  const client = useQueryClient();
   client.getQueryCache().config.onError =
     queryClient.getQueryCache().config.onError;
   client.setDefaultOptions({ queries: { retry: 3, retryDelay: 0 } });
@@ -52,6 +46,7 @@ function setup({
 } = {}) {
   // React Query logs rejected requests even for locally handled HTTP errors.
   // Match them by message, as React may print other warnings in between.
+  // eslint-disable-next-line no-console
   const report = console.error;
   vi.spyOn(console, 'error').mockImplementation((error, ...rest) => {
     const message = String((error as Error)?.message ?? error);
@@ -202,6 +197,7 @@ it.each(['json-file', ''])(
 );
 
 it('keeps the logs when a later inspect fails', async () => {
+  const onQueryError = vi.spyOn(queryClient.getQueryCache().config, 'onError');
   setup({ inspect: 200 });
   expect(await screen.findByText('service started')).toBeVisible();
   server.use(
@@ -216,14 +212,7 @@ it('keeps the logs when a later inspect fails', async () => {
     focusManager.setFocused(true);
   });
 
-  await waitFor(() =>
-    expect(
-      client
-        .getQueryCache()
-        .findAll()
-        .map((query) => query.state.status)
-    ).toContain('error')
-  );
+  await waitFor(() => expect(onQueryError).toHaveBeenCalled());
   // Let the view render the new status.
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(screen.getByText('service started')).toBeVisible();
