@@ -144,7 +144,7 @@ func StandaloneRoleAllowsRequest(role portainer.StandaloneRole, r *http.Request,
 		}
 		route := "/" + strings.Join(parts[1:], "/")
 		if r.Method == http.MethodGet {
-			return route == "/dashboard" || route == "/images" || regexp.MustCompile(`^/containers/[^/]+/gpus$`).MatchString(route)
+			return route == "/dashboard" || route == "/images" || regexp.MustCompile(`^/containers/[^/]+/(gpus|logs)$`).MatchString(route)
 		}
 		return r.Method == http.MethodPost && (role == portainer.StandaloneEnvironmentAdmin || role == portainer.StandaloneStandard) && regexp.MustCompile(`^/containers/[^/]+/recreate$`).MatchString(route)
 	}

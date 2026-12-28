@@ -112,7 +112,7 @@ func StandaloneRequestFeatures(r *http.Request, dockerProxy bool) []string {
 		if strings.HasSuffix(p, "/recreate") {
 			return []string{"containers.view", "containers.manage"}
 		}
-		if strings.HasSuffix(p, "/gpus") {
+		if strings.HasSuffix(p, "/gpus") || strings.HasSuffix(p, "/logs") {
 			return []string{"containers.view"}
 		}
 		if strings.HasSuffix(p, "/images") {

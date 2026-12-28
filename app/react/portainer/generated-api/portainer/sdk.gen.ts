@@ -138,6 +138,9 @@ import type {
   DockerContainerGpusInspectData,
   DockerContainerGpusInspectErrors,
   DockerContainerGpusInspectResponses,
+  DockerContainerLogsData,
+  DockerContainerLogsErrors,
+  DockerContainerLogsResponses,
   DockerContainerRecreateData,
   DockerContainerRecreateErrors,
   DockerContainerRecreateResponses,
@@ -231,6 +234,9 @@ import type {
   EndpointAssociationDeleteData,
   EndpointAssociationDeleteErrors,
   EndpointAssociationDeleteResponses,
+  EndpointContainersMetricsData,
+  EndpointContainersMetricsErrors,
+  EndpointContainersMetricsResponses,
   EndpointCreateData,
   EndpointCreateErrors,
   EndpointCreateGlobalKeyData,
@@ -1113,6 +1119,9 @@ import {
   zDescribeResourceResponse,
   zDockerContainerGpusInspectPath,
   zDockerContainerGpusInspectResponse,
+  zDockerContainerLogsPath,
+  zDockerContainerLogsQuery,
+  zDockerContainerLogsResponse,
   zDockerContainerRecreateBody,
   zDockerContainerRecreatePath,
   zDockerDashboardPath,
@@ -1183,6 +1192,8 @@ import {
   zEdgeStackUpdateResponse,
   zEndpointAssociationDeletePath,
   zEndpointAssociationDeleteResponse,
+  zEndpointContainersMetricsPath,
+  zEndpointContainersMetricsResponse,
   zEndpointCreateBody,
   zEndpointCreateGlobalKeyResponse,
   zEndpointCreateResponse,
@@ -2436,6 +2447,43 @@ export const dockerContainerGpusInspect = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/docker/{environmentId}/containers/{containerId}/gpus',
+    ...options,
+  });
+
+/**
+ * Search the log of a container
+ *
+ * Applies the time range, then the keyword, then the limit on the number of results.
+ * **Access policy**: authenticated
+ */
+export const dockerContainerLogs = <ThrowOnError extends boolean = true>(
+  options: Options<DockerContainerLogsData, ThrowOnError>
+): RequestResult<
+  DockerContainerLogsResponses,
+  DockerContainerLogsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    DockerContainerLogsResponses,
+    DockerContainerLogsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zDockerContainerLogsPath,
+          query: zDockerContainerLogsQuery.optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zDockerContainerLogsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/docker/{environmentId}/containers/{containerId}/logs',
     ...options,
   });
 
@@ -3938,6 +3986,45 @@ export const endpointAssociationDelete = <ThrowOnError extends boolean = true>(
       { name: 'Authorization', type: 'apiKey' },
     ],
     url: '/endpoints/{id}/association',
+    ...options,
+  });
+
+/**
+ * Get resource usage of all running containers
+ *
+ * Return CPU, memory and storage usage of every running container the user can see, in one request.
+ * Volume and writable layer sizes are computed in the background: storagePending is set until they are known.
+ * Shared filesystem capacity is only returned by the single container operation.
+ * **Access policy**: restricted
+ */
+export const endpointContainersMetrics = <ThrowOnError extends boolean = true>(
+  options: Options<EndpointContainersMetricsData, ThrowOnError>
+): RequestResult<
+  EndpointContainersMetricsResponses,
+  EndpointContainersMetricsErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).get<
+    EndpointContainersMetricsResponses,
+    EndpointContainersMetricsErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zEndpointContainersMetricsPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zEndpointContainersMetricsResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/endpoints/{id}/containers/metrics',
     ...options,
   });
 

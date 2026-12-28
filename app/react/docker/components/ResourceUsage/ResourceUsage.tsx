@@ -3,21 +3,17 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Environment,
   EnvironmentStatus,
-  EnvironmentType,
 } from '@/react/portainer/environments/types';
 
 import { useMetrics } from './useMetrics';
-import { formatMetric, MiniMetric } from './MiniMetric';
+import { MiniMetric } from './MiniMetric';
+import { supportsMetrics } from './supportsMetrics';
 import { MountUsage } from './types';
 
 export function ResourceUsagePanel({
   environment,
-  containerId,
-  nodeName,
 }: {
   environment: Pick<Environment, 'Id' | 'Type' | 'Status'>;
-  containerId?: string;
-  nodeName?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(
@@ -36,29 +32,16 @@ export function ResourceUsagePanel({
     observer.observe(ref.current);
     return () => observer.disconnect();
   }, [environment.Type]);
-  const supported = [
-    EnvironmentType.Docker,
-    EnvironmentType.AgentOnDocker,
-  ].includes(environment.Type);
+  const supported = supportsMetrics(environment);
   const up = environment.Status === EnvironmentStatus.Up;
-  const query = useMetrics(
-    environment.Id,
-    supported && up && visible,
-    30000,
-    containerId,
-    nodeName
-  );
+  const query = useMetrics(environment.Id, supported && up && visible, 30000);
 
   if (!supported) return null;
   const data = query.isError || !up ? undefined : query.data;
   return (
     <div
       ref={ref}
-      className={
-        containerId
-          ? 'w-[560px] space-y-1 py-1'
-          : 'min-w-[260px] max-w-xl space-y-2 py-2'
-      }
+      className="min-w-[260px] max-w-xl space-y-2 py-2"
       data-cy="resource-usage"
     >
       {!data ? (
@@ -66,63 +49,6 @@ export function ResourceUsagePanel({
           CPU / RAM / Storage:{' '}
           {query.isError || !up ? 'Unavailable' : 'Waiting for sample…'}
         </span>
-      ) : containerId ? (
-        <div
-          title={`${data.source}\n${data.notes.join('\n')}\nSample: ${data.sampledAt}\nStorage: ${data.storageSampledAt || 'unavailable'}`}
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <MiniMetric
-              label="CPU"
-              metric={data.cpu}
-              sampledAt={data.sampledAt}
-            />
-            <MiniMetric
-              label="RAM"
-              metric={data.memory}
-              sampledAt={data.sampledAt}
-            />
-          </div>
-          <div
-            className="grid min-w-0 grid-cols-2 items-center gap-3 pt-1"
-            aria-label="Container storage usage"
-          >
-            {data.writableLayer ? (
-              <MiniMetric
-                compact
-                usageOnly
-                label="Layer"
-                metric={data.writableLayer}
-                sampledAt={data.storageSampledAt || data.sampledAt}
-              />
-            ) : (
-              <span className="text-muted text-xs">Layer unavailable</span>
-            )}
-            {data.mounts[0] ? (
-              <div
-                className="flex min-w-0 items-center gap-1"
-                title={mountDetails(data.mounts)}
-              >
-                <div className="min-w-0 flex-1">
-                  <MiniMetric
-                    compact
-                    usageOnly
-                    label={`Vol ${data.mounts[0].target}`}
-                    metric={data.mounts[0].data}
-                    sampledAt={data.storageSampledAt || data.sampledAt}
-                    description={mountDetails(data.mounts)}
-                  />
-                </div>
-                {data.mounts.length > 1 && (
-                  <span className="text-muted shrink-0 text-xs">
-                    +{data.mounts.length - 1}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <span className="text-muted text-xs">No volume mounts</span>
-            )}
-          </div>
-        </div>
       ) : (
         <>
           <MiniMetric
@@ -146,14 +72,12 @@ export function ResourceUsagePanel({
             <MountMetric
               mount={data.mounts[0]}
               sampledAt={data.storageSampledAt || data.sampledAt}
-              host={!containerId}
             />
           )}
           {data.mounts.length > 1 ? (
             <details>
               <summary className="cursor-pointer text-xs">
-                More {containerId ? 'volume / bind mounts' : 'host filesystems'}{' '}
-                ({data.mounts.length - 1})
+                More host filesystems ({data.mounts.length - 1})
               </summary>
               <div className="max-h-64 space-y-3 overflow-y-auto pt-2">
                 {data.mounts.slice(1).map((mount) => (
@@ -161,7 +85,6 @@ export function ResourceUsagePanel({
                     key={`${mount.target}:${mount.name}`}
                     mount={mount}
                     sampledAt={data.storageSampledAt || data.sampledAt}
-                    host={!containerId}
                   />
                 ))}
               </div>
@@ -173,9 +96,7 @@ export function ResourceUsagePanel({
           ) : (
             data.mounts.length === 0 && (
               <div className="text-muted text-xs">
-                {containerId
-                  ? 'No volume mounts'
-                  : 'Host filesystem usage unavailable'}
+                Host filesystem usage unavailable
               </div>
             )
           )}
@@ -198,11 +119,9 @@ export function ResourceUsagePanel({
 function MountMetric({
   mount,
   sampledAt,
-  host,
 }: {
   mount: MountUsage;
   sampledAt: string;
-  host: boolean;
 }) {
   return (
     <div>
@@ -213,11 +132,8 @@ function MountMetric({
           {mount.readOnly ? ', read-only' : ''})
         </span>
       </div>
-      {mount.name && !host && (
-        <div className="text-muted break-all text-xs">{mount.name}</div>
-      )}
       <MiniMetric
-        label={host ? 'Filesystem' : 'Volume data'}
+        label="Filesystem"
         metric={mount.data}
         sampledAt={sampledAt}
       />
@@ -230,18 +146,4 @@ function MountMetric({
       )}
     </div>
   );
-}
-
-function mountDetails(mounts: MountUsage[]) {
-  return mounts
-    .map((mount) =>
-      [
-        `${mount.target} (${mount.type}${mount.readOnly ? ', read-only' : ''})`,
-        mount.name,
-        `Volume data: ${formatMetric(mount.data.used, mount.data.unit)}`,
-      ]
-        .filter(Boolean)
-        .join('\n')
-    )
-    .join('\n\n');
 }

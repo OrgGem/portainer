@@ -1,8 +1,7 @@
-import _ from 'lodash';
-
-import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
+import { parseAxiosError } from '@/portainer/services/axios/axios';
 import { EnvironmentId } from '@/react/portainer/environments/types';
 import { TaskId, TaskLogsParams } from '@/react/docker/tasks/types';
+import { getDockerLogs } from '@/react/docker/queries/utils/getDockerLogs';
 
 import { buildDockerProxyUrl } from '../../proxy/queries/buildDockerProxyUrl';
 
@@ -12,13 +11,10 @@ export async function getTaskLogs(
   params?: TaskLogsParams
 ): Promise<string> {
   try {
-    const { data } = await axios.get<string>(
+    return await getDockerLogs(
       buildDockerProxyUrl(environmentId, 'tasks', taskId, 'logs'),
-      {
-        params: _.pickBy(params),
-      }
+      params
     );
-    return data;
   } catch (e) {
     throw parseAxiosError(e, 'Unable to get task logs');
   }

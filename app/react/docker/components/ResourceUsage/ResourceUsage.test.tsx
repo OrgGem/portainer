@@ -9,9 +9,10 @@ import {
   EnvironmentType,
 } from '@/react/portainer/environments/types';
 
+import { ContainerUsagePanel } from './ContainerUsagePanel';
 import { MiniMetric } from './MiniMetric';
 import { ResourceUsagePanel } from './ResourceUsage';
-import { ResourceUsage } from './types';
+import { ContainerUsages, ResourceUsage } from './types';
 
 const fixture: ResourceUsage = {
   sampledAt: '2026-11-17T10:00:00Z',
@@ -59,13 +60,24 @@ const env = {
   Status: EnvironmentStatus.Up,
 };
 
-test('renders CPU and RAM quotas while container storage shows usage only', async () => {
+function mockContainers(
+  containers: ContainerUsages['containers'],
+  storagePending = false
+) {
   server.use(
-    http.get('/api/endpoints/1/containers/abc/metrics', () =>
-      HttpResponse.json(fixture)
+    http.get('/api/endpoints/1/containers/metrics', () =>
+      HttpResponse.json({
+        sampledAt: fixture.sampledAt,
+        storagePending,
+        containers,
+      })
     )
   );
-  const Panel = withTestQueryProvider(ResourceUsagePanel);
+}
+
+test('renders CPU and RAM quotas while container storage shows usage only', async () => {
+  mockContainers({ abc: fixture });
+  const Panel = withTestQueryProvider(ContainerUsagePanel);
   const { container } = render(<Panel environment={env} containerId="abc" />);
   expect(await screen.findByText('0.25 cores / 0.50 cores')).toBeVisible();
   expect(screen.getByRole('meter', { name: 'CPU' })).toHaveAttribute(
@@ -96,30 +108,28 @@ test('renders CPU and RAM quotas while container storage shows usage only', asyn
 });
 
 test('shows zero and unavailable mount measurements without capacity', async () => {
-  server.use(
-    http.get('/api/endpoints/1/containers/abc/metrics', () =>
-      HttpResponse.json({
-        ...fixture,
-        writableLayer: {
-          ...fixture.writableLayer!,
-          used: 0,
-          total: 8 * 1024,
+  mockContainers({
+    abc: {
+      ...fixture,
+      writableLayer: {
+        ...fixture.writableLayer!,
+        used: 0,
+        total: 8 * 1024,
+      },
+      mounts: [
+        {
+          ...fixture.mounts[0],
+          data: { ...fixture.mounts[0].data, used: 0, total: 4096 },
         },
-        mounts: [
-          {
-            ...fixture.mounts[0],
-            data: { ...fixture.mounts[0].data, used: 0, total: 4096 },
-          },
-          {
-            ...fixture.mounts[0],
-            target: '/unmeasured',
-            data: { ...fixture.mounts[0].data, used: null, total: null },
-          },
-        ],
-      })
-    )
-  );
-  const Panel = withTestQueryProvider(ResourceUsagePanel);
+        {
+          ...fixture.mounts[0],
+          target: '/unmeasured',
+          data: { ...fixture.mounts[0].data, used: null, total: null },
+        },
+      ],
+    },
+  });
+  const Panel = withTestQueryProvider(ContainerUsagePanel);
   render(<Panel environment={env} containerId="abc" />);
 
   expect(await screen.findAllByTitle('Layer: 0 B')).not.toHaveLength(0);
@@ -133,6 +143,49 @@ test('shows zero and unavailable mount measurements without capacity', async () 
     )
   ).toBe(true);
   expect(screen.queryByText(/4096 B|8\.0 KiB/)).toBeNull();
+});
+
+test('rows share one request and name sizes which are still computing', async () => {
+  let calls = 0;
+  const pending: ResourceUsage = {
+    ...fixture,
+    writableLayer: { ...fixture.writableLayer!, used: null },
+    mounts: [
+      {
+        ...fixture.mounts[0],
+        data: { ...fixture.mounts[0].data, used: null },
+      },
+    ],
+  };
+  server.use(
+    http.get('/api/endpoints/1/containers/metrics', () => {
+      calls += 1;
+      return HttpResponse.json({
+        sampledAt: fixture.sampledAt,
+        storagePending: true,
+        containers: { abc: pending, def: pending },
+      });
+    })
+  );
+  function Rows() {
+    return (
+      <>
+        <ContainerUsagePanel environment={env} containerId="abc" />
+        <ContainerUsagePanel environment={env} containerId="def" />
+        <ContainerUsagePanel environment={env} containerId="just-started" />
+      </>
+    );
+  }
+  const View = withTestQueryProvider(Rows);
+  render(<View />);
+
+  expect(await screen.findAllByText('Layer: calculating…')).toHaveLength(2);
+  expect(screen.getAllByText('Vol /data: calculating…')).toHaveLength(2);
+  expect(screen.getAllByRole('meter', { name: 'CPU' })).toHaveLength(2);
+  expect(
+    screen.getByText('CPU / RAM / Storage: Waiting for sample…')
+  ).toBeVisible();
+  expect(calls).toBe(1);
 });
 
 test('retains host filesystem capacities in the host resource panel', async () => {
@@ -241,4 +294,20 @@ test('known disk usage without quota has a trend but no percentage meter', () =>
     '0,10 56,2'
   );
   expect(screen.queryByRole('meter')).toBeNull();
+});
+
+test('does not claim a container without details has no volumes', async () => {
+  const unknown: ResourceUsage = {
+    ...fixture,
+    writableLayer: undefined,
+    mounts: [],
+  };
+  mockContainers({ abc: unknown });
+  const View = withTestQueryProvider(() => (
+    <ContainerUsagePanel environment={env} containerId="abc" />
+  ));
+  render(<View />);
+
+  expect(await screen.findByText('Storage: unavailable')).toBeVisible();
+  expect(screen.queryByText('No volume mounts')).not.toBeInTheDocument();
 });

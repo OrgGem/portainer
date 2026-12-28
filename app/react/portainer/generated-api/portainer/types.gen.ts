@@ -184,6 +184,65 @@ export type BuildRuntimeInfo = {
   Env?: Array<string>;
 };
 
+export type ContainerlogsLine = {
+  /**
+   * Lines were skipped between the previous returned line and this one
+   */
+  gap?: boolean;
+  /**
+   * The line matches the keyword
+   */
+  match?: boolean;
+  /**
+   * stdout, stderr or tty
+   */
+  stream: string;
+  /**
+   * Raw text of the line, including any ANSI color codes
+   */
+  text: string;
+  /**
+   * Docker timestamp in RFC 3339 format with nanoseconds, empty when Docker sent none
+   */
+  time: string;
+  /**
+   * The line was longer than 64 KiB and has been cut
+   */
+  truncated?: boolean;
+};
+
+export type ContainerlogsResult = {
+  /**
+   * Number of matching lines found, including those beyond the limit
+   */
+  found: number;
+  lines: Array<ContainerlogsLine>;
+  /**
+   * Number of matching lines counted against the limit
+   */
+  matches: number;
+  /**
+   * More matches exist than were returned
+   */
+  more: boolean;
+  /**
+   * Where to resume a partial or oldest first search from, exclusive
+   */
+  next?: string;
+  /**
+   * Timestamp of the oldest line Docker still keeps
+   */
+  oldest?: string;
+  /**
+   * Reading stopped before the end of the time range
+   */
+  partial: boolean;
+  /**
+   * Number of lines read
+   */
+  scanned: number;
+};
+
 export type ContainersRecreatePayload = {
   /**
    * PullImage if true will pull the image
@@ -5604,6 +5663,17 @@ export type ResourcecontrolsResourceControlUpdatePayload = {
    * List of user identifiers with access to the associated resource
    */
   Users?: Array<number>;
+};
+
+export type ResourcemetricsContainerUsages = {
+  containers: {
+    [key: string]: ResourcemetricsUsage;
+  };
+  sampledAt: string;
+  /**
+   * StoragePending is set while Docker is still computing volume and layer sizes.
+   */
+  storagePending: boolean;
 };
 
 export type ResourcemetricsMetric = {
@@ -15710,6 +15780,80 @@ export type DockerContainerGpusInspectResponses = {
 export type DockerContainerGpusInspectResponse =
   DockerContainerGpusInspectResponses[keyof DockerContainerGpusInspectResponses];
 
+export type DockerContainerLogsData = {
+  body?: never;
+  path: {
+    /**
+     * Environment identifier
+     */
+    environmentId: number;
+    /**
+     * Container identifier (full ID, short ID or name)
+     */
+    containerId: string;
+  };
+  query?: {
+    /**
+     * Start of the time range in RFC 3339, inclusive
+     */
+    since?: string;
+    /**
+     * End of the time range in RFC 3339, inclusive
+     */
+    until?: string;
+    /**
+     * Text to find, without regard to case. A leading ! excludes it
+     */
+    keyword?: string;
+    /**
+     * Number of matching lines, 1 to 5000. Defaults to 100
+     */
+    limit?: number;
+    /**
+     * Lines to return around each match, 0 to 20
+     */
+    context?: number;
+    /**
+     * Which matches to keep when there are more than limit
+     */
+    order?: 'newest' | 'oldest';
+  };
+  url: '/docker/{environmentId}/containers/{containerId}/logs';
+};
+
+export type DockerContainerLogsErrors = {
+  /**
+   * Invalid query or logging is disabled
+   */
+  400: unknown;
+  /**
+   * Permission denied to read the container logs
+   */
+  403: unknown;
+  /**
+   * Environment or container not found
+   */
+  404: unknown;
+  /**
+   * Too many searches are running
+   */
+  429: unknown;
+  /**
+   * Unable to read the log
+   */
+  500: unknown;
+};
+
+export type DockerContainerLogsResponses = {
+  /**
+   * Success
+   */
+  200: ContainerlogsResult;
+};
+
+export type DockerContainerLogsResponse =
+  DockerContainerLogsResponses[keyof DockerContainerLogsResponses];
+
 export type DockerContainerRecreateData = {
   /**
    * Recreate options
@@ -17470,6 +17614,55 @@ export type EndpointAssociationDeleteResponses = {
 
 export type EndpointAssociationDeleteResponse =
   EndpointAssociationDeleteResponses[keyof EndpointAssociationDeleteResponses];
+
+export type EndpointContainersMetricsData = {
+  body?: never;
+  path: {
+    /**
+     * Environment identifier
+     */
+    id: number;
+  };
+  query?: never;
+  url: '/endpoints/{id}/containers/metrics';
+};
+
+export type EndpointContainersMetricsErrors = {
+  /**
+   * Invalid environment
+   */
+  400: unknown;
+  /**
+   * Access denied
+   */
+  403: unknown;
+  /**
+   * Environment not found
+   */
+  404: unknown;
+  /**
+   * Server error
+   */
+  500: unknown;
+  /**
+   * Docker metrics source unavailable
+   */
+  502: unknown;
+  /**
+   * Docker did not answer in time
+   */
+  504: unknown;
+};
+
+export type EndpointContainersMetricsResponses = {
+  /**
+   * Usage by container identifier
+   */
+  200: ResourcemetricsContainerUsages;
+};
+
+export type EndpointContainersMetricsResponse =
+  EndpointContainersMetricsResponses[keyof EndpointContainersMetricsResponses];
 
 export type PostEndpointsByIdDockerV2BrowseMkdirData = {
   body?: never;

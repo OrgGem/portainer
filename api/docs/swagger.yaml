@@ -297,6 +297,68 @@ definitions:
           type: string
         type: array
     type: object
+  containerlogs.Line:
+    properties:
+      gap:
+        description: Lines were skipped between the previous returned line and this
+          one
+        type: boolean
+      match:
+        description: The line matches the keyword
+        type: boolean
+      stream:
+        description: stdout, stderr or tty
+        type: string
+      text:
+        description: Raw text of the line, including any ANSI color codes
+        type: string
+      time:
+        description: Docker timestamp in RFC 3339 format with nanoseconds, empty when
+          Docker sent none
+        type: string
+      truncated:
+        description: The line was longer than 64 KiB and has been cut
+        type: boolean
+    required:
+    - stream
+    - text
+    - time
+    type: object
+  containerlogs.Result:
+    properties:
+      found:
+        description: Number of matching lines found, including those beyond the limit
+        type: integer
+      lines:
+        items:
+          $ref: '#/definitions/containerlogs.Line'
+        type: array
+      matches:
+        description: Number of matching lines counted against the limit
+        type: integer
+      more:
+        description: More matches exist than were returned
+        type: boolean
+      next:
+        description: Where to resume a partial or oldest first search from, exclusive
+        type: string
+      oldest:
+        description: Timestamp of the oldest line Docker still keeps
+        type: string
+      partial:
+        description: Reading stopped before the end of the time range
+        type: boolean
+      scanned:
+        description: Number of lines read
+        type: integer
+    required:
+    - found
+    - lines
+    - matches
+    - more
+    - partial
+    - scanned
+    type: object
   containers.RecreatePayload:
     properties:
       PullImage:
@@ -7676,6 +7738,23 @@ definitions:
         items:
           type: integer
         type: array
+    type: object
+  resourcemetrics.ContainerUsages:
+    properties:
+      containers:
+        additionalProperties:
+          $ref: '#/definitions/resourcemetrics.Usage'
+        type: object
+      sampledAt:
+        type: string
+      storagePending:
+        description: StoragePending is set while Docker is still computing volume
+          and layer sizes.
+        type: boolean
+    required:
+    - containers
+    - sampledAt
+    - storagePending
     type: object
   resourcemetrics.Metric:
     properties:
@@ -18556,6 +18635,73 @@ paths:
       summary: Fetch container gpus data
       tags:
       - docker
+  /docker/{environmentId}/containers/{containerId}/logs:
+    get:
+      description: |-
+        Applies the time range, then the keyword, then the limit on the number of results.
+        **Access policy**: authenticated
+      operationId: dockerContainerLogs
+      parameters:
+      - description: Environment identifier
+        in: path
+        name: environmentId
+        required: true
+        type: integer
+      - description: Container identifier (full ID, short ID or name)
+        in: path
+        name: containerId
+        required: true
+        type: string
+      - description: Start of the time range in RFC 3339, inclusive
+        in: query
+        name: since
+        type: string
+      - description: End of the time range in RFC 3339, inclusive
+        in: query
+        name: until
+        type: string
+      - description: Text to find, without regard to case. A leading ! excludes it
+        in: query
+        name: keyword
+        type: string
+      - description: Number of matching lines, 1 to 5000. Defaults to 100
+        in: query
+        name: limit
+        type: integer
+      - description: Lines to return around each match, 0 to 20
+        in: query
+        name: context
+        type: integer
+      - description: Which matches to keep when there are more than limit
+        enum:
+        - newest
+        - oldest
+        in: query
+        name: order
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/containerlogs.Result'
+        "400":
+          description: Invalid query or logging is disabled
+        "403":
+          description: Permission denied to read the container logs
+        "404":
+          description: Environment or container not found
+        "429":
+          description: Too many searches are running
+        "500":
+          description: Unable to read the log
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Search the log of a container
+      tags:
+      - docker
   /docker/{environmentId}/containers/{containerId}/recreate:
     post:
       consumes:
@@ -20200,6 +20346,45 @@ paths:
       - ApiKeyAuth: []
       - jwt: []
       summary: De-association an edge environment(endpoint)
+      tags:
+      - endpoints
+  /endpoints/{id}/containers/metrics:
+    get:
+      description: |-
+        Return CPU, memory and storage usage of every running container the user can see, in one request.
+        Volume and writable layer sizes are computed in the background: storagePending is set until they are known.
+        Shared filesystem capacity is only returned by the single container operation.
+        **Access policy**: restricted
+      operationId: EndpointContainersMetrics
+      parameters:
+      - description: Environment identifier
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Usage by container identifier
+          schema:
+            $ref: '#/definitions/resourcemetrics.ContainerUsages'
+        "400":
+          description: Invalid environment
+        "403":
+          description: Access denied
+        "404":
+          description: Environment not found
+        "500":
+          description: Server error
+        "502":
+          description: Docker metrics source unavailable
+        "504":
+          description: Docker did not answer in time
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Get resource usage of all running containers
       tags:
       - endpoints
   /endpoints/{id}/docker/v2/browse/mkdir:

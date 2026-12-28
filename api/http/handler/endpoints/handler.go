@@ -57,7 +57,7 @@ type Handler struct {
 	LogTargets             logexport.TopologyTargets
 	resourceMetrics        *resourcemetrics.Cache
 	Adaptive               *adaptive.Controller
-	workloadSamples        workloadCache
+	containerSamples       containerSampler
 	observations           observationReads
 }
 
@@ -109,6 +109,8 @@ func NewHandler(bouncer security.BouncerService) *Handler {
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.workloadMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/metrics",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.endpointMetrics))).Methods(http.MethodGet)
+	h.Handle("/endpoints/{id}/containers/metrics",
+		bouncer.RestrictedAccess(httperror.LoggerHandler(h.containersMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}/containers/{containerId}/metrics",
 		bouncer.RestrictedAccess(httperror.LoggerHandler(h.containerMetrics))).Methods(http.MethodGet)
 	h.Handle("/endpoints/{id}",

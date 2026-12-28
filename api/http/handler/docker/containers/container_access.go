@@ -6,6 +6,7 @@ import (
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
+	dockerproxy "github.com/portainer/portainer/api/http/proxy/factory/docker"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
 	"github.com/portainer/portainer/api/uac"
@@ -19,7 +20,8 @@ import (
 
 // inspectAuthorizedContainer resolves the container reference (full ID, short ID or name) and checks
 // its resource control. It returns the inspected container so the caller acts on the one authorized.
-func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *portainer.Endpoint, containerRef string, agentTargetHeader string, deniedMessage string) (dockercontainer.InspectResponse, *httperror.HandlerError) {
+// proxyAction names the Docker proxy operation which the request stands in for, if there is one.
+func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *portainer.Endpoint, containerRef string, agentTargetHeader string, proxyAction string, deniedMessage string) (dockercontainer.InspectResponse, *httperror.HandlerError) {
 	securityContext, err := security.RetrieveRestrictedRequestContext(r)
 	if err != nil {
 		return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to retrieve user details from request context", err)
@@ -36,6 +38,18 @@ func (handler *Handler) inspectAuthorizedContainer(r *http.Request, endpoint *po
 		return dockercontainer.InspectResponse{}, httperror.NotFound("Unable to find the container", err)
 	} else if err != nil {
 		return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to inspect the container", err)
+	}
+
+	// Custom roles must see the same containers here as through the Docker proxy.
+	if access := securityContext.Access; proxyAction != "" && !securityContext.IsAdmin && access != nil && access.Domain != nil {
+		allowed, err := dockerproxy.AllowsContainer(r.Context(), handler.dataStore, access, cli, proxyAction, inspect)
+		if err != nil {
+			return dockercontainer.InspectResponse{}, httperror.InternalServerError("Unable to verify access to the container", err)
+		}
+		if !allowed {
+			return dockercontainer.InspectResponse{}, httperror.Forbidden(deniedMessage, security.ErrStandaloneRoleDenied)
+		}
+		return inspect, nil
 	}
 
 	if !securityContext.IsAdmin && (r.Method != http.MethodGet || securityContext.Access != nil && securityContext.Access.Domain != nil) {
