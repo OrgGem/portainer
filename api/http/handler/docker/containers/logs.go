@@ -9,6 +9,7 @@ import (
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker/containerlogs"
 	"github.com/portainer/portainer/api/http/middlewares"
+	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/logs"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/libhttp/request"
@@ -20,8 +21,8 @@ import (
 const (
 	// logSearchBudget is how long one request reads before returning a partial result.
 	logSearchBudget = 20 * time.Second
-	// maxLogSearches is how many requests may read more than they return at once.
-	maxLogSearches  = 4
+	// logWriteTimeout is how long a client has to take the response.
+	logWriteTimeout = 2 * time.Minute
 	defaultLogLimit = 100
 	maxKeywordBytes = 256
 )
@@ -82,14 +83,19 @@ func (handler *Handler) containerLogs(w http.ResponseWriter, r *http.Request) *h
 		return httperror.BadRequest("Logging is disabled for this container", errors.New("log driver is none"))
 	}
 
+	scanned, done := func() {}, func() {}
 	if query.Scans() {
-		select {
-		case handler.logSearches <- struct{}{}:
-			defer func() { <-handler.logSearches }()
-		default:
+		token, err := security.RetrieveTokenData(r)
+		if err != nil {
+			return httperror.InternalServerError("Unable to retrieve user authentication token", err)
+		}
+		var ok bool
+		scanned, done, ok = handler.logSearches.start(token.ID, token.Role != portainer.AdministratorRole)
+		if !ok {
 			return httperror.NewError(http.StatusTooManyRequests, "Other log searches are running. Try again shortly.", errors.New("too many log searches"))
 		}
 	}
+	defer done()
 
 	cli, err := handler.dockerClientFactory.CreateClient(endpoint, agentTargetHeader, nil)
 	if err != nil {
@@ -112,6 +118,11 @@ func (handler *Handler) containerLogs(w http.ResponseWriter, r *http.Request) *h
 		}
 	}
 
+	scanned()
+	// Without a deadline a client that stops reading keeps the result in memory.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(logWriteTimeout)); err != nil {
+		log.Debug().Err(err).Msg("unable to limit the time to write the log")
+	}
 	return response.JSON(w, result)
 }
 

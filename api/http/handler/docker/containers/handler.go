@@ -18,7 +18,7 @@ type Handler struct {
 	dataStore           dataservices.DataStore
 	containerService    *docker.ContainerService
 	bouncer             security.BouncerService
-	logSearches         chan struct{}
+	logSearches         *logSearches
 }
 
 // NewHandler creates a handler to process non-proxied requests to docker APIs directly.
@@ -29,7 +29,7 @@ func NewHandler(routePrefix string, bouncer security.BouncerService, dataStore d
 		dockerClientFactory: dockerClientFactory,
 		containerService:    containerService,
 		bouncer:             bouncer,
-		logSearches:         make(chan struct{}, maxLogSearches),
+		logSearches:         newLogSearches(),
 	}
 
 	router := h.PathPrefix(routePrefix).Subrouter()
