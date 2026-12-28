@@ -1,10 +1,4 @@
-import {
-  startOfDay,
-  startOfToday,
-  subDays,
-  subMinutes,
-  subSeconds,
-} from 'date-fns';
+import { startOfDay, subDays, subMinutes, subSeconds } from 'date-fns';
 
 import { dockerContainerLogs } from '@api/sdk.gen';
 import type { ContainerlogsLine, ContainerlogsResult } from '@api/types.gen';
@@ -95,7 +89,7 @@ export function toLogParams(filters: LogFilters, now = new Date()): LogParams {
     params.since = subMinutes(now, preset.minutes).toISOString();
   } else if (range === 'yesterday') {
     params.since = startOfDay(subDays(now, 1)).toISOString();
-    params.until = endOfSecond(subSeconds(startOfToday(), 1));
+    params.until = endOfSecond(subSeconds(startOfDay(now), 1));
   } else if (range === 'custom') {
     if (filters.from) {
       params.since = new Date(filters.from).toISOString();
