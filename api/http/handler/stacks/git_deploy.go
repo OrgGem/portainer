@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -39,9 +38,9 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	projectPath := filepath.Clean(s.ProjectPath)
 	backup := projectPath + ".previous-" + event.ID
 	reason := "Unable to install approved checkout"
-	removed, note := deployments.RemovedSince(context.Background(), t.cfg, t.cfg.ConfigHash, event.Commit)
-	restore, err := deployments.InstallCheckout(projectPath, dir, backup, removed)
-	folder := &libstack.ReplacedFolder{Path: s.ProjectPath}
+	files, note := deployments.FilesSince(context.Background(), t.cfg, t.cfg.ConfigHash, event.Commit)
+	state := deployments.NewCheckout(context.Background(), h.DockerClientFactory, t.endpoint, t.agentHost, projectPath)
+	restore, err := state.Install(dir, backup, files)
 	if errors.Is(err, deployments.ErrKeepFiles) {
 		reason = "Cannot keep the local files of the stack folder. Nothing was deployed."
 	}
@@ -56,7 +55,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		}
 		ctx = event.DeploymentContext(ctx, s)
 		ctx = libstack.WithBuildReview(ctx, review)
-		ctx = libstack.WithReplacedFolder(ctx, folder)
+		ctx = libstack.WithReplacedFolder(ctx, state.Folder)
 		reason = "Compose deployment failed. Check running services before retrying."
 		if len(review.Sources) > 0 {
 			reason = "Compose build or deployment failed. Check the Dockerfile, build policy and running services before retrying."
@@ -68,13 +67,12 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	if err != nil {
 		recovery := errors.Is(err, deployments.ErrCheckoutRecovery)
 		if !recovery && restore != nil {
-			if recovery = restore() != nil; !recovery {
-				deployments.KeepMountedCheckout(folder, dir)
-			}
+			recovery = restore() != nil
 		}
 		if recovery {
 			reason = "Checkout recovery required. Inspect the previous directory before retrying."
 		}
+		reason += state.Note()
 		stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
 		runs.Record(h.DataStore, s, event, "failed", reason)
 		if err := h.DataStore.Stack().Update(s.ID, s); err != nil {
@@ -108,11 +106,8 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		runs.Record(h.DataStore, s, event, "failed", reason)
 		return httperror.InternalServerError("Unable to record deployment. Check running state.", err)
 	}
-	reason += note
-	if err = os.RemoveAll(backup); err != nil {
-		reason += " Previous checkout retained."
-	}
-	deployments.RemoveFailedCheckouts(projectPath)
+	state.Commit()
+	reason += note + state.Note()
 	runs.Record(h.DataStore, s, event, "success", reason)
 	return response.Empty(w)
 }

@@ -19,25 +19,39 @@ import (
 	"github.com/pkg/errors"
 )
 
+// CheckoutFiles holds Git blob IDs by slash-separated path for regular files
+// in both commits. Removed is the subset of Previous absent from Next.
+type CheckoutFiles struct {
+	Previous, Next, Removed map[string]plumbing.Hash
+}
+
 // RemovedFiles returns the files that the commit from has and the commit to does
 // not, by slash path, with the ID of their content at from. A stack folder that
 // still has one of them with that content has what Git deleted.
 //
 // Nothing is fetched unless both are full commit IDs that differ.
 func RemovedFiles(ctx context.Context, cfg *gittypes.RepoConfig, from, to string) (map[string]plumbing.Hash, error) {
+	files, err := FilesBetween(ctx, cfg, from, to)
+	return files.Removed, err
+}
+
+// FilesBetween reads both trees in one fetch so a checkout can distinguish a
+// Git update from a new tracked file colliding with local bind mount data.
+// Missing, invalid or identical commit IDs leave both trees unknown.
+func FilesBetween(ctx context.Context, cfg *gittypes.RepoConfig, from, to string) (CheckoutFiles, error) {
 	if !plumbing.IsHash(from) || !plumbing.IsHash(to) || strings.EqualFold(from, to) {
-		return nil, nil
+		return CheckoutFiles{}, nil
 	}
 	if IsAzureUrl(cfg.URL) {
 		// go-git cannot fetch from Azure DevOps.
-		return nil, errors.New("listing removed files is not supported for Azure DevOps")
+		return CheckoutFiles{}, errors.New("listing removed files is not supported for Azure DevOps")
 	}
 	if err := ssrf.CheckURL(ctx, cfg.URL); err != nil {
-		return nil, err
+		return CheckoutFiles{}, err
 	}
 	user, password, err := gittypes.ResolveCredentials(cfg.Authentication, cfg.URL, cfg.TLSSkipVerify)
 	if err != nil {
-		return nil, err
+		return CheckoutFiles{}, err
 	}
 	options := git.FetchOptions{Tags: git.NoTags, InsecureSkipTLS: cfg.TLSSkipVerify}
 	if auth := GetBasicAuth(user, password); auth != nil {
@@ -46,47 +60,50 @@ func RemovedFiles(ctx context.Context, cfg *gittypes.RepoConfig, from, to string
 
 	dir, err := os.MkdirTemp("", "portainer-git-")
 	if err != nil {
-		return nil, err
+		return CheckoutFiles{}, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	repo, err := git.PlainInit(dir, true)
 	if err != nil {
-		return nil, err
+		return CheckoutFiles{}, err
 	}
 
 	err = fetchCommits(ctx, repo, "origin", cfg.URL, options, from, to)
 	if err != nil && shouldRetryWithDotGit(ctx, err) {
 		if fallbackURL, ok := dotGitFallbackURL(cfg.URL); ok {
 			if retryErr := fetchCommits(ctx, repo, "fallback", fallbackURL, options, from, to); retryErr != nil {
-				return nil, selectGitError(err, retryErr)
+				return CheckoutFiles{}, selectGitError(err, retryErr)
 			}
 			err = nil
 		}
 	}
 	if err != nil {
-		return nil, checkGitError(err)
+		return CheckoutFiles{}, checkGitError(err)
 	}
 
-	removed, err := commitFiles(repo, from)
+	previous, err := commitFiles(repo, from)
 	if err != nil {
-		return nil, errors.WithMessage(err, "unable to read the deployed commit")
+		return CheckoutFiles{}, errors.WithMessage(err, "unable to read the deployed commit")
 	}
-	kept, err := commitFiles(repo, to)
+	next, err := commitFiles(repo, to)
 	if err != nil {
-		return nil, errors.WithMessage(err, "unable to read the new commit")
+		return CheckoutFiles{}, errors.WithMessage(err, "unable to read the new commit")
 	}
-	for name := range kept {
-		delete(removed, name)
+	removed := map[string]plumbing.Hash{}
+	for name, id := range previous {
+		if _, kept := next[name]; !kept {
+			removed[name] = id
+		}
 	}
 	// There, one file answers to both spellings of a name that only changed case.
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		lower := map[string]bool{}
-		for name := range kept {
+		for name := range next {
 			lower[strings.ToLower(name)] = true
 		}
 		maps.DeleteFunc(removed, func(name string, _ plumbing.Hash) bool { return lower[strings.ToLower(name)] })
 	}
-	return removed, nil
+	return CheckoutFiles{Previous: previous, Next: next, Removed: removed}, nil
 }
 
 // fetchCommits asks for just the two commits. A server that only serves

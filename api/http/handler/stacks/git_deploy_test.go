@@ -32,6 +32,10 @@ func TestDeployReviewedKeepsLocalFiles(t *testing.T) {
 			require.NoError(t, err)
 			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Api-Version", "1.45")
+				if strings.HasSuffix(r.URL.Path, "/info") {
+					_, _ = w.Write([]byte(`{"ID":"test-daemon"}`))
+					return
+				}
 				if strings.HasSuffix(r.URL.Path, "/containers/json") {
 					w.Header().Set("Content-Type", "application/json")
 					_, _ = w.Write([]byte("[]"))

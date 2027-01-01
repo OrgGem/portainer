@@ -39,6 +39,7 @@ func TestRemovedFiles(t *testing.T) {
 	}
 	git("init", "-q", "-b", "main")
 	write("keep", "1")
+	write("dir/same", "same")
 	write("dir/old", "old")
 	first := commit()
 	git("tag", "-a", "v1", "-m", "v1")
@@ -55,23 +56,37 @@ func TestRemovedFiles(t *testing.T) {
 		t.Cleanup(server.Close)
 		return server.URL + "/repo"
 	}
-	removed := map[string]plumbing.Hash{"dir/old": plumbing.ComputeHash(plumbing.BlobObject, []byte("old"))}
+	blob := func(content string) plumbing.Hash {
+		return plumbing.ComputeHash(plumbing.BlobObject, []byte(content))
+	}
+	want := CheckoutFiles{
+		Previous: map[string]plumbing.Hash{"keep": blob("1"), "dir/same": blob("same"), "dir/old": blob("old")},
+		Next:     map[string]plumbing.Hash{"keep": blob("2"), "dir/same": blob("same"), "added": blob("new")},
+		Removed:  map[string]plumbing.Hash{"dir/old": blob("old")},
+	}
 	for _, allow := range []string{"true", "false"} {
 		t.Run("single commits "+allow, func(t *testing.T) {
 			cfg := &gittypes.RepoConfig{URL: serve(allow)}
 			for _, from := range []string{first, tag} {
-				got, err := RemovedFiles(t.Context(), cfg, from, second)
+				got, err := FilesBetween(t.Context(), cfg, from, second)
 				require.NoError(t, err)
-				require.Equal(t, removed, got)
+				require.Equal(t, want, got)
 			}
-			_, err := RemovedFiles(t.Context(), cfg, strings.Repeat("1", 40), second)
+			removed, err := RemovedFiles(t.Context(), cfg, first, second)
+			require.NoError(t, err)
+			require.Equal(t, want.Removed, removed)
+			files, err := FilesBetween(t.Context(), cfg, strings.Repeat("1", 40), second)
 			require.Error(t, err)
+			require.Zero(t, files)
 		})
 	}
 
 	t.Run("nothing to compare", func(t *testing.T) {
 		cfg := &gittypes.RepoConfig{URL: "http://127.0.0.1:1/none"}
 		for _, commits := range [][2]string{{"", second}, {second, second}, {"oldHash", second}} {
+			files, err := FilesBetween(t.Context(), cfg, commits[0], commits[1])
+			require.NoError(t, err)
+			require.Zero(t, files)
 			got, err := RemovedFiles(t.Context(), cfg, commits[0], commits[1])
 			require.NoError(t, err)
 			require.Empty(t, got)
