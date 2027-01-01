@@ -48,6 +48,7 @@ type Connection interface {
 
 	IsEncryptedStore() bool
 	NeedsEncryptionMigration() (bool, error)
+	EncryptDatabase() error
 	SetEncrypted(encrypted bool) error
 
 	BackupMetadata() (map[string]any, error)

@@ -24,7 +24,9 @@ import (
 const allProfilesWildcard = "*"
 
 type StackFileValidationConfig struct {
-	Content          []byte
+	Content []byte
+	// Overrides are the other Compose files of the stack, merged over Content.
+	Overrides        [][]byte
 	SecuritySettings *portainer.EndpointSecuritySettings
 	Env              map[string]string
 	WorkingDir       string
@@ -32,41 +34,27 @@ type StackFileValidationConfig struct {
 	StackName        string
 	DockerClient     *dockerclient.Client
 	NetworkAccess    *NetworkAccess
+	// GeneratedEnvFile is set when the deployment rewrites stack.env, after
+	// this validation.
+	GeneratedEnvFile bool
 }
 
+// IsValidStackFile refuses Compose files that ask for more than the security
+// settings allow. It loads them together, as compose-go deploys them.
 func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) error {
-	if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
-		config.SecuritySettings = &portainer.EndpointSecuritySettings{}
-		access := *config.NetworkAccess
-		access.Project = config.StackName
-		config.NetworkAccess = &access
-	}
+	config = scopeValidation(config)
+	restricted := !config.SecuritySettings.AllowBindMountsForRegularUsers
+
 	composeConfigDetails := composetypes.ConfigDetails{
-		ConfigFiles: []composetypes.ConfigFile{{Content: config.Content}},
 		Environment: config.Env,
 		WorkingDir:  config.WorkingDir,
+	}
+	for _, content := range append([][]byte{config.Content}, config.Overrides...) {
+		composeConfigDetails.ConfigFiles = append(composeConfigDetails.ConfigFiles, composetypes.ConfigFile{Content: content})
 	}
 
 	setProjectName := func(o *composeloader.Options) {
 		o.SetProjectName(config.StackName, config.StackName != "")
-	}
-
-	restrictResourceLoading := func(o *composeloader.Options) {
-		if config.SecuritySettings.AllowBindMountsForRegularUsers {
-			return
-		}
-
-		// `include` has its own env_file resolution that reads files directly
-		// from disk, bypassing ResourceLoaders entirely, so it can't be safely
-		// contained by restrictedResourceLoader below. Skipping it here keeps
-		// the loader from reading included files. checkIncludeDisabled called
-		// below rejects the file.
-		o.SkipInclude = true
-
-		o.ResourceLoaders = append(o.ResourceLoaders, restrictedResourceLoader{
-			workingDir:  config.WorkingDir,
-			projectPath: config.ProjectPath,
-		})
 	}
 
 	// The deployer activates profiles from COMPOSE_PROFILES in the stack env,
@@ -77,16 +65,19 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 		composeloader.WithSkipValidation,
 		allProfiles,
 		setProjectName,
-		restrictResourceLoading,
+	}
+	// `extends` and `include` read other files while loading. That matters to a
+	// restricted user who cannot bind mount, or whose stack.env is rewritten
+	// after this validation.
+	if restricted || (config.GeneratedEnvFile && !allowsEverything(config.SecuritySettings)) {
+		loadOptions = append(loadOptions, guardReferences(config))
 	}
 
-	if !config.SecuritySettings.AllowBindMountsForRegularUsers {
-		dict, err := composeloader.LoadModelWithContext(ctx, composeConfigDetails, loadOptions...)
+	if restricted {
+		dict, err := loadGuarded(func() (map[string]any, error) {
+			return composeloader.LoadModelWithContext(ctx, composeConfigDetails, loadOptions...)
+		})
 		if err != nil {
-			return err
-		}
-
-		if err := checkIncludeDisabled(dict); err != nil {
 			return err
 		}
 
@@ -95,11 +86,29 @@ func IsValidStackFile(ctx context.Context, config StackFileValidationConfig) err
 		}
 	}
 
-	composeConfig, err := composeloader.LoadWithContext(ctx, composeConfigDetails, loadOptions...)
+	composeConfig, err := loadGuarded(func() (*composetypes.Project, error) {
+		return composeloader.LoadWithContext(ctx, composeConfigDetails, loadOptions...)
+	})
 	if err != nil {
 		return err
 	}
 
+	return checkProject(ctx, composeConfig, config)
+}
+
+// scopeValidation applies the limits of a user who is restricted to a domain.
+func scopeValidation(config StackFileValidationConfig) StackFileValidationConfig {
+	if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
+		config.SecuritySettings = &portainer.EndpointSecuritySettings{}
+		access := *config.NetworkAccess
+		access.Project = config.StackName
+		config.NetworkAccess = &access
+	}
+	return config
+}
+
+// checkProject applies the security settings to a loaded Compose model.
+func checkProject(ctx context.Context, composeConfig *composetypes.Project, config StackFileValidationConfig) error {
 	if !config.SecuritySettings.AllowBindMountsForRegularUsers {
 		for volumeKey, volumeConfig := range composeConfig.Volumes {
 			if config.NetworkAccess != nil && config.NetworkAccess.DomainAccess != nil {
@@ -350,14 +359,6 @@ func checkDockerfileSource(name, buildContext, dockerfile, projectPath string) e
 	return checkFileObjectSource("build dockerfile", name, dockerfile, projectPath)
 }
 
-func checkIncludeDisabled(dict map[string]any) error {
-	if _, ok := dict["include"]; ok {
-		return errors.New("include is disabled for non administrator users")
-	}
-
-	return nil
-}
-
 func checkEnvAndLabelFileSources(dict map[string]any, projectPath string) error {
 	services, _ := dict["services"].(map[string]any)
 
@@ -395,48 +396,97 @@ func toAnySlice(v any) []any {
 	return s
 }
 
-// restrictedResourceLoader intercepts compose-go's resolution of `extends.file`
-// references (`include` is rejected outright, see checkIncludeDisabled). The
-// extended file is read and merged into the compose model while the file is
-// being parsed, before any of the checks above ever run, so it is blocked
-// here instead: at the point compose-go resolves the path to a local file,
-// ahead of reading its content.
-type restrictedResourceLoader struct {
-	workingDir  string
-	projectPath string
+// generatedEnvFile is rewritten from the stack variables at deployment, after
+// validation, so nothing may take Compose definitions from it.
+const generatedEnvFile = "stack.env"
+
+// refusedReference carries an error out of a loader listener, which cannot
+// return one.
+type refusedReference struct{ err error }
+
+// guardReferences refuses `extends` and `include` as the loader reaches them,
+// before it reads anything. Listening to the loader, not parsing the files again,
+// means the path checked is the one it opens, after !reset, merges, variables and
+// "~".
+func guardReferences(config StackFileValidationConfig) func(*composeloader.Options) {
+	return func(o *composeloader.Options) {
+		o.Listeners = append(o.Listeners, func(event string, metadata map[string]any) {
+			var err error
+			switch event {
+			case "include":
+				err = errors.New("include is disabled for non administrator users")
+				if config.SecuritySettings.AllowBindMountsForRegularUsers {
+					err = errors.New("include cannot be combined with stack variables for non administrator users")
+				}
+			case "extends":
+				if file, ok := metadata["file"].(string); ok && file != "" {
+					err = checkExtendsSource(file, config)
+				}
+			}
+			if err != nil {
+				panic(refusedReference{err})
+			}
+		})
+	}
 }
 
-func (restrictedResourceLoader) Accept(_ string) bool {
-	return true
+// loadGuarded returns what guardReferences refused as an error of load.
+func loadGuarded[T any](load func() (T, error)) (result T, err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case refusedReference:
+			err = r.err
+		default:
+			panic(r)
+		}
+	}()
+	return load()
 }
 
-func (r restrictedResourceLoader) Load(_ context.Context, p string) (string, error) {
-	abs := p
-	if !filepath.IsAbs(abs) {
-		abs = filesystem.JoinPaths(r.workingDir, abs)
+// checkExtendsSource takes the reference as the loader is about to resolve it,
+// relative to the working directory.
+func checkExtendsSource(name string, config StackFileValidationConfig) error {
+	file := name
+	if !filepath.IsAbs(file) {
+		// Not filesystem.JoinPaths, which would hide a reference that leaves the project.
+		file = filepath.Join(config.WorkingDir, file) //nolint:forbidigo
 	}
-
-	if err := checkFileObjectSource("include/extends", p, abs, r.projectPath); err != nil {
-		return "", err
-	}
-
-	return abs, nil
-}
-
-func (r restrictedResourceLoader) Dir(originalPath string) string {
-	abs := originalPath
-	if !filepath.IsAbs(abs) {
-		abs = filesystem.JoinPaths(r.workingDir, abs)
-	}
-
-	abs = filepath.Dir(abs)
-
-	rel, err := filepath.Rel(r.workingDir, abs)
+	resolved, err := filepath.EvalSymlinks(file)
 	if err != nil {
-		return abs
+		resolved = file
+	}
+	if isGeneratedEnvFile(file) || isGeneratedEnvFile(resolved) {
+		return fmt.Errorf("include/extends %q: %s is written at deployment and cannot be extended", name, generatedEnvFile)
 	}
 
-	return rel
+	if config.SecuritySettings.AllowBindMountsForRegularUsers {
+		return nil
+	}
+	if err := checkFileObjectSource("include/extends", name, file, config.ProjectPath); err != nil {
+		return err
+	}
+	if err != nil {
+		// The file does not exist, the loader reports it.
+		return nil
+	}
+	root, err := filepath.EvalSymlinks(config.ProjectPath)
+	if err != nil {
+		return err
+	}
+	return checkFileObjectSource("include/extends", name, resolved, root)
+}
+
+// allowsEverything reports whether the settings restrict nothing that a Compose
+// file can ask for.
+func allowsEverything(s *portainer.EndpointSecuritySettings) bool {
+	return s.AllowBindMountsForRegularUsers && s.AllowPrivilegedModeForRegularUsers && s.AllowHostNamespaceForRegularUsers &&
+		s.AllowDeviceMappingForRegularUsers && s.AllowSysctlSettingForRegularUsers && s.AllowSecurityOptForRegularUsers &&
+		s.AllowContainerCapabilitiesForRegularUsers
+}
+
+func isGeneratedEnvFile(file string) bool {
+	return strings.EqualFold(filepath.Base(file), generatedEnvFile)
 }
 
 func checkFileObjectSource(kind, name, file, projectPath string) error {
@@ -464,25 +514,47 @@ func ValidateComposeURLs(ctx context.Context, stack *portainer.Stack, fileServic
 		return nil
 	}
 
-	env, err := BuildEnvMap(stack)
+	project, err := loadStackProject(ctx, stack, fileService)
 	if err != nil {
-		return errors.Wrap(err, "failed to build stack environment variables")
+		return err
 	}
 
-	workingDir := filesystem.JoinPaths(stack.ProjectPath, path.Dir(stack.EntryPoint))
-
-	for _, file := range GetStackFilePaths(stack, false) {
-		stackContent, err := fileService.GetFileContent(stack.ProjectPath, file)
-		if err != nil {
-			return errors.Wrap(err, "failed to get stack file content")
-		}
-
-		if err := checkComposeFileURLs(ctx, stackContent, env, workingDir); err != nil {
-			return errors.Wrap(err, "stack file contains a URL blocked by the SSRF policy")
-		}
+	if err := checkProjectURLs(ctx, project); err != nil {
+		return errors.Wrap(err, "stack file contains a URL blocked by the SSRF policy")
 	}
 
 	return nil
+}
+
+// loadStackProject loads the files of a stack as its deployment does.
+func loadStackProject(ctx context.Context, stack *portainer.Stack, fileService portainer.FileService) (*composetypes.Project, error) {
+	if stack.Type == portainer.DockerSwarmStack {
+		return loadSwarmProject(stack, nil)
+	}
+
+	env, err := BuildEnvMap(stack)
+	if err != nil {
+		return nil, errors.Wrap(err, "failed to build stack environment variables")
+	}
+
+	contents, err := stackContents(stack, fileService)
+	if err != nil {
+		return nil, err
+	}
+
+	return loadComposeForURLs(ctx, contents, env, filesystem.JoinPaths(stack.ProjectPath, path.Dir(stack.EntryPoint)))
+}
+
+func stackContents(stack *portainer.Stack, fileService portainer.FileService) ([][]byte, error) {
+	var contents [][]byte
+	for _, file := range GetStackFilePaths(stack, false) {
+		content, err := fileService.GetFileContent(stack.ProjectPath, file)
+		if err != nil {
+			return nil, errors.Wrap(err, "failed to get stack file content")
+		}
+		contents = append(contents, content)
+	}
+	return contents, nil
 }
 
 // ValidateEdgeStackComposeContent checks that every external URL in an edge
@@ -501,22 +573,31 @@ func ValidateEdgeStackComposeContent(ctx context.Context, deploymentType portain
 }
 
 func checkComposeFileURLs(ctx context.Context, content []byte, env map[string]string, workingDir string) error {
-	composeConfigDetails := composetypes.ConfigDetails{
-		ConfigFiles: []composetypes.ConfigFile{{Content: content}},
-		Environment: env,
-		WorkingDir:  workingDir,
-	}
-
-	composeConfig, err := composeloader.LoadWithContext(
-		ctx,
-		composeConfigDetails,
-		composeloader.WithSkipValidation,
-		composeloader.WithProfiles([]string{allProfilesWildcard}),
-	)
+	project, err := loadComposeForURLs(ctx, [][]byte{content}, env, workingDir)
 	if err != nil {
 		return err
 	}
+	return checkProjectURLs(ctx, project)
+}
 
+func loadComposeForURLs(ctx context.Context, contents [][]byte, env map[string]string, workingDir string) (*composetypes.Project, error) {
+	details := composetypes.ConfigDetails{
+		Environment: env,
+		WorkingDir:  workingDir,
+	}
+	for _, content := range contents {
+		details.ConfigFiles = append(details.ConfigFiles, composetypes.ConfigFile{Content: content})
+	}
+
+	return composeloader.LoadWithContext(
+		ctx,
+		details,
+		composeloader.WithSkipValidation,
+		composeloader.WithProfiles([]string{allProfilesWildcard}),
+	)
+}
+
+func checkProjectURLs(ctx context.Context, composeConfig *composetypes.Project) error {
 	for _, service := range composeConfig.Services {
 		if service.Build != nil {
 			buildCtx := service.Build.Context
@@ -562,27 +643,32 @@ func ValidateStackFiles(ctx context.Context, stack *portainer.Stack, securitySet
 		return errors.Wrap(err, "failed to build stack environment variables")
 	}
 
-	workingDir := filesystem.JoinPaths(stack.ProjectPath, path.Dir(stack.EntryPoint))
+	config := StackFileValidationConfig{
+		SecuritySettings: securitySettings,
+		Env:              env,
+		WorkingDir:       filesystem.JoinPaths(stack.ProjectPath, path.Dir(stack.EntryPoint)),
+		ProjectPath:      stack.ProjectPath,
+		StackName:        stack.Name,
+		DockerClient:     dockerClient,
+		NetworkAccess:    networkAccess,
+		GeneratedEnvFile: len(stack.Env) > 0,
+	}
+
+	if stack.Type == portainer.DockerSwarmStack {
+		return errors.Wrap(validateSwarmStack(ctx, stack, config), "stack config file is invalid")
+	}
 
 	for _, file := range GetStackFilePaths(stack, false) {
-		stackContent, err := fileService.GetFileContent(stack.ProjectPath, file)
-		if err != nil {
-			return errors.Wrap(err, "failed to get stack file content")
-		}
-
-		if err := IsValidStackFile(ctx, StackFileValidationConfig{
-			Content:          stackContent,
-			SecuritySettings: securitySettings,
-			Env:              env,
-			WorkingDir:       workingDir,
-			ProjectPath:      stack.ProjectPath,
-			StackName:        stack.Name,
-			DockerClient:     dockerClient,
-			NetworkAccess:    networkAccess,
-		}); err != nil {
-			return errors.Wrap(err, "stack config file is invalid")
+		if isGeneratedEnvFile(file) {
+			return fmt.Errorf("stack config file is invalid: %s is written at deployment and cannot be a Compose file", generatedEnvFile)
 		}
 	}
 
-	return nil
+	contents, err := stackContents(stack, fileService)
+	if err != nil {
+		return err
+	}
+	config.Content, config.Overrides = contents[0], contents[1:]
+
+	return errors.Wrap(IsValidStackFile(ctx, config), "stack config file is invalid")
 }

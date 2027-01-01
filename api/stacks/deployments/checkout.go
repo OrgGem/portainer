@@ -7,8 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/portainer/portainer/api/filesystem"
+	"github.com/portainer/portainer/pkg/libstack"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/rs/zerolog/log"
@@ -88,6 +90,45 @@ func InstallCheckout(project, checkout, backup string, removed map[string]plumbi
 		return nil, errors.Join(ErrKeepFiles, err, restore())
 	}
 	return restore, nil
+}
+
+// failedCheckoutSuffix names the checkout of a failed deployment that is kept
+// next to the stack folder.
+const failedCheckoutSuffix = ".failed-"
+
+// KeepMountedCheckout moves the checkout that restore took out of the stack
+// folder to where it stays, if containers may have been created from it. Deleting
+// it would leave them with a directory that no longer exists. Earlier ones stay
+// too, as a deployment that failed part way leaves some containers on them.
+func KeepMountedCheckout(folder *libstack.ReplacedFolder, checkout string) {
+	if !folder.Mounted {
+		return
+	}
+	kept := filepath.Clean(folder.Path) + failedCheckoutSuffix + filepath.Base(filepath.Dir(checkout))
+	if err := os.Rename(checkout, kept); err != nil {
+		log.Warn().Err(err).Msg("cannot keep the checkout of the failed deployment")
+		return
+	}
+	log.Warn().Str("path", kept).Msg("keeping the checkout of the failed deployment until one succeeds, containers may mount it")
+}
+
+// RemoveFailedCheckouts deletes what KeepMountedCheckout kept, once a later
+// deployment has recreated the containers.
+func RemoveFailedCheckouts(project string) {
+	project = filepath.Clean(project)
+	prefix := filepath.Base(project) + failedCheckoutSuffix
+	entries, err := os.ReadDir(filepath.Dir(project))
+	if err != nil {
+		log.Warn().Err(err).Msg("cannot look for checkouts of failed deployments")
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), prefix) {
+			if err := os.RemoveAll(filesystem.JoinPaths(filepath.Dir(project), entry.Name())); err != nil {
+				log.Warn().Err(err).Msg("cannot remove the checkout of a failed deployment")
+			}
+		}
+	}
 }
 
 // RemoveDeletedFiles deletes from a stack folder that was updated in place the

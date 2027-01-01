@@ -101,6 +101,10 @@ toàn cục.
 Khi bật OAuth và ẩn form đăng nhập nội bộ, admin đầu tiên vẫn đăng nhập bằng mật
 khẩu tại `#!/internal-auth` nếu nhà cung cấp danh tính gặp sự cố.
 
+File Compose được kiểm tra bằng đúng các biến mà lúc deploy nhìn thấy: biến của
+stack, file `.env`, và biến server có tiền tố `PORTAINER_` hoặc `COMPOSE_`.
+Stack dựa vào biến khác của server (ví dụ `${HOSTNAME}`) không nhận được giá trị.
+
 Đã bật policy thì không chuyển stack sang Git hoặc migrate qua API. Những đường
 này cần thiết kế riêng để bảo toàn lịch sử file và kiểm tra quyền.
 
