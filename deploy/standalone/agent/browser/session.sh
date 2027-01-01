@@ -7,7 +7,10 @@ export GDK_BACKEND=x11 MOZ_CRASHREPORTER_DISABLE=1 NO_AT_BRIDGE=1
 mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" "$HOME/profile"
 mkdir -m 1777 /tmp/.X11-unix
 touch "$XAUTHORITY"
-xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
+cookie=$(mcookie)
+xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$cookie"
+# Firefox connects by socket path, which libxcb looks up as display 0.
+xauth add :0 MIT-MAGIC-COOKIE-1 "$cookie"
 
 # Container network mode shares loopback AND Linux abstract sockets with the
 # application. Only filesystem sockets in this worker's private tmpfs are used.
@@ -35,4 +38,6 @@ user_pref("dom.ipc.processPrelaunch.enabled", false);
 user_pref("network.captive-portal-service.enabled", false);
 user_pref("network.connectivity-service.enabled", false);
 PREFS
-firefox-esr --no-remote --profile "$HOME/profile" --width 1280 --height 720 --kiosk "$1"
+# A socket path, not ":21": libxcb tries the abstract socket first for ":21",
+# and the application could listen there and take over the browser's display.
+DISPLAY=unix:/tmp/.X11-unix/X21 firefox-esr --no-remote --profile "$HOME/profile" --width 1280 --height 720 --kiosk "$1"
