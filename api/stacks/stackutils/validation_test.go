@@ -258,7 +258,7 @@ services:
 }
 
 func TestValidateStackFiles_OSEnvVar(t *testing.T) {
-	t.Setenv("HOST_PORT", "3000")
+	t.Setenv("PORTAINER_HOST_PORT", "3000")
 
 	fileContent := []byte(`
 version: "3"
@@ -266,7 +266,7 @@ services:
   api:
     image: nginx
     ports:
-      - "80:${HOST_PORT}"
+      - "80:${PORTAINER_HOST_PORT}"
 `)
 
 	stack := &portainer.Stack{

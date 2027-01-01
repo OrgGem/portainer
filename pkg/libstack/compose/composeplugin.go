@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -426,20 +425,12 @@ func createProject(ctx context.Context, configFilepaths []string, options libsta
 		envFiles = append(envFiles, options.EnvFilePath)
 	}
 
-	var composeEnvVars []string
-	for _, ev := range os.Environ() {
-		if strings.HasPrefix(ev, "COMPOSE_") {
-			composeEnvVars = append(composeEnvVars, ev)
-		}
-	}
-
 	projectOptions, err := cli.NewProjectOptions(configFilepaths,
 		cli.WithWorkingDirectory(workingDir),
 		cli.WithName(options.ProjectName),
 		cli.WithoutEnvironmentResolution,
 		cli.WithResolvedPaths(!slices.Contains(options.ConfigOptions, "--no-path-resolution")),
-		cli.WithEnv(libstack.PortainerEnvVars()),
-		cli.WithEnv(composeEnvVars),
+		cli.WithEnv(libstack.ComposeInheritedEnvVars()),
 		cli.WithEnv(options.Env),
 		cli.WithEnvFiles(envFiles...),
 		func(o *cli.ProjectOptions) error {

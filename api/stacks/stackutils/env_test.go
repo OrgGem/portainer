@@ -37,21 +37,27 @@ func TestBuildEnvMap_EmptyStackEnv(t *testing.T) {
 
 	env, err := BuildEnvMap(stack)
 	require.NoError(t, err)
-	require.Equal(t, "1111", env["HOST_PORT"])
+	// The deployment cannot see it either.
+	require.NotContains(t, env, "HOST_PORT")
 }
 
 func TestBuildEnvMap_VariableExpansionFromOSEnv(t *testing.T) {
-	t.Setenv("HOST_PORT", "3000")
+	t.Setenv("HOST_PORT", "2000")
+	t.Setenv("PORTAINER_HOST_PORT", "3000")
 
 	stack := &portainer.Stack{
 		ProjectPath: t.TempDir(),
 		EntryPoint:  "docker-compose.yml",
-		Env:         []portainer.Pair{{Name: "GREETING", Value: "port-is-${HOST_PORT}"}},
+		Env: []portainer.Pair{
+			{Name: "GREETING", Value: "port-is-${PORTAINER_HOST_PORT}"},
+			{Name: "HIDDEN", Value: "port-is-${HOST_PORT}"},
+		},
 	}
 
 	env, err := BuildEnvMap(stack)
 	require.NoError(t, err)
 	require.Equal(t, "port-is-3000", env["GREETING"])
+	require.Equal(t, "port-is-", env["HIDDEN"])
 }
 
 func TestBuildEnvMap_QuotedValue(t *testing.T) {

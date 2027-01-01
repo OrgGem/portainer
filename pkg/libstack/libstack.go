@@ -24,6 +24,20 @@ func PortainerEnvVars() []string {
 	return vars
 }
 
+// ComposeInheritedEnvVars returns the variables of this process that a Compose
+// deployment interpolates from: those with the PORTAINER_ or COMPOSE_ prefix.
+// Anything that reads a Compose file on behalf of a deployment must see no more
+// than these, or it reads a different file from the one that is deployed.
+func ComposeInheritedEnvVars() []string {
+	vars := PortainerEnvVars()
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "COMPOSE_") {
+			vars = append(vars, e)
+		}
+	}
+	return vars
+}
+
 // AggregateStatusCounts derives a single stack Status from a map of per-status
 // counts and the total number of services. The priority order matches the
 // behaviour of both the compose and swarm deployers.
