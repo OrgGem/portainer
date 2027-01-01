@@ -88,15 +88,36 @@ export function useContainer<T>(
   },
   {
     enabled = true,
+    handleErrorsLocally = false,
     select,
-  }: { enabled?: boolean; select?(container: ContainerDetailsResponse): T } = {}
+  }: {
+    enabled?: boolean;
+    /** Let the caller handle the HTTP status without retries or error notifications. */
+    handleErrorsLocally?: boolean;
+    select?(container: ContainerDetailsResponse): T;
+  } = {}
 ) {
-  return useQuery({
-    queryKey: queryKeys.container(environmentId, containerId!),
-    queryFn: () => getContainer(environmentId, containerId!, { nodeName }),
+  const key = queryKeys.container(environmentId, containerId!);
+  return useQuery<ContainerDetailsResponse, unknown, T>({
+    // An in-flight details request may be retrying and wraps HTTP errors.
+    // Keep the same prefix so container invalidation still covers both.
+    queryKey: handleErrorsLocally
+      ? [...key, 'optional-inspect', nodeName]
+      : key,
+    queryFn: () =>
+      getContainer(environmentId, containerId!, {
+        nodeName,
+        handleErrorsLocally,
+      }),
     enabled: enabled && !!containerId,
     select,
-    ...withError('Unable to retrieve container'),
+    ...(handleErrorsLocally
+      ? {
+          retry: false,
+          refetchOnWindowFocus: (query) => query.state.status !== 'error',
+          refetchOnReconnect: (query) => query.state.status !== 'error',
+        }
+      : withError('Unable to retrieve container')),
   });
 }
 
@@ -121,7 +142,10 @@ export type ContainerDetailsResponse = PortainerResponse<ContainerDetailsJSON>;
 export async function getContainer(
   environmentId: EnvironmentId,
   id: ContainerId,
-  { nodeName }: { nodeName?: string } = {}
+  {
+    nodeName,
+    handleErrorsLocally,
+  }: { nodeName?: string; handleErrorsLocally?: boolean } = {}
 ) {
   try {
     const { data } = await axios.get<ContainerDetailsResponse>(
@@ -134,6 +158,9 @@ export async function getContainer(
     );
     return data;
   } catch (error) {
+    if (handleErrorsLocally) {
+      throw error;
+    }
     throw parseAxiosError(error as Error, 'Unable to retrieve container');
   }
 }

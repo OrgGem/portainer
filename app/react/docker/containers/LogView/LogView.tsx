@@ -3,12 +3,17 @@ import { useQuery } from '@tanstack/react-query';
 
 import { logMappings } from '@api/sdk.gen';
 
+import { parseAxiosError } from '@/portainer/services/axios/axios';
+import { isAxiosError } from '@/react/portainer/services/axios/utils/isAxiosError';
+import { useContainers } from '@/react/docker/containers/queries/useContainers';
 import { useContainer } from '@/react/docker/containers/queries/useContainer';
 import { ContainerDetailsViewModel } from '@/docker/models/containerDetails';
 import { trimContainerName } from '@/docker/filters/utils';
 import { useEnvironmentId } from '@/react/hooks/useEnvironmentId';
 import { useIsPureAdmin } from '@/react/hooks/useUser';
 
+import { Alert } from '@@/Alert';
+import { ViewLoading } from '@@/ViewLoading';
 import { InformationPanel } from '@@/InformationPanel';
 import { TextTip } from '@@/Tip/TextTip';
 import { Link } from '@@/Link';
@@ -25,17 +30,46 @@ export function LogView() {
   const containerQuery = useContainer(
     { environmentId, containerId, nodeName },
     {
+      handleErrorsLocally: true,
       select: (c) => new ContainerDetailsViewModel(c),
     }
   );
-  const container = containerQuery.data;
-  if (!container) {
-    return null;
+  const { error } = containerQuery;
+  const forbidden = isAxiosError(error) && error.response?.status === 403;
+  // Logs and inspect are separate permissions. The list only supplies optional
+  // metadata, so never wait for it before requesting the logs.
+  const { data: summary } = useContainers(environmentId, {
+    enabled: forbidden,
+    handleErrorsLocally: true,
+    nodeName,
+    filters: { id: [containerId] },
+    select: (containers) =>
+      containers.length === 1 && containers[0].Id.startsWith(containerId)
+        ? containers[0]
+        : containers.find((c) => c.Id === containerId),
+  });
+
+  if (containerQuery.isLoading) {
+    return <ViewLoading message="Loading container..." />;
   }
 
-  const logDriver = container.HostConfig?.LogConfig?.Type;
-  const logsEnabled = !!logDriver && logDriver !== 'none';
-  const name = trimContainerName(container.Name);
+  // A failed refresh must not remove the logs which are already shown.
+  if (containerQuery.isError && !forbidden && !containerQuery.data) {
+    return (
+      <Alert color="error" className="mx-4">
+        {parseAxiosError(error, 'Unable to retrieve container').message}
+      </Alert>
+    );
+  }
+
+  const container = forbidden ? undefined : containerQuery.data;
+  const logDriver = container?.HostConfig?.LogConfig?.Type;
+  const labels = container ? container.Config?.Labels : summary?.Labels;
+  const rawName = container ? container.Name : summary?.Names[0];
+  const name =
+    rawName && rawName !== '<empty_name>'
+      ? trimContainerName(rawName)
+      : containerId.slice(0, 12);
 
   return (
     <>
@@ -43,22 +77,22 @@ export function LogView() {
         title="Container logs"
         breadcrumbs={[
           { label: 'Containers', link: 'docker.containers' },
-          {
-            label: name,
-            link: 'docker.containers.container',
-            linkParams: { id: containerId },
-          },
+          container
+            ? {
+                label: name,
+                link: 'docker.containers.container',
+                linkParams: { id: containerId },
+              }
+            : name,
           'Logs',
         ]}
       />
       <LogLinks
         environmentId={environmentId}
-        containerId={container.Id || containerId}
-        isStackContainer={
-          !!container.Config?.Labels?.['com.docker.compose.project']
-        }
+        containerId={container?.Id || summary?.Id || containerId}
+        isStackContainer={!!labels?.['com.docker.compose.project']}
       />
-      {logsEnabled ? (
+      {logDriver !== 'none' ? (
         <ContainerLogs
           key={`${environmentId}/${containerId}`}
           environmentId={environmentId}
