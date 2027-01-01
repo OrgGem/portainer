@@ -130,7 +130,9 @@ func TestBrowserTargetAndWorker(t *testing.T) {
 	c.Mounts = []container.MountPoint{{Source: "/var/run/docker.sock"}}
 	require.False(t, browserTargetAllowed(c, id))
 	req := browserRequest{1, id, "http://127.0.0.1:8080/"}
-	cfg, host := browserConfig("sha256:agent", req)
+	runtime, err := browserRuntimeFor(map[string]string{browserRuntimeLabel: "firefox-esr-v1"}, nil)
+	require.NoError(t, err)
+	cfg, host := browserConfig("sha256:agent", req, runtime)
 	require.Equal(t, container.NetworkMode("container:"+id), host.NetworkMode)
 	require.Empty(t, host.Binds)
 	require.Empty(t, host.PortBindings)
@@ -144,7 +146,7 @@ func TestBrowserTargetAndWorker(t *testing.T) {
 	require.True(t, docker.IsManagedInfrastructureContainer(c))
 	require.True(t, browserWorkerMatches(c, "worker", cfg, host))
 	require.False(t, browserTargetAllowed(c, "worker"))
-	other, _ := browserConfig(cfg.Image, req)
+	other, _ := browserConfig(cfg.Image, req, runtime)
 	require.False(t, browserWorkerMatches(c, "worker", other, host))
 	for _, change := range []func(*container.HostConfig){
 		func(h *container.HostConfig) { h.Memory = 0 },

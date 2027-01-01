@@ -48,7 +48,8 @@ export function BrowserView() {
     return (
       <Alert color="info">
         Remote browser is disabled. Set PORTAINER_BROWSER_IMAGE on Portainer
-        Server to the browser-enabled Agent image installed on the Docker host.
+        Server to jlesage/firefox-esr or the browser-enabled Agent image, and
+        pull that image on the Docker host.
       </Alert>
     );
   }

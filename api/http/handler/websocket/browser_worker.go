@@ -3,9 +3,9 @@ package websocket
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +34,8 @@ const (
 
 type browserWorker struct {
 	id, startedAt string
+	bridge        []string
+	noH264        bool
 }
 
 func browserTargetAllowed(c container.InspectResponse, id string) bool {
@@ -59,11 +61,11 @@ func browserTargetAllowed(c container.InspectResponse, id string) bool {
 	return true
 }
 
-func browserConfig(image string, req browserRequest) (*container.Config, *container.HostConfig) {
+func browserConfig(image string, req browserRequest, runtime browserRuntime) (*container.Config, *container.HostConfig) {
 	init, pids := true, int64(browserPIDs)
 	cfg := &container.Config{
-		Image: image, User: browserUser, Entrypoint: []string{"/app/browser"},
-		Cmd: []string{req.url, strconv.Itoa(int(browserLifetime / time.Second))},
+		Image: image, User: browserUser, Entrypoint: runtime.entrypoint,
+		Cmd: append([]string{req.url}, runtime.args...),
 		Labels: map[string]string{
 			docker.BrowserSessionLabel:      uuid.NewString(),
 			"io.portainer.memory.protected": "false",
@@ -73,8 +75,8 @@ func browserConfig(image string, req browserRequest) (*container.Config, *contai
 	host := &container.HostConfig{
 		NetworkMode: container.NetworkMode("container:" + req.target),
 		Init:        &init, ReadonlyRootfs: true, AutoRemove: true,
-		CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges"},
-		Tmpfs:   map[string]string{"/tmp": "size=128m,nosuid,nodev,noexec,mode=1777"},
+		CapDrop: []string{"ALL"}, CapAdd: runtime.capAdd, SecurityOpt: []string{"no-new-privileges"},
+		Tmpfs:   runtime.tmpfs,
 		ShmSize: 128 << 20, LogConfig: container.LogConfig{Type: "none"},
 		Resources: container.Resources{Memory: browserMemory, NanoCPUs: browserCPU, PidsLimit: &pids},
 	}
@@ -127,14 +129,17 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 	// Resolve once on this host. No image pull, image choice or command from
 	// the browser client, and no inherited anonymous image volumes.
 	img, err := cli.ImageInspect(ctx, image)
-	if err != nil || img.ID == "" || img.Config == nil || img.Config.Labels["io.portainer.browser.runtime"] != "firefox-esr-v1" ||
-		len(img.Config.Volumes) > 0 {
-		return worker, errors.New("Install the configured Firefox ESR Companion Agent image on this host.")
+	if err != nil || img.ID == "" || img.Config == nil {
+		return worker, errors.New("Install the configured browser image on this host.")
+	}
+	runtime, err := browserRuntimeFor(img.Config.Labels, img.Config.Volumes)
+	if err != nil {
+		return worker, err
 	}
 	if !h.browserMemoryAvailable(ctx, ep, browserMemory) {
 		return worker, errors.New("Insufficient available RAM or host metrics unavailable. Check the metrics mount.")
 	}
-	cfg, host := browserConfig(img.ID, req)
+	cfg, host := browserConfig(img.ID, req, runtime)
 	if info.SwapLimit {
 		host.MemorySwap = host.Memory
 	}
@@ -168,7 +173,7 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 		}
 		return worker, errors.New("Cannot create the browser session.")
 	}
-	worker = browserWorker{id: created.ID, startedAt: target.State.StartedAt}
+	worker = browserWorker{id: created.ID, startedAt: target.State.StartedAt, bridge: runtime.bridge, noH264: runtime.noH264}
 	success := false
 	defer func() {
 		if !success {
@@ -203,10 +208,17 @@ func browserWorkerMatches(c container.InspectResponse, id string, cfg *container
 	}
 	live := c.HostConfig
 	return live.NetworkMode == host.NetworkMode && live.ReadonlyRootfs && live.AutoRemove && !live.Privileged &&
-		live.Init != nil && *live.Init && len(live.CapAdd) == 0 && slices.Contains(live.CapDrop, "ALL") &&
-		slices.Equal(live.SecurityOpt, host.SecurityOpt) && live.ShmSize == host.ShmSize && live.Tmpfs["/tmp"] == host.Tmpfs["/tmp"] &&
+		live.Init != nil && *live.Init && sameCapabilities(live.CapAdd, host.CapAdd) && slices.Contains(live.CapDrop, "ALL") &&
+		slices.Equal(live.SecurityOpt, host.SecurityOpt) && live.ShmSize == host.ShmSize && maps.Equal(live.Tmpfs, host.Tmpfs) &&
 		live.Memory == host.Memory && (host.MemorySwap == 0 || live.MemorySwap == host.MemorySwap) && live.NanoCPUs == host.NanoCPUs &&
 		live.PidsLimit != nil && *live.PidsLimit == browserPIDs && len(live.Binds) == 0 && len(live.Mounts) == 0
+}
+
+// Docker reports added capabilities with or without the CAP_ prefix.
+func sameCapabilities(live, requested []string) bool {
+	return slices.EqualFunc(live, requested, func(a, b string) bool {
+		return strings.TrimPrefix(a, "CAP_") == strings.TrimPrefix(b, "CAP_")
+	})
 }
 
 func (b browserWorker) remove(cli *client.Client) {

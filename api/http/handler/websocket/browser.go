@@ -176,7 +176,7 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 		return errors.New("Target or access changed during browser startup.")
 	}
 	exec, err := cli.ContainerExecCreate(start, worker.id, container.ExecOptions{
-		User: browserUser, Cmd: []string{"/app/browser-bridge"}, AttachStdin: true, AttachStdout: true,
+		User: browserUser, Cmd: worker.bridge, AttachStdin: true, AttachStdout: true,
 	})
 	if err != nil {
 		return errors.New("Could not start the browser bridge.")
@@ -184,6 +184,9 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 	stream, err := h.DockerClientFactory.OpenExecStream(ctx, ep, cli, exec.ID)
 	if err != nil {
 		return errors.New("Could not open the browser stream. Check the companion Agent version.")
+	}
+	if worker.noH264 {
+		stream = newWithoutH264(stream)
 	}
 	return proxyBrowser(ctx, conn, stream, func(check context.Context) error {
 		if !validSession() || !h.browserTargetAlive(check, cli, ep.ID, req.target, worker.startedAt) {

@@ -104,3 +104,91 @@ func copyBrowserOutput(dst io.Writer, src io.Reader) error {
 		}
 	}
 }
+
+const (
+	// Version (12), security type (1) and ClientInit (1) from an RFB 3.8
+	// viewer that negotiated no authentication.
+	rfbHandshakeBytes = 14
+	rfbSetPixelFormat = 0
+	rfbSetEncodings   = 2
+	rfbEncodingH264   = 50
+)
+
+// withoutH264 removes H.264 from the encodings the viewer offers. The Xvnc in
+// jlesage/firefox-esr uses it when offered, which leaves noVNC with a corrupted
+// screen, and has no option to turn it off. Only the first SetEncodings is
+// edited, in place, and everything after it passes through untouched.
+type withoutH264 struct {
+	io.ReadWriteCloser
+	handshake int
+	pending   []byte
+	done      bool
+}
+
+func newWithoutH264(stream io.ReadWriteCloser) *withoutH264 {
+	return &withoutH264{ReadWriteCloser: stream, handshake: rfbHandshakeBytes}
+}
+
+func (f *withoutH264) Write(p []byte) (int, error) {
+	total := len(p)
+	// The server waits for each handshake step, so these are never held back.
+	if n := min(f.handshake, len(p)); n > 0 {
+		if _, err := f.ReadWriteCloser.Write(p[:n]); err != nil {
+			return 0, err
+		}
+		f.handshake -= n
+		p = p[n:]
+	}
+	if !f.done {
+		f.pending = append(f.pending, p...)
+		p = f.filter()
+	}
+	if len(p) > 0 {
+		if _, err := f.ReadWriteCloser.Write(p); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+// filter returns the bytes that are ready to forward and keeps an incomplete
+// message for the next call.
+func (f *withoutH264) filter() []byte {
+	var ready []byte
+	for len(f.pending) > 0 {
+		var size int
+		switch f.pending[0] {
+		case rfbSetPixelFormat:
+			size = 20
+		case rfbSetEncodings:
+			if len(f.pending) < 4 {
+				return ready
+			}
+			size = 4 + 4*int(binary.BigEndian.Uint16(f.pending[2:]))
+		default:
+			// Not the start of session that noVNC sends: leave the rest alone.
+			f.done = true
+			ready = append(ready, f.pending...)
+			f.pending = nil
+			return ready
+		}
+		if len(f.pending) < size {
+			return ready
+		}
+		message := f.pending[:size]
+		if message[0] == rfbSetEncodings {
+			for i := 4; i < size; i += 4 {
+				if binary.BigEndian.Uint32(message[i:]) == rfbEncodingH264 {
+					binary.BigEndian.PutUint32(message[i:], 0) // Raw
+				}
+			}
+			f.done = true
+			ready = append(ready, f.pending...)
+			f.pending = nil
+			return ready
+		}
+		ready = append(ready, message...)
+		f.pending = f.pending[size:]
+	}
+	return ready
+}
