@@ -27,6 +27,7 @@ func TestClassifyOnlyFixedSafeOperations(t *testing.T) {
 		{"DELETE", "/api/endpoints/3/docker/v1/browse/test/delete?path=dont-store-secret", "volume.delete"},
 		{"POST", "/api/endpoints/3/docker/v2/browse/put?filename=dont-store-secret", "volume.put"},
 		{"GET", "/api/endpoints/3/docker/v1.48/containers/abc123/stats", ""},
+		{"GET", "/api/websocket/browser?id=abcdef&port=3000&path=/private", "container.browser"},
 		{"GET", "/api/websocket/exec?jwt=dont-store-secret", "container.exec.start"},
 		{"GET", "/api/websocket/attach?jwt=dont-store-secret", "container.attach"},
 		{"POST", "/api/stacks/log-mappings/collector?action=dont-store-secret", "vector.change"},

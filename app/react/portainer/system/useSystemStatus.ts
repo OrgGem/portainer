@@ -13,6 +13,7 @@ export interface StatusResponse {
   Edition: string;
   Version: string;
   InstanceID: string;
+  RemoteBrowserEnabled?: boolean;
 }
 
 export async function getSystemStatus() {

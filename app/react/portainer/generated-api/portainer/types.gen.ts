@@ -7269,6 +7269,7 @@ export type SystemStatus = {
    * Server Instance ID
    */
   InstanceID?: string;
+  RemoteBrowserEnabled?: boolean;
   /**
    * Portainer API version
    */

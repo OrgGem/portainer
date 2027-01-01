@@ -25288,6 +25288,8 @@ components:
           description: Server Instance ID
           example: 299ab403-70a8-4c05-92f7-bf7a994d50df
           type: string
+        RemoteBrowserEnabled:
+          type: boolean
         Version:
           description: Portainer API version
           example: 2.0.0

@@ -6,6 +6,7 @@ import { ListView } from '@/react/docker/containers/ListView';
 import { withCurrentUser } from '@/react-tools/withCurrentUser';
 import { withReactQuery } from '@/react-tools/withReactQuery';
 import { withUIRouter } from '@/react-tools/withUIRouter';
+import { BrowserView } from '@/react/docker/containers/BrowserView/BrowserView';
 import { LogView } from '@/react/docker/containers/LogView';
 import { CreateView } from '@/react/docker/containers/CreateView';
 import { InspectView } from '@/react/docker/containers/InspectView/InspectView';
@@ -25,6 +26,10 @@ export const containersModule = angular
   .component(
     'containerItemView',
     r2a(withUIRouter(withCurrentUser(ItemView)), [])
+  )
+  .component(
+    'containerBrowserView',
+    r2a(withUIRouter(withReactQuery(withCurrentUser(BrowserView))), [])
   )
   .component(
     'containerLogView',
@@ -106,6 +111,16 @@ function config($stateRegistryProvider: StateRegistry) {
     views: {
       'content@': {
         component: 'dockerContainerInspectView',
+      },
+    },
+  });
+
+  $stateRegistryProvider.register({
+    name: 'docker.containers.container.browser',
+    url: '/browser',
+    views: {
+      'content@': {
+        component: 'containerBrowserView',
       },
     },
   });

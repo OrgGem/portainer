@@ -10,6 +10,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử 
 
 ## Phạm vi
 
+- [Remote browser với Firefox ESR](REMOTE-BROWSER.md) là PoC cho quản trị viên mở giao diện web trên loopback của container qua Docker Local hoặc Agent. Tính năng tắt mặc định.
 - [Git Credentials](gitops/GIT-CREDENTIALS.md) cho phép dùng chung tài khoản Git và PAT giữa nhiều repo, giới hạn máy chủ, phạm vi repo, user và team. Dùng **Save as credential** để chuyển Source cũ, **Assign sources** để thử và áp dụng theo nhóm, **Usage** để kiểm tra các Source và Workflow liên quan.
 - [Git deployments](gitops/README.md) lưu lịch sử triển khai, xem trước thay đổi và bật phê duyệt riêng từng stack trên Docker Local và Agent.
 - [Network map](NETWORK-MAP.md) liên kết stack, service, container, volume và network giữa các môi trường. Có thể lưu và chia sẻ sơ đồ **Infrastructure**, xem trạng thái tài nguyên và theo dõi lưu lượng thực tế qua HAProxy.

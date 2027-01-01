@@ -1,4 +1,11 @@
-import { FileText, Info, BarChart2, Terminal, Paperclip } from 'lucide-react';
+import {
+  FileText,
+  Info,
+  BarChart2,
+  Terminal,
+  Paperclip,
+  Monitor,
+} from 'lucide-react';
 
 import { ContainerId } from '@/react/docker/containers/types';
 import { useAuthorizations } from '@/react/hooks/useUser';
@@ -9,9 +16,10 @@ import { Link } from '@@/Link';
 
 interface Props {
   containerId: ContainerId;
+  showBrowser: boolean;
 }
 
-export function ActionLinksRow({ containerId }: Props) {
+export function ActionLinksRow({ containerId, showBrowser }: Props) {
   const { authorized: canLogs } = useAuthorizations(['DockerContainerLogs']);
   const { authorized: canInspect } = useAuthorizations([
     'DockerContainerInspect',
@@ -23,7 +31,7 @@ export function ActionLinksRow({ containerId }: Props) {
   ]);
 
   const hasAnyAuthorization =
-    canLogs || canInspect || canStats || canExec || canAttach;
+    canLogs || canInspect || canStats || canExec || canAttach || showBrowser;
 
   if (!hasAnyAuthorization) {
     return null;
@@ -111,6 +119,20 @@ export function ActionLinksRow({ containerId }: Props) {
             >
               <Icon icon={Paperclip} className="lucide space-right" />
               Attach
+            </Button>
+          )}
+          {showBrowser && (
+            <Button
+              as={Link}
+              props={{
+                to: 'docker.containers.container.browser',
+                params: { id: containerId },
+              }}
+              data-cy="container-browser-link"
+              color="link"
+            >
+              <Icon icon={Monitor} className="lucide space-right" />
+              Browser
             </Button>
           )}
         </ButtonGroup>

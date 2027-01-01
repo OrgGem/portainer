@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
+import { Role } from '@/portainer/users/types';
 import { withUserProvider } from '@/react/test-utils/withUserProvider';
 import { withTestRouter } from '@/react/test-utils/withRouter';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
@@ -46,6 +47,25 @@ describe('ContainerStatusSection', () => {
         )
       )
     );
+  });
+
+  test('offers the Browser action to admins with the feature enabled', async () => {
+    server.use(
+      http.get('/api/endpoints/:id', () =>
+        HttpResponse.json(
+          createMockEnvironment({ Id: 1, URL: 'unix:///var/run/docker.sock' })
+        )
+      ),
+      http.get('/api/system/status', () =>
+        HttpResponse.json({ RemoteBrowserEnabled: true })
+      )
+    );
+
+    renderComponent(
+      createMockContainer(),
+      createMockUser({ Role: Role.Admin })
+    );
+    expect(await screen.findByTestId('container-browser-link')).toBeVisible();
   });
 
   test('renders container status information for running container', async () => {
@@ -161,9 +181,12 @@ describe('ContainerStatusSection', () => {
   });
 });
 
-function renderComponent(container: ContainerDetailsViewModel) {
+function renderComponent(
+  container: ContainerDetailsViewModel,
+  user = createMockUser()
+) {
   const Wrapped = withTestQueryProvider(
-    withTestRouter(withUserProvider(ContainerStatusSection, createMockUser()), {
+    withTestRouter(withUserProvider(ContainerStatusSection, user), {
       route: 'docker.containers.container',
       stateConfig: [
         {

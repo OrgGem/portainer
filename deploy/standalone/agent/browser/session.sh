@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+umask 077
+export HOME=/tmp/browser DISPLAY=:21
+export XDG_RUNTIME_DIR="$HOME/runtime" XAUTHORITY="$HOME/.Xauthority"
+export GDK_BACKEND=x11 MOZ_CRASHREPORTER_DISABLE=1 NO_AT_BRIDGE=1
+mkdir -m 700 "$HOME" "$XDG_RUNTIME_DIR" "$HOME/profile"
+mkdir -m 1777 /tmp/.X11-unix
+touch "$XAUTHORITY"
+xauth add "$DISPLAY" MIT-MAGIC-COOKIE-1 "$(mcookie)"
+
+# Container network mode shares loopback AND Linux abstract sockets with the
+# application. Only filesystem sockets in this worker's private tmpfs are used.
+Xtigervnc "$DISPLAY" -auth "$XAUTHORITY" -nolisten tcp -nolisten local \
+    -geometry 1280x720 -depth 24 -FrameRate 15 -AcceptSetDesktopSize=0 \
+    -rfbport -1 -rfbunixpath "$HOME/rfb.sock" -rfbunixmode 0600 -SecurityTypes None \
+    -AcceptCutText=0 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 -noclipboard &
+display_pid=$!
+trap 'kill "$display_pid" 2>/dev/null || :' EXIT
+while [ ! -S "$HOME/rfb.sock" ]; do
+    kill -0 "$display_pid" || exit 1
+    sleep 0.1
+done
+
+# A single ephemeral tab needs no spare content processes, disk cache or
+# Firefox onboarding. Keep the default sandbox and site isolation intact.
+cat > "$HOME/profile/user.js" <<'PREFS'
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.cache.disk.enable", false);
+user_pref("browser.newtabpage.enabled", false);
+user_pref("browser.privatebrowsing.autostart", true);
+user_pref("browser.startup.page", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("dom.ipc.processPrelaunch.enabled", false);
+user_pref("network.captive-portal-service.enabled", false);
+user_pref("network.connectivity-service.enabled", false);
+PREFS
+firefox-esr --no-remote --profile "$HOME/profile" --width 1280 --height 720 --kiosk "$1"

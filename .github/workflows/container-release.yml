@@ -219,6 +219,8 @@ jobs:
             app/react/docker/stacks/ItemView/StackServicesDatatable.test.tsx \
             app/react/docker/stacks/ItemView/StackVolumes.test.tsx \
             app/react/docker/volumes/BrowseView \
+            app/react/docker/containers/BrowserView \
+            app/react/docker/containers/ItemView/ContainerStatusSection/ContainerStatusSection.test.tsx \
             app/react/docker/containers/LogView \
             app/react/docker/queries/utils/decodeDockerLogs.test.ts \
             app/docker/helpers/logHelper \

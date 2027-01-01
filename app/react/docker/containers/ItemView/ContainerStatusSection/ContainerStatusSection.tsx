@@ -6,6 +6,9 @@ import { ContainerDetailsViewModel } from '@/docker/models/containerDetails';
 import { useEnvironment } from '@/react/portainer/environments/queries/useEnvironment';
 import { isoDate } from '@/portainer/filters/filters';
 import { RegistryId } from '@/react/portainer/registries/types/registry';
+import { useIsPureAdmin } from '@/react/hooks/useUser';
+import { useSystemStatus } from '@/react/portainer/system/useSystemStatus';
+import { supportsBrowser } from '@/react/docker/containers/BrowserView/target';
 import { isPartOfSwarmService } from '@/docker/helpers/containers';
 
 import { Widget, WidgetBody } from '@@/Widget';
@@ -32,6 +35,15 @@ export function ContainerStatusSection({
   registryId,
 }: Props) {
   const environmentQuery = useEnvironment(environmentId);
+  const isAdmin = useIsPureAdmin();
+  const eligible =
+    isAdmin &&
+    !!environmentQuery.data &&
+    supportsBrowser(environmentQuery.data, container.Model || container);
+  const browser = useSystemStatus({
+    enabled: eligible,
+    select: (status) => status.RemoteBrowserEnabled,
+  });
   const isRunning = container.State?.Running || false;
   const isCreated = container.State?.Status === 'created';
   if (!environmentQuery.data) {
@@ -84,7 +96,10 @@ export function ContainerStatusSection({
               partOfSwarmService={isPartOfSwarmService(container)}
             />
           )}
-          <ActionLinksRow containerId={container.Id || ''} />
+          <ActionLinksRow
+            containerId={container.Id || ''}
+            showBrowser={eligible && browser.data === true}
+          />
         </DetailsTable>
       </WidgetBody>
     </Widget>

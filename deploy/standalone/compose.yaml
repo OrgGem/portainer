@@ -21,6 +21,7 @@ services:
       PORTAINER_BACKUP_PASSWORD_FILE: ${PORTAINER_BACKUP_PASSWORD_FILE:-}
       PORTAINER_METRICS_HOST_ROOT: /host
       PORTAINER_METRICS_ENDPOINT_URL: unix:///var/run/docker.sock
+      PORTAINER_BROWSER_IMAGE: ${PORTAINER_BROWSER_IMAGE:-}
     labels:
       io.portainer.log-export.exclude: "true"
     volumes:

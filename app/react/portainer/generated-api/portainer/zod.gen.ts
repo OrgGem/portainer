@@ -4564,6 +4564,7 @@ export const zSystemNodesCountResponse = z.object({
 
 export const zSystemStatus = z.object({
   InstanceID: z.string().optional(),
+  RemoteBrowserEnabled: z.boolean().optional(),
   Version: z.string().optional(),
 });
 

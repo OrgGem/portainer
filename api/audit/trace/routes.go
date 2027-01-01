@@ -52,6 +52,8 @@ func classify(r *http.Request) (e audit.Event) {
 		switch part(1) {
 		case "exec":
 			set("container", "container", "exec.start")
+		case "browser":
+			set("container", "container", "browser")
 		case "attach":
 			set("container", "container", "attach")
 		}

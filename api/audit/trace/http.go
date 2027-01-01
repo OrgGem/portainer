@@ -154,7 +154,7 @@ func capture(w http.ResponseWriter, r *http.Request, next http.HandlerFunc, e au
 
 	// httpsnoop preserves interfaces such as Flusher, Hijacker and ReaderFrom.
 	// A successful upgrade says nothing about the command's exit status.
-	if e.Category == "container" && (e.Action == "container.attach" || e.Action == "container.exec.start") {
+	if e.Category == "container" && (e.Action == "container.browser" || e.Action == "container.attach" || e.Action == "container.exec.start") {
 		w = httpsnoop.Wrap(w, httpsnoop.Hooks{Hijack: func(next httpsnoop.HijackFunc) httpsnoop.HijackFunc {
 			return func() (net.Conn, *bufio.ReadWriter, error) {
 				conn, rw, err := next()

@@ -1,0 +1,47 @@
+# Remote browser với Firefox ESR
+
+PoC dành cho **Portainer Administrator** trên Docker Standalone Linux. Mở **Containers → chọn container → Browser**. Chọn HTTP hoặc HTTPS, điền cổng **bên trong container**, đường dẫn khởi đầu rồi bấm **Start browser session**. Có thể nhập cổng chưa khai báo bằng `EXPOSE`. Ví dụ ứng dụng chỉ nghe trên `127.0.0.1:8080` dùng HTTP, cổng `8080` và đường dẫn `/`. Bấm vào khung hình để dùng chuột và bàn phím. Chọn **Expand** để dùng toàn bộ tab, **Restore** để trở lại bố cục cũ và **Disconnect** để đóng phiên.
+
+## Một image, hai chế độ chạy
+
+1. Agent khởi động bằng entrypoint mặc định `./agent`. Không có Firefox hoặc X server chạy nền khi chưa mở phiên.
+2. Portainer Server yêu cầu Docker Local hoặc Docker qua Agent tạo một container tạm bằng chính image đã cài, thay entrypoint thành `/app/browser`. Docker dùng `NetworkMode=container:<ID đầy đủ>` để Firefox truy cập loopback của ứng dụng. Container ứng dụng giữ nguyên filesystem, tiến trình và cấu hình cổng.
+3. Trình xem noVNC được tải khi mở phiên. WebSocket cùng origin với Portainer truyền hình và thao tác qua Docker Exec hai chiều tới `/app/browser-bridge`. TigerVNC và X11 chỉ dùng Unix socket riêng của container tạm. Không cần publish cổng VNC, cài extension, thêm route HAProxy hoặc sửa CORS cho giao diện Portainer. Chính sách CORS, cookie, HTTPS và chuyển hướng **bên trong ứng dụng** vẫn do Firefox và ứng dụng xử lý.
+
+## Bật thử trên host riêng
+
+Build từ thư mục gốc của repo. Image Agent mặc định của quy trình phát hành vẫn giữ kích thước cũ. Chọn target sau để đóng gói Firefox.
+
+```sh
+docker build -f deploy/standalone/agent/Dockerfile --target browser-agent \
+  -t portainer-agent:firefox-poc .
+export PORTAINER_BROWSER_IMAGE=portainer-agent:firefox-poc
+docker compose -f deploy/standalone/compose.yaml config --quiet
+```
+
+- Cài image đã build trên **từng Docker host** muốn mở phiên. Dùng cùng image cho service Agent, giữ nguyên socket, chứng thực, cấu hình mạng và các mount hiện có. Docker Local chỉ cần có image trên daemon. Nên dùng digest hoặc image ID tin cậy cho `PORTAINER_BROWSER_IMAGE`. Server tra image tại host, kiểm tra nhãn phiên bản và dùng image ID khi tạo container. Server không tự pull. Nhãn chỉ xác nhận tương thích, không xác thực nguồn image.
+- Cập nhật cả Server và giao diện từ nhánh này. Đặt `PORTAINER_BROWSER_IMAGE` trên **Server** và tạo lại service Server theo [hướng dẫn Compose](README.md). Compose đọc biến từ shell hoặc file môi trường. Bỏ biến và tạo lại Server để tắt. Tên image không xuất hiện trong API status công khai.
+- Cần Docker hỗ trợ giới hạn CPU, RAM, PID và số liệu RAM host mới. Compose Local đã cấu hình sẵn. Với Agent, dùng [cấu hình Monitoring](METRICS.md) hiện có. Riêng phần kiểm tra RAM chỉ cần `PORTAINER_METRICS_HOST_ROOT=/host` và bind mount `/proc/meminfo:/host/proc/meminfo:ro` trên Agent. Không gắn bất kỳ mount host nào vào Firefox.
+- Truy cập Portainer qua HTTPS. Reverse proxy phía trước Portainer phải giữ Host và chuyển tiếp WebSocket upgrade. Kiểm tra chứng chỉ của ứng dụng nếu dùng HTTPS qua `127.0.0.1`. PoC không tự bỏ xác minh chứng chỉ.
+
+## Giới hạn vận hành
+
+- Chỉ dùng với **ứng dụng tin cậy**. URL ban đầu giới hạn ở `127.0.0.1`, HTTP(S), cổng 1–65535 và đường dẫn đơn giản. Không truyền khóa, mật khẩu, query hoặc fragment. Firefox có thể theo liên kết, chuyển hướng và truy cập các địa chỉ khác mà mạng của container đích cho phép. Kiosk không phải cơ chế cô lập mạng.
+- Không hỗ trợ Swarm, Edge, Docker TCP trực tiếp, Podman, ứng dụng dùng host network hoặc dùng chung namespace của container khác. Từ chối container đặc quyền, mount Docker socket và các dịch vụ hạ tầng được nhận diện. Chỉ dùng với tài khoản quản trị đã đăng nhập Portainer.
+- Mỗi tài khoản có tối đa một phiên trên một Server. Mỗi Docker daemon có tối đa một container `portainer-browser-session`. Hình 1280×720, tối đa 15 FPS. Tắt clipboard, lưu mật khẩu và extension. Profile nằm trên tmpfs riêng. Không hỗ trợ âm thanh hoặc chia sẻ phiên.
+- Container tạm chạy UID/GID 10001, rootfs chỉ đọc, bỏ capabilities, bật no-new-privileges, không gắn Docker socket. Trần yêu cầu là 0,5 CPU, 768 MiB RAM, 512 PID. Docker có thể áp trần thấp hơn theo [chính sách tài nguyên](RUNTIME-LIMITS.md). Trang nặng có thể hết RAM và đóng phiên.
+- Trước khi mở phải còn ít nhất 768 MiB cộng phần dự phòng lớn hơn giữa 512 MiB và 10% RAM host. Trong phiên, Server kiểm tra quyền, trạng thái ứng dụng và phần RAM dự phòng mỗi 10 giây. Thiếu số liệu hoặc xuống dưới mức dự phòng sẽ kết thúc phiên. Kiểm tra định kỳ không bảo đảm chống mọi đợt cạn RAM.
+- Đóng trang, ngắt kết nối, đăng xuất, dừng hoặc khởi động lại ứng dụng sẽ kết thúc phiên khi Server phát hiện. Server giới hạn phiên 10 phút. Worker có thêm bộ đếm 10 phút tính từ lúc khởi động và tự thoát ngay cả khi mất kết nối Agent. Docker tự xóa worker sau khi thoát. Nếu Docker hoặc Server gặp sự cố giữa tạo và khởi động, kiểm tra trạng thái `created`, image ID và nhãn `io.portainer.browser.session` trước khi quản trị viên xóa thủ công theo ID.
+- Audit ghi thao tác `container.browser` và định danh đích. Không ghi hình hay nội dung phím bấm. Repo này không bật tự động phiên nào khi chỉ mở trang chi tiết container.
+
+## Kiểm tra với ứng dụng chỉ nghe loopback
+
+Cần image `python:3.13-alpine` sẵn trên máy kiểm thử. Lệnh sau tạo ứng dụng và worker tạm, kiểm tra thao tác chuột, bàn phím, socket và thời hạn rồi dọn các container thử.
+
+```sh
+python3 -B deploy/standalone/agent/browser/runtime_smoke.py "$PORTAINER_BROWSER_IMAGE"
+```
+
+Để kiểm tra qua Server và Agent, chạy [fixture](tests/browser_session.py) bằng `python ... --serve` trong một container Python thử nghiệm có `--network=none`. Mở cổng 8080 từ màn hình Browser, click vào trang rồi gõ `poc21`. Trang sẽ hiện **Pointer and keyboard OK**. Sau khi ngắt kết nối, kiểm tra worker đã biến mất và Agent vẫn online. Thử lại với Docker Local.
+
+Bài thử runtime độc lập có thể chạy trên Docker thiếu cgroup để xác minh đường truyền. Server mặc định từ chối mở phiên trên những host đó. Cần kiểm tra lại giới hạn tài nguyên, sandbox của Firefox và ứng dụng thực tế trên host đích trước khi dùng ngoài môi trường thử nghiệm.

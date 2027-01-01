@@ -61,10 +61,13 @@ func IsManagedGateway(c container.InspectResponse) bool {
 	return c.Config != nil && c.Config.Labels["io.portainer.traffic.owner"] != ""
 }
 
+// BrowserSessionLabel identifies transient, admin-only remote browser sessions.
+const BrowserSessionLabel = "io.portainer.browser.session"
+
 // IsManagedInfrastructureContainer returns true for Portainer-managed
-// Compose builders, log collectors/workers, and traffic gateways.
+// Compose builders, log collectors/workers, traffic gateways and browser sessions.
 func IsManagedInfrastructureContainer(c container.InspectResponse) bool {
-	return IsManagedComposeBuilder(c) || IsManagedLogCollector(c) || IsManagedGateway(c)
+	return IsManagedComposeBuilder(c) || IsManagedLogCollector(c) || IsManagedGateway(c) || (c.Config != nil && c.Config.Labels[BrowserSessionLabel] != "")
 }
 
 // IsManagedInfrastructureSummary checks list-level metadata for managed
@@ -76,5 +79,5 @@ func IsManagedInfrastructureSummary(c container.Summary) bool {
 			return true
 		}
 	}
-	return hasManagedLogCollectorLabel(c.Labels) || c.Labels["io.portainer.traffic.owner"] != ""
+	return c.Labels[BrowserSessionLabel] != "" || hasManagedLogCollectorLabel(c.Labels) || c.Labels["io.portainer.traffic.owner"] != ""
 }
