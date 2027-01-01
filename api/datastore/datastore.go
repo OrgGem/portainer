@@ -4,9 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
-	"time"
 
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/dataservices"
@@ -46,10 +43,12 @@ func (store *Store) Open() (newStore bool, err error) {
 			return false, fmt.Errorf("failed to backup database prior to encrypting: %w", err)
 		}
 
-		if err := store.encryptDB(); err != nil {
-			innerErr := store.RestoreFromFile(backupFilename) // restore from backup if encryption fails
-			return false, errors.Join(err, innerErr)
+		// The unencrypted database is left in place unless the whole copy succeeds.
+		log.Info().Str("backup", backupFilename).Msg("encrypting database")
+		if err := store.connection.EncryptDatabase(); err != nil {
+			return false, fmt.Errorf("failed to encrypt the database: %w", err)
 		}
+		log.Info().Msg("database successfully encrypted")
 	}
 
 	if err := store.connection.Open(); err != nil {
@@ -123,68 +122,4 @@ func (store *Store) Connection() portainer.Connection {
 
 func (store *Store) Rollback(force bool) error {
 	return store.connectionRollback(force)
-}
-
-func (store *Store) encryptDB() error {
-	if err := store.connection.SetEncrypted(false); err != nil {
-		return err
-	}
-
-	if err := store.connection.Open(); err != nil {
-		return err
-	}
-
-	if err := store.initServices(); err != nil {
-		return err
-	}
-
-	// The DB is not currently encrypted.  First save the encrypted db filename
-	oldFilename := store.connection.GetDatabaseFilePath()
-	log.Info().Msg("encrypting database")
-
-	// export file path for backup
-	exportFilename := filepath.Clean(store.databasePath() + "." + fmt.Sprintf("backup-%d.json", time.Now().Unix()))
-
-	log.Info().Str("filename", exportFilename).Msg("exporting database backup")
-
-	if err := store.Export(exportFilename); err != nil {
-		log.Error().Str("filename", exportFilename).Err(err).Msg("failed to export")
-
-		return err
-	}
-
-	log.Info().Msg("database backup exported")
-
-	// Close existing un-encrypted db so that we can delete the file later
-	if err := store.connection.Close(); err != nil {
-		return err
-	}
-
-	if err := store.Import(exportFilename); err != nil {
-		log.Error().Err(err).Msg("failed to import database backup")
-
-		// Remove the new encrypted file that we failed to import
-		if err := os.Remove(store.connection.GetDatabaseFilePath()); err != nil {
-			log.Error().Msg("failed to remove the file after import failure")
-		}
-
-		log.Fatal().Err(portainerErrors.ErrDBImportFailed).Msg("")
-	}
-
-	if err := os.Remove(oldFilename); err != nil {
-		log.Error().Msg("failed to remove the un-encrypted db file")
-	}
-
-	if err := os.Remove(exportFilename); err != nil {
-		log.Error().Msg("failed to remove the json backup file")
-	}
-
-	// Close db connection
-	if err := store.connection.Close(); err != nil {
-		return err
-	}
-
-	log.Info().Msg("database successfully encrypted")
-
-	return nil
 }
