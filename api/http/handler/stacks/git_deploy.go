@@ -41,6 +41,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	reason := "Unable to install approved checkout"
 	removed, note := deployments.RemovedSince(context.Background(), t.cfg, t.cfg.ConfigHash, event.Commit)
 	restore, err := deployments.InstallCheckout(projectPath, dir, backup, removed)
+	folder := &libstack.ReplacedFolder{Path: s.ProjectPath}
 	if errors.Is(err, deployments.ErrKeepFiles) {
 		reason = "Cannot keep the local files of the stack folder. Nothing was deployed."
 	}
@@ -55,6 +56,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		}
 		ctx = event.DeploymentContext(ctx, s)
 		ctx = libstack.WithBuildReview(ctx, review)
+		ctx = libstack.WithReplacedFolder(ctx, folder)
 		reason = "Compose deployment failed. Check running services before retrying."
 		if len(review.Sources) > 0 {
 			reason = "Compose build or deployment failed. Check the Dockerfile, build policy and running services before retrying."
@@ -64,7 +66,13 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 		}
 	}
 	if err != nil {
-		if errors.Is(err, deployments.ErrCheckoutRecovery) || (restore != nil && restore() != nil) {
+		recovery := errors.Is(err, deployments.ErrCheckoutRecovery)
+		if !recovery && restore != nil {
+			if recovery = restore() != nil; !recovery {
+				deployments.KeepMountedCheckout(folder, dir)
+			}
+		}
+		if recovery {
 			reason = "Checkout recovery required. Inspect the previous directory before retrying."
 		}
 		stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
@@ -104,6 +112,7 @@ func (h *Handler) deployReviewed(w http.ResponseWriter, t *reviewTarget, event r
 	if err = os.RemoveAll(backup); err != nil {
 		reason += " Previous checkout retained."
 	}
+	deployments.RemoveFailedCheckouts(projectPath)
 	runs.Record(h.DataStore, s, event, "success", reason)
 	return response.Empty(w)
 }

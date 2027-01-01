@@ -200,7 +200,21 @@ func (c *ComposeDeployer) Deploy(ctx context.Context, filePaths []string, option
 				defer admission.Commit()
 			}
 		}
-		if err := composeService.Up(ctx, project, opts); err != nil {
+		var mounting *libstack.ReplacedFolder
+		var before map[string]bool
+		if folder := libstack.ReplacedFolderFromContext(ctx); folder != nil {
+			if services := servicesMounting(project, folder.Path); len(services) > 0 {
+				recreateServices(&opts.Create, services)
+				mounting = folder
+				// Without the list any container counts as new.
+				before, _ = projectContainers(ctx, cli.Client(), project.Name)
+			}
+		}
+		err := composeService.Up(ctx, project, opts)
+		if mounting != nil {
+			mounting.Mounted = err == nil || hasNewContainer(ctx, cli.Client(), project.Name, before)
+		}
+		if err != nil {
 			if len(options.VaultEnv) != 0 {
 				// Docker or Compose may include escaped environment values in its
 				// diagnostics, so do not persist those diagnostics for Vault stacks.

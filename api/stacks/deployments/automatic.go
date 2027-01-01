@@ -20,6 +20,7 @@ import (
 	"github.com/portainer/portainer/api/gitops/workflows"
 	"github.com/portainer/portainer/api/http/security"
 	"github.com/portainer/portainer/api/stacks/stackutils"
+	"github.com/portainer/portainer/pkg/libstack"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/rs/zerolog/log"
@@ -237,7 +238,9 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		return nil
 	})
 	removed, note := RemovedSince(ctx, &cfg, deployed, commit)
-	err = installAutomatic(s.ProjectPath, dir, removed, func() error {
+	folder := &libstack.ReplacedFolder{Path: s.ProjectPath}
+	ctx = libstack.WithReplacedFolder(ctx, folder)
+	err = installAutomatic(folder, dir, removed, func() error {
 		return deployer.DeployComposeStack(ctx, s, target.endpoint, registries, true, true, false)
 	})
 	if err != nil {
@@ -302,7 +305,8 @@ func RemovedSince(ctx context.Context, cfg *gittypes.RepoConfig, deployed, commi
 	return removed, ""
 }
 
-func installAutomatic(project, checkout string, removed map[string]plumbing.Hash, deploy func() error) error {
+func installAutomatic(folder *libstack.ReplacedFolder, checkout string, removed map[string]plumbing.Hash, deploy func() error) error {
+	project := folder.Path
 	// Keep the backup outside the disposable staging directory so failed
 	// recovery never deletes the previous checkout.
 	backup := project + "-previous-" + filepath.Base(filepath.Dir(checkout))
@@ -311,8 +315,13 @@ func installAutomatic(project, checkout string, removed map[string]plumbing.Hash
 		return err
 	}
 	if err := deploy(); err != nil {
-		return errors.Join(err, restore())
+		restoreErr := restore()
+		if restoreErr == nil {
+			KeepMountedCheckout(folder, checkout)
+		}
+		return errors.Join(err, restoreErr)
 	}
 	_ = os.RemoveAll(backup)
+	RemoveFailedCheckouts(project)
 	return nil
 }
