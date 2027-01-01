@@ -722,6 +722,12 @@ func getConfig(filePaths []string, workingDir string, env []string) (*composetyp
 	return config, nil
 }
 
+// LoadConfigDetails reads Compose files as a Swarm deployment does, for
+// validation that has to see what will be deployed.
+func LoadConfigDetails(filePaths []string, workingDir string, env []string) (composetypes.ConfigDetails, error) {
+	return getConfigDetails(filePaths, workingDir, env)
+}
+
 func getConfigDetails(filePaths []string, workingDir string, env []string) (composetypes.ConfigDetails, error) {
 	var details composetypes.ConfigDetails
 
