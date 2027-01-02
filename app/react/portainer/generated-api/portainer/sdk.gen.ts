@@ -636,6 +636,18 @@ import type {
   HelmUserRepositoryDeleteData,
   HelmUserRepositoryDeleteErrors,
   HelmUserRepositoryDeleteResponses,
+  ImageSyncJobCancelData,
+  ImageSyncJobCancelErrors,
+  ImageSyncJobCancelResponses,
+  ImageSyncJobCreateData,
+  ImageSyncJobCreateErrors,
+  ImageSyncJobCreateResponses,
+  ImageSyncJobListData,
+  ImageSyncJobListErrors,
+  ImageSyncJobListResponses,
+  ImageSyncPlanData,
+  ImageSyncPlanErrors,
+  ImageSyncPlanResponses,
   KubernetesNamespacesToggleSystemData,
   KubernetesNamespacesToggleSystemErrors,
   KubernetesNamespacesToggleSystemResponses,
@@ -1530,6 +1542,13 @@ import {
   zHelmUserRepositoryCreateResponse,
   zHelmUserRepositoryDeletePath,
   zHelmUserRepositoryDeleteResponse,
+  zImageSyncJobCancelPath,
+  zImageSyncJobCancelResponse,
+  zImageSyncJobCreateBody,
+  zImageSyncJobCreateResponse,
+  zImageSyncJobListResponse,
+  zImageSyncPlanBody,
+  zImageSyncPlanResponse,
   zKubernetesNamespacesToggleSystemBody,
   zKubernetesNamespacesToggleSystemPath,
   zKubernetesNamespacesToggleSystemResponse,
@@ -5827,6 +5846,156 @@ export const gitOpsWorkflowsSummary = <ThrowOnError extends boolean = true>(
     ],
     url: '/gitops/workflows/summary',
     ...options,
+  });
+
+/**
+ * List image sync jobs
+ *
+ * Returns the queued, running and past jobs with their progress, newest first.
+ * **Access policy**: administrator
+ */
+export const imageSyncJobList = <ThrowOnError extends boolean = true>(
+  options?: Options<ImageSyncJobListData, ThrowOnError>
+): RequestResult<
+  ImageSyncJobListResponses,
+  ImageSyncJobListErrors,
+  ThrowOnError
+> =>
+  (options?.client ?? client).get<
+    ImageSyncJobListResponses,
+    ImageSyncJobListErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zImageSyncJobListResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/image_sync/jobs',
+    ...options,
+  });
+
+/**
+ * Start an image sync
+ *
+ * Queues a job that copies the images. Transfers run one at a time.
+ * **Access policy**: administrator
+ */
+export const imageSyncJobCreate = <ThrowOnError extends boolean = true>(
+  options: Options<ImageSyncJobCreateData, ThrowOnError>
+): RequestResult<
+  ImageSyncJobCreateResponses,
+  ImageSyncJobCreateErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ImageSyncJobCreateResponses,
+    ImageSyncJobCreateErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zImageSyncJobCreateBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zImageSyncJobCreateResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/image_sync/jobs',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+/**
+ * Cancel an image sync job
+ *
+ * **Access policy**: administrator
+ */
+export const imageSyncJobCancel = <ThrowOnError extends boolean = true>(
+  options: Options<ImageSyncJobCancelData, ThrowOnError>
+): RequestResult<
+  ImageSyncJobCancelResponses,
+  ImageSyncJobCancelErrors,
+  ThrowOnError
+> =>
+  (options.client ?? client).post<
+    ImageSyncJobCancelResponses,
+    ImageSyncJobCancelErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: z.never().optional(),
+          path: zImageSyncJobCancelPath,
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseValidator: async (data) =>
+      await zImageSyncJobCancelResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/image_sync/jobs/{id}/cancel',
+    ...options,
+  });
+
+/**
+ * Check what an image sync would do
+ *
+ * Reports, for each image and destination, whether it would be copied, and changes nothing.
+ * **Access policy**: administrator
+ */
+export const imageSyncPlan = <ThrowOnError extends boolean = true>(
+  options: Options<ImageSyncPlanData, ThrowOnError>
+): RequestResult<ImageSyncPlanResponses, ImageSyncPlanErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    ImageSyncPlanResponses,
+    ImageSyncPlanErrors,
+    ThrowOnError
+  >({
+    requestValidator: async (data) =>
+      await z
+        .object({
+          body: zImageSyncPlanBody,
+          path: z.never().optional(),
+          query: z.never().optional(),
+        })
+        .parseAsync(data),
+    responseType: 'json',
+    responseValidator: async (data) =>
+      await zImageSyncPlanResponse.parseAsync(data),
+    security: [
+      { name: 'X-API-KEY', type: 'apiKey' },
+      { name: 'Authorization', type: 'apiKey' },
+    ],
+    url: '/image_sync/plan',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
   });
 
 /**

@@ -11,6 +11,7 @@ Nhánh `codex/standalone-stack-controls` dùng Portainer CE 2.45.6. Để thử 
 ## Phạm vi
 
 - [Remote browser với Firefox ESR](REMOTE-BROWSER.md) là PoC cho quản trị viên mở giao diện web trên loopback của container qua Docker Local hoặc Agent. Tính năng tắt mặc định.
+- [Image sync](IMAGE-SYNC.md) cho phép quản trị viên chép image thẳng giữa các Docker host qua Agent, giới hạn băng thông và theo dõi tiến độ.
 - [Git Credentials](gitops/GIT-CREDENTIALS.md) cho phép dùng chung tài khoản Git và PAT giữa nhiều repo, giới hạn máy chủ, phạm vi repo, user và team. Dùng **Save as credential** để chuyển Source cũ, **Assign sources** để thử và áp dụng theo nhóm, **Usage** để kiểm tra các Source và Workflow liên quan.
 - [Git deployments](gitops/README.md) lưu lịch sử triển khai, xem trước thay đổi và bật phê duyệt riêng từng stack trên Docker Local và Agent.
 - [Network map](NETWORK-MAP.md) liên kết stack, service, container, volume và network giữa các môi trường. Có thể lưu và chia sẻ sơ đồ **Infrastructure**, xem trạng thái tài nguyên và theo dõi lưu lượng thực tế qua HAProxy.
@@ -178,16 +179,16 @@ không phải đường dẫn ổ C:/D:. Volume external không bị `compose do
 
 API mới (đều cần xác thực):
 
-| API | Quyền |
-| --- | --- |
-| `GET /api/stacks/{id}/controls` | view + ownership |
-| `PUT /api/stacks/{id}/policy` | admin |
-| `PUT /api/stacks/{id}/configurations/targets` | admin |
-| `POST /api/stacks/{id}/configurations` | config.upload |
-| `GET /api/stacks/{id}/configurations/{revision}/content` | view |
-| `POST /api/stacks/{id}/configurations/{revision}/apply` | config.apply |
-| `POST /api/stacks/{id}/configurations/{revision}/rollback` | config.apply |
-| `POST /api/stacks/{id}/configurations/recover` | admin |
+| API                                                        | Quyền            |
+| ---------------------------------------------------------- | ---------------- |
+| `GET /api/stacks/{id}/controls`                            | view + ownership |
+| `PUT /api/stacks/{id}/policy`                              | admin            |
+| `PUT /api/stacks/{id}/configurations/targets`              | admin            |
+| `POST /api/stacks/{id}/configurations`                     | config.upload    |
+| `GET /api/stacks/{id}/configurations/{revision}/content`   | view             |
+| `POST /api/stacks/{id}/configurations/{revision}/apply`    | config.apply     |
+| `POST /api/stacks/{id}/configurations/{revision}/rollback` | config.apply     |
+| `POST /api/stacks/{id}/configurations/recover`             | admin            |
 
 Upload nhận JSON `{Version, TargetID, Filename, Content}`. Apply/rollback nhận
 `{Version}`; UI tự gửi version hiện tại. Policy nhận `{Version, Grants}` với

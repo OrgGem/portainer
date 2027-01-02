@@ -32,6 +32,7 @@ import (
 	"github.com/portainer/portainer/api/http/handler/file"
 	"github.com/portainer/portainer/api/http/handler/gitops"
 	"github.com/portainer/portainer/api/http/handler/helm"
+	imagesynchandler "github.com/portainer/portainer/api/http/handler/imagesync"
 	kubehandler "github.com/portainer/portainer/api/http/handler/kubernetes"
 	"github.com/portainer/portainer/api/http/handler/ldap"
 	"github.com/portainer/portainer/api/http/handler/motd"
@@ -58,6 +59,7 @@ import (
 	"github.com/portainer/portainer/api/http/proxy"
 	"github.com/portainer/portainer/api/http/proxy/factory/kubernetes"
 	"github.com/portainer/portainer/api/http/security"
+	"github.com/portainer/portainer/api/imagesyncjobs"
 	"github.com/portainer/portainer/api/internal/authorization"
 	edgestackservice "github.com/portainer/portainer/api/internal/edge/edgestacks"
 	"github.com/portainer/portainer/api/internal/snapshot"
@@ -308,6 +310,12 @@ func (server *Server) Start(ctx context.Context) error {
 	userHandler.AuthorizationService = server.AuthorizationService
 	userHandler.K8sClientFactory = server.KubernetesClientFactory
 
+	imageSync, err := imagesyncjobs.NewService(server.DataStore, imagesyncjobs.NewConnector(server.DockerClientFactory))
+	if err != nil {
+		return errors.Wrap(err, "failed to load the image sync jobs")
+	}
+	go imageSync.Run(ctx)
+
 	var websocketHandler = websocket.NewHandler(server.KubernetesTokenCacheManager, requestBouncer)
 	websocketHandler.DataStore = server.DataStore
 	websocketHandler.SignatureService = server.SignatureService
@@ -337,6 +345,7 @@ func (server *Server) Start(ctx context.Context) error {
 		FileHandler:            fileHandler,
 		LDAPHandler:            ldapHandler,
 		HelmTemplatesHandler:   helmTemplatesHandler,
+		ImageSyncHandler:       imagesynchandler.NewHandler(requestBouncer, imageSync),
 		KubernetesHandler:      kubernetesHandler,
 		MOTDHandler:            motdHandler,
 		NetworkMapHandler:      networkmaps.NewHandler(requestBouncer, server.DataStore.Connection()),
@@ -364,7 +373,7 @@ func (server *Server) Start(ctx context.Context) error {
 
 	handler = middlewares.WithPanicLogger(middlewares.WithSlowRequestsLogger(agentidentity.StripPrivilegedReason(handler)))
 
-	handler, err := csrf.WithProtect(handler, server.TrustedOrigins)
+	handler, err = csrf.WithProtect(handler, server.TrustedOrigins)
 	if err != nil {
 		return errors.Wrap(err, "failed to create CSRF middleware")
 	}

@@ -1,5 +1,6 @@
 import clsx from 'clsx';
 import {
+  Copy,
   Activity,
   Network,
   Home,
@@ -99,6 +100,15 @@ function InnerSidebar() {
               label="Log mappings"
               data-cy="portainerSidebar-log-mappings"
             />
+
+            {isPureAdmin && (
+              <SidebarItem
+                to="portainer.imageSync"
+                icon={Copy}
+                label="Image sync"
+                data-cy="portainerSidebar-imageSync"
+              />
+            )}
 
             {isPureAdmin && (
               <SidebarItem

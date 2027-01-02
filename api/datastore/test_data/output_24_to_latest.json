@@ -102,6 +102,7 @@
   "gitDeploymentRuns": null,
   "git_credentials": null,
   "helm_user_repository": null,
+  "imageSyncJobs": null,
   "logExportDrafts": null,
   "networkMaps": null,
   "pending_actions": null,

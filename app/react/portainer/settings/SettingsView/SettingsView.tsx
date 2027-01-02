@@ -19,6 +19,7 @@ import { HiddenContainersPanel } from './HiddenContainersPanel/HiddenContainersP
 import { KubeSettingsPanel } from './KubeSettingsPanel';
 import { SSLSettingsPanelWrapper } from './SSLSettingsPanel/SSLSettingsPanel';
 import { ExperimentalFeatures } from './ExperimentalFeatures';
+import { ImageSyncPanel } from './ImageSyncPanel';
 import { ResourcePolicies } from './ResourcePolicies';
 import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 
@@ -74,6 +75,9 @@ export function SettingsView() {
             <KubeSettingsPanel settings={settingsQuery.data} />
             <ResourcePolicies settings={settingsQuery.data} />
             <RemoteBrowserPanel />
+            <ImageSyncPanel
+              bandwidth={settingsQuery.data.ImageSyncBandwidthMBps}
+            />
           </>
         )}
 

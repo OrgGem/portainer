@@ -547,6 +547,12 @@ angular
         },
       });
       $stateRegistryProvider.register({
+        name: 'portainer.imageSync',
+        url: '/image-sync',
+        views: { 'content@': { component: 'imageSyncView' } },
+        data: { access: AccessHeaders.Admin },
+      });
+      $stateRegistryProvider.register({
         name: 'portainer.logMappings',
         url: '/log-mappings?environmentId&containerId&ruleId&search&archive',
         views: { 'content@': { component: 'logMappingsView' } },

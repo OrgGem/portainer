@@ -19,6 +19,7 @@ import (
 	"github.com/portainer/portainer/api/http/handler/file"
 	"github.com/portainer/portainer/api/http/handler/gitops"
 	"github.com/portainer/portainer/api/http/handler/helm"
+	"github.com/portainer/portainer/api/http/handler/imagesync"
 	"github.com/portainer/portainer/api/http/handler/kubernetes"
 	"github.com/portainer/portainer/api/http/handler/ldap"
 	"github.com/portainer/portainer/api/http/handler/motd"
@@ -58,6 +59,7 @@ type Handler struct {
 	EndpointProxyHandler   *endpointproxy.Handler
 	GitOperationHandler    *gitops.Handler
 	HelmTemplatesHandler   *helm.Handler
+	ImageSyncHandler       *imagesync.Handler
 	KubernetesHandler      *kubernetes.Handler
 	FileHandler            *file.Handler
 	LDAPHandler            *ldap.Handler
@@ -148,6 +150,9 @@ type Handler struct {
 // @tag.name helm
 // @tag.description Manage Helm charts
 // @tag.x-displayName Helm charts
+// @tag.name image_sync
+// @tag.description Copy images between environments
+// @tag.x-displayName Image sync
 // @tag.name kubernetes
 // @tag.description Manage Kubernetes cluster
 // @tag.x-displayName Kubernetes
@@ -258,6 +263,8 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request) {
 		http.StripPrefix("/api", h.LDAPHandler).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/motd"):
 		http.StripPrefix("/api", h.MOTDHandler).ServeHTTP(w, r)
+	case strings.HasPrefix(r.URL.Path, "/api/image_sync"):
+		http.StripPrefix("/api", h.ImageSyncHandler).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/network-maps"):
 		http.StripPrefix("/api", h.NetworkMapHandler).ServeHTTP(w, r)
 	case strings.HasPrefix(r.URL.Path, "/api/registries"):

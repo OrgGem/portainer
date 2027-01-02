@@ -1195,6 +1195,8 @@ type (
 		DeploymentPolicy      *DeploymentPolicy      `json:"DeploymentPolicy,omitempty"`
 		ComposeBuildPolicy    *ComposeBuildPolicy    `json:"ComposeBuildPolicy,omitempty"`
 		RuntimeResourcePolicy *RuntimeResourcePolicy `json:"RuntimeResourcePolicy,omitempty"`
+		// Bandwidth of image sync transfers in MB/s. Zero means the default
+		ImageSyncBandwidthMBps int `json:"ImageSyncBandwidthMBps,omitempty" example:"4"`
 		// Appearance controls instance-wide branding and presentation.
 		Appearance *AppearanceSettings `json:"Appearance,omitempty"`
 		// URL to a logo that will be displayed on the login page as well as on top of the sidebar. Will use default Portainer logo when value is empty string
