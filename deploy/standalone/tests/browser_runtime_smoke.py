@@ -46,7 +46,11 @@ class ExecBridge:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image')
-    image = parser.parse_args().image
+    parser.add_argument('--resolution', default='1280x720',
+                        choices=['1280x720', '1366x768', '1600x900', '1920x1080'])
+    parser.add_argument('--fps', default=15, type=int, choices=range(1, 31))
+    args = parser.parse_args()
+    image = args.image
     info = json.loads(docker('image', 'inspect', '--', image))[0]
     config = info['Config']
     labels = config.get('Labels') or {}
@@ -84,11 +88,12 @@ def main():
                        '--tmpfs=/config:size=1m,nosuid,nodev,noexec',
                        '--tmpfs=/etc/firefox:size=64k,nosuid,nodev,noexec,mode=1777',
                        '--entrypoint=/usr/bin/timeout', info['Id'], '-k', '2', str(LIFETIME),
-                       '/bin/sh', '-c', session, 'browser-session', 'http://127.0.0.1:8080/', policies)
+                       '/bin/sh', '-c', session, 'browser-session', 'http://127.0.0.1:8080/', policies,
+                       args.resolution, str(args.fps))
         with subprocess.Popen(['docker', 'exec', '-i', worker, '/bin/sh', '-c', bridge],
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
-                browser_session.exercise(ExecBridge(proc), target)
+                browser_session.exercise(ExecBridge(proc), target, args.resolution)
             finally:
                 # openssl s_client -quiet ignores stdin EOF. Disconnect the CLI
                 # explicitly so we can inspect the worker before its deadline.

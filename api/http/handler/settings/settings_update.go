@@ -60,6 +60,8 @@ type settingsUpdatePayload struct {
 	KubectlShellImage *string `example:"portainer/kubectl-shell:latest"`
 	// Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
 	RemoteBrowserImage *string `example:"jlesage/firefox-esr"`
+	// RemoteBrowserWorker replaces all worker settings for new sessions when supplied.
+	RemoteBrowserWorker *portainer.BrowserWorkerSettings `json:"RemoteBrowserWorker,omitempty"`
 	// TrustOnFirstConnect makes Portainer accepting edge agent connection by default
 	TrustOnFirstConnect *bool `example:"false"`
 	// EnforceEdgeID makes Portainer store the Edge ID instead of accepting anyone
@@ -96,6 +98,11 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 			if _, err := reference.ParseAnyReference(image); err != nil || len(image) > 512 {
 				return errors.New("Invalid remote browser image. Use a repository name with an optional tag or digest")
 			}
+		}
+	}
+	if payload.RemoteBrowserWorker != nil {
+		if err := payload.RemoteBrowserWorker.Validate(); err != nil {
+			return err
 		}
 	}
 	if payload.AuthenticationMethod != nil && *payload.AuthenticationMethod != 1 && *payload.AuthenticationMethod != 2 && *payload.AuthenticationMethod != 3 {
@@ -219,6 +226,9 @@ func (handler *Handler) updateSettingsAudit(tx dataservices.DataStoreTx, payload
 
 	if payload.RemoteBrowserImage != nil {
 		settings.RemoteBrowserImage = strings.TrimSpace(*payload.RemoteBrowserImage)
+	}
+	if payload.RemoteBrowserWorker != nil {
+		settings.RemoteBrowserWorker = payload.RemoteBrowserWorker
 	}
 
 	settings.LogoURL = *cmp.Or(payload.LogoURL, &settings.LogoURL)

@@ -1,8 +1,9 @@
 # Session for the unmodified jlesage/firefox-esr image. The Server passes this
 # script and its arguments to the worker, so nothing is added to the image.
 # $1 is the validated loopback URL, $2 the Firefox enterprise policies.
+# $3 and $4 are the server-validated resolution and frame rate.
 set -eu
-[ "$(id -u)" = 10001 ] && [ "$#" = 2 ] || exit 64
+[ "$(id -u)" = 10001 ] && [ "$#" = 4 ] || exit 64
 umask 077
 export HOME=/tmp/browser
 export XDG_RUNTIME_DIR="$HOME/runtime" GDK_BACKEND=x11 MOZ_CRASHREPORTER_DISABLE=1 NO_AT_BRIDGE=1
@@ -16,7 +17,7 @@ printf '%s' "$2" > /etc/firefox/policies/policies.json
 # This image's Xvnc has a separate security setting for Unix socket clients.
 # The clipboard is one way: the administrator can paste into the browser, and
 # nothing copied inside it is sent back.
-Xvnc :21 -nolisten tcp -nolisten local -geometry 1280x720 -depth 24 -FrameRate 15 -AcceptSetDesktopSize=0 \
+Xvnc :21 -nolisten tcp -nolisten local -geometry "$3" -depth 24 -FrameRate "$4" -AcceptSetDesktopSize=0 \
     -rfbport=-1 -rfbunixpath="$HOME/rfb.sock" -rfbunixmode=0600 \
     -SecurityTypes=None -InternalConnectionSecurityTypes=None \
     -AcceptCutText=1 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 &
@@ -67,4 +68,4 @@ user_pref("network.connectivity-service.enabled", false);
 PREFS
 # A socket path, not ":21": libxcb tries the abstract socket first for ":21",
 # and the application could listen there and take over the browser's display.
-DISPLAY=unix:/tmp/.X11-unix/X21 firefox-esr --no-remote --profile "$HOME/profile" --width 1280 --height 720 --kiosk "$1"
+DISPLAY=unix:/tmp/.X11-unix/X21 firefox-esr --no-remote --profile "$HOME/profile" --width "${3%x*}" --height "${3#*x}" --kiosk "$1"

@@ -1,4 +1,7 @@
-import type { PortainerRuntimeResourcePolicy } from '@api/types.gen';
+import type {
+  PortainerBrowserWorkerSettings,
+  PortainerRuntimeResourcePolicy,
+} from '@api/types.gen';
 
 import { TeamId } from '@/react/portainer/users/teams/types';
 import { Appearance } from '@/react/portainer/appearance/appearance';
@@ -115,6 +118,7 @@ export interface ExperimentalFeatures {}
 export interface Settings {
   Appearance?: Appearance;
   RemoteBrowserImage?: string;
+  RemoteBrowserWorker?: PortainerBrowserWorkerSettings;
   ComposeBuildPolicy?: ComposeBuildPolicy;
   DeploymentPolicy?: DeploymentPolicy;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;

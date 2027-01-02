@@ -3175,6 +3175,18 @@ export type PortainerAzureCredentials = {
   TenantID: string;
 };
 
+export type PortainerBrowserWorkerSettings = {
+  /**
+   * CPU quota in millicores. 1000 millicores equals one CPU core.
+   */
+  CPUMilli: number;
+  FrameRate: number;
+  MemoryMiB: number;
+  PidsLimit: number;
+  Resolution: '1280x720' | '1366x768' | '1600x900' | '1920x1080';
+  SessionTimeoutMinutes: number;
+};
+
 export const PortainerComposeBuildMemoryBasis = {
   /**
    * ComposeBuildMemoryBasisTotal
@@ -4481,6 +4493,10 @@ export type PortainerSettings = {
    * browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
    */
   RemoteBrowserImage?: string;
+  /**
+   * RemoteBrowserWorker controls new browser sessions on all Docker hosts.
+   */
+  RemoteBrowserWorker?: PortainerBrowserWorkerSettings;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created
@@ -6286,6 +6302,10 @@ export type SettingsSettingsUpdatePayload = {
    * Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
    */
   RemoteBrowserImage?: string;
+  /**
+   * RemoteBrowserWorker replaces all worker settings for new sessions when supplied.
+   */
+  RemoteBrowserWorker?: PortainerBrowserWorkerSettings;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created

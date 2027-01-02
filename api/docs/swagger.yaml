@@ -4979,6 +4979,50 @@ definitions:
     - AuthenticationKey
     - TenantID
     type: object
+  portainer.BrowserWorkerSettings:
+    properties:
+      CPUMilli:
+        description: CPU quota in millicores. 1000 millicores equals one CPU core.
+        example: 500
+        maximum: 4000
+        minimum: 100
+        type: integer
+      FrameRate:
+        example: 15
+        maximum: 30
+        minimum: 1
+        type: integer
+      MemoryMiB:
+        example: 768
+        maximum: 4096
+        minimum: 512
+        type: integer
+      PidsLimit:
+        example: 512
+        maximum: 2048
+        minimum: 128
+        type: integer
+      Resolution:
+        enum:
+        - 1280x720
+        - 1366x768
+        - 1600x900
+        - 1920x1080
+        example: 1280x720
+        type: string
+      SessionTimeoutMinutes:
+        example: 10
+        maximum: 60
+        minimum: 1
+        type: integer
+    required:
+    - CPUMilli
+    - FrameRate
+    - MemoryMiB
+    - PidsLimit
+    - Resolution
+    - SessionTimeoutMinutes
+    type: object
   portainer.ComposeBuildMemoryBasis:
     enum:
     - total
@@ -6578,9 +6622,16 @@ definitions:
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
       RemoteBrowserImage:
-        description: RemoteBrowserImage is the image, already on the Docker host, that remote browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
+        description: |-
+          RemoteBrowserImage is the image, already on the Docker host, that remote
+          browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
         example: jlesage/firefox-esr
         type: string
+      RemoteBrowserWorker:
+        allOf:
+        - $ref: '#/definitions/portainer.BrowserWorkerSettings'
+        description: RemoteBrowserWorker controls new browser sessions on all Docker
+          hosts.
       RuntimeResourcePolicy:
         $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:
@@ -8783,9 +8834,15 @@ definitions:
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
       RemoteBrowserImage:
-        description: Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
+        description: Image of remote browser sessions, already on the Docker host.
+          Empty to use PORTAINER_BROWSER_IMAGE
         example: jlesage/firefox-esr
         type: string
+      RemoteBrowserWorker:
+        allOf:
+        - $ref: '#/definitions/portainer.BrowserWorkerSettings'
+        description: RemoteBrowserWorker replaces all worker settings for new sessions
+          when supplied.
       RuntimeResourcePolicy:
         $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:

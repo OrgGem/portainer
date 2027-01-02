@@ -88,7 +88,7 @@ class Fixture(BaseHTTPRequestHandler):
         self.end_headers()
 
 
-def exercise(ws, target):
+def exercise(ws, target, expected_resolution=None):
     # RFB data can span several WS frames or arrive with multiple records in one.
     buf = bytearray()
     deadline = time.monotonic() + 100
@@ -116,6 +116,8 @@ def exercise(ws, target):
     width, height, size = struct.unpack('!HH16xI', read(24))
     if not (32 <= width <= 4096 and 32 <= height <= 4096 and size <= 4096):
         raise ValueError('Invalid RFB ServerInit')
+    if expected_resolution and expected_resolution != f'{width}x{height}':
+        raise ValueError(f'Expected {expected_resolution}, got {width}x{height}')
     read(size)
     print(f'RFB 3.8 connected at {width}x{height}', flush=True)
     ws.send(struct.pack('!B3x4B3H3B3x', 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))

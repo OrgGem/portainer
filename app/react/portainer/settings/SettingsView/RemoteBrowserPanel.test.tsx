@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 
+import type { PortainerBrowserWorkerSettings } from '@api/types.gen';
+
 import { server } from '@/setup-tests/server';
 import { suppressConsoleLogs } from '@/setup-tests/suppress-console';
 import { withTestQueryProvider } from '@/react/test-utils/withTestQuery';
@@ -47,17 +49,22 @@ const agent = {
 
 function setup({
   saved = '',
+  worker,
   enabled = false,
   images = [stock, legacy, agent],
   environments = [local],
+}: {
+  saved?: string;
+  worker?: PortainerBrowserWorkerSettings;
+  enabled?: boolean;
+  images?: (typeof stock)[];
+  environments?: (typeof local)[];
 } = {}) {
-  let current = saved;
+  let current = { RemoteBrowserImage: saved, RemoteBrowserWorker: worker };
   const updates: unknown[] = [];
   const filters: string[] = [];
   server.use(
-    http.get('/api/settings', () =>
-      HttpResponse.json(current ? { RemoteBrowserImage: current } : {})
-    ),
+    http.get('/api/settings', () => HttpResponse.json(current)),
     http.get('/api/system/status', () =>
       HttpResponse.json(enabled ? { RemoteBrowserEnabled: true } : {})
     ),
@@ -78,10 +85,10 @@ function setup({
       })
     ),
     http.put('/api/settings', async ({ request }) => {
-      const body = (await request.json()) as { RemoteBrowserImage: string };
-      current = body.RemoteBrowserImage;
+      const body = (await request.json()) as Partial<typeof current>;
+      current = { ...current, ...body };
       updates.push(body);
-      return HttpResponse.json(body);
+      return HttpResponse.json(current);
     })
   );
   const Panel = withTestQueryProvider(
@@ -97,7 +104,9 @@ function setup({
 }
 
 async function openImages() {
-  const select = await screen.findByLabelText('Browser image');
+  const select = await screen.findByLabelText('Browser image', {
+    selector: 'input',
+  });
   fireEvent.keyDown(select, { key: 'ArrowDown' });
 }
 
@@ -198,7 +207,10 @@ test.each([
   await selectRemote();
   await openImages();
   expect(await screen.findByRole('option', { name: tag })).toBeVisible();
-  fireEvent.keyDown(screen.getByLabelText('Browser image'), { key: 'Escape' });
+  fireEvent.keyDown(
+    screen.getByLabelText('Browser image', { selector: 'input' }),
+    { key: 'Escape' }
+  );
   expect(screen.getByText('Not set')).toBeVisible();
   expect(save()).toBeDisabled();
   // Submitting the form directly bypasses the disabled button.
@@ -436,4 +448,154 @@ test('limits checks on other hosts and keeps the results visible after saving', 
   );
   expect(checks).toBe(hosts.length);
   expect(save()).toBeDisabled();
+});
+
+const defaults: PortainerBrowserWorkerSettings = {
+  CPUMilli: 500,
+  MemoryMiB: 768,
+  PidsLimit: 512,
+  SessionTimeoutMinutes: 10,
+  Resolution: '1280x720',
+  FrameRate: 15,
+};
+
+function saveWorker() {
+  return screen.getByRole('button', { name: 'Save worker settings' });
+}
+
+async function openWorker() {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Browser Worker' }));
+}
+
+test('keeps unsaved changes on both tabs and saves only worker settings', async () => {
+  const { updates, filters } = setup();
+  await selectImage(stock.RepoTags[0]);
+  await openWorker();
+  expect(saveWorker()).toBeDisabled();
+  expect(screen.getByLabelText('Memory limit (MiB)')).toHaveValue(768);
+  expect(screen.getByLabelText('Resolution')).toHaveValue('1280x720');
+
+  fireEvent.change(screen.getByLabelText('Memory limit (MiB)'), {
+    target: { value: '1024' },
+  });
+  fireEvent.change(screen.getByLabelText('Resolution'), {
+    target: { value: '1920x1080' },
+  });
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'Browser Worker' }), {
+    key: 'ArrowLeft',
+  });
+  expect(screen.getByRole('tab', { name: 'Browser image' })).toHaveFocus();
+  expect(save()).toBeEnabled();
+  await openWorker();
+  expect(screen.getByLabelText('Memory limit (MiB)')).toHaveValue(1024);
+  expect(screen.getByLabelText('Resolution')).toHaveValue('1920x1080');
+  fireEvent.click(saveWorker());
+  await waitFor(() =>
+    expect(updates).toEqual([
+      {
+        RemoteBrowserWorker: {
+          ...defaults,
+          MemoryMiB: 1024,
+          Resolution: '1920x1080',
+        },
+      },
+    ])
+  );
+  await waitFor(() => expect(saveWorker()).toBeDisabled());
+  expect(screen.getByLabelText('Memory limit (MiB)')).toHaveValue(1024);
+  fireEvent.click(screen.getByRole('tab', { name: 'Browser image' }));
+  expect(save()).toBeEnabled();
+  expect(filters).toHaveLength(1);
+});
+
+test('opens the worker deep link and restores the defaults only when saved', async () => {
+  const previous = window.location.href;
+  window.history.replaceState(null, '', '#!/settings#browser-worker');
+  try {
+    const { updates } = setup({
+      environments: [],
+      worker: { ...defaults, CPUMilli: 1250, SessionTimeoutMinutes: 25 },
+    });
+    const panel = await screen.findByRole('tabpanel', {
+      name: 'Browser Worker',
+    });
+    expect(panel).toBeVisible();
+    expect(screen.getByRole('tab', { selected: true })).toHaveAttribute(
+      'id',
+      'browser-worker'
+    );
+    expect(screen.getByLabelText('CPU limit (millicores)')).toHaveValue(1250);
+    expect(screen.getByLabelText('Session timeout (minutes)')).toHaveValue(25);
+    expect(saveWorker()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
+    expect(screen.getByLabelText('CPU limit (millicores)')).toHaveValue(500);
+    expect(updates).toEqual([]);
+    fireEvent.click(saveWorker());
+    await waitFor(() =>
+      expect(updates).toEqual([{ RemoteBrowserWorker: defaults }])
+    );
+    await waitFor(() => expect(saveWorker()).toBeDisabled());
+  } finally {
+    window.history.replaceState(null, '', previous);
+  }
+});
+
+test('blocks invalid worker limits even when the form is submitted directly', async () => {
+  const { updates } = setup();
+  await openWorker();
+  fireEvent.change(screen.getByLabelText('CPU limit (millicores)'), {
+    target: { value: '0' },
+  });
+  fireEvent.change(screen.getByLabelText('Memory limit (MiB)'), {
+    target: { value: '4097' },
+  });
+  fireEvent.change(screen.getByLabelText('Process limit (PIDs)'), {
+    target: { value: '128.5' },
+  });
+  fireEvent.change(screen.getByLabelText('Session timeout (minutes)'), {
+    target: { value: '61' },
+  });
+  fireEvent.change(screen.getByLabelText('Frame rate (FPS)'), {
+    target: { value: '' },
+  });
+  await waitFor(() =>
+    expect(screen.getAllByText(/Enter a whole number/)).toHaveLength(5)
+  );
+  expect(saveWorker()).toBeDisabled();
+  fireEvent.submit(saveWorker().closest('form')!);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
+  await waitFor(() =>
+    expect(screen.queryByText(/Enter a whole number/)).not.toBeInTheDocument()
+  );
+  expect(saveWorker()).toBeDisabled();
+  expect(updates).toEqual([]);
+});
+
+test('keeps the worker draft for retry after a rejected save', async () => {
+  const { updates } = setup();
+  server.use(
+    http.put('/api/settings', () => new HttpResponse(null, { status: 400 }), {
+      once: true,
+    })
+  );
+  await openWorker();
+  fireEvent.change(screen.getByLabelText('Frame rate (FPS)'), {
+    target: { value: '30' },
+  });
+  const restore = suppressConsoleLogs();
+  try {
+    fireEvent.click(saveWorker());
+    expect(
+      await screen.findByText(/Unable to save browser worker settings/)
+    ).toBeVisible();
+  } finally {
+    restore();
+  }
+  expect(screen.getByLabelText('Frame rate (FPS)')).toHaveValue(30);
+  fireEvent.click(saveWorker());
+  await waitFor(() =>
+    expect(updates).toEqual([
+      { RemoteBrowserWorker: { ...defaults, FrameRate: 30 } },
+    ])
+  );
 });

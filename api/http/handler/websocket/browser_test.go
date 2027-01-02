@@ -36,6 +36,7 @@ func TestBrowserDestination(t *testing.T) {
 	for _, bad := range []string{
 		"&path=//outside", "&path=%5C%5Cexample", "&path=/x%0a", "&path=/a%23anchor",
 		"&path=/%3Ftoken", "&path=/" + strings.Repeat("a", 512), "&host=example",
+		"&CPUMilli=4000", "&SessionTimeoutMinutes=60", "&Resolution=1600x900",
 		"&image=untrusted", "&token=abc", "&port=80", "&path=/&path=/a", "&path=%zz",
 	} {
 		_, err := parseBrowserRequest(q + bad)
@@ -73,6 +74,16 @@ func TestBrowserAdminAndOriginBeforeDocker(t *testing.T) {
 	}
 }
 
+func TestBrowserRejectsInvalidStoredWorkerBeforeDocker(t *testing.T) {
+	settings := &portainer.Settings{RemoteBrowserImage: "stock", RemoteBrowserWorker: &portainer.BrowserWorkerSettings{}}
+	h := &Handler{DataStore: testhelpers.NewDatastore(testhelpers.WithSettingsService(settings))}
+	r := httptest.NewRequest(http.MethodGet, "https://portainer.test/websocket/browser?endpointId=3&id="+strings.Repeat("a", 64)+"&protocol=http&port=80", nil)
+	r.Header.Set("Origin", "https://portainer.test")
+	r = r.WithContext(security.StoreTokenData(r, &portainer.TokenData{ID: 2, Role: portainer.AdministratorRole}))
+	got := h.websocketBrowser(httptest.NewRecorder(), r)
+	require.Equal(t, http.StatusInternalServerError, got.StatusCode)
+}
+
 func TestBrowserHostLimits(t *testing.T) {
 	info := system.Info{ID: "docker", OSType: "linux", CgroupDriver: "systemd", MemoryLimit: true, CPUCfsPeriod: true, CPUCfsQuota: true, PidsLimit: true}
 	info.Swarm.LocalNodeState = swarm.LocalNodeStateInactive
@@ -89,6 +100,7 @@ func TestBrowserHostLimits(t *testing.T) {
 		change(&other)
 		require.False(t, browserHostSupported(other))
 	}
+	const browserMemory = 1024 << 20
 	for _, total := range []int64{2 << 30, 32 << 30} {
 		headroom := max(total/10, 512<<20)
 		m := resourcemetrics.MemorySnapshot{Total: total, Available: headroom + browserMemory}
@@ -131,21 +143,23 @@ func TestBrowserTargetAndWorker(t *testing.T) {
 	c.Mounts = []container.MountPoint{{Source: "/var/run/docker.sock"}}
 	require.False(t, browserTargetAllowed(c, id))
 	req := browserRequest{1, id, "http://127.0.0.1:8080/"}
-	cfg, host := browserConfig("sha256:stock", req)
+	launch := browserLaunch{browserRequest: req, settings: portainer.DefaultBrowserWorkerSettings()}
+	cfg, host := launch.config("sha256:stock")
 	require.Equal(t, container.NetworkMode("container:"+id), host.NetworkMode)
 	require.Empty(t, host.Binds)
 	require.Empty(t, host.PortBindings)
 	require.Empty(t, cfg.Env)
-	require.Equal(t, []string{req.url, browserPolicies}, []string(cfg.Cmd))
-	require.Equal(t, int64(browserMemory), host.Memory)
-	require.Equal(t, int64(browserCPU), host.NanoCPUs)
+	require.Equal(t, []string{req.url, browserPolicies, "1280x720", "15"}, []string(cfg.Cmd))
+	require.Equal(t, int64(768<<20), host.Memory)
+	require.Equal(t, int64(500_000_000), host.NanoCPUs)
+	require.Equal(t, int64(512), *host.PidsLimit)
 	require.True(t, docker.IsManagedInfrastructureSummary(container.Summary{Labels: cfg.Labels}))
 	live := *host
 	c = container.InspectResponse{ContainerJSONBase: &container.ContainerJSONBase{ID: "worker", Image: cfg.Image, HostConfig: &live}, Config: cfg}
 	require.True(t, docker.IsManagedInfrastructureContainer(c))
 	require.True(t, browserWorkerMatches(c, "worker", cfg, host))
 	require.False(t, browserTargetAllowed(c, "worker"))
-	other, _ := browserConfig(cfg.Image, req)
+	other, _ := launch.config(cfg.Image)
 	require.False(t, browserWorkerMatches(c, "worker", other, host))
 	for _, change := range []func(*container.HostConfig){
 		func(h *container.HostConfig) { h.Memory = 0 },

@@ -25,10 +25,7 @@ const (
 	browserUser = "10001:10001"
 	// Docker's name reservation enforces a single session across Local and
 	// Agent endpoints pointing to the same daemon, including during startup.
-	browserName   = "portainer-browser-session"
-	browserMemory = 768 << 20
-	browserCPU    = 500_000_000
-	browserPIDs   = 512
+	browserName = "portainer-browser-session"
 )
 
 type browserWorker struct {
@@ -87,14 +84,14 @@ func browserHasHeadroom(m resourcemetrics.MemorySnapshot, extra int64) bool {
 	return m.Total > 0 && m.Available <= m.Total && m.Available >= extra+max(int64(512<<20), m.Total/10)
 }
 
-func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *portainer.Endpoint, req browserRequest, image string) (browserWorker, error) {
+func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *portainer.Endpoint, launch browserLaunch) (browserWorker, error) {
 	var worker browserWorker
 	info, err := cli.Info(ctx)
 	if err != nil || !browserHostSupported(info) {
 		return worker, errors.New("Requires standalone Linux Docker with memory, CPU and PID limit support.")
 	}
-	target, err := cli.ContainerInspect(ctx, req.target)
-	if err != nil || !browserTargetAllowed(target, req.target) {
+	target, err := cli.ContainerInspect(ctx, launch.target)
+	if err != nil || !browserTargetAllowed(target, launch.target) {
 		return worker, errors.New("Select a running, unprivileged application with its own network namespace.")
 	}
 	reg, err := security.ReadExternalCollectorResources(h.DataStore.Connection(), ep.ID)
@@ -103,17 +100,17 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 	}
 	// Resolve once on this host. No image pull, image choice or command from
 	// the browser client, and no inherited anonymous image volumes.
-	img, err := cli.ImageInspect(ctx, image)
+	img, err := cli.ImageInspect(ctx, launch.image)
 	if err != nil || img.ID == "" || img.Config == nil {
 		return worker, errors.New("Pull the configured jlesage/firefox-esr image on this Docker host.")
 	}
 	if !browserImageSupported(img.Config.Labels, img.Config.Volumes) {
 		return worker, errors.New("Unsupported browser image. Select an unmodified jlesage/firefox-esr image in Settings.")
 	}
-	if !h.browserMemoryAvailable(ctx, ep, browserMemory) {
+	cfg, host := launch.config(img.ID)
+	if !h.browserMemoryAvailable(ctx, ep, host.Memory) {
 		return worker, errors.New("Insufficient available RAM or host metrics unavailable. Check the metrics mount.")
 	}
-	cfg, host := browserConfig(img.ID, req)
 	if info.SwapLimit {
 		host.MemorySwap = host.Memory
 	}
@@ -163,7 +160,7 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 	if err != nil || len(created.Warnings) > 0 || !browserWorkerMatches(actual, worker.id, cfg, host) {
 		return worker, errors.New("Docker did not apply the required browser isolation or limits.")
 	}
-	if !h.browserTargetAlive(ctx, cli, ep.ID, req.target, worker.startedAt) {
+	if !h.browserTargetAlive(ctx, cli, ep.ID, launch.target, worker.startedAt) {
 		return worker, errors.New("Target changed during browser startup.")
 	}
 	if err = cli.ContainerStart(ctx, worker.id, container.StartOptions{}); err != nil {
@@ -185,7 +182,8 @@ func browserWorkerMatches(c container.InspectResponse, id string, cfg *container
 		live.Init != nil && *live.Init && sameCapabilities(live.CapAdd, host.CapAdd) && slices.Contains(live.CapDrop, "ALL") &&
 		slices.Equal(live.SecurityOpt, host.SecurityOpt) && live.ShmSize == host.ShmSize && maps.Equal(live.Tmpfs, host.Tmpfs) &&
 		live.Memory == host.Memory && (host.MemorySwap == 0 || live.MemorySwap == host.MemorySwap) && live.NanoCPUs == host.NanoCPUs &&
-		live.PidsLimit != nil && *live.PidsLimit == browserPIDs && len(live.Binds) == 0 && len(live.Mounts) == 0
+		host.PidsLimit != nil && live.PidsLimit != nil && *live.PidsLimit == *host.PidsLimit &&
+		len(live.Binds) == 0 && len(live.Mounts) == 0
 }
 
 // Docker reports added capabilities with or without the CAP_ prefix.

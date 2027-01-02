@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Monitor, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { KeyboardEvent, ReactNode, useEffect, useState } from 'react';
 import { sortBy } from 'lodash';
 
 import { notifySuccess } from '@/portainer/services/notifications';
@@ -16,12 +16,14 @@ import { Alert } from '@@/Alert';
 import { Button, LoadingButton } from '@@/buttons';
 import { TextTip } from '@@/Tip/TextTip';
 import { Widget } from '@@/Widget';
+import { Tabs } from '@@/primitives/Tabs/Tabs';
 import { FormControl } from '@@/form-components/FormControl';
 import { PortainerSelect } from '@@/form-components/PortainerSelect';
 
 import { useSettings, useUpdateSettingsMutation } from '../queries';
 
 import { BrowserImageAvailability } from './BrowserImageAvailability';
+import { BrowserWorkerSettings } from './BrowserWorkerSettings';
 import {
   imageReferences,
   useBrowserImages,
@@ -33,9 +35,7 @@ export const testedBrowserImage =
   'jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde';
 
 export function RemoteBrowserPanel() {
-  const settingsQuery = useSettings(
-    (settings) => settings.RemoteBrowserImage || ''
-  );
+  const settingsQuery = useSettings();
   const statusQuery = useSystemStatus();
   const mutation = useUpdateSettingsMutation();
   const queryClient = useQueryClient();
@@ -56,7 +56,7 @@ export function RemoteBrowserPanel() {
     environments.find(({ Id }) => Id === selectedEnvironment)?.Id ??
     environments[0]?.Id;
   const selection = draft?.source === environmentId ? draft : undefined;
-  const saved = settingsQuery.data ?? '';
+  const saved = settingsQuery.data?.RemoteBrowserImage || '';
   const image = selection?.image ?? saved;
   const checks = useBrowserImageChecks(
     environmentId,
@@ -87,7 +87,13 @@ export function RemoteBrowserPanel() {
   return (
     <Widget id="remote-browser">
       <Widget.Title icon={Monitor} title="Remote browser" />
-      <Widget.Body>
+      <BrowserTabs
+        worker={
+          <BrowserWorkerSettings
+            settings={settingsQuery.data.RemoteBrowserWorker}
+          />
+        }
+      >
         <div className="mb-3">
           <TextTip color="blue">
             Remote browser runs in a separate <code>jlesage/firefox-esr</code>{' '}
@@ -220,7 +226,7 @@ export function RemoteBrowserPanel() {
             </div>
           </div>
         </form>
-      </Widget.Body>
+      </BrowserTabs>
     </Widget>
   );
 
@@ -240,4 +246,81 @@ export function RemoteBrowserPanel() {
       }
     );
   }
+}
+
+function BrowserTabs({
+  children,
+  worker,
+}: {
+  children: ReactNode;
+  worker: ReactNode;
+}) {
+  const tabs = [
+    { id: 'browser-image', label: 'Browser image', content: children },
+    { id: 'browser-worker', label: 'Browser Worker', content: worker },
+  ];
+  const [active, setActive] = useState(() =>
+    window.location.hash.endsWith('#browser-worker') ? 1 : 0
+  );
+
+  useEffect(() => {
+    function showLinkedTab() {
+      if (window.location.hash.endsWith('#browser-worker')) setActive(1);
+      if (window.location.hash.endsWith('#remote-browser')) setActive(0);
+    }
+    window.addEventListener('hashchange', showLinkedTab);
+    return () => window.removeEventListener('hashchange', showLinkedTab);
+  }, []);
+
+  function navigate(event: KeyboardEvent, index: number) {
+    const targets: Record<string, number> = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    };
+    const next = targets[event.key];
+    if (!tabs[next]) return;
+    event.preventDefault();
+    setActive(next);
+    document.getElementById(tabs[next].id)?.focus();
+  }
+
+  return (
+    <Widget.Body>
+      <div role="tablist" aria-label="Remote browser settings" className="mb-4">
+        <Tabs.Container>
+          {tabs.map(({ id, label }, index) => (
+            <Tabs.Item key={id} asChild isActive={index === active}>
+              <button
+                type="button"
+                role="tab"
+                id={id}
+                data-cy={`${id}-tab`}
+                aria-selected={index === active}
+                aria-controls={`${id}-panel`}
+                tabIndex={index === active ? 0 : -1}
+                onClick={() => setActive(index)}
+                onKeyDown={(event) => navigate(event, index)}
+              >
+                {label}
+              </button>
+            </Tabs.Item>
+          ))}
+        </Tabs.Container>
+      </div>
+      {/* Keep each form mounted so switching tabs preserves drafts and image checks. */}
+      {tabs.map(({ id, content }, index) => (
+        <div
+          key={id}
+          role="tabpanel"
+          id={`${id}-panel`}
+          aria-labelledby={id}
+          hidden={index !== active}
+        >
+          {content}
+        </div>
+      ))}
+    </Widget.Body>
+  );
 }

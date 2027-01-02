@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
+	portainer "github.com/portainer/portainer/api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,12 +20,13 @@ func stockImageLabels() map[string]string {
 
 func TestBrowserStockImageWorker(t *testing.T) {
 	req := browserRequest{1, strings.Repeat("a", 64), "http://127.0.0.1:8080/;$(id)"}
-	cfg, host := browserConfig("sha256:stock", req)
+	launch := browserLaunch{browserRequest: req, settings: portainer.DefaultBrowserWorkerSettings()}
+	cfg, host := launch.config("sha256:stock")
 	require.Equal(t, "sha256:stock", cfg.Image)
 	require.Equal(t, browserUser, cfg.User)
 	require.Equal(t, []string{"/usr/bin/timeout", "-k", "2", "600", "/bin/sh", "-c", stockSession, "browser-session"}, []string(cfg.Entrypoint))
 	// The URL and the policies are arguments, never part of the script.
-	require.Equal(t, []string{req.url, browserPolicies}, []string(cfg.Cmd))
+	require.Equal(t, []string{req.url, browserPolicies, "1280x720", "15"}, []string(cfg.Cmd))
 	require.NotContains(t, stockSession, req.url)
 	require.True(t, host.ReadonlyRootfs)
 	require.Equal(t, []string{"ALL"}, []string(host.CapDrop))
@@ -50,6 +53,40 @@ func TestBrowserStockImageWorker(t *testing.T) {
 		c.HostConfig = &other
 		require.False(t, browserWorkerMatches(c, "worker", cfg, host))
 	}
+}
+
+func TestBrowserWorkerUsesSessionSettings(t *testing.T) {
+	options := portainer.BrowserWorkerSettings{
+		CPUMilli: 1250, MemoryMiB: 4096, PidsLimit: 768, SessionTimeoutMinutes: 23,
+		Resolution: "1600x900", FrameRate: 20,
+	}
+	saved := portainer.Settings{RemoteBrowserWorker: &options}
+	launch := browserLaunch{
+		browserRequest: browserRequest{1, strings.Repeat("b", 64), "https://127.0.0.1:443/"},
+		settings:       saved.EffectiveRemoteBrowserWorker(),
+	}
+	// A subsequent settings update must not alter this session's worker.
+	*saved.RemoteBrowserWorker = portainer.DefaultBrowserWorkerSettings()
+	cfg, host := launch.config("sha256:stock")
+	require.Equal(t, 23*time.Minute, launch.lifetime())
+	require.Equal(t, "1380", cfg.Entrypoint[3])
+	require.Equal(t, []string{launch.url, browserPolicies, "1600x900", "20"}, []string(cfg.Cmd))
+	require.Equal(t, int64(1_250_000_000), host.NanoCPUs)
+	require.Equal(t, int64(4096)<<20, host.Memory)
+	require.Equal(t, int64(768), *host.PidsLimit)
+	require.Equal(t, container.NetworkMode("container:"+launch.target), host.NetworkMode)
+
+	// The worker must still match every applied limit after policy admission.
+	host.Memory = 1024 << 20
+	host.NanoCPUs = 750_000_000
+	live := *host
+	c := container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{ID: "worker", Image: cfg.Image, HostConfig: &live}, Config: cfg,
+	}
+	require.True(t, browserWorkerMatches(c, "worker", cfg, host))
+	wrongPIDs := int64(512)
+	live.PidsLimit = &wrongPIDs
+	require.False(t, browserWorkerMatches(c, "worker", cfg, host))
 }
 
 func TestBrowserImageRecognition(t *testing.T) {

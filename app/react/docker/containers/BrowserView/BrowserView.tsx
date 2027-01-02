@@ -256,8 +256,16 @@ function BrowserSession({
               Start browser session
             </Button>
             <span className="text-muted text-sm">
-              One session per user and per host. Disconnecting, leaving this
-              page or reaching the 10-minute limit ends the session.
+              One session per user and per host. Sessions end when you
+              disconnect, leave this page or reach the timeout set in{' '}
+              <Link
+                to="portainer.settings"
+                params={{ '#': 'browser-worker' }}
+                data-cy="browser-worker-settings"
+              >
+                Browser Worker
+              </Link>
+              .
             </span>
           </div>
         </form>
