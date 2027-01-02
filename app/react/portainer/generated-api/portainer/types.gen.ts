@@ -1327,6 +1327,59 @@ export type ImagesImageResponse = {
   used?: boolean;
 };
 
+export type ImagesyncjobsImageSelection = {
+  ID?: string;
+  Tags?: Array<string>;
+};
+
+export type ImagesyncjobsItem = {
+  Action?: string;
+  Detail?: string;
+  Finished?: number;
+  ImageID?: string;
+  Layers?: number;
+  /**
+   * Sent of Total bytes of the archive are processed, Wire bytes of it went
+   * over the network. Total is zero when it is not known.
+   */
+  Sent?: number;
+  /**
+   * SharedLayers of Layers are already on the destination and are not sent.
+   */
+  SharedLayers?: number;
+  Size?: number;
+  Started?: number;
+  Status?: string;
+  Tags?: Array<string>;
+  TargetID?: number;
+  TargetName?: string;
+  Total?: number;
+  Wire?: number;
+};
+
+export type ImagesyncjobsJob = {
+  BandwidthMBps?: number;
+  Created?: number;
+  CreatedBy?: string;
+  Finished?: number;
+  ID?: string;
+  Items?: Array<ImagesyncjobsItem>;
+  OverwriteTags?: boolean;
+  SourceID?: number;
+  SourceName?: string;
+  Status?: string;
+};
+
+export type ImagesyncjobsRequest = {
+  Images?: Array<ImagesyncjobsImageSelection>;
+  /**
+   * OverwriteTags allows moving a tag that names another image on a target.
+   */
+  OverwriteTags?: boolean;
+  SourceEndpointID?: number;
+  TargetEndpointIDs?: Array<number>;
+};
+
 export type IntstrIntOrString = {
   IntVal?: number;
   StrVal?: string;
@@ -4472,6 +4525,10 @@ export type PortainerSettings = {
    * Helm repository URL, defaults to "https://charts.bitnami.com/bitnami"
    */
   HelmRepositoryURL?: string;
+  /**
+   * Bandwidth of image sync transfers in MB/s. Zero means the default
+   */
+  ImageSyncBandwidthMBps?: number;
   InternalAuthSettings?: PortainerInternalAuthSettings;
   IsDockerDesktopExtension?: boolean;
   /**
@@ -6283,6 +6340,10 @@ export type SettingsSettingsUpdatePayload = {
    * Helm repository URL
    */
   HelmRepositoryURL?: string;
+  /**
+   * Bandwidth of image sync transfers in MB/s, shared by all of them
+   */
+  ImageSyncBandwidthMBps?: number;
   InternalAuthSettings?: PortainerInternalAuthSettings;
   /**
    * The expiry of a Kubeconfig
@@ -15419,6 +15480,8 @@ export type UseractivityReplayRequest2 = UseractivityReplayRequest;
 export type KubernetesK8sDeploymentWriteRequest2 =
   KubernetesK8sDeploymentWriteRequest;
 
+export type ImagesyncjobsRequest2 = ImagesyncjobsRequest;
+
 export type CredentialsPayload2 = CredentialsPayload;
 
 export type RolesChange2 = RolesChange;
@@ -19928,6 +19991,125 @@ export type GitOpsWorkflowsSummaryResponses = {
 
 export type GitOpsWorkflowsSummaryResponse =
   GitOpsWorkflowsSummaryResponses[keyof GitOpsWorkflowsSummaryResponses];
+
+export type ImageSyncJobListData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/image_sync/jobs';
+};
+
+export type ImageSyncJobListErrors = {
+  /**
+   * Permission denied
+   */
+  403: unknown;
+};
+
+export type ImageSyncJobListResponses = {
+  /**
+   * Success
+   */
+  200: Array<ImagesyncjobsJob>;
+};
+
+export type ImageSyncJobListResponse =
+  ImageSyncJobListResponses[keyof ImageSyncJobListResponses];
+
+export type ImageSyncJobCreateData = {
+  /**
+   * Source, images and destinations
+   */
+  body: ImagesyncjobsRequest2;
+  path?: never;
+  query?: never;
+  url: '/image_sync/jobs';
+};
+
+export type ImageSyncJobCreateErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Permission denied
+   */
+  403: unknown;
+};
+
+export type ImageSyncJobCreateResponses = {
+  /**
+   * Success
+   */
+  200: ImagesyncjobsJob;
+};
+
+export type ImageSyncJobCreateResponse =
+  ImageSyncJobCreateResponses[keyof ImageSyncJobCreateResponses];
+
+export type ImageSyncJobCancelData = {
+  body?: never;
+  path: {
+    /**
+     * Job identifier
+     */
+    id: string;
+  };
+  query?: never;
+  url: '/image_sync/jobs/{id}/cancel';
+};
+
+export type ImageSyncJobCancelErrors = {
+  /**
+   * Permission denied
+   */
+  403: unknown;
+  /**
+   * The job has already finished
+   */
+  409: unknown;
+};
+
+export type ImageSyncJobCancelResponses = {
+  /**
+   * Success
+   */
+  204: void;
+};
+
+export type ImageSyncJobCancelResponse =
+  ImageSyncJobCancelResponses[keyof ImageSyncJobCancelResponses];
+
+export type ImageSyncPlanData = {
+  /**
+   * Source, images and destinations
+   */
+  body: ImagesyncjobsRequest2;
+  path?: never;
+  query?: never;
+  url: '/image_sync/plan';
+};
+
+export type ImageSyncPlanErrors = {
+  /**
+   * Invalid request
+   */
+  400: unknown;
+  /**
+   * Permission denied
+   */
+  403: unknown;
+};
+
+export type ImageSyncPlanResponses = {
+  /**
+   * Success
+   */
+  200: Array<ImagesyncjobsItem>;
+};
+
+export type ImageSyncPlanResponse =
+  ImageSyncPlanResponses[keyof ImageSyncPlanResponses];
 
 export type GetAllKubernetesApplicationsData = {
   body?: never;

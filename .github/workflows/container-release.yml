@@ -92,6 +92,7 @@ jobs:
             ./api/http/handler/users ./api/http/handler/teams ./api/http/handler/stacks \
             ./api/http/handler/gitops ./api/http/handler/gitops/credentials ./api/http/handler/gitops/sources \
             ./api/http/handler/networkmaps \
+            ./pkg/imagesync ./api/imagesyncjobs ./api/http/handler/imagesync \
             ./api/http/handler/endpoints ./api/http/handler/endpointgroups \
             ./api/http/handler/resourcecontrols ./api/http/handler/settings \
             ./api/http/handler/webhooks ./api/http/proxy/factory/docker
@@ -185,7 +186,8 @@ jobs:
           # Keep all activation, rotating inventory and final recovery checks under the race detector.
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
             ./api/audit/... ./api/authlog ./pkg/memorypriority/... ./api/docker/adaptive ./api/docker/runtimepolicy \
-            ./api/docker/resourcemetrics ./api/docker/client
+            ./api/docker/resourcemetrics ./api/docker/client \
+            ./pkg/imagesync ./api/imagesyncjobs
           go test -race -mod=readonly -p 2 -count=2 -shuffle=on -timeout=5m \
             -run '^(TestRecreate|TestRuntimeComposeOverBudget)' \
             ./api/docker ./pkg/libstack/compose
@@ -230,6 +232,7 @@ jobs:
             app/react/portainer/logs app/react/portainer/log-mappings \
             app/react/portainer/traffic \
             app/react/portainer/network-map \
+            app/react/portainer/image-sync \
             app/react/portainer/gitops/credentials \
             app/react/portainer/gitops/deployments \
             app/react/portainer/gitops/sources \

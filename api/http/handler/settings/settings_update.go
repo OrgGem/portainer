@@ -60,6 +60,8 @@ type settingsUpdatePayload struct {
 	KubectlShellImage *string `example:"portainer/kubectl-shell:latest"`
 	// Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
 	RemoteBrowserImage *string `example:"jlesage/firefox-esr"`
+	// Bandwidth of image sync transfers in MB/s, shared by all of them
+	ImageSyncBandwidthMBps *int `example:"4"`
 	// RemoteBrowserWorker replaces all worker settings for new sessions when supplied.
 	RemoteBrowserWorker *portainer.BrowserWorkerSettings `json:"RemoteBrowserWorker,omitempty"`
 	// TrustOnFirstConnect makes Portainer accepting edge agent connection by default
@@ -99,6 +101,9 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 				return errors.New("Invalid remote browser image. Use a repository name with an optional tag or digest")
 			}
 		}
+	}
+	if value := payload.ImageSyncBandwidthMBps; value != nil && (*value < 1 || *value > portainer.MaxImageSyncBandwidthMBps) {
+		return errors.New("Invalid image sync bandwidth. Use a value between 1 and 10000 MB/s")
 	}
 	if payload.RemoteBrowserWorker != nil {
 		if err := payload.RemoteBrowserWorker.Validate(); err != nil {
@@ -230,6 +235,8 @@ func (handler *Handler) updateSettingsAudit(tx dataservices.DataStoreTx, payload
 	if payload.RemoteBrowserWorker != nil {
 		settings.RemoteBrowserWorker = payload.RemoteBrowserWorker
 	}
+
+	settings.ImageSyncBandwidthMBps = *cmp.Or(payload.ImageSyncBandwidthMBps, &settings.ImageSyncBandwidthMBps)
 
 	settings.LogoURL = *cmp.Or(payload.LogoURL, &settings.LogoURL)
 	settings.TemplatesURL = *cmp.Or(payload.TemplatesURL, &settings.TemplatesURL)

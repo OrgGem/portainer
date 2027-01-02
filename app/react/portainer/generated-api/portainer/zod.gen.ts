@@ -621,6 +621,89 @@ export const zImagesImageResponse = z.object({
   used: z.boolean().optional(),
 });
 
+export const zImagesyncjobsImageSelection = z.object({
+  ID: z.string().optional(),
+  Tags: z.array(z.string()).optional(),
+});
+
+export const zImagesyncjobsItem = z.object({
+  Action: z.string().optional(),
+  Detail: z.string().optional(),
+  Finished: z.int().optional(),
+  ImageID: z.string().optional(),
+  Layers: z.int().optional(),
+  Sent: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  SharedLayers: z.int().optional(),
+  Size: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Started: z.int().optional(),
+  Status: z.string().optional(),
+  Tags: z.array(z.string()).optional(),
+  TargetID: z.int().optional(),
+  TargetName: z.string().optional(),
+  Total: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  Wire: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+});
+
+export const zImagesyncjobsJob = z.object({
+  BandwidthMBps: z.int().optional(),
+  Created: z.coerce
+    .bigint()
+    .min(BigInt('-9223372036854775808'), {
+      error: 'Invalid value: Expected int64 to be >= -9223372036854775808',
+    })
+    .max(BigInt('9223372036854775807'), {
+      error: 'Invalid value: Expected int64 to be <= 9223372036854775807',
+    })
+    .optional(),
+  CreatedBy: z.string().optional(),
+  Finished: z.int().optional(),
+  ID: z.string().optional(),
+  Items: z.array(zImagesyncjobsItem).optional(),
+  OverwriteTags: z.boolean().optional(),
+  SourceID: z.int().optional(),
+  SourceName: z.string().optional(),
+  Status: z.string().optional(),
+});
+
+export const zImagesyncjobsRequest = z.object({
+  Images: z.array(zImagesyncjobsImageSelection).optional(),
+  OverwriteTags: z.boolean().optional(),
+  SourceEndpointID: z.int().optional(),
+  TargetEndpointIDs: z.array(z.int()).optional(),
+});
+
 export const zIntstrType = z.union([z.literal(0), z.literal(1)]);
 
 export const zIntstrIntOrString = z.object({
@@ -2690,6 +2773,7 @@ export const zPortainerSettings = z.object({
   ForceSecureCookies: z.boolean().optional(),
   GlobalDeploymentOptions: zPortainerGlobalDeploymentOptions.optional(),
   HelmRepositoryURL: z.string().optional(),
+  ImageSyncBandwidthMBps: z.int().optional(),
   InternalAuthSettings: zPortainerInternalAuthSettings.optional(),
   IsDockerDesktopExtension: z.boolean().optional(),
   KubeconfigExpiry: z.string().optional(),
@@ -3695,6 +3779,7 @@ export const zSettingsSettingsUpdatePayload = z.object({
   ForceSecureCookies: z.boolean().optional(),
   GlobalDeploymentOptions: zPortainerGlobalDeploymentOptions.optional(),
   HelmRepositoryURL: z.string().optional(),
+  ImageSyncBandwidthMBps: z.int().optional(),
   InternalAuthSettings: zPortainerInternalAuthSettings.optional(),
   KubeconfigExpiry: z.string().optional().default('0'),
   KubectlShellImage: z.string().optional(),
@@ -6855,6 +6940,8 @@ export const zUseractivityReplayRequest2 = zUseractivityReplayRequest;
 export const zKubernetesK8sDeploymentWriteRequest2 =
   zKubernetesK8sDeploymentWriteRequest;
 
+export const zImagesyncjobsRequest2 = zImagesyncjobsRequest;
+
 export const zCredentialsPayload2 = zCredentialsPayload;
 
 export const zRolesChange2 = zRolesChange;
@@ -8169,6 +8256,40 @@ export const zGitOpsWorkflowGetResponse = zWorkflowsWorkflow;
  * OK
  */
 export const zGitOpsWorkflowsSummaryResponse = zWorkflowsStatusSummary;
+
+/**
+ * Success
+ */
+export const zImageSyncJobListResponse = z.array(zImagesyncjobsJob);
+
+/**
+ * Source, images and destinations
+ */
+export const zImageSyncJobCreateBody = zImagesyncjobsRequest2;
+
+/**
+ * Success
+ */
+export const zImageSyncJobCreateResponse = zImagesyncjobsJob;
+
+export const zImageSyncJobCancelPath = z.object({
+  id: z.string(),
+});
+
+/**
+ * Success
+ */
+export const zImageSyncJobCancelResponse = z.void();
+
+/**
+ * Source, images and destinations
+ */
+export const zImageSyncPlanBody = zImagesyncjobsRequest2;
+
+/**
+ * Success
+ */
+export const zImageSyncPlanResponse = z.array(zImagesyncjobsItem);
 
 export const zGetAllKubernetesApplicationsPath = z.object({
   id: z.int(),

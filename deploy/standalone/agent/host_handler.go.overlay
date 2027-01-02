@@ -10,9 +10,13 @@ import (
 	agentdocker "github.com/portainer/agent/docker"
 	"github.com/portainer/agent/http/proxy"
 	"github.com/portainer/agent/http/security"
+	"github.com/portainer/portainer/pkg/imagesync"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 	"github.com/portainer/portainer/pkg/memorypriority/wire"
 )
+
+// Transfers outlive the requests that start them.
+var images = imagesync.NewNode(imagesync.Local("/var/run/docker.sock"))
 
 // Handler represents an HTTP API Handler for host specific actions
 type Handler struct {
@@ -46,5 +50,25 @@ func NewHandler(systemService agent.SystemService, agentProxy *proxy.AgentProxy,
 	h.Handle("/host/docker-storage",
 		agentProxy.Redirect(notaryService.DigitalSignatureVerification(httperror.LoggerHandler(h.dockerStorage)))).Methods(http.MethodGet)
 
+	h.imageSync(notaryService)
+
 	return h
+}
+
+// imageSync copies images directly between hosts. Like the memory policy, it is
+// bound to this daemon and never redirected to a peer of a cluster.
+func (h *Handler) imageSync(notaryService *security.NotaryService) {
+	signed := func(next http.HandlerFunc) http.Handler {
+		return notaryService.DigitalSignatureVerification(next)
+	}
+	h.Handle(imagesync.Route, signed(images.Info)).Methods(http.MethodGet)
+	h.Handle(imagesync.Route+"/probe", signed(images.Probe)).Methods(http.MethodPost)
+	h.Handle(imagesync.Route+"/export", signed(images.Export)).Methods(http.MethodPost)
+	h.Handle(imagesync.Route+"/tickets/{id}", signed(images.Tickets)).Methods(http.MethodPut, http.MethodGet)
+	h.Handle(imagesync.Route+"/sends/{id}", signed(images.Sends)).Methods(http.MethodPut, http.MethodGet, http.MethodDelete)
+
+	// A peer Agent holds no credential of this one. It can only check that it
+	// connects, and send the one image a ticket from the Server allows.
+	h.Handle(imagesync.Route+"/ping", http.HandlerFunc(images.Ping)).Methods(http.MethodGet)
+	h.Handle(imagesync.Route+"/receive/{id}", http.HandlerFunc(images.Receive)).Methods(http.MethodPost)
 }

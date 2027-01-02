@@ -118,6 +118,7 @@ export interface ExperimentalFeatures {}
 export interface Settings {
   Appearance?: Appearance;
   RemoteBrowserImage?: string;
+  ImageSyncBandwidthMBps?: number;
   RemoteBrowserWorker?: PortainerBrowserWorkerSettings;
   ComposeBuildPolicy?: ComposeBuildPolicy;
   DeploymentPolicy?: DeploymentPolicy;

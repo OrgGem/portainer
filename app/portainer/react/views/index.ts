@@ -3,6 +3,7 @@ import angular from 'angular';
 import { GlobalMonitoring } from '@/react/docker/components/ResourceUsage/Monitoring';
 import { TrafficView } from '@/react/portainer/traffic/TrafficView';
 import { NetworkMapView } from '@/react/portainer/network-map/NetworkMapView';
+import { ImageSyncView } from '@/react/portainer/image-sync/ImageSyncView';
 import { LogMappingsView } from '@/react/portainer/log-mappings/LogMappingsView';
 import { HomeView } from '@/react/portainer/HomeView';
 import { VaultMappingsView } from '@/react/portainer/vault-mappings/VaultMappingsView';
@@ -47,6 +48,10 @@ export const viewsModule = angular
   .component(
     'globalMonitoring',
     r2a(withUIRouter(withReactQuery(withCurrentUser(GlobalMonitoring))), [])
+  )
+  .component(
+    'imageSyncView',
+    r2a(withUIRouter(withReactQuery(withCurrentUser(ImageSyncView))), [])
   )
   .component(
     'networkMapView',

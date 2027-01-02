@@ -16,6 +16,7 @@ type policySnapshot struct {
 	deploy  portainer.DeploymentPolicy
 	auth    int
 	browser string
+	syncMB  int
 	worker  portainer.BrowserWorkerSettings
 }
 
@@ -27,12 +28,14 @@ func policies(s *portainer.Settings) policySnapshot {
 		auth:    int(s.AuthenticationMethod),
 		browser: s.RemoteBrowserImage,
 		worker:  s.EffectiveRemoteBrowserWorker(),
+		syncMB:  s.EffectiveImageSyncBandwidthMBps(),
 	}
 }
 
 func (e policySnapshot) compare(event *audit.Event, next policySnapshot) {
 	trace.ChangeInt(event, "authenticationMethod", e.auth, next.auth)
 	trace.Change(event, "remoteBrowserImage", e.browser, next.browser)
+	trace.ChangeInt(event, "imageSyncBandwidthMBps", e.syncMB, next.syncMB)
 	trace.ChangeInt(event, "browserCPUMilli", e.worker.CPUMilli, next.worker.CPUMilli)
 	trace.ChangeInt(event, "browserMemoryMiB", e.worker.MemoryMiB, next.worker.MemoryMiB)
 	trace.ChangeInt(event, "browserPidsLimit", e.worker.PidsLimit, next.worker.PidsLimit)

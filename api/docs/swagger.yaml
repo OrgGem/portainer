@@ -2225,6 +2225,102 @@ definitions:
           supplied only when withUsage is true
         type: boolean
     type: object
+  imagesyncjobs.ImageSelection:
+    properties:
+      ID:
+        type: string
+      Tags:
+        items:
+          type: string
+        type: array
+    type: object
+  imagesyncjobs.Item:
+    properties:
+      Action:
+        type: string
+      Detail:
+        type: string
+      Finished:
+        type: integer
+      ImageID:
+        type: string
+      Layers:
+        type: integer
+      Sent:
+        description: |-
+          Sent of Total bytes of the archive are processed, Wire bytes of it went
+          over the network. Total is zero when it is not known.
+        format: int64
+        type: integer
+      SharedLayers:
+        description: SharedLayers of Layers are already on the destination and are
+          not sent.
+        type: integer
+      Size:
+        format: int64
+        type: integer
+      Started:
+        type: integer
+      Status:
+        type: string
+      Tags:
+        items:
+          type: string
+        type: array
+      TargetID:
+        type: integer
+      TargetName:
+        type: string
+      Total:
+        format: int64
+        type: integer
+      Wire:
+        format: int64
+        type: integer
+    type: object
+  imagesyncjobs.Job:
+    properties:
+      BandwidthMBps:
+        type: integer
+      Created:
+        format: int64
+        type: integer
+      CreatedBy:
+        type: string
+      Finished:
+        type: integer
+      ID:
+        type: string
+      Items:
+        items:
+          $ref: '#/definitions/imagesyncjobs.Item'
+        type: array
+      OverwriteTags:
+        type: boolean
+      SourceID:
+        type: integer
+      SourceName:
+        type: string
+      Status:
+        type: string
+    type: object
+  imagesyncjobs.Request:
+    properties:
+      Images:
+        items:
+          $ref: '#/definitions/imagesyncjobs.ImageSelection'
+        type: array
+      OverwriteTags:
+        description: OverwriteTags allows moving a tag that names another image on
+          a target.
+        type: boolean
+      SourceEndpointID:
+        type: integer
+      TargetEndpointIDs:
+        items:
+          type: integer
+        type: array
+    type: object
   intstr.IntOrString:
     properties:
       IntVal:
@@ -6599,6 +6695,10 @@ definitions:
         description: Helm repository URL, defaults to "https://charts.bitnami.com/bitnami"
         example: https://charts.bitnami.com/bitnami
         type: string
+      ImageSyncBandwidthMBps:
+        description: Bandwidth of image sync transfers in MB/s. Zero means the default
+        example: 4
+        type: integer
       InternalAuthSettings:
         $ref: '#/definitions/portainer.InternalAuthSettings'
       IsDockerDesktopExtension:
@@ -8812,6 +8912,10 @@ definitions:
         description: Helm repository URL
         example: https://charts.bitnami.com/bitnami
         type: string
+      ImageSyncBandwidthMBps:
+        description: Bandwidth of image sync transfers in MB/s, shared by all of them
+        example: 4
+        type: integer
       InternalAuthSettings:
         $ref: '#/definitions/portainer.InternalAuthSettings'
       KubeconfigExpiry:
@@ -22776,6 +22880,117 @@ paths:
       summary: Summarize GitOps workflow status counts
       tags:
       - gitops
+  /image_sync/jobs:
+    get:
+      description: |-
+        Returns the queued, running and past jobs with their progress, newest first.
+        **Access policy**: administrator
+      operationId: ImageSyncJobList
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            items:
+              $ref: '#/definitions/imagesyncjobs.Job'
+            type: array
+        "403":
+          description: Permission denied
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: List image sync jobs
+      tags:
+      - image_sync
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Queues a job that copies the images. Transfers run one at a time.
+        **Access policy**: administrator
+      operationId: ImageSyncJobCreate
+      parameters:
+      - description: Source, images and destinations
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/imagesyncjobs.Request'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            $ref: '#/definitions/imagesyncjobs.Job'
+        "400":
+          description: Invalid request
+        "403":
+          description: Permission denied
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Start an image sync
+      tags:
+      - image_sync
+  /image_sync/jobs/{id}/cancel:
+    post:
+      description: '**Access policy**: administrator'
+      operationId: ImageSyncJobCancel
+      parameters:
+      - description: Job identifier
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: Success
+        "403":
+          description: Permission denied
+        "409":
+          description: The job has already finished
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Cancel an image sync job
+      tags:
+      - image_sync
+  /image_sync/plan:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        Reports, for each image and destination, whether it would be copied, and changes nothing.
+        **Access policy**: administrator
+      operationId: ImageSyncPlan
+      parameters:
+      - description: Source, images and destinations
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/imagesyncjobs.Request'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: Success
+          schema:
+            items:
+              $ref: '#/definitions/imagesyncjobs.Item'
+            type: array
+        "400":
+          description: Invalid request
+        "403":
+          description: Permission denied
+      security:
+      - ApiKeyAuth: []
+      - jwt: []
+      summary: Check what an image sync would do
+      tags:
+      - image_sync
   /kubernetes/{id}/applications:
     get:
       description: |-
@@ -32540,6 +32755,9 @@ tags:
 - description: Manage Helm charts
   name: helm
   x-displayName: Helm charts
+- description: Copy images between environments
+  name: image_sync
+  x-displayName: Image sync
 - description: Manage Kubernetes cluster
   name: kubernetes
   x-displayName: Kubernetes
