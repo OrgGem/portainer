@@ -43,20 +43,20 @@ func browserImageSupported(labels map[string]string, volumes map[string]struct{}
 	return true
 }
 
-func browserConfig(imageID string, req browserRequest) (*container.Config, *container.HostConfig) {
-	init, pids := true, int64(browserPIDs)
-	lifetime := strconv.Itoa(int(browserLifetime / time.Second))
+func (b browserLaunch) config(imageID string) (*container.Config, *container.HostConfig) {
+	init, pids := true, int64(b.settings.PidsLimit)
+	lifetime := strconv.Itoa(int(b.lifetime() / time.Second))
 	cfg := &container.Config{
 		Image: imageID, User: browserUser,
 		Entrypoint: []string{"/usr/bin/timeout", "-k", "2", lifetime, "/bin/sh", "-c", stockSession, "browser-session"},
-		Cmd:        []string{req.url, browserPolicies},
+		Cmd:        []string{b.url, browserPolicies, b.settings.Resolution, strconv.Itoa(b.settings.FrameRate)},
 		Labels: map[string]string{
 			docker.BrowserSessionLabel:      uuid.NewString(),
 			"io.portainer.memory.protected": "false",
 		},
 	}
 	host := &container.HostConfig{
-		NetworkMode: container.NetworkMode("container:" + req.target),
+		NetworkMode: container.NetworkMode("container:" + b.target),
 		Init:        &init, ReadonlyRootfs: true, AutoRemove: true,
 		// The stock nginx binary needs NET_BIND_SERVICE in the bounding set.
 		// The worker runs as a non-root user with no-new-privileges.
@@ -67,7 +67,11 @@ func browserConfig(imageID string, req browserRequest) (*container.Config, *cont
 			"/etc/firefox": "size=64k,nosuid,nodev,noexec,mode=1777",
 		},
 		ShmSize: 128 << 20, LogConfig: container.LogConfig{Type: "none"},
-		Resources: container.Resources{Memory: browserMemory, NanoCPUs: browserCPU, PidsLimit: &pids},
+		Resources: container.Resources{
+			Memory:    int64(b.settings.MemoryMiB) << 20,
+			NanoCPUs:  int64(b.settings.CPUMilli) * 1_000_000,
+			PidsLimit: &pids,
+		},
 	}
 	return cfg, host
 }

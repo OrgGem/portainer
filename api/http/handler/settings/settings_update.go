@@ -62,6 +62,8 @@ type settingsUpdatePayload struct {
 	RemoteBrowserImage *string `example:"jlesage/firefox-esr"`
 	// Bandwidth of image sync transfers in MB/s, shared by all of them
 	ImageSyncBandwidthMBps *int `example:"4"`
+	// RemoteBrowserWorker replaces all worker settings for new sessions when supplied.
+	RemoteBrowserWorker *portainer.BrowserWorkerSettings `json:"RemoteBrowserWorker,omitempty"`
 	// TrustOnFirstConnect makes Portainer accepting edge agent connection by default
 	TrustOnFirstConnect *bool `example:"false"`
 	// EnforceEdgeID makes Portainer store the Edge ID instead of accepting anyone
@@ -102,6 +104,11 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 	}
 	if value := payload.ImageSyncBandwidthMBps; value != nil && (*value < 1 || *value > portainer.MaxImageSyncBandwidthMBps) {
 		return errors.New("Invalid image sync bandwidth. Use a value between 1 and 10000 MB/s")
+	}
+	if payload.RemoteBrowserWorker != nil {
+		if err := payload.RemoteBrowserWorker.Validate(); err != nil {
+			return err
+		}
 	}
 	if payload.AuthenticationMethod != nil && *payload.AuthenticationMethod != 1 && *payload.AuthenticationMethod != 2 && *payload.AuthenticationMethod != 3 {
 		return errors.New("Invalid authentication method value. Value must be one of: 1 (internal), 2 (LDAP/AD) or 3 (OAuth)")
@@ -224,6 +231,9 @@ func (handler *Handler) updateSettingsAudit(tx dataservices.DataStoreTx, payload
 
 	if payload.RemoteBrowserImage != nil {
 		settings.RemoteBrowserImage = strings.TrimSpace(*payload.RemoteBrowserImage)
+	}
+	if payload.RemoteBrowserWorker != nil {
+		settings.RemoteBrowserWorker = payload.RemoteBrowserWorker
 	}
 
 	settings.ImageSyncBandwidthMBps = *cmp.Or(payload.ImageSyncBandwidthMBps, &settings.ImageSyncBandwidthMBps)

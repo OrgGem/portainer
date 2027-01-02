@@ -12,7 +12,7 @@ Firefox chạy trong một container tạm từ image [`jlesage/firefox-esr`](ht
    docker pull jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
    ```
 
-2. Vào **Settings → Remote browser**. **Images from environment** chọn Docker host làm nguồn danh sách. **Browser image** là cấu hình chung cho mọi môi trường. Đổi nguồn sẽ bỏ lựa chọn chưa lưu và hiển thị lại giá trị đang dùng.
+2. Vào **Settings → General → Remote browser → Browser image**. **Images from environment** chọn Docker host làm nguồn danh sách. **Browser image** là cấu hình chung cho mọi môi trường. Đổi nguồn sẽ bỏ lựa chọn chưa lưu và hiển thị lại giá trị đang dùng.
 3. Chọn image để xem **Browser image availability**. Với image đã lưu, bấm **Check environments** để kiểm tra theo yêu cầu. Mỗi dòng ứng với một môi trường Docker Local hoặc Agent được hỗ trợ. Giao diện kiểm tra đúng tham chiếu image trong Docker, không tự pull và không chạy kiểm tra định kỳ.
 
    | Trạng thái | Ý nghĩa và cách xử lý |
@@ -27,6 +27,23 @@ Firefox chạy trong một container tạm từ image [`jlesage/firefox-esr`](ht
 5. Nếu chưa lưu image trong Settings, Server dùng `PORTAINER_BROWSER_IMAGE` nếu có. Khi thay đổi biến này, tạo lại service Server theo [hướng dẫn Compose](README.md). Để tắt, chọn **Not set** và bỏ biến này trên Server. Tên image không xuất hiện trong API status công khai.
 
 Nếu cấu hình đã lưu trỏ tới image Agent tích hợp Firefox trước đây, chọn lại image Firefox ESR riêng hoặc xóa cấu hình. Server từ chối image Agent trước khi tạo container phiên.
+
+### Cấu hình Browser Worker
+
+Quản trị viên mở **Settings → General → Remote browser → Browser Worker** hoặc bấm **Browser Worker** cạnh nút khởi động phiên trên trang Browser của container. Bấm **Save worker settings** để lưu cho các phiên mới trên tất cả Docker Local và Agent. Các phiên đang chạy giữ nguyên cấu hình. **Restore defaults** điền lại các giá trị cũ vào biểu mẫu, cần bấm lưu để áp dụng. Tab này lưu riêng với tab **Browser image**, nên có thể chuẩn bị cấu hình trước khi chọn image.
+
+| Thông số | Mặc định | Phạm vi |
+| --- | --- | --- |
+| CPU limit | 500 millicores (0,5 CPU) | 100–4000 millicores |
+| Memory limit | 768 MiB | 512–4096 MiB |
+| Process limit | 512 PID | 128–2048 PID |
+| Session timeout | 10 phút | 1–60 phút, tính từ lúc mở phiên |
+| Resolution | 1280×720 | 1280×720, 1366×768, 1600×900 hoặc 1920×1080 |
+| Frame rate | 15 FPS | 1–30 FPS |
+
+Ví dụ, với một máy có 8 GiB RAM và worker đặt 1024 MiB, Portainer yêu cầu còn trống ít nhất khoảng 1,8 GiB trước khi mở phiên. Nếu cần giảm tải, hãy giảm độ phân giải hoặc FPS trước khi hạ trần RAM. Trần RAM hoặc PID quá thấp có thể làm Firefox dừng.
+
+Cài đặt cũ tự dùng các giá trị mặc định trên. API quản trị trả cấu hình qua `GET /settings`. Khi gửi `PUT /settings`, cung cấp đủ sáu trường trong `RemoteBrowserWorker` để thay đổi hoặc bỏ qua cả đối tượng để giữ nguyên. Thay đổi được ghi vào audit log. Các thông số này không thể ghi đè từ URL mở phiên.
 
 ### Điều kiện vận hành
 
@@ -52,10 +69,10 @@ Bấm vào ô cần điền trong trình duyệt từ xa, bấm **Paste text**, 
 
 - Chỉ dùng với **ứng dụng tin cậy**. URL ban đầu giới hạn ở `127.0.0.1`, HTTP(S), cổng 1–65535 và đường dẫn đơn giản. Không truyền khóa, mật khẩu, query hoặc fragment. Firefox có thể theo liên kết, chuyển hướng và truy cập các địa chỉ khác mà mạng của container đích cho phép. Kiosk không phải cơ chế cô lập mạng.
 - Không hỗ trợ Swarm, Edge, Docker TCP trực tiếp, Podman, ứng dụng dùng host network hoặc dùng chung namespace của container khác. Từ chối container đặc quyền, mount Docker socket và các dịch vụ hạ tầng được nhận diện. Chỉ dùng với tài khoản quản trị đã đăng nhập Portainer.
-- Mỗi tài khoản có tối đa một phiên trên một Server. Mỗi Docker daemon có tối đa một container `portainer-browser-session`. Hình 1280×720, tối đa 15 FPS. Tắt lưu mật khẩu và extension. Clipboard chỉ đi một chiều, xem [Dán văn bản](#dán-văn-bản). Profile nằm trên tmpfs riêng. Không hỗ trợ âm thanh hoặc chia sẻ phiên.
-- Container tạm chạy UID/GID 10001, rootfs chỉ đọc, bỏ capabilities (ngoại lệ trong bounding set của `jlesage/firefox-esr`, xem ở trên), bật no-new-privileges, không gắn Docker socket. Trần yêu cầu là 0,5 CPU, 768 MiB RAM, 512 PID. Docker có thể áp trần thấp hơn theo [chính sách tài nguyên](RUNTIME-LIMITS.md). Trang nặng có thể hết RAM và đóng phiên.
-- Trước khi mở phải còn ít nhất 768 MiB cộng phần dự phòng lớn hơn giữa 512 MiB và 10% RAM host. Trong phiên, Server kiểm tra quyền, trạng thái ứng dụng và phần RAM dự phòng mỗi 10 giây. Thiếu số liệu hoặc xuống dưới mức dự phòng sẽ kết thúc phiên. Kiểm tra định kỳ không bảo đảm chống mọi đợt cạn RAM.
-- Đóng trang, ngắt kết nối, đăng xuất, dừng hoặc khởi động lại ứng dụng sẽ kết thúc phiên khi Server phát hiện. Server giới hạn phiên 10 phút. Worker có thêm bộ đếm 10 phút tính từ lúc khởi động và tự thoát ngay cả khi mất kết nối Agent. Docker tự xóa worker sau khi thoát. Nếu Docker hoặc Server gặp sự cố giữa tạo và khởi động, kiểm tra trạng thái `created`, image ID và nhãn `io.portainer.browser.session` trước khi quản trị viên xóa thủ công theo ID.
+- Mỗi tài khoản có tối đa một phiên trên một Server. Mỗi Docker daemon có tối đa một container `portainer-browser-session`. Tắt lưu mật khẩu và extension. Clipboard chỉ đi một chiều, xem [Dán văn bản](#dán-văn-bản). Profile nằm trên tmpfs riêng. Không hỗ trợ âm thanh hoặc chia sẻ phiên.
+- Container tạm chạy UID/GID 10001, rootfs chỉ đọc, bỏ capabilities (ngoại lệ trong bounding set của `jlesage/firefox-esr`, xem ở trên), bật no-new-privileges, không gắn Docker socket. Portainer có thể áp trần CPU và RAM thấp hơn theo [chính sách tài nguyên](RUNTIME-LIMITS.md). Trang nặng có thể hết RAM và đóng phiên.
+- Trước khi mở phiên, RAM khả dụng phải đủ cho toàn bộ mức RAM đã cấu hình của worker cộng phần dự phòng lớn hơn giữa 512 MiB và 10% RAM host. Trong phiên, Server kiểm tra quyền, trạng thái ứng dụng và phần RAM dự phòng mỗi 10 giây. Thiếu số liệu hoặc xuống dưới mức dự phòng sẽ kết thúc phiên. Kiểm tra định kỳ không bảo đảm chống mọi đợt cạn RAM.
+- Đóng trang, ngắt kết nối, đăng xuất, dừng hoặc khởi động lại ứng dụng sẽ kết thúc phiên khi Server phát hiện. Server giới hạn phiên theo **Session timeout**. Worker dùng cùng thời lượng với bộ đếm riêng từ lúc khởi động và tự thoát ngay cả khi mất kết nối Agent. Docker tự xóa worker sau khi thoát. Nếu Docker hoặc Server gặp sự cố giữa tạo và khởi động, kiểm tra trạng thái `created`, image ID và nhãn `io.portainer.browser.session` trước khi quản trị viên xóa thủ công theo ID.
 - Audit ghi thao tác `container.browser` và định danh đích. Không ghi hình hay nội dung phím bấm. Repo này không bật tự động phiên nào khi chỉ mở trang chi tiết container.
 
 ## Kiểm tra với ứng dụng chỉ nghe loopback
@@ -66,6 +83,8 @@ Cần có sẵn `python:3.13-alpine` và image Firefox ESR trên máy kiểm th�
 python3 -B deploy/standalone/tests/browser_runtime_smoke.py \
   jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
 ```
+
+Thêm `--resolution 1600x900 --fps 20` vào lệnh trên để thử cấu hình khác. Bài thử kiểm tra kích thước thực tế qua RFB và dùng thời hạn riêng 45 giây.
 
 Để kiểm tra qua Server và Agent, chạy [fixture](tests/browser_session.py) bằng `python ... --serve` trong một container Python thử nghiệm có `--network=none`. Mở cổng 8080 từ màn hình Browser, click vào trang rồi gõ `poc21`. Trang sẽ hiện **Pointer and keyboard OK**. Sau khi ngắt kết nối, kiểm tra worker đã biến mất và Agent vẫn online. Thử lại với Docker Local.
 

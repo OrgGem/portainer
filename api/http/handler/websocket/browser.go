@@ -24,8 +24,6 @@ import (
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
 )
 
-const browserLifetime = 10 * time.Minute
-
 var (
 	browserID    = regexp.MustCompile(`^[a-f0-9]{64}$`)
 	browserPath  = regexp.MustCompile(`^/[a-zA-Z0-9._~/-]{0,511}$`)
@@ -36,6 +34,18 @@ type browserRequest struct {
 	endpointID portainer.EndpointID
 	target     string
 	url        string
+}
+
+// Keep the server-side image and limits together for the entire session.
+// They must never be supplied through the WebSocket query string.
+type browserLaunch struct {
+	browserRequest
+	image    string
+	settings portainer.BrowserWorkerSettings
+}
+
+func (b browserLaunch) lifetime() time.Duration {
+	return time.Duration(b.settings.SessionTimeoutMinutes) * time.Minute
 }
 
 // Only the initial loopback URL is configurable. A shared network namespace
@@ -107,6 +117,10 @@ func (h *Handler) websocketBrowser(w http.ResponseWriter, r *http.Request) *http
 	if err != nil {
 		return httperror.BadRequest("Invalid browser destination", err)
 	}
+	launch := browserLaunch{browserRequest: req, image: image, settings: settings.EffectiveRemoteBrowserWorker()}
+	if err := launch.settings.Validate(); err != nil {
+		return httperror.InternalServerError("Invalid browser worker settings", err)
+	}
 	ep, err := h.DataStore.Endpoint().Endpoint(req.endpointID)
 	if err != nil {
 		return httperror.NotFound("Environment unavailable", err)
@@ -127,14 +141,14 @@ func (h *Handler) websocketBrowser(w http.ResponseWriter, r *http.Request) *http
 		return nil // Upgrade wrote the error.
 	}
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(r.Context(), browserLifetime)
+	ctx, cancel := context.WithTimeout(r.Context(), launch.lifetime())
 	defer cancel()
 	if token.Token != "" {
 		stop := context.AfterFunc(logoutcontext.GetContext(token.Token), cancel)
 		defer stop()
 	}
 	code, reason := websocket.CloseNormalClosure, "Session ended"
-	if err := h.serveBrowser(ctx, conn, r, ep, token.ID, req, image); err != nil {
+	if err := h.serveBrowser(ctx, conn, r, ep, token.ID, launch); err != nil {
 		code, reason = websocket.CloseInternalServerErr, err.Error()
 		trace.Enrich(r.Context(), func(e *audit.Event) { e.Result = "failed" })
 	}
@@ -142,7 +156,7 @@ func (h *Handler) websocketBrowser(w http.ResponseWriter, r *http.Request) *http
 	return nil
 }
 
-func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *http.Request, ep *portainer.Endpoint, user portainer.UserID, req browserRequest, image string) error {
+func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *http.Request, ep *portainer.Endpoint, user portainer.UserID, launch browserLaunch) error {
 	validSession := func() bool {
 		session, err := h.requestBouncer.CookieAuthLookup(r)
 		if err != nil || session == nil || session.ID != user || session.Role != portainer.AdministratorRole {
@@ -170,12 +184,12 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 	defer cli.Close()
 	start, cancel := context.WithTimeout(ctx, 75*time.Second)
 	defer cancel()
-	worker, err := h.startBrowser(start, cli, ep, req, image)
+	worker, err := h.startBrowser(start, cli, ep, launch)
 	if err != nil {
 		return err
 	}
 	defer worker.remove(cli)
-	if !validSession() || !h.browserTargetAlive(start, cli, ep.ID, req.target, worker.startedAt) {
+	if !validSession() || !h.browserTargetAlive(start, cli, ep.ID, launch.target, worker.startedAt) {
 		return errors.New("Target or access changed during browser startup.")
 	}
 	exec, err := cli.ContainerExecCreate(start, worker.id, container.ExecOptions{
@@ -189,7 +203,7 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 		return errors.New("Could not open the browser stream. Check the companion Agent version.")
 	}
 	return proxyBrowser(ctx, conn, newWithoutH264(stream), func(check context.Context) error {
-		if !validSession() || !h.browserTargetAlive(check, cli, ep.ID, req.target, worker.startedAt) {
+		if !validSession() || !h.browserTargetAlive(check, cli, ep.ID, launch.target, worker.startedAt) {
 			return errors.New("The target or administrator session is no longer available.")
 		}
 		if !h.browserMemoryAvailable(check, ep, 0) {

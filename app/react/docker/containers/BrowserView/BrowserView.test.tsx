@@ -141,6 +141,7 @@ it('suggests internal TCP ports, supports manual ports and uses a same-origin co
   const { user } = setup();
   const port = await screen.findByLabelText('Container port');
   expect(port).toHaveValue('3000');
+  expect(screen.getByText('Browser Worker')).toBeVisible();
   const list = document.querySelectorAll<HTMLDataElement>(
     '#browser-ports option'
   );

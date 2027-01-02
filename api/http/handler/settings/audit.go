@@ -17,16 +17,31 @@ type policySnapshot struct {
 	auth    int
 	browser string
 	syncMB  int
+	worker  portainer.BrowserWorkerSettings
 }
 
 func policies(s *portainer.Settings) policySnapshot {
-	return policySnapshot{s.EffectiveRuntimeResourcePolicy(), s.EffectiveComposeBuildPolicy(), s.EffectiveDeploymentPolicy(), int(s.AuthenticationMethod), s.RemoteBrowserImage, s.EffectiveImageSyncBandwidthMBps()}
+	return policySnapshot{
+		runtime: s.EffectiveRuntimeResourcePolicy(),
+		build:   s.EffectiveComposeBuildPolicy(),
+		deploy:  s.EffectiveDeploymentPolicy(),
+		auth:    int(s.AuthenticationMethod),
+		browser: s.RemoteBrowserImage,
+		worker:  s.EffectiveRemoteBrowserWorker(),
+		syncMB:  s.EffectiveImageSyncBandwidthMBps(),
+	}
 }
 
 func (e policySnapshot) compare(event *audit.Event, next policySnapshot) {
 	trace.ChangeInt(event, "authenticationMethod", e.auth, next.auth)
 	trace.Change(event, "remoteBrowserImage", e.browser, next.browser)
 	trace.ChangeInt(event, "imageSyncBandwidthMBps", e.syncMB, next.syncMB)
+	trace.ChangeInt(event, "browserCPUMilli", e.worker.CPUMilli, next.worker.CPUMilli)
+	trace.ChangeInt(event, "browserMemoryMiB", e.worker.MemoryMiB, next.worker.MemoryMiB)
+	trace.ChangeInt(event, "browserPidsLimit", e.worker.PidsLimit, next.worker.PidsLimit)
+	trace.ChangeInt(event, "browserSessionTimeoutMinutes", e.worker.SessionTimeoutMinutes, next.worker.SessionTimeoutMinutes)
+	trace.Change(event, "browserResolution", e.worker.Resolution, next.worker.Resolution)
+	trace.ChangeInt(event, "browserFrameRate", e.worker.FrameRate, next.worker.FrameRate)
 	trace.Change(event, "runtimeEnabled", strconv.FormatBool(e.runtime.Enabled), strconv.FormatBool(next.runtime.Enabled))
 	trace.ChangeInt(event, "hostCPUPercent", e.runtime.HostCPUPercent, next.runtime.HostCPUPercent)
 	trace.ChangeInt(event, "hostMemoryPercent", e.runtime.HostMemoryPercent, next.runtime.HostMemoryPercent)

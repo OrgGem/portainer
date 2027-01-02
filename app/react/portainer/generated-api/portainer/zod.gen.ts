@@ -1986,6 +1986,15 @@ export const zPortainerAzureCredentials = z.object({
   TenantID: z.string(),
 });
 
+export const zPortainerBrowserWorkerSettings = z.object({
+  CPUMilli: z.int().gte(100).lte(4000),
+  FrameRate: z.int().gte(1).lte(30),
+  MemoryMiB: z.int().gte(512).lte(4096),
+  PidsLimit: z.int().gte(128).lte(2048),
+  Resolution: z.enum(['1280x720', '1366x768', '1600x900', '1920x1080']),
+  SessionTimeoutMinutes: z.int().gte(1).lte(60),
+});
+
 export const zPortainerComposeBuildMemoryBasis = z.enum(['total', 'available']);
 
 export const zAdaptivePolicyValues = z.object({
@@ -2773,6 +2782,7 @@ export const zPortainerSettings = z.object({
   LogoURL: z.string().optional(),
   OAuthSettings: zPortainerOAuthSettings.optional(),
   RemoteBrowserImage: z.string().optional(),
+  RemoteBrowserWorker: zPortainerBrowserWorkerSettings.optional(),
   RuntimeResourcePolicy: zPortainerRuntimeResourcePolicy.optional(),
   SnapshotInterval: z.string().optional(),
   TemplatesURL: z.string().optional(),
@@ -3777,6 +3787,7 @@ export const zSettingsSettingsUpdatePayload = z.object({
   LogoURL: z.string().optional(),
   OAuthSettings: zPortainerOAuthSettings.optional(),
   RemoteBrowserImage: z.string().optional(),
+  RemoteBrowserWorker: zPortainerBrowserWorkerSettings.optional(),
   RuntimeResourcePolicy: zPortainerRuntimeResourcePolicy.optional(),
   SnapshotInterval: z.string().optional(),
   TemplatesURL: z.string().optional(),
