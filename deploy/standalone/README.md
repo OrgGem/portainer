@@ -179,16 +179,16 @@ không phải đường dẫn ổ C:/D:. Volume external không bị `compose do
 
 API mới (đều cần xác thực):
 
-| API                                                        | Quyền            |
-| ---------------------------------------------------------- | ---------------- |
-| `GET /api/stacks/{id}/controls`                            | view + ownership |
-| `PUT /api/stacks/{id}/policy`                              | admin            |
-| `PUT /api/stacks/{id}/configurations/targets`              | admin            |
-| `POST /api/stacks/{id}/configurations`                     | config.upload    |
-| `GET /api/stacks/{id}/configurations/{revision}/content`   | view             |
-| `POST /api/stacks/{id}/configurations/{revision}/apply`    | config.apply     |
-| `POST /api/stacks/{id}/configurations/{revision}/rollback` | config.apply     |
-| `POST /api/stacks/{id}/configurations/recover`             | admin            |
+| API | Quyền |
+| --- | --- |
+| `GET /api/stacks/{id}/controls` | view + ownership |
+| `PUT /api/stacks/{id}/policy` | admin |
+| `PUT /api/stacks/{id}/configurations/targets` | admin |
+| `POST /api/stacks/{id}/configurations` | config.upload |
+| `GET /api/stacks/{id}/configurations/{revision}/content` | view |
+| `POST /api/stacks/{id}/configurations/{revision}/apply` | config.apply |
+| `POST /api/stacks/{id}/configurations/{revision}/rollback` | config.apply |
+| `POST /api/stacks/{id}/configurations/recover` | admin |
 
 Upload nhận JSON `{Version, TargetID, Filename, Content}`. Apply/rollback nhận
 `{Version}`; UI tự gửi version hiện tại. Policy nhận `{Version, Grants}` với
