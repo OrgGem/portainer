@@ -1,12 +1,17 @@
 import type RFB from '@novnc/novnc';
 import clsx from 'clsx';
-import { Maximize2, Minimize2, Power } from 'lucide-react';
+import { ClipboardPaste, Maximize2, Minimize2, Power } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Badge } from '@@/Badge';
 import { Button } from '@@/buttons';
 
 import { loadViewer } from './loadViewer';
+import { PasteForm } from './PasteForm';
+
+// X11 keysyms of the Ctrl+V sent after the text reaches the remote clipboard.
+const controlKey = 0xffe3;
+const vKey = 0x0076;
 
 export function Screen({
   url,
@@ -20,6 +25,8 @@ export function Screen({
   const viewport = useRef<HTMLDivElement>(null);
   const [connected, setConnected] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [pasting, setPasting] = useState(false);
+  const viewer = useRef<RFB>();
 
   useEffect(() => {
     let disposed = false;
@@ -44,6 +51,7 @@ export function Screen({
       client = new RemoteFramebuffer(viewport.current, socket, {
         shared: false,
       });
+      viewer.current = client;
       client.scaleViewport = true;
       client.addEventListener('connect', () => {
         window.clearTimeout(timer);
@@ -73,6 +81,7 @@ export function Screen({
     function close() {
       if (disposed) return;
       disposed = true;
+      viewer.current = undefined;
       window.clearTimeout(timer);
       client?.disconnect();
       socket?.close();
@@ -107,6 +116,16 @@ export function Screen({
         </span>
         <Button
           color="default"
+          icon={ClipboardPaste}
+          data-cy="browser-paste"
+          aria-expanded={pasting}
+          onClick={() => setPasting((value) => !value)}
+          disabled={!connected}
+        >
+          Paste text
+        </Button>
+        <Button
+          color="default"
           icon={expanded ? Minimize2 : Maximize2}
           data-cy="browser-fullscreen"
           aria-expanded={expanded}
@@ -125,6 +144,7 @@ export function Screen({
           Disconnect
         </Button>
       </div>
+      {pasting && <PasteForm onSubmit={paste} onCancel={closePaste} />}
       <div
         className="relative min-h-0 flex-1"
         style={
@@ -148,4 +168,21 @@ export function Screen({
       </div>
     </div>
   );
+
+  // One way only: the remote display is set up to never send its clipboard.
+  function paste(text: string) {
+    const client = viewer.current;
+    if (client) {
+      client.clipboardPasteFrom(text);
+      client.sendKey(controlKey, 'ControlLeft', true);
+      client.sendKey(vKey, 'KeyV');
+      client.sendKey(controlKey, 'ControlLeft', false);
+    }
+    closePaste();
+  }
+
+  function closePaste() {
+    setPasting(false);
+    viewer.current?.focus();
+  }
 }

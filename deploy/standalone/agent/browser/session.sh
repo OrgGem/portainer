@@ -14,10 +14,12 @@ xauth add :0 MIT-MAGIC-COOKIE-1 "$cookie"
 
 # Container network mode shares loopback AND Linux abstract sockets with the
 # application. Only filesystem sockets in this worker's private tmpfs are used.
+# The clipboard is one way: the administrator can paste into the browser, and
+# nothing copied inside it is sent back.
 Xtigervnc "$DISPLAY" -auth "$XAUTHORITY" -nolisten tcp -nolisten local \
     -geometry 1280x720 -depth 24 -FrameRate 15 -AcceptSetDesktopSize=0 \
     -rfbport -1 -rfbunixpath "$HOME/rfb.sock" -rfbunixmode 0600 -SecurityTypes None \
-    -AcceptCutText=0 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 -noclipboard &
+    -AcceptCutText=1 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 &
 display_pid=$!
 trap 'kill "$display_pid" 2>/dev/null || :' EXIT
 while [ ! -S "$HOME/rfb.sock" ]; do

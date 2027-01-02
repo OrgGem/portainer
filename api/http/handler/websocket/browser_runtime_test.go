@@ -138,3 +138,14 @@ func TestBrowserPoliciesMatchCompanionImage(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, string(companion), browserPolicies)
 }
+
+// The administrator can paste into a session. A page must never be able to put
+// something on the administrator's clipboard, which only Xvnc can guarantee.
+func TestBrowserClipboardIsOneWay(t *testing.T) {
+	companion, err := os.ReadFile("../../../../deploy/standalone/agent/browser/session.sh")
+	require.NoError(t, err)
+	for _, script := range []string{stockSession, string(companion)} {
+		require.Contains(t, script, "-AcceptCutText=1 -SendCutText=0 -SetPrimary=0 -SendPrimary=0")
+		require.NotContains(t, script, "-noclipboard")
+	}
+}

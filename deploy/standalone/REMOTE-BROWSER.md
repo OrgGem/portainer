@@ -49,11 +49,19 @@ docker compose -f deploy/standalone/compose.yaml config --quiet
 - Cần Docker hỗ trợ giới hạn CPU, RAM, PID và số liệu RAM host mới. Compose Local đã cấu hình sẵn. Với Agent, dùng [cấu hình Monitoring](METRICS.md) hiện có. Riêng phần kiểm tra RAM chỉ cần `PORTAINER_METRICS_HOST_ROOT=/host` và bind mount `/proc/meminfo:/host/proc/meminfo:ro` trên Agent. Không gắn bất kỳ mount host nào vào Firefox.
 - Truy cập Portainer qua HTTPS. Reverse proxy phía trước Portainer phải giữ Host và chuyển tiếp WebSocket upgrade. Kiểm tra chứng chỉ của ứng dụng nếu dùng HTTPS qua `127.0.0.1`. PoC không tự bỏ xác minh chứng chỉ.
 
+## Dán văn bản
+
+Bấm vào ô cần điền trong trình duyệt từ xa, bấm **Paste text**, dán văn bản vào khung rồi bấm **Paste into browser**. Giao diện gửi văn bản (tối đa 10.000 ký tự) vào clipboard của phiên và nhấn Ctrl+V. Nếu ô chưa được chọn, bấm vào ô rồi tự nhấn Ctrl+V. Terminal chạy trên web thường dùng tổ hợp khác, như Ctrl+Shift+V.
+
+- Chỉ một chiều: Xvnc chạy với `-SendCutText=0`, nên nội dung sao chép trong phiên không được gửi về máy bạn.
+- Văn bản nằm trong clipboard của phiên cho đến khi phiên kết thúc. Trang trong phiên chỉ đọc được nó khi bạn dán vào trang, hoặc khi bạn đồng ý với lời nhắc dán của Firefox.
+- Nếu dùng image Agent kèm browser, build lại image đó để có tính năng này. Image cũ bỏ qua văn bản gửi tới.
+
 ## Giới hạn vận hành
 
 - Chỉ dùng với **ứng dụng tin cậy**. URL ban đầu giới hạn ở `127.0.0.1`, HTTP(S), cổng 1–65535 và đường dẫn đơn giản. Không truyền khóa, mật khẩu, query hoặc fragment. Firefox có thể theo liên kết, chuyển hướng và truy cập các địa chỉ khác mà mạng của container đích cho phép. Kiosk không phải cơ chế cô lập mạng.
 - Không hỗ trợ Swarm, Edge, Docker TCP trực tiếp, Podman, ứng dụng dùng host network hoặc dùng chung namespace của container khác. Từ chối container đặc quyền, mount Docker socket và các dịch vụ hạ tầng được nhận diện. Chỉ dùng với tài khoản quản trị đã đăng nhập Portainer.
-- Mỗi tài khoản có tối đa một phiên trên một Server. Mỗi Docker daemon có tối đa một container `portainer-browser-session`. Hình 1280×720, tối đa 15 FPS. Tắt clipboard, lưu mật khẩu và extension. Profile nằm trên tmpfs riêng. Không hỗ trợ âm thanh hoặc chia sẻ phiên.
+- Mỗi tài khoản có tối đa một phiên trên một Server. Mỗi Docker daemon có tối đa một container `portainer-browser-session`. Hình 1280×720, tối đa 15 FPS. Tắt lưu mật khẩu và extension. Clipboard chỉ đi một chiều, xem [Dán văn bản](#dán-văn-bản). Profile nằm trên tmpfs riêng. Không hỗ trợ âm thanh hoặc chia sẻ phiên.
 - Container tạm chạy UID/GID 10001, rootfs chỉ đọc, bỏ capabilities (ngoại lệ trong bounding set của `jlesage/firefox-esr`, xem ở trên), bật no-new-privileges, không gắn Docker socket. Trần yêu cầu là 0,5 CPU, 768 MiB RAM, 512 PID. Docker có thể áp trần thấp hơn theo [chính sách tài nguyên](RUNTIME-LIMITS.md). Trang nặng có thể hết RAM và đóng phiên.
 - Trước khi mở phải còn ít nhất 768 MiB cộng phần dự phòng lớn hơn giữa 512 MiB và 10% RAM host. Trong phiên, Server kiểm tra quyền, trạng thái ứng dụng và phần RAM dự phòng mỗi 10 giây. Thiếu số liệu hoặc xuống dưới mức dự phòng sẽ kết thúc phiên. Kiểm tra định kỳ không bảo đảm chống mọi đợt cạn RAM.
 - Đóng trang, ngắt kết nối, đăng xuất, dừng hoặc khởi động lại ứng dụng sẽ kết thúc phiên khi Server phát hiện. Server giới hạn phiên 10 phút. Worker có thêm bộ đếm 10 phút tính từ lúc khởi động và tự thoát ngay cả khi mất kết nối Agent. Docker tự xóa worker sau khi thoát. Nếu Docker hoặc Server gặp sự cố giữa tạo và khởi động, kiểm tra trạng thái `created`, image ID và nhãn `io.portainer.browser.session` trước khi quản trị viên xóa thủ công theo ID.

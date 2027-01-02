@@ -14,10 +14,12 @@ printf '%s' "$2" > /etc/firefox/policies/policies.json
 # Container network mode shares loopback AND Linux abstract sockets with the
 # application. Only filesystem sockets in this worker's private tmpfs are used.
 # This image's Xvnc has a separate security setting for Unix socket clients.
+# The clipboard is one way: the administrator can paste into the browser, and
+# nothing copied inside it is sent back.
 Xvnc :21 -nolisten tcp -nolisten local -geometry 1280x720 -depth 24 -FrameRate 15 -AcceptSetDesktopSize=0 \
     -rfbport=-1 -rfbunixpath="$HOME/rfb.sock" -rfbunixmode=0600 \
     -SecurityTypes=None -InternalConnectionSecurityTypes=None \
-    -AcceptCutText=0 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 -noclipboard &
+    -AcceptCutText=1 -SendCutText=0 -SetPrimary=0 -SendPrimary=0 &
 display_pid=$!
 while [ ! -S "$HOME/rfb.sock" ]; do
     kill -0 "$display_pid" || exit 1
