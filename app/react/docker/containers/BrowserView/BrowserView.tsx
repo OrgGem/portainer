@@ -48,7 +48,8 @@ export function BrowserView() {
   if (!status.data?.RemoteBrowserEnabled) {
     return (
       <Alert color="info">
-        Remote browser is disabled. Choose its image in{' '}
+        Remote browser is disabled. Pull a browser image on the Docker host,
+        then select it in{' '}
         <Link
           to="portainer.settings"
           params={{ '#': 'remote-browser' }}
@@ -56,7 +57,7 @@ export function BrowserView() {
         >
           Settings
         </Link>
-        , then pull that image on the Docker host.
+        .
       </Alert>
     );
   }
