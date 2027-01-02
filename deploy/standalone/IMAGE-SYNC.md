@@ -53,13 +53,15 @@ Sau khi nạp, host đích so kiến trúc, layer, cấu hình và thời điể
 ## Khi có lỗi
 
 - Lần truyền lỗi không làm dừng các lần còn lại trong job. Lý do hiện ngay ở dòng đó. Gửi lại job để thử lại: image đã tới đích sẽ hiện **Already there**.
-- Agent nguồn khởi động lại thì lần truyền báo lỗi ngay. Nhiều lần hỏi tiến độ liên tiếp không được (ít nhất khoảng 30 giây) cũng được coi là lỗi.
-- Portainer Server khởi động lại thì các job chưa xong được đánh dấu **Failed**. Agent nguồn có thể vẫn gửi nốt image đang truyền dở. Đợi nó xong trước khi gửi job mới nếu không muốn hai lần truyền chạy cùng lúc.
+- Agent nguồn khởi động lại thì lần truyền báo lỗi ngay. Không hỏi được tiến độ Agent nguồn liên tục khoảng 90 giây cũng được coi là lỗi, và lần đó không tự gửi lại.
+- Lần truyền không nhích thêm byte nào trong 15 phút (ví dụ Docker bị treo) bị dừng, để các job sau vẫn chạy được. Thời gian này tính cả lúc host đích nạp image.
+- Portainer Server khởi động lại thì các job chưa xong được đánh dấu **Failed**. Agent nguồn tự dừng gửi khi khoảng 1 phút không được Server hỏi tiến độ.
 
 ## Bảo mật
 
 - Chỉ Administrator dùng được trang và API `/api/image_sync`.
 - Lệnh từ Server tới Agent được ký như các lệnh Agent khác. Đặt `AGENT_SECRET` cho Agent theo khuyến nghị chung.
-- Mỗi lần truyền giữa hai Agent dùng một mã một lần. Agent đích chỉ giữ bản băm của mã, chỉ nhận đúng các tag đã định, và mã chờ tối đa 15 phút. Agent nguồn không nhận khóa của Server.
+- Mỗi lần truyền giữa hai Agent dùng một mã một lần. Agent đích chỉ giữ bản băm của mã, và mã chờ tối đa 15 phút. Agent nguồn không nhận khóa của Server.
+- Nơi nhận kiểm tra lại archive trước khi nạp: chỉ các file của một bản xuất image được chấp nhận, danh sách tag được viết lại từ đầu và chỉ gồm các tag đã định. Archive có file lạ, liên kết bất thường hoặc file trùng tên bị từ chối.
 - Agent tự ký chứng chỉ, nên Server đọc dấu vân tay chứng chỉ của Agent đích và Agent nguồn chỉ gửi khi chứng chỉ khớp.
 - Agent mở thêm hai đường dẫn không cần chữ ký: `/host/image-sync/ping` chỉ trả `204`, và `/host/image-sync/receive/{id}` từ chối mọi yêu cầu không có mã đang chờ.

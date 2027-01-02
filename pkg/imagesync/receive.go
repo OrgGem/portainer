@@ -26,7 +26,7 @@ func Receive(ctx context.Context, target *Engine, body io.Reader, tags []string,
 		source = zip
 	}
 	source = counter{source, &progress.Sent}
-	archive := pipe(func(w io.Writer) error { return rewrite(w, source, nil, restrictNames(tags)) })
+	archive := pipe(func(w io.Writer) error { return restrictTags(w, source, tags) })
 	defer logs.CloseAndLogErr(archive)
 	if err := target.Load(ctx, archive); err != nil {
 		return err

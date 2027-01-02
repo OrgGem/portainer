@@ -66,8 +66,8 @@ func decide(image *imagesync.Image, tags []string, to target, overwrite bool) (i
 		item.Action, item.Detail = ActionBlocked, detail
 		return item, nil
 	}
-	if to.info.OSType != "" && (image.Os != to.info.OSType || image.Architecture != to.info.Arch()) {
-		return blocked(fmt.Sprintf("the image is %s/%s, this host is %s/%s", image.Os, image.Architecture, to.info.OSType, to.info.Arch()))
+	if !image.RunsOn(to.info) {
+		return blocked(fmt.Sprintf("the image is for %s/%s%s, this host is %s/%s", image.Os, image.Architecture, image.Variant, to.info.OSType, to.info.Architecture))
 	}
 	identity := image.Identity()
 	var missing []string

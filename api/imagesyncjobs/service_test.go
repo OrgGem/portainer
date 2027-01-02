@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,8 +27,8 @@ func init() {
 	fips.InitFIPS(false)
 }
 
-// daemon holds images by ID. Its export carries only the manifest, which holds
-// the whole image, so that a load can rebuild it.
+// daemon holds images by ID. Its export carries a manifest and, as the image's
+// configuration, the whole image, so that a load can rebuild it.
 type daemon struct {
 	mu     sync.Mutex
 	images map[string]imagesync.Image
@@ -40,8 +41,9 @@ type manifest struct {
 	Config   string
 	RepoTags []string
 	Layers   []string
-	Image    imagesync.Image
 }
+
+const configFile = "blobs/sha256/c0ff"
 
 func (d *daemon) find(reference string) (string, bool) {
 	for id, image := range d.images {
@@ -73,22 +75,24 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		reader := tar.NewReader(r.Body)
+		var image imagesync.Image
+		var entries []manifest
 		for {
 			header, err := reader.Next()
 			if err != nil {
 				break
 			}
-			if header.Name != "manifest.json" {
-				continue
+			switch header.Name {
+			case configFile:
+				_ = json.NewDecoder(reader).Decode(&image)
+			case "manifest.json":
+				_ = json.NewDecoder(reader).Decode(&entries)
 			}
-			var entries []manifest
-			if json.NewDecoder(reader).Decode(&entries) != nil || len(entries) != 1 {
-				break
-			}
+		}
+		if len(entries) == 1 && image.Created != "" {
 			d.mu.Lock()
 			defer d.mu.Unlock()
 			d.loads++
-			image := entries[0].Image
 			image.ID, image.RepoTags = "sha256:loaded", nil
 			d.images[image.ID] = image
 			for _, tag := range entries[0].RepoTags {
@@ -119,11 +123,13 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		image := d.images[id]
-		data, _ := json.Marshal([]manifest{{RepoTags: tags, Layers: []string{}, Image: image}})
+		config, _ := json.Marshal(d.images[id])
+		data, _ := json.Marshal([]manifest{{Config: configFile, RepoTags: tags, Layers: []string{}}})
 		writer := tar.NewWriter(w)
-		_ = writer.WriteHeader(&tar.Header{Name: "manifest.json", Size: int64(len(data)), Typeflag: tar.TypeReg})
-		_, _ = writer.Write(data)
+		for name, content := range map[string][]byte{configFile: config, "manifest.json": data} {
+			_ = writer.WriteHeader(&tar.Header{Name: name, Size: int64(len(content)), Typeflag: tar.TypeReg})
+			_, _ = writer.Write(content)
+		}
 		_ = writer.Close()
 	case strings.HasSuffix(path, "/json"):
 		id, found := d.find(strings.TrimSuffix(path, "/json"))
@@ -168,6 +174,9 @@ const (
 )
 
 type fixture struct {
+	// mute makes the source Agent stop answering questions about its send.
+	mute    atomic.Bool
+	stopped atomic.Int32
 	store   *datastore.Store
 	service *imagesyncjobs.Service
 	daemons map[portainer.EndpointID]*daemon
@@ -207,7 +216,18 @@ func newFixture(t *testing.T) *fixture {
 				mux.HandleFunc(imagesync.Route+"/receive/", node.Receive)
 				mux.HandleFunc(imagesync.Route+"/sends/", node.Sends)
 			}
-			server := httptest.NewTLSServer(mux)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasPrefix(r.URL.Path, imagesync.Route+"/sends/") {
+					if r.Method == http.MethodGet && f.mute.Load() {
+						w.WriteHeader(http.StatusBadGateway)
+						return
+					}
+					if r.Method == http.MethodDelete {
+						f.stopped.Add(1)
+					}
+				}
+				mux.ServeHTTP(w, r)
+			}))
 			t.Cleanup(server.Close)
 			host = &imagesyncjobs.Host{Name: name, Engine: &imagesync.Engine{Client: server.Client(), Base: server.URL}, Agent: server.URL}
 		}
@@ -408,4 +428,39 @@ func TestShutdownLeavesTheJobForTheNextStartToReport(t *testing.T) {
 	job := f.service.List()[0]
 	require.Equal(t, imagesyncjobs.StatusFailed, job.Status)
 	require.Contains(t, job.Items[0].Detail, "restart")
+}
+
+func TestGivingUpStopsTheSend(t *testing.T) {
+	for name, test := range map[string]struct {
+		mute         bool
+		source       portainer.EndpointID
+		lost, stall  time.Duration
+		detail       string
+		stopsTheSend bool
+	}{
+		"silent source Agent":     {true, agentA, 100 * time.Millisecond, time.Minute, "lost contact", true},
+		"transfer standing still": {false, agentA, time.Minute, 200 * time.Millisecond, "no progress", true},
+		"from the Server host":    {false, localID, time.Minute, 200 * time.Millisecond, "no progress", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.service.SetLimits(test.lost, test.stall)
+			app := image("sha256:app", "one", "app:1")
+			f.daemons[test.source].images[app.ID] = app
+			hold := make(chan struct{})
+			t.Cleanup(func() { close(hold) })
+			f.daemons[agentB].hold = hold
+			f.mute.Store(test.mute)
+			f.run(t)
+
+			submitted, err := f.service.Submit(context.Background(), request(test.source, agentB), "admin")
+			require.NoError(t, err)
+			job := f.finished(t, submitted.ID)
+			require.Equal(t, imagesyncjobs.StatusFailed, job.Status)
+			require.Contains(t, job.Items[0].Detail, test.detail)
+			if test.stopsTheSend {
+				require.Positive(t, f.stopped.Load())
+			}
+		})
+	}
 }

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/portainer/portainer/pkg/libhttp/ssrf"
 
@@ -89,20 +90,63 @@ type Image struct {
 	Created      string
 	Architecture string
 	Os           string
+	Variant      string
 	Size         int64
 	RootFS       struct{ Layers []string }
 	Config       json.RawMessage
 }
 
+// imageConfig is what an image itself configures. Docker versions answer an
+// inspection with different sets of other, empty fields around these.
+type imageConfig struct {
+	User         string            `json:",omitempty"`
+	ExposedPorts map[string]any    `json:",omitempty"`
+	Env          []string          `json:",omitempty"`
+	Entrypoint   []string          `json:",omitempty"`
+	Cmd          []string          `json:",omitempty"`
+	Volumes      map[string]any    `json:",omitempty"`
+	WorkingDir   string            `json:",omitempty"`
+	Labels       map[string]string `json:",omitempty"`
+	StopSignal   string            `json:",omitempty"`
+	OnBuild      []string          `json:",omitempty"`
+	Shell        []string          `json:",omitempty"`
+	Healthcheck  *struct {
+		Test          []string `json:",omitempty"`
+		Interval      int64    `json:",omitempty"`
+		Timeout       int64    `json:",omitempty"`
+		StartPeriod   int64    `json:",omitempty"`
+		StartInterval int64    `json:",omitempty"`
+		Retries       int      `json:",omitempty"`
+	} `json:",omitempty"`
+}
+
 // Identity is equal for the same image on two daemons. IDs are not: the classic
 // and containerd stores number the same image differently.
 func (i *Image) Identity() string {
-	var config any
+	var config imageConfig
 	_ = json.Unmarshal(i.Config, &config)
+	// An image without a creation time is reported in more than one way.
+	created := i.Created
+	if at, err := time.Parse(time.RFC3339Nano, created); err == nil && at.IsZero() {
+		created = ""
+	}
 	// Marshalling a map sorts its keys.
-	data, _ := json.Marshal([]any{i.Os, i.Architecture, i.Created, i.RootFS.Layers, config})
+	data, _ := json.Marshal([]any{i.Os, i.Architecture, created, i.RootFS.Layers, config})
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// RunsOn reports whether the daemon's processor can run the image.
+func (i *Image) RunsOn(info Info) bool {
+	if info.OSType != "" && i.Os != info.OSType {
+		return false
+	}
+	if i.Architecture != info.Arch() {
+		return false
+	}
+	// An ARM image needs at least its own version of the instruction set.
+	host := map[string]string{"armv6l": "v6", "armv7l": "v7"}[info.Architecture]
+	return host == "" || i.Variant == "" || i.Variant <= host
 }
 
 // SharedLayers counts the leading layers of image that one of the others
@@ -120,6 +164,10 @@ func SharedLayers(image *Image, others []Image) int {
 }
 
 var errNotFound = errors.New("not found")
+
+// requestTimeout bounds the questions asked of a daemon or an Agent, so that a
+// hung one does not hold up everything else. Image streams are not bounded.
+const requestTimeout = time.Minute
 
 const tarContent = "application/x-tar"
 
@@ -151,12 +199,18 @@ func (e *Engine) do(ctx context.Context, method, path string, query url.Values, 
 	if resp.StatusCode == http.StatusGone {
 		return nil, ErrForgotten
 	}
-	var failure struct{ Message string }
+	// Docker explains itself in Message, the image sync endpoints in Error.
+	var failure struct{ Message, Error string }
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&failure)
+	if failure.Error != "" {
+		return nil, fmt.Errorf("the Agent answered %d %s", resp.StatusCode, failure.Error)
+	}
 	return nil, fmt.Errorf("Docker answered %d %s", resp.StatusCode, failure.Message)
 }
 
 func (e *Engine) get(ctx context.Context, path string, query url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	resp, err := e.do(ctx, http.MethodGet, path, query, nil, "")
 	if err != nil {
 		return err
@@ -239,6 +293,8 @@ func (e *Engine) Tag(ctx context.Context, id, reference string) error {
 	if i := strings.LastIndex(reference, ":"); i > strings.LastIndex(reference, "/") {
 		repository, tag = reference[:i], reference[i+1:]
 	}
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	resp, err := e.do(ctx, http.MethodPost, "/images/"+id+"/tag", url.Values{"repo": {repository}, "tag": {tag}}, nil, "")
 	if err != nil {
 		return fmt.Errorf("cannot tag the image: %w", err)

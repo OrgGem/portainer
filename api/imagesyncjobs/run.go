@@ -11,6 +11,27 @@ import (
 	"github.com/portainer/portainer/pkg/imagesync"
 )
 
+// errUnconfirmed marks a transfer the Server stopped following. It is not
+// tried again: the Server cannot tell what became of it.
+var errUnconfirmed = errors.New("the transfer was stopped")
+
+// movement notices a transfer that stands still.
+type movement struct {
+	sent, wire int64
+	at         time.Time
+}
+
+func (m *movement) stalled(sent, wire int64, limit time.Duration) error {
+	if m.at.IsZero() || sent != m.sent || wire != m.wire {
+		m.sent, m.wire, m.at = sent, wire, time.Now()
+		return nil
+	}
+	if time.Since(m.at) < limit {
+		return nil
+	}
+	return fmt.Errorf("%w: it made no progress for %s", errUnconfirmed, limit)
+}
+
 // Run works through the queue until ctx ends.
 func (s *Service) Run(ctx context.Context) {
 	for {
@@ -151,7 +172,7 @@ func (s *Service) copy(ctx context.Context, job *Job, i int) (string, error) {
 		BytesPerSecond: int64(bandwidth) * 1_000_000,
 	}
 	err = s.transfer(ctx, job, i, source, destination, spec, image.Identity())
-	if err != nil && spec.Shared > 0 && ctx.Err() == nil {
+	if err != nil && spec.Shared > 0 && ctx.Err() == nil && !errors.Is(err, errUnconfirmed) {
 		// A layer counted on may have been removed meanwhile.
 		spec.Shared = 0
 		s.update(job, i, func(item *Item) { item.SharedLayers = 0 })
@@ -172,13 +193,23 @@ func (s *Service) transfer(ctx context.Context, job *Job, i int, source, destina
 	watch := func(do func() error) error {
 		done := make(chan error, 1)
 		go func() { done <- do() }()
+		var moved movement
+		var stall error
 		for {
 			select {
 			case err := <-done:
 				record(progress.Sent.Load(), progress.Total.Load(), progress.Wire.Load())
+				if stall != nil {
+					return stall
+				}
 				return err
 			case <-time.After(s.poll):
 				record(progress.Sent.Load(), progress.Total.Load(), progress.Wire.Load())
+				if stall == nil {
+					if stall = moved.stalled(progress.Sent.Load(), progress.Wire.Load(), s.stallAfter); stall != nil {
+						cancel()
+					}
+				}
 			}
 		}
 	}
@@ -223,22 +254,34 @@ func (s *Service) transfer(ctx context.Context, job *Job, i int, source, destina
 	if source.Agent == "" {
 		return watch(func() error { return imagesync.Transfer(ctx, source.Engine, send, progress) })
 	}
+	// Whatever goes wrong from here, the source must not go on sending beside
+	// the next transfer. It may have started even if its answer was lost.
+	finished := false
+	defer func() {
+		if finished {
+			return
+		}
+		stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = source.Engine.CancelSend(stop, id)
+	}()
 	if err := source.Engine.StartSend(ctx, id, send); err != nil {
 		return fmt.Errorf("source: %w", err)
 	}
-	return s.follow(ctx, id, source, destination, record)
+	if err := s.follow(ctx, id, source, destination, record); err != nil {
+		return err
+	}
+	finished = true
+	return nil
 }
 
 // follow asks the source Agent how its send is going until it ends.
 func (s *Service) follow(ctx context.Context, id string, source, destination *Host, record func(sent, total, wire int64)) error {
-	const lost = 15
-	misses := 0
+	answered := time.Now()
+	var moved movement
 	for {
 		select {
 		case <-ctx.Done():
-			stop, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			_ = source.Engine.CancelSend(stop, id)
 			return ctx.Err()
 		case <-time.After(s.poll):
 		}
@@ -249,12 +292,12 @@ func (s *Service) follow(ctx context.Context, id string, source, destination *Ho
 			return fmt.Errorf("source: %w", err)
 		}
 		if err != nil {
-			if misses++; misses >= lost {
-				return fmt.Errorf("lost contact with the source Agent: %w", err)
+			if time.Since(answered) > s.lostAfter {
+				return fmt.Errorf("%w: lost contact with the source Agent: %w", errUnconfirmed, err)
 			}
 			continue
 		}
-		misses = 0
+		answered = time.Now()
 		record(status.Sent, status.Total, status.Wire)
 		switch status.State {
 		case imagesync.StateDone:
@@ -268,6 +311,9 @@ func (s *Service) follow(ctx context.Context, id string, source, destination *Ho
 			return nil
 		case imagesync.StateFailed:
 			return errors.New(status.Error)
+		}
+		if err := moved.stalled(status.Sent, status.Wire, s.stallAfter); err != nil {
+			return err
 		}
 	}
 }

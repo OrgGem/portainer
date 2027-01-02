@@ -4,23 +4,27 @@ import (
 	"archive/tar"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/segmentio/encoding/json"
 )
 
-// Image manifests and configurations are far below this. Layers are not read
-// into memory.
 const (
-	smallEntry = 1 << 20
-	block      = 512
+	// Image manifests are far below this. Layers are not read into memory.
+	maxMetadata = 4 << 20
+	block       = 512
 )
 
 type manifest struct {
-	Config string
-	Layers []string
+	Config   string
+	RepoTags []string
+	Layers   []string
+	// LayerSources is kept as it is: it names no tag.
+	LayerSources json.RawMessage `json:",omitempty"`
 }
 
 // planExport reads one export and returns the layer files to leave out, given
@@ -40,7 +44,7 @@ func planExport(r io.Reader, shared int) (map[string]bool, int64, error) {
 		}
 		sizes[header.Name] = header.Size
 		if header.Name == "manifest.json" {
-			if err := json.NewDecoder(io.LimitReader(reader, smallEntry)).Decode(&manifests); err != nil {
+			if err := json.NewDecoder(io.LimitReader(reader, maxMetadata)).Decode(&manifests); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -74,9 +78,8 @@ func dropped(layers []string, shared int) map[string]bool {
 	return drop
 }
 
-// rewrite copies a tar, leaving out the entries in drop. With edit, small
-// entries are passed through it first.
-func rewrite(dst io.Writer, src io.Reader, drop map[string]bool, edit func(string, []byte) ([]byte, error)) error {
+// without copies a tar, leaving out the entries in drop.
+func without(dst io.Writer, src io.Reader, drop map[string]bool) error {
 	reader, writer := tar.NewReader(src), tar.NewWriter(dst)
 	for {
 		header, err := reader.Next()
@@ -89,33 +92,106 @@ func rewrite(dst io.Writer, src io.Reader, drop map[string]bool, edit func(strin
 		if drop[header.Name] {
 			continue
 		}
-		var body io.Reader = reader
-		if edit != nil && header.Typeflag == tar.TypeReg && header.Size <= smallEntry {
-			data, err := io.ReadAll(reader)
-			if err != nil {
-				return err
-			}
-			if data, err = edit(header.Name, data); err != nil {
-				return err
-			}
-			if data == nil {
-				continue
-			}
-			header.Size, body = int64(len(data)), bytes.NewReader(data)
-		}
 		if err := writer.WriteHeader(header); err != nil {
 			return err
 		}
-		if _, err := io.Copy(writer, body); err != nil {
+		if _, err := io.Copy(writer, reader); err != nil {
 			return err
 		}
 	}
+	return finish(writer, src)
+}
+
+// finish ends the archive and reads the rest of the source, so that a sender is
+// not cut off.
+func finish(writer *tar.Writer, src io.Reader) error {
 	if err := writer.Close(); err != nil {
 		return err
 	}
-	// Read the end of the stream, so that a sender is not cut off.
 	_, err := io.Copy(io.Discard, src)
 	return err
+}
+
+// The files of an image export, by the layout of current and of older Docker.
+// Names are matched as they are written: a name that only resolves to one of
+// these, such as ./manifest.json, is refused.
+var (
+	exportFile = regexp.MustCompile(`^(manifest\.json|index\.json|oci-layout|repositories|blobs/(sha256|sha512)/[a-f0-9]+|[a-f0-9]{64}\.json|[a-f0-9]{64}/(VERSION|json|layer\.tar))$`)
+	exportDir  = regexp.MustCompile(`^(blobs|blobs/(sha256|sha512)|[a-f0-9]{64})/?$`)
+	// Older Docker links a layer that two images have.
+	layerFile = regexp.MustCompile(`^[a-f0-9]{64}/layer\.tar$`)
+	layerLink = regexp.MustCompile(`^\.\./[a-f0-9]{64}/layer\.tar$`)
+)
+
+// restrictTags copies an export so that loading it can set only the allowed
+// tags, whatever the sender put in it: a load moves a tag that already names
+// another image. Everything Docker takes a tag from is rewritten, and anything
+// that is not part of an export is refused.
+func restrictTags(dst io.Writer, src io.Reader, allowed []string) error {
+	reader, writer := tar.NewReader(src), tar.NewWriter(dst)
+	seen := map[string]bool{}
+	for {
+		header, err := reader.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		name := header.Name
+		switch {
+		case header.Typeflag == tar.TypeDir && exportDir.MatchString(name):
+		case header.Typeflag == tar.TypeReg && exportFile.MatchString(name):
+		case header.Typeflag == tar.TypeSymlink && layerFile.MatchString(name) && layerLink.MatchString(header.Linkname):
+		default:
+			return fmt.Errorf("the archive has an unexpected entry %q", name)
+		}
+		if seen[name] {
+			return fmt.Errorf("the archive has %q twice", name)
+		}
+		seen[name] = true
+		// The legacy list of tags is not needed next to manifest.json.
+		if name == "repositories" {
+			continue
+		}
+		// Carry nothing else of the sender's header over.
+		out := &tar.Header{Typeflag: header.Typeflag, Name: name, Linkname: header.Linkname, Mode: header.Mode & 0o777, ModTime: header.ModTime}
+		var body io.Reader = reader
+		if header.Typeflag == tar.TypeReg {
+			out.Size = header.Size
+			if name == "manifest.json" || name == "index.json" {
+				if header.Size > maxMetadata {
+					return fmt.Errorf("%s of the archive is too large", name)
+				}
+				data, err := io.ReadAll(reader)
+				if err != nil {
+					return err
+				}
+				if name == "manifest.json" {
+					data, err = restrictManifest(data, allowed)
+				} else {
+					data, err = restrictIndex(data, allowed)
+				}
+				if err != nil {
+					return err
+				}
+				out.Size, body = int64(len(data)), bytes.NewReader(data)
+			}
+		}
+		if err := writer.WriteHeader(out); err != nil {
+			return err
+		}
+		if out.Size > 0 {
+			if _, err := io.Copy(writer, body); err != nil {
+				return err
+			}
+		}
+	}
+	// Without it, Docker would read the older layout's files instead.
+	if !seen["manifest.json"] {
+		return errors.New("the archive has no manifest.json")
+	}
+	return finish(writer, src)
 }
 
 // familiar is the short form Docker shows for a reference.
@@ -123,44 +199,51 @@ func familiar(reference string) string {
 	return strings.TrimPrefix(strings.TrimPrefix(reference, "docker.io/library/"), "docker.io/")
 }
 
-// restrictNames lets a load set only the allowed tags, whatever the sender put
-// in the archive: a load moves a tag that already names another image.
-func restrictNames(allowed []string) func(string, []byte) ([]byte, error) {
-	permitted := func(name string) bool { return slices.Contains(allowed, familiar(name)) }
-	return func(name string, data []byte) ([]byte, error) {
-		switch name {
-		case "repositories":
-			return nil, nil
-		case "manifest.json":
-			var entries []map[string]any
-			if err := json.Unmarshal(data, &entries); err != nil {
-				return nil, err
-			}
-			for _, entry := range entries {
-				tags, _ := entry["RepoTags"].([]any)
-				entry["RepoTags"] = slices.DeleteFunc(tags, func(tag any) bool {
-					text, _ := tag.(string)
-					return !permitted(text)
-				})
-			}
-			return json.Marshal(entries)
-		case "index.json":
-			var index map[string]any
-			if err := json.Unmarshal(data, &index); err != nil {
-				return nil, err
-			}
-			manifests, _ := index["manifests"].([]any)
-			for _, item := range manifests {
-				entry, _ := item.(map[string]any)
-				annotations, _ := entry["annotations"].(map[string]any)
-				full, _ := annotations["io.containerd.image.name"].(string)
-				if !permitted(full) {
-					delete(annotations, "io.containerd.image.name")
-					delete(annotations, "org.opencontainers.image.ref.name")
-				}
-			}
-			return json.Marshal(index)
-		}
-		return data, nil
+// restrictManifest writes the manifest anew, with the fields named here only.
+func restrictManifest(data []byte, allowed []string) ([]byte, error) {
+	var entries []manifest
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, err
 	}
+	for i := range entries {
+		entries[i].RepoTags = slices.DeleteFunc(entries[i].RepoTags, func(tag string) bool {
+			return !slices.Contains(allowed, familiar(tag))
+		})
+	}
+	return json.Marshal(entries)
+}
+
+type index struct {
+	SchemaVersion int             `json:"schemaVersion"`
+	MediaType     string          `json:"mediaType,omitempty"`
+	Manifests     []indexManifest `json:"manifests"`
+}
+
+type indexManifest struct {
+	MediaType   string            `json:"mediaType,omitempty"`
+	Digest      string            `json:"digest"`
+	Size        int64             `json:"size,omitempty"`
+	Platform    json.RawMessage   `json:"platform,omitempty"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+}
+
+// The annotations a load takes the name of an image from.
+const (
+	nameAnnotation = "io.containerd.image.name"
+	refAnnotation  = "org.opencontainers.image.ref.name"
+)
+
+// restrictIndex writes the index anew, naming only what may be named.
+func restrictIndex(data []byte, allowed []string) ([]byte, error) {
+	var content index
+	if err := json.Unmarshal(data, &content); err != nil {
+		return nil, err
+	}
+	for _, item := range content.Manifests {
+		if !slices.Contains(allowed, familiar(item.Annotations[nameAnnotation])) {
+			delete(item.Annotations, nameAnnotation)
+			delete(item.Annotations, refAnnotation)
+		}
+	}
+	return json.Marshal(content)
 }

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +76,8 @@ type daemon struct {
 	driver string
 	image  Image
 	export []byte
+	// hold delays a load until it is closed.
+	hold   chan struct{}
 	mu     sync.Mutex
 	loaded []byte
 }
@@ -91,6 +94,12 @@ func (d *daemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/images/get":
 		_, _ = w.Write(d.export)
 	case r.URL.Path == "/images/load":
+		if d.hold != nil {
+			select {
+			case <-d.hold:
+			case <-r.Context().Done():
+			}
+		}
 		data, err := io.ReadAll(r.Body)
 		assert.NoError(d.t, err)
 		d.mu.Lock()
@@ -235,6 +244,50 @@ func TestPullForTheServerHost(t *testing.T) {
 	require.InDelta(t, total, progress.Sent.Load(), 4096)
 }
 
+func TestAnAgentKeepsAcceptingTransfers(t *testing.T) {
+	ctx := context.Background()
+	source, _, _ := agent(t, NewNode(engine(t, newDaemon(t, "overlay2"))))
+	node := NewNode(engine(t, newDaemon(t, "overlay2")))
+	target, address, cert := agent(t, node)
+	image := testImage()
+	// More than an Agent remembers, some of them never sent.
+	for i := range 2*maxEntries + 10 {
+		transfer := fmt.Sprintf("%032x", i+1)
+		ticket := Ticket{TokenSHA256: TokenDigest("secret"), Tags: []string{tag}, Identity: image.Identity()}
+		require.NoError(t, target.PutTicket(ctx, transfer, ticket), i)
+		if i%2 == 0 {
+			continue
+		}
+		require.NoError(t, source.StartSend(ctx, transfer, Send{
+			Spec: Spec{References: []string{tag}}, URL: address + Route + "/receive/" + transfer, Token: "secret", CertSHA256: cert,
+		}), i)
+		status := wait(t, source, transfer)
+		require.Equal(t, StateDone, status.State, status.Error)
+	}
+}
+
+func TestAnUnfollowedSendIsStopped(t *testing.T) {
+	ctx := context.Background()
+	to := newDaemon(t, "overlay2")
+	to.hold = make(chan struct{})
+	node := NewNode(engine(t, newDaemon(t, "overlay2")))
+	node.unpolled = 200 * time.Millisecond
+	source, _, _ := agent(t, node)
+	target, address, cert := agent(t, NewNode(engine(t, to)))
+	// Release the held load before the servers wait for their requests.
+	t.Cleanup(func() { close(to.hold) })
+	image := testImage()
+	require.NoError(t, target.PutTicket(ctx, id, Ticket{TokenSHA256: TokenDigest("secret"), Tags: []string{tag}, Identity: image.Identity()}))
+	require.NoError(t, source.StartSend(ctx, id, Send{
+		Spec: Spec{References: []string{tag}}, URL: address + Route + "/receive/" + id, Token: "secret", CertSHA256: cert,
+	}))
+
+	time.Sleep(time.Second)
+	status := wait(t, source, id)
+	require.Equal(t, StateFailed, status.State)
+	require.Contains(t, status.Error, "no longer asked")
+}
+
 func TestSharedLayersFollowsTheChain(t *testing.T) {
 	image := testImage()
 	other := testImage()
@@ -254,6 +307,32 @@ func TestIdentityIgnoresIDAndOrder(t *testing.T) {
 	require.Equal(t, a.Identity(), b.Identity())
 	b.Config = json.RawMessage(`{"Env":null,"Cmd":["y"]}`)
 	require.NotEqual(t, a.Identity(), b.Identity())
+}
+
+// Inspections of one image, as API 1.47 and 1.52 answer them.
+func TestIdentityIsTheSameAcrossAPIVersions(t *testing.T) {
+	older, newer := testImage(), testImage()
+	older.Config = json.RawMessage(`{"Hostname":"","Domainname":"","User":"","AttachStdin":false,"AttachStdout":false,"Tty":false,
+		"OpenStdin":false,"StdinOnce":false,"Env":["A=1"],"Cmd":["x"],"Image":"","Volumes":null,"WorkingDir":"/","Entrypoint":null,
+		"OnBuild":null,"Labels":null,"ArgsEscaped":true,"Healthcheck":{"Test":["CMD","true"],"Interval":5}}`)
+	newer.Config = json.RawMessage(`{"Env":["A=1"],"Cmd":["x"],"WorkingDir":"/","Healthcheck":{"Interval":5,"Test":["CMD","true"]}}`)
+	require.Equal(t, older.Identity(), newer.Identity())
+
+	older.Created, newer.Created = "0001-01-01T00:00:00Z", ""
+	require.Equal(t, older.Identity(), newer.Identity())
+
+	newer.Config = json.RawMessage(`{"Env":["A=2"],"Cmd":["x"],"WorkingDir":"/","Healthcheck":{"Interval":5,"Test":["CMD","true"]}}`)
+	require.NotEqual(t, older.Identity(), newer.Identity())
+}
+
+func TestRunsOn(t *testing.T) {
+	image := Image{Os: "linux", Architecture: "arm", Variant: "v7"}
+	require.True(t, image.RunsOn(Info{OSType: "linux", Architecture: "armv7l"}))
+	require.False(t, image.RunsOn(Info{OSType: "linux", Architecture: "armv6l"}))
+	require.False(t, image.RunsOn(Info{OSType: "linux", Architecture: "x86_64"}))
+	require.False(t, image.RunsOn(Info{OSType: "windows", Architecture: "armv7l"}))
+	image.Variant = "v6"
+	require.True(t, image.RunsOn(Info{OSType: "linux", Architecture: "armv7l"}))
 }
 
 func TestLimit(t *testing.T) {

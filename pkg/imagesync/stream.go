@@ -139,7 +139,7 @@ func Stream(ctx context.Context, source *Engine, spec Spec, progress *Progress) 
 	closers := []io.Closer{export}
 	var body io.Reader = export
 	if len(drop) > 0 {
-		filtered := pipe(func(w io.Writer) error { return rewrite(w, export, drop, nil) })
+		filtered := pipe(func(w io.Writer) error { return without(w, export, drop) })
 		closers, body = append(closers, filtered), filtered
 	}
 	body = counter{body, &progress.Sent}

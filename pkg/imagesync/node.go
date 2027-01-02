@@ -21,7 +21,11 @@ const (
 	ticketWait  = 15 * time.Minute
 	keepResults = time.Hour
 	idleLimit   = 5 * time.Minute
-	maxEntries  = 64
+	// maxEntries bounds what an Agent remembers. Older results make room.
+	maxEntries = 64
+	// A send nobody asks about any more is stopped: the Server that started it
+	// restarted or lost the Agent, and would start the next one beside it.
+	unpolledLimit = time.Minute
 )
 
 var validID = regexp.MustCompile(`^[a-f0-9]{32}$`)
@@ -38,6 +42,7 @@ type send struct {
 	progress   Progress
 	cancel     context.CancelFunc
 	changed    time.Time
+	polled     time.Time
 }
 
 // Node is the image sync side of an Agent. Its handlers must be served behind
@@ -47,11 +52,13 @@ type Node struct {
 	mu      sync.Mutex
 	tickets map[string]*ticket
 	sends   map[string]*send
+	// unpolled is unpolledLimit, shorter in tests.
+	unpolled time.Duration
 }
 
 // NewNode serves the daemon behind engine.
 func NewNode(engine *Engine) *Node {
-	return &Node{engine: engine, tickets: map[string]*ticket{}, sends: map[string]*send{}}
+	return &Node{engine: engine, tickets: map[string]*ticket{}, sends: map[string]*send{}, unpolled: unpolledLimit}
 }
 
 func reply(w http.ResponseWriter, code int, value any) {
@@ -86,6 +93,33 @@ func (n *Node) prune() {
 			delete(n.sends, id)
 		}
 	}
+}
+
+// makeRoom drops the oldest entry that is not running once the map is full,
+// preferring finished ones. It reports whether another entry fits. The caller
+// holds the lock.
+func makeRoom[T any](entries map[string]T, describe func(T) (string, time.Time)) bool {
+	if len(entries) < maxEntries {
+		return true
+	}
+	var oldest string
+	var finished bool
+	var at time.Time
+	for id, entry := range entries {
+		state, changed := describe(entry)
+		if state == StateRunning {
+			continue
+		}
+		done := state != StateWaiting
+		if oldest == "" || (done && !finished) || (done == finished && changed.Before(at)) {
+			oldest, finished, at = id, done, changed
+		}
+	}
+	if oldest == "" {
+		return false
+	}
+	delete(entries, oldest)
+	return true
 }
 
 // Info reports that this Agent can sync images.
@@ -163,7 +197,7 @@ func (n *Node) Tickets(w http.ResponseWriter, r *http.Request) {
 	n.prune()
 	t := n.tickets[id]
 	if r.Method == http.MethodPut {
-		if t != nil || len(n.tickets) >= maxEntries {
+		if t != nil || !makeRoom(n.tickets, func(t *ticket) (string, time.Time) { return t.state, t.changed }) {
 			fail(w, http.StatusConflict, "ticket not accepted")
 			return
 		}
@@ -252,12 +286,12 @@ func (n *Node) Sends(w http.ResponseWriter, r *http.Request) {
 	n.prune()
 	s := n.sends[id]
 	if r.Method == http.MethodPut {
-		if s != nil || len(n.sends) >= maxEntries {
+		if s != nil || !makeRoom(n.sends, func(s *send) (string, time.Time) { return s.state, s.changed }) {
 			fail(w, http.StatusConflict, "transfer not accepted")
 			return
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		s = &send{state: StateRunning, cancel: cancel, changed: time.Now()}
+		s = &send{state: StateRunning, cancel: cancel, changed: time.Now(), polled: time.Now()}
 		n.sends[id] = s
 		go n.run(ctx, s, request)
 		reply(w, http.StatusOK, Status{State: StateRunning})
@@ -267,6 +301,7 @@ func (n *Node) Sends(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusGone, "unknown transfer")
 		return
 	}
+	s.polled = time.Now()
 	if r.Method == http.MethodDelete {
 		s.cancel()
 	}
@@ -276,12 +311,33 @@ func (n *Node) Sends(w http.ResponseWriter, r *http.Request) {
 
 func (n *Node) run(ctx context.Context, s *send, request Send) {
 	defer s.cancel()
-	err := Transfer(ctx, n.engine, request, &s.progress)
+	done := make(chan error, 1)
+	go func() { done <- Transfer(ctx, n.engine, request, &s.progress) }()
+	abandoned := false
+	check := time.NewTicker(n.unpolled / 4)
+	defer check.Stop()
+	var err error
+	for waiting := true; waiting; {
+		select {
+		case err = <-done:
+			waiting = false
+		case <-check.C:
+			n.mu.Lock()
+			if !abandoned && time.Since(s.polled) > n.unpolled {
+				abandoned = true
+				s.cancel()
+			}
+			n.mu.Unlock()
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	s.state, s.changed = StateDone, time.Now()
 	if err != nil {
 		s.state, s.err = StateFailed, err.Error()
+		if abandoned {
+			s.err = "stopped because the Server no longer asked about it"
+		}
 	}
 }
 

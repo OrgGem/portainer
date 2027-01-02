@@ -169,6 +169,8 @@ var ErrUnsupported = errors.New("the Agent does not support image sync, update t
 var ErrForgotten = errors.New("the Agent no longer knows the transfer, it was probably restarted")
 
 func (e *Engine) call(ctx context.Context, method, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	var body io.Reader
 	if in != nil {
 		data, err := json.Marshal(in)

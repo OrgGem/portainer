@@ -33,6 +33,11 @@ type Service struct {
 	connect Connector
 	// poll is how often a running transfer is asked for its progress.
 	poll time.Duration
+	// lostAfter gives up on a source Agent that stops answering. It is longer
+	// than the Agent waits before stopping a send nobody asks about, so that
+	// the send has ended by then. stallAfter gives up on a transfer that does
+	// not move, long enough for a destination to load a large image.
+	lostAfter, stallAfter time.Duration
 
 	mu     sync.Mutex
 	jobs   []*Job // oldest first
@@ -42,7 +47,10 @@ type Service struct {
 
 // NewService loads the history. Jobs a restart cut off are reported as failed.
 func NewService(store dataservices.DataStore, connect Connector) (*Service, error) {
-	s := &Service{store: store, connect: connect, poll: 2 * time.Second, wake: make(chan struct{}, 1)}
+	s := &Service{
+		store: store, connect: connect, wake: make(chan struct{}, 1),
+		poll: 2 * time.Second, lostAfter: 90 * time.Second, stallAfter: 15 * time.Minute,
+	}
 	var jobs []*Job
 	err := store.Connection().ViewTx(func(tx portainer.Transaction) error {
 		return tx.GetAll(Bucket, &Job{}, func(o any) (any, error) {
