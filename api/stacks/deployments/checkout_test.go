@@ -54,7 +54,7 @@ func TestInstallCheckout(t *testing.T) {
 		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
 		require.NoError(t, err)
 
-		_, err = InstallCheckout(project, checkout, backup, nil)
+		_, err = installTestCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 
 		requireFile(t, project, "compose.yaml", "new")
@@ -72,7 +72,7 @@ func TestInstallCheckout(t *testing.T) {
 
 	t.Run("restore returns every local file", func(t *testing.T) {
 		project, checkout, backup := swapDirs(t, old, next)
-		restore, err := InstallCheckout(project, checkout, backup, nil)
+		restore, err := installTestCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 		// Containers of the failed deployment wrote to old and new directories.
 		writeTree(t, project, map[string]string{"data/db/001": "more", "added/runtime": "state", "fresh/state": "state"})
@@ -96,7 +96,7 @@ func TestInstallCheckout(t *testing.T) {
 			map[string]string{"compose.yaml": "old", "a/keep": "kept", "data/db": "rows"},
 			map[string]string{"compose.yaml": "new", "data": "file"})
 
-		_, err := InstallCheckout(project, checkout, backup, nil)
+		_, err := installTestCheckout(project, checkout, backup, nil)
 		require.ErrorIs(t, err, ErrKeepFiles)
 		require.NotErrorIs(t, err, ErrCheckoutRecovery)
 
@@ -115,7 +115,7 @@ func TestInstallCheckout(t *testing.T) {
 		require.NoError(t, os.Symlink("/etc/passwd", filesystem.JoinPaths(project, "stack.env")))
 		require.NoError(t, os.Symlink("compose.yaml", filesystem.JoinPaths(project, "link")))
 
-		_, err := InstallCheckout(project, checkout, backup, nil)
+		_, err := installTestCheckout(project, checkout, backup, nil)
 		require.NoError(t, err)
 
 		for _, name := range []string{".env", "stack.env"} {
@@ -165,7 +165,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
 		require.NoError(t, err)
 
-		_, err = InstallCheckout(project, checkout, backup, removed)
+		_, err = installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 
 		requireFile(t, project, "src/new.go", "renamed")
@@ -185,7 +185,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 		project, checkout, backup := swapDirs(t, old, next)
 		mounted, err := os.Stat(filesystem.JoinPaths(project, "data"))
 		require.NoError(t, err)
-		restore, err := InstallCheckout(project, checkout, backup, removed)
+		restore, err := installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 
 		require.NoError(t, restore())
@@ -208,14 +208,14 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 		project, checkout, backup := swapDirs(t, map[string]string{"compose.yaml": "old"}, next)
 		require.NoError(t, os.Symlink(outside, filesystem.JoinPaths(project, "hooks")))
 
-		_, err := InstallCheckout(project, checkout, backup, removed)
+		_, err := installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 		requireFile(t, outside, "run.sh", "hook")
 	})
 
 	t.Run("after a deployment that filled the removed paths", func(t *testing.T) {
 		project, checkout, backup := swapDirs(t, old, next)
-		restore, err := InstallCheckout(project, checkout, backup, removed)
+		restore, err := installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 		// Docker creates a directory where compose mounts a missing file, and a
 		// container may write a file of its own.
@@ -246,7 +246,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 			require.Equal(t, before.Mode(), after.Mode())
 		}
 
-		restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"uploads/.gitkeep": ""}))
+		restore, err := installTestCheckout(project, checkout, backup, deletedByGit(map[string]string{"uploads/.gitkeep": ""}))
 		require.NoError(t, err)
 		kept()
 		require.NoFileExists(t, filesystem.JoinPaths(uploads, ".gitkeep"))
@@ -258,7 +258,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 	t.Run("a file that Git turned into a directory", func(t *testing.T) {
 		for _, written := range []bool{false, true} {
 			project, checkout, backup := swapDirs(t, map[string]string{"conf": "old file"}, map[string]string{"conf/app": "new"})
-			restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"conf": "old file"}))
+			restore, err := installTestCheckout(project, checkout, backup, deletedByGit(map[string]string{"conf": "old file"}))
 			require.NoError(t, err)
 			requireFile(t, project, "conf/app", "new")
 			if written {
@@ -277,7 +277,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 
 	t.Run("a directory that Git turned into a file", func(t *testing.T) {
 		project, checkout, backup := swapDirs(t, map[string]string{"a/b/c": "old"}, map[string]string{"a": "new"})
-		restore, err := InstallCheckout(project, checkout, backup, deletedByGit(map[string]string{"a/b/c": "old"}))
+		restore, err := installTestCheckout(project, checkout, backup, deletedByGit(map[string]string{"a/b/c": "old"}))
 		require.NoError(t, err)
 		requireFile(t, project, "a", "new")
 
@@ -287,7 +287,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 
 	t.Run("a restore that cannot finish leaves the previous folder whole", func(t *testing.T) {
 		project, checkout, backup := swapDirs(t, old, next)
-		restore, err := InstallCheckout(project, checkout, backup, removed)
+		restore, err := installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 		// The checkout cannot go back to where it was, so the swap fails.
 		writeTree(t, checkout, map[string]string{"in-the-way": ""})
@@ -306,7 +306,7 @@ func TestInstallCheckoutLeavesDeletedFiles(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filesystem.JoinPaths(project, "data/app"), 0o700))
 		require.NoError(t, os.Symlink("../shared/.env", filesystem.JoinPaths(project, "data/app/.env")))
 
-		_, err := InstallCheckout(project, checkout, backup, removed)
+		_, err := installTestCheckout(project, checkout, backup, removed)
 		require.NoError(t, err)
 		requireFile(t, project, "data/app/.env", "A=1")
 	})

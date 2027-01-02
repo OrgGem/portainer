@@ -44,9 +44,9 @@ func (g *autoGitStub) CloneRepository(_ context.Context, dir, _, _, _, _ string,
 
 type automaticCompose struct {
 	portainer.ComposeStackManager
-	pulls, ups int
-	afterPull  func()
-	fail       bool
+	pulls, ups  int
+	afterPull   func()
+	fail, prune bool
 }
 
 func (c *automaticCompose) Pull(context.Context, *portainer.Stack, *portainer.Endpoint, portainer.ComposeOptions) error {
@@ -57,7 +57,8 @@ func (c *automaticCompose) Pull(context.Context, *portainer.Stack, *portainer.En
 	return nil
 }
 
-func (c *automaticCompose) Up(context.Context, *portainer.Stack, *portainer.Endpoint, portainer.ComposeUpOptions) error {
+func (c *automaticCompose) Up(_ context.Context, _ *portainer.Stack, _ *portainer.Endpoint, options portainer.ComposeUpOptions) error {
+	c.prune = options.Prune
 	c.ups++
 	if c.fail {
 		return errors.New("deployment failed")
@@ -88,7 +89,7 @@ func TestScopedAutomatic(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("local Docker Unix socket")
 	}
-	for _, tc := range []string{"success", "host", "checkout", "pull", "compose", "unsafe", "disabled", "pending"} {
+	for _, tc := range []string{"success", "prune", "host", "checkout", "pull", "compose", "unsafe", "disabled", "pending"} {
 		t.Run(tc, func(t *testing.T) {
 			db, s, bot := setupDeploymentIdentity(t, portainer.DockerEnvironment)
 			sock := filepath.Join(t.TempDir(), "docker.sock")
@@ -103,6 +104,8 @@ func TestScopedAutomatic(t *testing.T) {
 				switch {
 				case strings.HasSuffix(r.URL.Path, "/_ping"):
 					fmt.Fprint(w, "OK")
+				case strings.HasSuffix(r.URL.Path, "/containers/json"):
+					fmt.Fprint(w, "[]")
 				case strings.HasSuffix(r.URL.Path, "/info"):
 					fmt.Fprintf(w, `{"ID":%q,"Swarm":{"LocalNodeState":"inactive"}}`, daemon)
 				default:
@@ -116,6 +119,7 @@ func TestScopedAutomatic(t *testing.T) {
 			ep.URL = "unix://" + sock
 			require.NoError(t, db.Endpoint().UpdateEndpoint(ep.ID, ep))
 			s.UpdatedBy = "deleted-former-editor"
+			s.Option = &portainer.StackOption{Prune: tc == "prune"}
 			s.DeploymentIdentity, err = BindDeploymentIdentity(db, s, bot.ID)
 			require.NoError(t, err)
 			if tc == "pending" {
@@ -171,7 +175,7 @@ func TestScopedAutomatic(t *testing.T) {
 			kept, rerr := os.ReadFile(data)
 			require.NoError(t, rerr)
 			require.Equal(t, "rows", string(kept))
-			if tc == "success" {
+			if tc == "success" || tc == "prune" {
 				require.NoError(t, err, j.Events[0].Reason)
 				require.Equal(t, g.content, string(b))
 				require.Equal(t, "revision-2", current.CurrentDeploymentInfo.ConfigHash)
@@ -179,6 +183,7 @@ func TestScopedAutomatic(t *testing.T) {
 				require.NoError(t, deploy())
 				require.Equal(t, 1, manager.pulls)
 				require.Equal(t, 1, manager.ups)
+				require.Equal(t, tc == "prune", manager.prune)
 			} else {
 				require.Error(t, err)
 				require.Equal(t, "original", string(b))

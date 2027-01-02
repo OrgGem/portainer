@@ -22,7 +22,6 @@ import (
 	"github.com/portainer/portainer/api/stacks/stackutils"
 	"github.com/portainer/portainer/pkg/libstack"
 
-	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/rs/zerolog/log"
 )
 
@@ -237,11 +236,12 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		}
 		return nil
 	})
-	removed, note := RemovedSince(ctx, &cfg, deployed, commit)
-	folder := &libstack.ReplacedFolder{Path: s.ProjectPath}
-	ctx = libstack.WithReplacedFolder(ctx, folder)
-	err = installAutomatic(folder, dir, removed, func() error {
-		return deployer.DeployComposeStack(ctx, s, target.endpoint, registries, true, true, false)
+	files, note := FilesSince(ctx, &cfg, deployed, commit)
+	state := NewCheckout(ctx, deployer.GetDockerClientFactory(), target.endpoint, s.DeploymentIdentity.DaemonID, s.ProjectPath)
+	ctx = libstack.WithReplacedFolder(ctx, state.Folder)
+	err = installAutomatic(state, dir, files, func() error {
+		prune := s.Option != nil && s.Option.Prune
+		return deployer.DeployComposeStack(ctx, s, target.endpoint, registries, prune, true, false)
 	})
 	if err != nil {
 		reason := "Compose deployment failed. Check the running services."
@@ -260,7 +260,7 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		} else {
 			stackutils.UpdateStackStatusFromDeploymentResult(s, errors.New(reason))
 		}
-		return status, reason, errors.Join(err, db.Stack().Update(s.ID, s))
+		return status, reason + state.Note(), errors.Join(err, db.Stack().Update(s.ID, s))
 	}
 	previous := *s
 	stackutils.UpdateStackStatusFromDeploymentResult(s, nil)
@@ -288,40 +288,32 @@ func runAutomatic(ctx context.Context, db dataservices.DataStore, s *portainer.S
 		stackutils.UpdateStackStatusFromDeploymentResult(&previous, errors.New(reason))
 		return "failed", reason, errors.Join(err, db.Stack().Update(s.ID, &previous))
 	}
-	return "success", "Deployment completed" + note, nil
+	return "success", "Deployment completed" + note + state.Note(), nil
 }
 
-// RemovedSince lists what Git deleted between the deployed commit and the new
+// FilesSince compares the contents of the deployed commit and the new
 // one. When that cannot be read the deployment goes on and keeps every file, and
 // the returned note says so.
-func RemovedSince(ctx context.Context, cfg *gittypes.RepoConfig, deployed, commit string) (map[string]plumbing.Hash, string) {
+func FilesSince(ctx context.Context, cfg *gittypes.RepoConfig, deployed, commit string) (git.CheckoutFiles, string) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	removed, err := git.RemovedFiles(ctx, cfg, deployed, commit)
+	files, err := git.FilesBetween(ctx, cfg, deployed, commit)
 	if err != nil {
 		log.Warn().Err(err).Msg("cannot list the files that Git removed, keeping them")
-		return nil, ". Files removed from Git may remain in the stack folder."
+		return git.CheckoutFiles{}, ". Files removed from Git may remain in the stack folder."
 	}
-	return removed, ""
+	return files, ""
 }
 
-func installAutomatic(folder *libstack.ReplacedFolder, checkout string, removed map[string]plumbing.Hash, deploy func() error) error {
-	project := folder.Path
-	// Keep the backup outside the disposable staging directory so failed
-	// recovery never deletes the previous checkout.
-	backup := project + "-previous-" + filepath.Base(filepath.Dir(checkout))
-	restore, err := InstallCheckout(project, checkout, backup, removed)
+func installAutomatic(state *Checkout, checkout string, files git.CheckoutFiles, deploy func() error) error {
+	backup := state.Folder.Path + previousCheckoutSuffix + filepath.Base(filepath.Dir(checkout))
+	restore, err := state.Install(checkout, backup, files)
 	if err != nil {
 		return err
 	}
 	if err := deploy(); err != nil {
-		restoreErr := restore()
-		if restoreErr == nil {
-			KeepMountedCheckout(folder, checkout)
-		}
-		return errors.Join(err, restoreErr)
+		return errors.Join(err, restore())
 	}
-	_ = os.RemoveAll(backup)
-	RemoveFailedCheckouts(project)
+	state.Commit()
 	return nil
 }

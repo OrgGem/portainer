@@ -7,10 +7,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/portainer/portainer/api/filesystem"
-	"github.com/portainer/portainer/pkg/libstack"
+	"github.com/portainer/portainer/api/git"
 
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/rs/zerolog/log"
@@ -25,29 +24,50 @@ var (
 	ErrCheckoutRecovery = errors.New("checkout recovery required")
 )
 
-// InstallCheckout puts a fresh Git checkout at project and moves the previous
+// Install puts a fresh Git checkout at project and moves the previous
 // directory to backup. Whatever only the previous directory has, such as bind
 // mount data, moves into the new one before anything is deployed.
 //
-// removed lists the files that Git deleted since the previous directory was
-// checked out, as git.RemovedFiles returns them. Those are left behind, unless
-// something changed them since. Without the list every file is kept.
+// Leave Git deletions behind only if the previous Git blob still matches.
+// Without the list every file is kept.
 //
-// restore undoes the swap. Remove backup only after a successful deployment.
-func InstallCheckout(project, checkout, backup string, removed map[string]plumbing.Hash) (restore func() error, err error) {
+// Call restore on failure or Commit on success.
+func (c *Checkout) Install(checkout, backup string, files git.CheckoutFiles) (restore func() error, err error) {
+	project := c.Folder.Path
+	c.backup = backup
+	c.staged = newCheckoutRecord()
+
 	// Remember what Git put there, so restore can tell it from everything else.
 	fromGit := map[string]bool{}
-	if err := filepath.WalkDir(checkout, func(name string, _ fs.DirEntry, err error) error {
+	if err := filepath.WalkDir(checkout, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		rel, err := filepath.Rel(checkout, name)
+		if err != nil {
+			return err
+		}
 		fromGit[rel] = true
-		return err
+		if !entry.IsDir() {
+			name := filepath.ToSlash(rel)
+			id, known := files.Next[name]
+			if !known {
+				id = blobID(checkout, rel)
+			}
+			c.staged.Original[rel] = id
+		}
+		return nil
 	}); err != nil {
 		return nil, err
 	}
 
+	if _, err := os.Lstat(backup); !errors.Is(err, fs.ErrNotExist) {
+		return nil, ErrCheckoutRecovery
+	}
+	c.before, err = c.inspect()
+	if err != nil {
+		return nil, errors.Join(ErrKeepFiles, err)
+	}
 	if err := os.Rename(project, backup); err != nil {
 		return nil, err
 	}
@@ -57,15 +77,33 @@ func InstallCheckout(project, checkout, backup string, removed map[string]plumbi
 		}
 		return nil, err
 	}
+	c.staged.Daemon = c.before.Daemon
+	c.previous = newCheckoutRecord()
+	c.previous.Daemon = c.before.Daemon
+	c.previous.Owners = c.before.owners(project)
+	for rel, id := range c.staged.Original {
+		// A new Git file can collide with an untracked upload or a
+		// locally edited file. Never use the old file as its own proof.
+		if c.previous.covers(rel) {
+			if previous, known := files.Previous[filepath.ToSlash(rel)]; known {
+				id = previous
+			}
+			c.previous.Original[rel] = id
+		}
+	}
 
 	// The files left behind wait next to the checkout, in the staging directory.
 	aside := checkout + ".removed"
 	var left []string
-	restore = func() error {
+	undo := func(target string) error {
 		// This also returns the files that a failed deployment created.
-		err := moveMissing(project, backup, ".", fromGit)
+		err := moveMissing(project, backup, ".", fromGit, &c.staged)
 		if err == nil {
-			err = os.Rename(project, checkout)
+			if _, e := os.Lstat(target); !errors.Is(e, fs.ErrNotExist) {
+				err = fmt.Errorf("cannot restore checkout to %s", target)
+			} else {
+				err = os.Rename(project, target)
+			}
 		}
 		previous := backup
 		if err == nil {
@@ -77,58 +115,41 @@ func InstallCheckout(project, checkout, backup string, removed map[string]plumbi
 		// They go back to the previous folder even when the swap failed.
 		putBack(aside, previous, left)
 		if err != nil {
+			c.warn(backup, err)
+			if target != checkout {
+				c.warn(target, err)
+			}
 			return errors.Join(ErrCheckoutRecovery, err)
+		}
+		if target != checkout {
+			c.retain(target, c.staged)
 		}
 		return nil
 	}
 
-	left, err = setAside(backup, aside, project, removed)
-	if err == nil {
-		err = moveMissing(backup, project, ".", nil)
-	}
-	if err != nil {
-		return nil, errors.Join(ErrKeepFiles, err, restore())
-	}
-	return restore, nil
-}
-
-// failedCheckoutSuffix names the checkout of a failed deployment that is kept
-// next to the stack folder.
-const failedCheckoutSuffix = ".failed-"
-
-// KeepMountedCheckout moves the checkout that restore took out of the stack
-// folder to where it stays, if containers may have been created from it. Deleting
-// it would leave them with a directory that no longer exists. Earlier ones stay
-// too, as a deployment that failed part way leaves some containers on them.
-func KeepMountedCheckout(folder *libstack.ReplacedFolder, checkout string) {
-	if !folder.Mounted {
-		return
-	}
-	kept := filepath.Clean(folder.Path) + failedCheckoutSuffix + filepath.Base(filepath.Dir(checkout))
-	if err := os.Rename(checkout, kept); err != nil {
-		log.Warn().Err(err).Msg("cannot keep the checkout of the failed deployment")
-		return
-	}
-	log.Warn().Str("path", kept).Msg("keeping the checkout of the failed deployment until one succeeds, containers may mount it")
-}
-
-// RemoveFailedCheckouts deletes what KeepMountedCheckout kept, once a later
-// deployment has recreated the containers.
-func RemoveFailedCheckouts(project string) {
-	project = filepath.Clean(project)
-	prefix := filepath.Base(project) + failedCheckoutSuffix
-	entries, err := os.ReadDir(filepath.Dir(project))
-	if err != nil {
-		log.Warn().Err(err).Msg("cannot look for checkouts of failed deployments")
-		return
-	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), prefix) {
-			if err := os.RemoveAll(filesystem.JoinPaths(filepath.Dir(project), entry.Name())); err != nil {
-				log.Warn().Err(err).Msg("cannot remove the checkout of a failed deployment")
+	// Leave Git deletions visible to live mounts. Exclude them from the
+	// transfer instead of unlinking them from the old directory.
+	skip := map[string]bool{}
+	unmounted := map[string]plumbing.Hash{}
+	for name, id := range files.Removed {
+		rel := filepath.FromSlash(name)
+		if !c.previous.covers(rel) {
+			unmounted[name] = id
+		} else if unchanged(backup, rel, id) {
+			for path := rel; path != "."; path = filepath.Dir(path) {
+				skip[path] = true
 			}
+			c.previous.Original[rel] = id
 		}
 	}
+	left, err = setAside(backup, aside, project, unmounted)
+	if err == nil {
+		err = moveMissing(backup, project, ".", skip, &c.previous)
+	}
+	if err != nil {
+		return nil, errors.Join(ErrKeepFiles, err, undo(checkout))
+	}
+	return func() error { return undo(c.rollbackTarget(checkout)) }, nil
 }
 
 // RemoveDeletedFiles deletes from a stack folder that was updated in place the
@@ -217,26 +238,30 @@ func realParents(root, rel string) bool {
 // unchanged reports whether root still has at rel the file that Git put there.
 // Links are not followed.
 func unchanged(root, rel string, id plumbing.Hash) bool {
+	return !id.IsZero() && blobID(root, rel) == id
+}
+
+func blobID(root, rel string) plumbing.Hash {
 	if !filepath.IsLocal(rel) || !realParents(root, rel) {
-		return false
+		return plumbing.ZeroHash
 	}
 	name := filesystem.JoinPaths(root, rel)
 	info, err := os.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return false
+		return plumbing.ZeroHash
 	}
 	file, err := os.Open(name)
 	if err != nil {
-		log.Warn().Err(err).Msg("cannot read a file that Git removed, keeping it")
-		return false
+		log.Warn().Err(err).Msg("cannot verify Git file contents, keeping the file")
+		return plumbing.ZeroHash
 	}
 	defer func() { _ = file.Close() }()
 	hasher := plumbing.NewHasher(plumbing.BlobObject, info.Size())
 	if _, err := io.Copy(hasher, file); err != nil {
-		log.Warn().Err(err).Msg("cannot read a file that Git removed, keeping it")
-		return false
+		log.Warn().Err(err).Msg("cannot verify Git file contents, keeping the file")
+		return plumbing.ZeroHash
 	}
-	return hasher.Sum() == id
+	return hasher.Sum()
 }
 
 // move renames rel from one tree to the other, creating its parents.
@@ -249,8 +274,9 @@ func move(from, to, rel string) error {
 }
 
 // moveMissing moves what from has and to does not, merging the directories that
-// both have. The paths in fromGit stay in from. Entries move by rename.
-func moveMissing(from, to, dir string, fromGit map[string]bool) error {
+// both have. Keep entries accessible under a mounted directory even if the
+// service is removed from Compose without pruning, or readiness later fails.
+func moveMissing(from, to, dir string, fromGit map[string]bool, mounts *checkoutRecord) error {
 	entries, err := os.ReadDir(filesystem.JoinPaths(from, dir))
 	if err != nil {
 		return err
@@ -265,29 +291,50 @@ func moveMissing(from, to, dir string, fromGit map[string]bool) error {
 			continue
 		}
 
-		if !fromGit[rel] {
-			info, err := os.Lstat(target)
-			if errors.Is(err, fs.ErrNotExist) {
+		info, err := os.Lstat(target)
+		missing := errors.Is(err, fs.ErrNotExist)
+		if !missing && err != nil {
+			return err
+		}
+		if !missing && entry.IsDir() && !info.IsDir() {
+			if fromGit[rel] {
+				// On restore Git may have turned a file into a directory.
+				continue
+			}
+			return fmt.Errorf("%s is a directory in the stack folder but not in Git", rel)
+		}
+		if !missing && !entry.IsDir() && !fromGit[rel] && mounts.covers(rel) {
+			// A pre-existing collision is not an upload made after rollback.
+			mounts.Linked[rel] = true
+		}
+		if missing && !fromGit[rel] {
+			// Moving an entire private data directory preserves its inode and
+			// ownership even for a very large volume. A mount on its parent,
+			// however, must continue to see the directory entry there.
+			if !mounts.covers(dir) && (entry.IsDir() || !mounts.covers(rel)) {
 				if err := move(from, to, rel); err != nil {
 					return err
 				}
 				continue
 			}
-			if err != nil {
-				return err
-			}
-			if entry.IsDir() && !info.IsDir() {
-				return fmt.Errorf("%s is a directory in the stack folder but not in Git", rel)
-			}
-		}
-
-		if entry.IsDir() {
-			// On restore, Git may have made a directory out of what the previous
-			// folder has as a file. There is nothing to merge into.
-			if info, err := os.Lstat(target); err == nil && !info.IsDir() {
+			if !entry.IsDir() {
+				if err := ensureParents(from, to, rel); err != nil {
+					return err
+				}
+				if err := linkLocal(from, to, rel); err != nil {
+					return err
+				}
+				mounts.Linked[rel] = true
 				continue
 			}
-			if err := moveMissing(from, to, rel, fromGit); err != nil {
+		}
+		if entry.IsDir() {
+			if missing && (mounts.covers(rel) || !fromGit[rel]) {
+				if err := copyDirMode(from, to, rel); err != nil {
+					return err
+				}
+			}
+			if err := moveMissing(from, to, rel, fromGit, mounts); err != nil {
 				return err
 			}
 		}
