@@ -15,14 +15,16 @@ type policySnapshot struct {
 	build   portainer.ComposeBuildPolicy
 	deploy  portainer.DeploymentPolicy
 	auth    int
+	browser string
 }
 
 func policies(s *portainer.Settings) policySnapshot {
-	return policySnapshot{s.EffectiveRuntimeResourcePolicy(), s.EffectiveComposeBuildPolicy(), s.EffectiveDeploymentPolicy(), int(s.AuthenticationMethod)}
+	return policySnapshot{s.EffectiveRuntimeResourcePolicy(), s.EffectiveComposeBuildPolicy(), s.EffectiveDeploymentPolicy(), int(s.AuthenticationMethod), s.RemoteBrowserImage}
 }
 
 func (e policySnapshot) compare(event *audit.Event, next policySnapshot) {
 	trace.ChangeInt(event, "authenticationMethod", e.auth, next.auth)
+	trace.Change(event, "remoteBrowserImage", e.browser, next.browser)
 	trace.Change(event, "runtimeEnabled", strconv.FormatBool(e.runtime.Enabled), strconv.FormatBool(next.runtime.Enabled))
 	trace.ChangeInt(event, "hostCPUPercent", e.runtime.HostCPUPercent, next.runtime.HostCPUPercent)
 	trace.ChangeInt(event, "hostMemoryPercent", e.runtime.HostMemoryPercent, next.runtime.HostMemoryPercent)

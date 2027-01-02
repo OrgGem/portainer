@@ -31,6 +31,8 @@ const fullId = 'b'.repeat(64);
 const socketClose = vi.fn();
 const clientDisconnect = vi.fn();
 const clientFocus = vi.fn();
+const clientPaste = vi.fn();
+const clientKey = vi.fn();
 const screens: EventTarget[] = [];
 const sockets: FakeSocket[] = [];
 
@@ -53,6 +55,10 @@ vi.mock('@novnc/novnc', () => ({
     disconnect = clientDisconnect;
 
     focus = clientFocus;
+
+    clipboardPasteFrom = clientPaste;
+
+    sendKey = clientKey;
   },
 }));
 
@@ -196,6 +202,44 @@ it('expands and restores the same remote display without reconnecting', async ()
   expect(screens).toHaveLength(1);
   expect(socketClose).not.toHaveBeenCalled();
   expect(clientDisconnect).not.toHaveBeenCalled();
+});
+
+it('pastes text into the remote browser and returns focus to it', async () => {
+  const { user } = await start();
+  const toggle = screen.getByRole('button', { name: 'Paste text' });
+  expect(toggle).toBeDisabled();
+  act(() => {
+    screens[0].dispatchEvent(new Event('connect'));
+  });
+  clientFocus.mockClear();
+
+  await user.click(toggle);
+  const send = screen.getByRole('button', { name: 'Paste into browser' });
+  expect(send).toBeDisabled();
+  const field = screen.getByLabelText(/Click the field in the remote browser/);
+  expect(field).toHaveFocus();
+  await user.type(field, 'mật khẩu');
+  await user.click(send);
+
+  expect(clientPaste).toHaveBeenCalledExactlyOnceWith('mật khẩu');
+  expect(clientKey.mock.calls).toEqual([
+    [0xffe3, 'ControlLeft', true],
+    [0x0076, 'KeyV'],
+    [0xffe3, 'ControlLeft', false],
+  ]);
+  expect(clientPaste.mock.invocationCallOrder[0]).toBeLessThan(
+    clientKey.mock.invocationCallOrder[0]
+  );
+  expect(clientFocus).toHaveBeenCalledOnce();
+  expect(field).not.toBeInTheDocument();
+
+  // The text is not kept for the next time the form opens.
+  await user.click(toggle);
+  expect(
+    screen.getByLabelText(/Click the field in the remote browser/)
+  ).toHaveValue('');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(clientPaste).toHaveBeenCalledOnce();
 });
 
 it('closes the stream when leaving during startup', async () => {

@@ -4476,6 +4476,11 @@ export type PortainerSettings = {
    */
   LogoURL?: string;
   OAuthSettings?: PortainerOAuthSettings;
+  /**
+   * RemoteBrowserImage is the image, already on the Docker host, that remote
+   * browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
+   */
+  RemoteBrowserImage?: string;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created
@@ -6277,6 +6282,10 @@ export type SettingsSettingsUpdatePayload = {
    */
   LogoURL?: string;
   OAuthSettings?: PortainerOAuthSettings;
+  /**
+   * Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
+   */
+  RemoteBrowserImage?: string;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;
   /**
    * The interval in which environment(endpoint) snapshots are created

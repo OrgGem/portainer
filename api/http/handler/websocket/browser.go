@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,7 +95,11 @@ func (h *Handler) websocketBrowser(w http.ResponseWriter, r *http.Request) *http
 	if err != nil || token.Role != portainer.AdministratorRole || !sameBrowserOrigin(r) {
 		return httperror.Forbidden("Only Portainer administrators can open remote browsers", err)
 	}
-	image := os.Getenv("PORTAINER_BROWSER_IMAGE")
+	settings, err := h.DataStore.Settings().Settings()
+	if err != nil {
+		return httperror.InternalServerError("Unable to read the remote browser settings", err)
+	}
+	image := settings.EffectiveRemoteBrowserImage()
 	if image == "" {
 		return httperror.NotFound("Remote browser is disabled", nil)
 	}
@@ -176,7 +179,7 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 		return errors.New("Target or access changed during browser startup.")
 	}
 	exec, err := cli.ContainerExecCreate(start, worker.id, container.ExecOptions{
-		User: browserUser, Cmd: []string{"/app/browser-bridge"}, AttachStdin: true, AttachStdout: true,
+		User: browserUser, Cmd: worker.bridge, AttachStdin: true, AttachStdout: true,
 	})
 	if err != nil {
 		return errors.New("Could not start the browser bridge.")
@@ -184,6 +187,9 @@ func (h *Handler) serveBrowser(ctx context.Context, conn *websocket.Conn, r *htt
 	stream, err := h.DockerClientFactory.OpenExecStream(ctx, ep, cli, exec.ID)
 	if err != nil {
 		return errors.New("Could not open the browser stream. Check the companion Agent version.")
+	}
+	if worker.noH264 {
+		stream = newWithoutH264(stream)
 	}
 	return proxyBrowser(ctx, conn, stream, func(check context.Context) error {
 		if !validSession() || !h.browserTargetAlive(check, cli, ep.ID, req.target, worker.startedAt) {

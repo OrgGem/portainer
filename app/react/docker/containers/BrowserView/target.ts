@@ -7,22 +7,30 @@ import {
 
 import { ContainerDetailsResponse } from '../queries/useContainer';
 
-export function supportsBrowser(
-  environment: Environment,
-  container: ContainerDetailsResponse
-) {
-  const mode = container.HostConfig?.NetworkMode;
-  const labels = container.Config?.Labels;
+// Browser sessions run on a standalone Linux Docker host that the Server
+// reaches through its local socket or an Agent.
+export function supportsBrowserEnvironment(environment: Environment) {
   const snapshot = environment.Snapshots?.[0];
-  // Hide clearly unsupported targets. The server checks live Docker state,
-  // including protected infrastructure and available host resources.
   return (
     (environment.Type === EnvironmentType.AgentOnDocker ||
       (environment.Type === EnvironmentType.Docker &&
         !!environment.URL?.startsWith('unix://'))) &&
     environment.ContainerEngine !== ContainerEngine.Podman &&
     !snapshot?.Swarm &&
-    !snapshot?.IsPodman &&
+    !snapshot?.IsPodman
+  );
+}
+
+export function supportsBrowser(
+  environment: Environment,
+  container: ContainerDetailsResponse
+) {
+  const mode = container.HostConfig?.NetworkMode;
+  const labels = container.Config?.Labels;
+  // Hide clearly unsupported targets. The server checks live Docker state,
+  // including protected infrastructure and available host resources.
+  return (
+    supportsBrowserEnvironment(environment) &&
     (!container.Platform || container.Platform === 'linux') &&
     !container.IsPortainer &&
     !container.HostConfig?.Privileged &&

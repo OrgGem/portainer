@@ -20,6 +20,7 @@ import { KubeSettingsPanel } from './KubeSettingsPanel';
 import { SSLSettingsPanelWrapper } from './SSLSettingsPanel/SSLSettingsPanel';
 import { ExperimentalFeatures } from './ExperimentalFeatures';
 import { ResourcePolicies } from './ResourcePolicies';
+import { RemoteBrowserPanel } from './RemoteBrowserPanel';
 
 export function SettingsView() {
   const settingsQuery = useSettings();
@@ -72,6 +73,7 @@ export function SettingsView() {
 
             <KubeSettingsPanel settings={settingsQuery.data} />
             <ResourcePolicies settings={settingsQuery.data} />
+            <RemoteBrowserPanel />
           </>
         )}
 
