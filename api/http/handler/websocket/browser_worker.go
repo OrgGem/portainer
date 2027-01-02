@@ -13,7 +13,6 @@ import (
 	"github.com/docker/docker/api/types/system"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/errdefs"
-	"github.com/google/uuid"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
@@ -34,8 +33,6 @@ const (
 
 type browserWorker struct {
 	id, startedAt string
-	bridge        []string
-	noH264        bool
 }
 
 func browserTargetAllowed(c container.InspectResponse, id string) bool {
@@ -48,7 +45,7 @@ func browserTargetAllowed(c container.InspectResponse, id string) bool {
 	labels := c.Config.Labels
 	image := strings.ToLower(c.Config.Image)
 	if labels["io.portainer.memory.protected"] == "true" || labels["io.portainer.agent"] == "true" ||
-		labels["com.docker.swarm.service.id"] != "" || labels["io.portainer.browser.runtime"] != "" ||
+		labels["com.docker.swarm.service.id"] != "" || labels[legacyBrowserRuntimeLabel] != "" ||
 		strings.Contains(image, "portainer/agent") || strings.Contains(image, "portainer/portainer") ||
 		strings.Contains(image, "orggem/portainer") {
 		return false
@@ -59,28 +56,6 @@ func browserTargetAllowed(c container.InspectResponse, id string) bool {
 		}
 	}
 	return true
-}
-
-func browserConfig(image string, req browserRequest, runtime browserRuntime) (*container.Config, *container.HostConfig) {
-	init, pids := true, int64(browserPIDs)
-	cfg := &container.Config{
-		Image: image, User: browserUser, Entrypoint: runtime.entrypoint,
-		Cmd: append([]string{req.url}, runtime.args...),
-		Labels: map[string]string{
-			docker.BrowserSessionLabel:      uuid.NewString(),
-			"io.portainer.memory.protected": "false",
-			"io.portainer.agent":            "false",
-		},
-	}
-	host := &container.HostConfig{
-		NetworkMode: container.NetworkMode("container:" + req.target),
-		Init:        &init, ReadonlyRootfs: true, AutoRemove: true,
-		CapDrop: []string{"ALL"}, CapAdd: runtime.capAdd, SecurityOpt: []string{"no-new-privileges"},
-		Tmpfs:   runtime.tmpfs,
-		ShmSize: 128 << 20, LogConfig: container.LogConfig{Type: "none"},
-		Resources: container.Resources{Memory: browserMemory, NanoCPUs: browserCPU, PidsLimit: &pids},
-	}
-	return cfg, host
 }
 
 func browserHostSupported(info system.Info) bool {
@@ -130,16 +105,15 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 	// the browser client, and no inherited anonymous image volumes.
 	img, err := cli.ImageInspect(ctx, image)
 	if err != nil || img.ID == "" || img.Config == nil {
-		return worker, errors.New("Install the configured browser image on this host.")
+		return worker, errors.New("Pull the configured jlesage/firefox-esr image on this Docker host.")
 	}
-	runtime, err := browserRuntimeFor(img.Config.Labels, img.Config.Volumes)
-	if err != nil {
-		return worker, err
+	if !browserImageSupported(img.Config.Labels, img.Config.Volumes) {
+		return worker, errors.New("Unsupported browser image. Select an unmodified jlesage/firefox-esr image in Settings.")
 	}
 	if !h.browserMemoryAvailable(ctx, ep, browserMemory) {
 		return worker, errors.New("Insufficient available RAM or host metrics unavailable. Check the metrics mount.")
 	}
-	cfg, host := browserConfig(img.ID, req, runtime)
+	cfg, host := browserConfig(img.ID, req)
 	if info.SwapLimit {
 		host.MemorySwap = host.Memory
 	}
@@ -173,7 +147,7 @@ func (h *Handler) startBrowser(ctx context.Context, cli *client.Client, ep *port
 		}
 		return worker, errors.New("Cannot create the browser session.")
 	}
-	worker = browserWorker{id: created.ID, startedAt: target.State.StartedAt, bridge: runtime.bridge, noH264: runtime.noH264}
+	worker = browserWorker{id: created.ID, startedAt: target.State.StartedAt}
 	success := false
 	defer func() {
 		if !success {

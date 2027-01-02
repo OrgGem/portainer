@@ -2,60 +2,51 @@
 
 PoC dành cho **Portainer Administrator** trên Docker Standalone Linux. Mở **Containers → chọn container → Browser**. Chọn HTTP hoặc HTTPS, điền cổng **bên trong container**, đường dẫn khởi đầu rồi bấm **Start browser session**. Có thể nhập cổng chưa khai báo bằng `EXPOSE`. Ví dụ ứng dụng chỉ nghe trên `127.0.0.1:8080` dùng HTTP, cổng `8080` và đường dẫn `/`. Bấm vào khung hình để dùng chuột và bàn phím. Chọn **Expand** để dùng toàn bộ tab, **Restore** để trở lại bố cục cũ và **Disconnect** để đóng phiên.
 
-## Chọn image
+## Cài đặt trên Docker Local và Agent
 
-Quản trị viên pull image về Docker host trước, rồi chọn nó trong **Settings → Remote browser**. Danh sách chỉ gồm image chạy được phiên browser (nhận theo nhãn) đang có trên môi trường được chọn. Thay đổi áp dụng cho phiên mở sau đó, không cần khởi động lại Server. Khi ô này để trống, Server dùng biến `PORTAINER_BROWSER_IMAGE` nếu có. Cả hai đều trống thì tính năng tắt. Portainer không tự pull, nên hãy pull cùng image trên từng Docker host.
+Firefox chạy trong một container tạm từ image [`jlesage/firefox-esr`](https://hub.docker.com/r/jlesage/firefox-esr) trên cùng Docker host với ứng dụng. Với Docker Local, Server dùng Docker socket. Với môi trường Agent, dùng bản Companion Agent thông thường của repo này để chuyển tiếp Docker Exec hai chiều. Agent không cần cài Firefox. Khi phiên kết thúc, Docker xóa container browser và Agent vẫn hoạt động.
 
-| Image | Cần build | Ghi chú |
-|---|---|---|
-| [`jlesage/firefox-esr`](https://hub.docker.com/r/jlesage/firefox-esr) | Không | Image công khai, dùng nguyên bản |
-| Companion Agent, target `browser-agent` | Có | Một image cho cả Agent và browser, xem các mục bên dưới |
+1. Pull cùng một image Firefox ESR trên **mỗi Docker host** cần mở phiên. Portainer không tự pull image. Để ghim phiên bản đã kiểm thử (26.12.2), dùng lệnh sau trên từng host.
 
-### Dùng `jlesage/firefox-esr`
+   ```sh
+   docker pull jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
+   ```
 
-Pull image trên **từng Docker host** muốn mở phiên (`docker pull`, hoặc **Images → Pull image**), rồi chọn nó trong **Settings → Remote browser**. Bản đã kiểm thử là `26.12.2`:
+2. Vào **Settings → Remote browser**. **Images from environment** chọn Docker host làm nguồn danh sách. **Browser image** là cấu hình chung cho mọi môi trường. Đổi nguồn sẽ bỏ lựa chọn chưa lưu và hiển thị lại giá trị đang dùng.
+3. Chọn image để xem **Browser image availability**. Với image đã lưu, bấm **Check environments** để kiểm tra theo yêu cầu. Mỗi dòng ứng với một môi trường Docker Local hoặc Agent được hỗ trợ. Giao diện kiểm tra đúng tham chiếu image trong Docker, không tự pull và không chạy kiểm tra định kỳ.
 
-```text
-jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
-```
+   | Trạng thái | Ý nghĩa và cách xử lý |
+   | --- | --- |
+   | Available | Docker đã có image với nhãn và khai báo volume phù hợp. |
+   | Missing | Host chưa có image theo tham chiếu đã chọn. Dùng **Open Images** để mở đúng môi trường trong tab mới và pull thủ công. |
+   | Unsupported image | Nhãn hoặc khai báo volume không phù hợp. Chọn image Firefox ESR nguyên bản. |
+   | Access denied | Kiểm tra quyền truy cập môi trường và Docker API. |
+   | Unable to verify | Kiểm tra kết nối Docker hoặc Agent, sau đó bấm **Check environments**. |
 
-- Server nhận ra image qua nhãn `org.label-schema.name` và `org.label-schema.vcs-url`, rồi truyền script khởi động vào worker. Không sửa hay build lại image. Giao diện web, cổng 5800/5900, đăng nhập và các biến `FF_*`, `WEB_*`, `VNC_*` của image **không được dùng**.
-- Script phụ thuộc vào `Xvnc`, `nginx`, `openssl` và `timeout` có trong image. Hãy ghim digest. Khi đổi phiên bản, mở thử một phiên trước khi đưa vào dùng.
-- Image này không có `socat`. `nginx` và `openssl s_client` trong image nối Docker Exec với Unix socket của VNC. TLS ở đoạn này chỉ vì `s_client` bắt buộc và nằm trọn trong worker.
-- Khác với image Companion, worker này có `NET_BIND_SERVICE` trong *bounding set*, vì file `nginx` mang capability đó và kernel sẽ không chạy nó nếu thiếu. Tiến trình chạy bằng UID 10001 với `no-new-privileges` nên không tiến trình nào thực sự nhận quyền này. Các capability khác vẫn bị bỏ.
-- `Xvnc` trong image gửi hình bằng H.264 nếu trình xem đề nghị, và noVNC hiển thị sai (nền xanh lục đậm). `Xvnc` không có tham số tắt, nên Server bỏ H.264 khỏi danh sách encoding của trình xem cho image này.
-- Image khai báo `VOLUME /config`. Server gắn tmpfs vào đó nên Docker không tạo volume. Thêm tmpfs `/etc/firefox` cho chính sách Firefox, giống chính sách của image Companion.
-- Với Docker qua Agent vẫn cần Companion Agent đã vá của repo này (image phát hành thông thường là đủ, không cần target `browser-agent`).
+4. Bấm **Save remote browser settings**. Giao diện kiểm tra lại image ở nguồn ngay trước khi gửi cấu hình. Khi đang tải danh sách hoặc chưa xác minh được image tại nguồn, nút lưu sẽ bị khóa. Vẫn có thể chọn **Not set** để xóa thiết lập cũ. Cảnh báo ở các host khác không chặn việc lưu. Hãy pull image trên từng host trước khi dùng. Khi mở phiên, Server kiểm tra lại image, giới hạn và tài nguyên tại host đích.
+5. Nếu chưa lưu image trong Settings, Server dùng `PORTAINER_BROWSER_IMAGE` nếu có. Khi thay đổi biến này, tạo lại service Server theo [hướng dẫn Compose](README.md). Để tắt, chọn **Not set** và bỏ biến này trên Server. Tên image không xuất hiện trong API status công khai.
 
-## Một image, hai chế độ chạy
+Nếu cấu hình đã lưu trỏ tới image Agent tích hợp Firefox trước đây, chọn lại image Firefox ESR riêng hoặc xóa cấu hình. Server từ chối image Agent trước khi tạo container phiên.
 
-1. Agent khởi động bằng entrypoint mặc định `./agent`. Không có Firefox hoặc X server chạy nền khi chưa mở phiên.
-2. Portainer Server yêu cầu Docker Local hoặc Docker qua Agent tạo một container tạm bằng chính image đã cài, thay entrypoint thành `/app/browser`. Docker dùng `NetworkMode=container:<ID đầy đủ>` để Firefox truy cập loopback của ứng dụng. Container ứng dụng giữ nguyên filesystem, tiến trình và cấu hình cổng.
-3. Trình xem noVNC được tải khi mở phiên. WebSocket cùng origin với Portainer truyền hình và thao tác qua Docker Exec hai chiều tới `/app/browser-bridge`. TigerVNC và X11 chỉ dùng Unix socket riêng của container tạm. Không cần publish cổng VNC, cài extension, thêm route HAProxy hoặc sửa CORS cho giao diện Portainer. Chính sách CORS, cookie, HTTPS và chuyển hướng **bên trong ứng dụng** vẫn do Firefox và ứng dụng xử lý.
+### Điều kiện vận hành
 
-## Bật thử image Companion trên host riêng
+- Docker phải hỗ trợ giới hạn CPU, RAM, PID và có số liệu RAM host. Compose Local đã cấu hình sẵn. Với Agent, dùng [cấu hình Monitoring](METRICS.md). Riêng phần kiểm tra RAM cần `PORTAINER_METRICS_HOST_ROOT=/host` và bind mount `/proc/meminfo:/host/proc/meminfo:ro` trên Agent. Không gắn bất kỳ mount host nào vào Firefox.
+- Truy cập Portainer qua HTTPS. Reverse proxy phía trước Portainer phải giữ Host và chuyển tiếp WebSocket upgrade. Kiểm tra chứng chỉ của ứng dụng nếu dùng HTTPS qua `127.0.0.1`. PoC luôn xác minh chứng chỉ.
+- Chỉ dùng image tin cậy. Server kiểm tra nhãn `org.label-schema.name` và `org.label-schema.vcs-url` để nhận diện bố cục image. Nhãn không xác minh nguồn gốc image. Script phụ thuộc vào `Xvnc`, `nginx`, `openssl` và `timeout`. Khi đổi phiên bản, mở thử một phiên trước khi đưa vào dùng.
 
-Build từ thư mục gốc của repo. Image Agent mặc định của quy trình phát hành vẫn giữ kích thước cũ. Chọn target sau để đóng gói Firefox.
+## Cách phiên hoạt động
 
-```sh
-docker build -f deploy/standalone/agent/Dockerfile --target browser-agent \
-  -t portainer-agent:firefox-poc .
-export PORTAINER_BROWSER_IMAGE=portainer-agent:firefox-poc   # hoặc chọn image này trong Settings
-docker compose -f deploy/standalone/compose.yaml config --quiet
-```
-
-- Cài image đã build trên **từng Docker host** muốn mở phiên. Dùng cùng image cho service Agent, giữ nguyên socket, chứng thực, cấu hình mạng và các mount hiện có. Docker Local chỉ cần có image trên daemon. Nên dùng digest hoặc image ID tin cậy. Server tra image tại host, kiểm tra nhãn phiên bản và dùng image ID khi tạo container. Server không tự pull. Nhãn chỉ xác nhận tương thích, không xác thực nguồn image.
-- Cập nhật cả Server và giao diện từ nhánh này. Chọn image trong **Settings → Remote browser**. Cách cũ vẫn dùng được: đặt `PORTAINER_BROWSER_IMAGE` trên **Server** và tạo lại service Server theo [hướng dẫn Compose](README.md). Để tắt, chọn **Not set** trong Settings và bỏ biến này. Tên image không xuất hiện trong API status công khai.
-- Cần Docker hỗ trợ giới hạn CPU, RAM, PID và số liệu RAM host mới. Compose Local đã cấu hình sẵn. Với Agent, dùng [cấu hình Monitoring](METRICS.md) hiện có. Riêng phần kiểm tra RAM chỉ cần `PORTAINER_METRICS_HOST_ROOT=/host` và bind mount `/proc/meminfo:/host/proc/meminfo:ro` trên Agent. Không gắn bất kỳ mount host nào vào Firefox.
-- Truy cập Portainer qua HTTPS. Reverse proxy phía trước Portainer phải giữ Host và chuyển tiếp WebSocket upgrade. Kiểm tra chứng chỉ của ứng dụng nếu dùng HTTPS qua `127.0.0.1`. PoC không tự bỏ xác minh chứng chỉ.
+1. Server truyền script khởi động và chính sách Firefox vào container tạm. Docker dùng `NetworkMode=container:<ID đầy đủ>` để Firefox truy cập loopback của ứng dụng. Container ứng dụng giữ nguyên filesystem, tiến trình và cấu hình cổng.
+2. Trình xem noVNC tải khi mở phiên. WebSocket cùng origin với Portainer truyền hình và thao tác qua Docker Exec hai chiều. Trong container tạm, `nginx` và `openssl s_client` chuyển tiếp dữ liệu qua Unix socket riêng. Server lọc H.264 để tránh lỗi hiển thị với Xvnc của image này.
+3. Không cần mở cổng 5800/5900, thêm route HAProxy hoặc sửa CORS cho Portainer. Cookie, HTTPS, chuyển hướng và CORS bên trong ứng dụng vẫn do Firefox và ứng dụng xử lý.
+4. Docker gắn tmpfs tại `/config` để tránh tạo volume ẩn danh và tại `/etc/firefox` cho chính sách Firefox. Server từ chối image khai báo volume khác ngoài `/config`. File `nginx` yêu cầu `NET_BIND_SERVICE` trong bounding set. Worker chạy với UID 10001 và `no-new-privileges`.
 
 ## Dán văn bản
 
 Bấm vào ô cần điền trong trình duyệt từ xa, bấm **Paste text**, dán văn bản vào khung rồi bấm **Paste into browser**. Giao diện gửi văn bản (tối đa 10.000 ký tự) vào clipboard của phiên và nhấn Ctrl+V. Nếu ô chưa được chọn, bấm vào ô rồi tự nhấn Ctrl+V. Terminal chạy trên web thường dùng tổ hợp khác, như Ctrl+Shift+V.
 
-- Chỉ một chiều: Xvnc chạy với `-SendCutText=0`, nên nội dung sao chép trong phiên không được gửi về máy bạn.
+- Xvnc chạy với `-SendCutText=0`, nên nội dung sao chép trong phiên không được gửi về máy bạn.
 - Văn bản nằm trong clipboard của phiên cho đến khi phiên kết thúc. Trang trong phiên chỉ đọc được nó khi bạn dán vào trang, hoặc khi bạn đồng ý với lời nhắc dán của Firefox.
-- Nếu dùng image Agent kèm browser, build lại image đó để có tính năng này. Image cũ bỏ qua văn bản gửi tới.
 
 ## Giới hạn vận hành
 
@@ -69,10 +60,11 @@ Bấm vào ô cần điền trong trình duyệt từ xa, bấm **Paste text**, 
 
 ## Kiểm tra với ứng dụng chỉ nghe loopback
 
-Cần image `python:3.13-alpine` sẵn trên máy kiểm thử. Lệnh sau tạo ứng dụng và worker tạm, kiểm tra thao tác chuột, bàn phím, socket và thời hạn rồi dọn các container thử.
+Cần có sẵn `python:3.13-alpine` và image Firefox ESR trên máy kiểm thử. Lệnh sau tạo ứng dụng và worker tạm, kiểm tra thao tác chuột, bàn phím, socket và thời hạn rồi dọn các container thử.
 
 ```sh
-python3 -B deploy/standalone/agent/browser/runtime_smoke.py "$PORTAINER_BROWSER_IMAGE"
+python3 -B deploy/standalone/tests/browser_runtime_smoke.py \
+  jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
 ```
 
 Để kiểm tra qua Server và Agent, chạy [fixture](tests/browser_session.py) bằng `python ... --serve` trong một container Python thử nghiệm có `--network=none`. Mở cổng 8080 từ màn hình Browser, click vào trang rồi gõ `poc21`. Trang sẽ hiện **Pointer and keyboard OK**. Sau khi ngắt kết nối, kiểm tra worker đã biến mất và Agent vẫn online. Thử lại với Docker Local.

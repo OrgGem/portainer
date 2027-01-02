@@ -5,6 +5,7 @@ import axios, { parseAxiosError } from '@/portainer/services/axios/axios';
 import { EnvironmentId } from '@/react/portainer/environments/types';
 
 import { buildDockerProxyUrl } from '../buildDockerProxyUrl';
+import { withFiltersQueryParam } from '../utils';
 
 import { queryKeys } from './queryKeys';
 
@@ -24,15 +25,15 @@ export function useImages<T = ImagesListResponse>(
   );
 }
 
-/**
- * Raw docker API proxy
- * @param environmentId
- * @returns
- */
-export async function getImages(environmentId: EnvironmentId) {
+export async function getImages(
+  environmentId: EnvironmentId,
+  filters?: { label: string[] },
+  options?: { signal?: AbortSignal; timeout?: number }
+) {
   try {
     const { data } = await axios.get<ImagesListResponse>(
-      buildDockerProxyUrl(environmentId, 'images', 'json')
+      buildDockerProxyUrl(environmentId, 'images', 'json'),
+      { ...options, params: withFiltersQueryParam(filters) }
     );
     return data;
   } catch (err) {

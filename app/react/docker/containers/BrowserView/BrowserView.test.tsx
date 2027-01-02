@@ -127,6 +127,7 @@ it('requires a Portainer administrator even on the direct route', async () => {
 it('does not offer sessions on an unconfigured server or older version', async () => {
   setup({ enabled: false });
   expect(await screen.findByText(/Remote browser is disabled/)).toBeVisible();
+  expect(screen.getByText('jlesage/firefox-esr')).toBeVisible();
   expect(sockets).toHaveLength(0);
 });
 
@@ -319,12 +320,18 @@ it('only supports local Docker sockets and standard Agents with eligible network
       Mounts: [{ Source: '/var/run/docker.sock' }],
     })
   ).toBe(false);
-  expect(
-    supportsBrowser(local, {
-      ...app,
-      Config: { Labels: { 'io.portainer.agent': 'true' } },
-    })
-  ).toBe(false);
+  for (const label of [
+    'io.portainer.agent',
+    'io.portainer.browser.session',
+    'io.portainer.browser.runtime',
+  ]) {
+    expect(
+      supportsBrowser(local, {
+        ...app,
+        Config: { Labels: { [label]: 'true' } },
+      })
+    ).toBe(false);
+  }
   expect(
     supportsBrowser({ ...local, Type: EnvironmentType.EdgeAgentOnDocker }, app)
   ).toBe(false);

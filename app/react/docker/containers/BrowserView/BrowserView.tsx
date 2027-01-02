@@ -48,8 +48,8 @@ export function BrowserView() {
   if (!status.data?.RemoteBrowserEnabled) {
     return (
       <Alert color="info">
-        Remote browser is disabled. Pull a browser image on the Docker host,
-        then select it in{' '}
+        Remote browser is disabled. Pull <code>jlesage/firefox-esr</code> on the
+        Docker host, then select it in{' '}
         <Link
           to="portainer.settings"
           params={{ '#': 'remote-browser' }}

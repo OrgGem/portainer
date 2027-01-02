@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Monitor } from 'lucide-react';
+import { Monitor, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { sortBy } from 'lodash';
 
@@ -13,7 +13,7 @@ import {
 } from '@/react/portainer/system/useSystemStatus';
 
 import { Alert } from '@@/Alert';
-import { LoadingButton } from '@@/buttons';
+import { Button, LoadingButton } from '@@/buttons';
 import { TextTip } from '@@/Tip/TextTip';
 import { Widget } from '@@/Widget';
 import { FormControl } from '@@/form-components/FormControl';
@@ -21,7 +21,12 @@ import { PortainerSelect } from '@@/form-components/PortainerSelect';
 
 import { useSettings, useUpdateSettingsMutation } from '../queries';
 
-import { imageReferences, useBrowserImages } from './useBrowserImages';
+import { BrowserImageAvailability } from './BrowserImageAvailability';
+import {
+  imageReferences,
+  useBrowserImages,
+  useBrowserImageChecks,
+} from './useBrowserImages';
 
 // The version the Server's startup script for this image was tested with.
 export const testedBrowserImage =
@@ -34,7 +39,8 @@ export function RemoteBrowserPanel() {
   const statusQuery = useSystemStatus();
   const mutation = useUpdateSettingsMutation();
   const queryClient = useQueryClient();
-  const [selectedImage, setSelectedImage] = useState<string>();
+  // A check with no draft image follows the saved setting, including after Save.
+  const [draft, setDraft] = useState<{ source?: number; image?: string }>();
   const [selectedEnvironment, setSelectedEnvironment] = useState<number>();
 
   const environmentsQuery = useEnvironmentList({
@@ -46,21 +52,36 @@ export function RemoteBrowserPanel() {
     environmentsQuery.environments.filter(supportsBrowserEnvironment),
     (environment) => environment.Type !== EnvironmentType.Docker
   );
-  const environmentId = selectedEnvironment || environments[0]?.Id;
+  const environmentId =
+    environments.find(({ Id }) => Id === selectedEnvironment)?.Id ??
+    environments[0]?.Id;
+  const selection = draft?.source === environmentId ? draft : undefined;
+  const saved = settingsQuery.data ?? '';
+  const image = selection?.image ?? saved;
+  const checks = useBrowserImageChecks(
+    environmentId,
+    environments.map(({ Id }) => Id),
+    selection && image
+  );
   const imagesQuery = useBrowserImages(environmentId);
 
   if (settingsQuery.data === undefined) {
     return null;
   }
-  const saved = settingsQuery.data;
-  const image = selectedImage ?? saved;
-
   const references = imageReferences(imagesQuery.data || [], saved);
-  const missing = !!saved && !references.includes(saved);
+  const missing = !!image && !references.includes(image);
+  const saving = mutation.isLoading;
+  const sourceReady =
+    !!environmentId &&
+    imagesQuery.isSuccess &&
+    !imagesQuery.isFetching &&
+    !missing &&
+    checks.statusFor(environmentId) === 'available';
+  const canSave = !saving && image !== saved && (!image || sourceReady);
   const options = [
     { value: '', label: 'Not set' },
     ...references.map((value) => ({ value, label: value })),
-    ...(missing ? [{ value: saved, label: saved }] : []),
+    ...(missing ? [{ value: image, label: image, disabled: true }] : []),
   ];
 
   return (
@@ -69,9 +90,9 @@ export function RemoteBrowserPanel() {
       <Widget.Body>
         <div className="mb-3">
           <TextTip color="blue">
-            The image that the Browser page of a container runs. Pull it on the
-            Docker host first: only images that can run a browser session are
-            listed. Other Docker hosts need the same image.
+            Remote browser runs in a separate <code>jlesage/firefox-esr</code>{' '}
+            container. One image setting applies to all environments. Changing
+            the source discards the unsaved selection.
           </TextTip>
         </div>
 
@@ -100,7 +121,11 @@ export function RemoteBrowserPanel() {
                 inputId="remote-browser-environment"
                 data-cy="remote-browser-environment"
                 value={environmentId}
-                onChange={(id) => setSelectedEnvironment(id ?? undefined)}
+                disabled={saving}
+                onChange={(id) => {
+                  setDraft(undefined);
+                  setSelectedEnvironment(id ?? undefined);
+                }}
                 options={environments.map(({ Id, Name }) => ({
                   value: Id,
                   label: Name,
@@ -114,9 +139,12 @@ export function RemoteBrowserPanel() {
               inputId="remote-browser-image"
               data-cy="remote-browser-image"
               value={image}
-              onChange={(value) => setSelectedImage(value ?? '')}
+              disabled={saving}
+              onChange={(value) =>
+                setDraft({ source: environmentId, image: value ?? '' })
+              }
               options={options}
-              isLoading={imagesQuery.isInitialLoading}
+              isLoading={imagesQuery.isFetching}
             />
           </FormControl>
 
@@ -133,25 +161,58 @@ export function RemoteBrowserPanel() {
           )}
           {imagesQuery.isSuccess && imagesQuery.data.length === 0 && (
             <Alert color="info">
-              No browser image on this environment. Pull one on its Images page,
-              for example the tested{' '}
+              No Firefox ESR image found. Pull this tested image from the Images
+              page of the selected environment.{' '}
               <code className="break-all">{testedBrowserImage}</code>
             </Alert>
           )}
           {imagesQuery.isSuccess && missing && (
             <Alert color="warn">
-              The saved image is not on this environment. Pull it there, or
-              select another one.
+              {image === saved
+                ? 'The saved image is unavailable or unsupported on this environment.'
+                : 'The selected image is no longer available on this environment.'}{' '}
+              Select a jlesage/firefox-esr image or choose Not set to clear it.
             </Alert>
+          )}
+
+          {environmentId && (
+            <div className="mb-3 flex flex-wrap items-center gap-3">
+              <Button
+                color="default"
+                icon={RefreshCw}
+                data-cy="remote-browser-check"
+                disabled={saving || imagesQuery.isFetching || checks.isChecking}
+                onClick={() => {
+                  imagesQuery.refetch();
+                  if (selection) checks.refresh();
+                  else if (image) setDraft({ source: environmentId });
+                }}
+              >
+                {image ? 'Check environments' : 'Refresh images'}
+              </Button>
+              {image && (
+                <span className="text-muted">
+                  Save requires an available image on the source host. Pull it
+                  on each other host before opening a session there.
+                </span>
+              )}
+            </div>
+          )}
+          {environmentId && selection && !!image && (
+            <BrowserImageAvailability
+              environments={environments}
+              sourceId={environmentId}
+              statusFor={checks.statusFor}
+            />
           )}
 
           <div className="form-group">
             <div className="col-sm-12">
               <LoadingButton
                 type="submit"
-                isLoading={mutation.isLoading}
+                isLoading={saving}
                 loadingText="Saving..."
-                disabled={image === saved}
+                disabled={!canSave}
                 data-cy="remote-browser-save"
               >
                 Save remote browser settings
@@ -163,12 +224,16 @@ export function RemoteBrowserPanel() {
     </Widget>
   );
 
-  function save() {
+  async function save() {
+    if (!canSave) return;
+    // An image can be removed after selection. Check the exact reference on
+    // the source daemon immediately before writing the global setting.
+    if (image && !(await checks.verifySource())) return;
     mutation.mutate(
       { RemoteBrowserImage: image },
       {
         onSuccess() {
-          setSelectedImage(undefined);
+          setDraft(image ? { source: environmentId } : undefined);
           queryClient.invalidateQueries(systemStatusKey);
           notifySuccess('Success', 'Remote browser settings updated');
         },

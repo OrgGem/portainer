@@ -17,6 +17,7 @@ This fork builds on Portainer CE 2.45.6. The `codex/standalone-stack-controls` b
 | [Advanced Audit Logs](deploy/standalone/ADVANCED-AUDIT.md) | Review administrative actions in Logs, configure local retention and forward selected events over mTLS to a trusted Vector receiver. |
 | [Log mappings](deploy/standalone/LOG-MAPPINGS.md) | Search collected Host logs by time and container, preview raw or structured logs, and export with [managed](deploy/standalone/LOG-AGENT.md) or [external Vector](deploy/standalone/LOG-EXTERNAL-VECTOR.md). See [daily files](deploy/standalone/LOG-DAILY.md), [S3](deploy/standalone/LOG-S3.md), [Loki](deploy/standalone/observability/README.md) and [Elasticsearch](deploy/standalone/LOG-ELASTICSEARCH.md). |
 | [Stacks and volumes](deploy/standalone/VOLUME-TEXT-EDITOR.md) | Find volumes by stack or container. In the volume browser, edit text, create nested directories and upload multiple files. |
+| [Containers → Browser](deploy/standalone/REMOTE-BROWSER.md) | Administrators can open a container's loopback web app in a temporary `jlesage/firefox-esr` container on Docker Local or an Agent host. |
 
 ## Test this branch on a Linux Docker host
 

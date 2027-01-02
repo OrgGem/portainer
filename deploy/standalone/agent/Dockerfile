@@ -1,6 +1,4 @@
 # syntax=docker/dockerfile:1
-# Only the optional browser-agent target can reuse a previously built companion.
-ARG AGENT_BASE=companion
 
 FROM golang:1.26.12-bookworm AS agent-build
 WORKDIR /src
@@ -27,22 +25,4 @@ COPY --from=agent-build /out/agent /app/agent
 LABEL io.portainer.memory.protected="true"
 LABEL org.opencontainers.image.title="Portainer Agent CE 2.45.6 with bidirectional Docker upgrades for managed builds"
 
-# Build with --target browser-agent for one image with two entry points. The
-# normal agent still runs ./agent. Sessions run /app/browser with no host mounts.
-FROM ${AGENT_BASE} AS browser-input
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS browser-agent
-RUN apt-get -o Acquire::Retries=1 update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends firefox-esr tigervnc-standalone-server xauth socat fonts-dejavu-core ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN groupadd -g 10001 browser && useradd -M -u 10001 -g 10001 -d /tmp/browser -s /usr/sbin/nologin browser
-COPY --from=browser-input /app/ /app/
-COPY --from=browser-input /root/.docker/config.json /root/.docker/config.json
-COPY --chmod=0755 deploy/standalone/agent/browser/start.sh /app/browser
-COPY --chmod=0755 deploy/standalone/agent/browser/session.sh /app/browser-session
-COPY --chmod=0755 deploy/standalone/agent/browser/bridge.sh /app/browser-bridge
-COPY --chmod=0644 deploy/standalone/agent/browser/policies.json /usr/share/firefox-esr/distribution/policies.json
-ENV PATH="/app:${PATH}"
-WORKDIR /app
-LABEL io.portainer.agent="true" io.portainer.memory.protected="true" io.portainer.browser.runtime="firefox-esr-v1"
-ENTRYPOINT ["./agent"]
-
-# The existing release workflow builds this target, without any browser packages.
 FROM companion AS release

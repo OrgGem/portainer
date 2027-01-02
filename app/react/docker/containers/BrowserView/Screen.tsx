@@ -64,7 +64,7 @@ export function Screen({
         if (!disposed) {
           onEnd(
             reason ||
-              'The remote browser disconnected. Check the Agent image and the connection to Portainer.'
+              'The remote browser disconnected. Check the Firefox ESR image and the connection to Portainer.'
           );
         }
       });

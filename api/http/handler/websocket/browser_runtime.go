@@ -2,9 +2,12 @@ package websocket
 
 import (
 	_ "embed"
-	"errors"
 	"strconv"
 	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/google/uuid"
+	"github.com/portainer/portainer/api/docker"
 )
 
 var (
@@ -17,58 +20,54 @@ var (
 )
 
 const (
-	browserRuntimeLabel = "io.portainer.browser.runtime"
-	stockImageName      = "firefox-esr"
-	stockImageSource    = "https://github.com/jlesage/docker-firefox-esr"
+	legacyBrowserRuntimeLabel = "io.portainer.browser.runtime"
+	stockImageName            = "firefox-esr"
+	stockImageSource          = "https://github.com/jlesage/docker-firefox-esr"
 )
 
-// browserRuntime is what differs between the supported worker images. Network,
-// user, filesystem and resource restrictions are the same for all of them.
-type browserRuntime struct {
-	entrypoint, args, bridge, capAdd []string
-	tmpfs                            map[string]string
-	noH264                           bool
-}
-
-// browserRuntimeFor recognises a local image. Labels only tell which layout the
-// image has: the administrator chooses and trusts the image itself.
-func browserRuntimeFor(labels map[string]string, volumes map[string]struct{}) (browserRuntime, error) {
-	lifetime := strconv.Itoa(int(browserLifetime / time.Second))
-	tmpfs := map[string]string{"/tmp": "size=128m,nosuid,nodev,noexec,mode=1777"}
-	unsupported := errors.New("Install the configured browser image on this host: jlesage/firefox-esr or the Firefox ESR Companion Agent image.")
-
-	// Companion Agent image built from this repository, with its own scripts.
-	if labels[browserRuntimeLabel] == "firefox-esr-v1" && len(volumes) == 0 {
-		return browserRuntime{
-			entrypoint: []string{"/app/browser"},
-			args:       []string{lifetime},
-			bridge:     []string{"/app/browser-bridge"},
-			tmpfs:      tmpfs,
-		}, nil
+// A locally mirrored image can have a different name. Check the stock layout
+// on the target daemon and always start the exact image ID inspected there.
+// These labels describe compatibility. The administrator must trust the image.
+func browserImageSupported(labels map[string]string, volumes map[string]struct{}) bool {
+	if labels["org.label-schema.name"] != stockImageName || labels["org.label-schema.vcs-url"] != stockImageSource ||
+		labels[legacyBrowserRuntimeLabel] != "" || labels["io.portainer.agent"] == "true" {
+		return false
 	}
-
-	if labels["org.label-schema.name"] != stockImageName || labels["org.label-schema.vcs-url"] != stockImageSource {
-		return browserRuntime{}, unsupported
-	}
-	// The image declares /config. A tmpfs on it stops Docker from creating an
-	// anonymous volume. Any other declared volume is refused.
+	// /config is covered by a tmpfs. Reject other declared volumes so Docker
+	// cannot create anonymous persistent storage for the session.
 	for volume := range volumes {
 		if volume != "/config" {
-			return browserRuntime{}, unsupported
+			return false
 		}
 	}
-	tmpfs["/config"] = "size=1m,nosuid,nodev,noexec"
-	tmpfs["/etc/firefox"] = "size=64k,nosuid,nodev,noexec,mode=1777"
+	return true
+}
 
-	return browserRuntime{
-		entrypoint: []string{"/usr/bin/timeout", "-k", "2", lifetime, "/bin/sh", "-c", stockSession, "browser-session"},
-		args:       []string{browserPolicies},
-		bridge:     []string{"/bin/sh", "-c", stockBridge},
-		// The image's nginx carries this file capability and the kernel refuses
-		// to execute it unless the bounding set has it. The worker runs as a
-		// non-root user with no-new-privileges, so no process ever holds it.
-		capAdd: []string{"NET_BIND_SERVICE"},
-		tmpfs:  tmpfs,
-		noH264: true,
-	}, nil
+func browserConfig(imageID string, req browserRequest) (*container.Config, *container.HostConfig) {
+	init, pids := true, int64(browserPIDs)
+	lifetime := strconv.Itoa(int(browserLifetime / time.Second))
+	cfg := &container.Config{
+		Image: imageID, User: browserUser,
+		Entrypoint: []string{"/usr/bin/timeout", "-k", "2", lifetime, "/bin/sh", "-c", stockSession, "browser-session"},
+		Cmd:        []string{req.url, browserPolicies},
+		Labels: map[string]string{
+			docker.BrowserSessionLabel:      uuid.NewString(),
+			"io.portainer.memory.protected": "false",
+		},
+	}
+	host := &container.HostConfig{
+		NetworkMode: container.NetworkMode("container:" + req.target),
+		Init:        &init, ReadonlyRootfs: true, AutoRemove: true,
+		// The stock nginx binary needs NET_BIND_SERVICE in the bounding set.
+		// The worker runs as a non-root user with no-new-privileges.
+		CapDrop: []string{"ALL"}, CapAdd: []string{"NET_BIND_SERVICE"}, SecurityOpt: []string{"no-new-privileges"},
+		Tmpfs: map[string]string{
+			"/tmp":         "size=128m,nosuid,nodev,noexec,mode=1777",
+			"/config":      "size=1m,nosuid,nodev,noexec",
+			"/etc/firefox": "size=64k,nosuid,nodev,noexec,mode=1777",
+		},
+		ShmSize: 128 << 20, LogConfig: container.LogConfig{Type: "none"},
+		Resources: container.Resources{Memory: browserMemory, NanoCPUs: browserCPU, PidsLimit: &pids},
+	}
+	return cfg, host
 }

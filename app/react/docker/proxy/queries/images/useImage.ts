@@ -5,21 +5,23 @@ import { EnvironmentId } from '@/react/portainer/environments/types';
 
 import { buildDockerProxyUrl } from '../buildDockerProxyUrl';
 
-/**
- * Raw docker API proxy
- * @param environmentId
- * @param id
- * @returns
- */
-export async function getImage(
+// Keep the HTTP status for callers that distinguish a missing image from
+// an unreachable Docker host. The proxy expects literal repository slashes.
+export async function inspectImage(
   environmentId: EnvironmentId,
-  id: Required<ImageInspect['Id']>
+  reference: string,
+  options?: { signal?: AbortSignal; timeout?: number }
 ) {
+  const { data } = await axios.get<ImageInspect>(
+    buildDockerProxyUrl(environmentId, 'images', reference, 'json'),
+    options
+  );
+  return data;
+}
+
+export async function getImage(environmentId: EnvironmentId, id: string) {
   try {
-    const { data } = await axios.get<ImageInspect>(
-      buildDockerProxyUrl(environmentId, 'images', id, 'json')
-    );
-    return data;
+    return await inspectImage(environmentId, id);
   } catch (e) {
     throw parseAxiosError(e, 'Unable to retrieve image');
   }

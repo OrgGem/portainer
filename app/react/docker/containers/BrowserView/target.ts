@@ -39,6 +39,7 @@ export function supportsBrowser(
         Source?.endsWith('/docker.sock') ||
         Destination?.endsWith('/docker.sock')
     ) &&
+    !labels?.['io.portainer.browser.session'] &&
     !labels?.['io.portainer.browser.runtime'] &&
     !labels?.['io.portainer.traffic.owner'] &&
     !labels?.['io.portainer.log-export.environment'] &&
