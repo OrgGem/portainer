@@ -6577,6 +6577,10 @@ definitions:
         type: string
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
+      RemoteBrowserImage:
+        description: RemoteBrowserImage is the image, already on the Docker host, that remote browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
+        example: jlesage/firefox-esr
+        type: string
       RuntimeResourcePolicy:
         $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:
@@ -8778,6 +8782,10 @@ definitions:
         type: string
       OAuthSettings:
         $ref: '#/definitions/portainer.OAuthSettings'
+      RemoteBrowserImage:
+        description: Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
+        example: jlesage/firefox-esr
+        type: string
       RuntimeResourcePolicy:
         $ref: '#/definitions/portainer.RuntimeResourcePolicy'
       SnapshotInterval:

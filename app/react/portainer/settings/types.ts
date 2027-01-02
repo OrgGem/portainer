@@ -114,6 +114,7 @@ export interface ExperimentalFeatures {}
 
 export interface Settings {
   Appearance?: Appearance;
+  RemoteBrowserImage?: string;
   ComposeBuildPolicy?: ComposeBuildPolicy;
   DeploymentPolicy?: DeploymentPolicy;
   RuntimeResourcePolicy?: PortainerRuntimeResourcePolicy;

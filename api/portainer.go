@@ -1225,6 +1225,9 @@ type (
 		HelmRepositoryURL string `json:"HelmRepositoryURL" example:"https://charts.bitnami.com/bitnami"`
 		// KubectlImage, defaults to portainer/kubectl-shell
 		KubectlShellImage string `json:"KubectlShellImage" example:"portainer/kubectl-shell"`
+		// RemoteBrowserImage is the image, already on the Docker host, that remote
+		// browser sessions run. Empty falls back to PORTAINER_BROWSER_IMAGE.
+		RemoteBrowserImage string `json:"RemoteBrowserImage,omitempty" example:"jlesage/firefox-esr"`
 		// TrustOnFirstConnect makes Portainer accepting edge agent connection by default
 		TrustOnFirstConnect bool `json:"TrustOnFirstConnect" example:"false"`
 		// EnforceEdgeID makes Portainer store the Edge ID instead of accepting anyone

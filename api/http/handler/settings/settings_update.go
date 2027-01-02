@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/distribution/reference"
 	"github.com/pkg/errors"
 	portainer "github.com/portainer/portainer/api"
 	"github.com/portainer/portainer/api/audit"
@@ -57,6 +58,8 @@ type settingsUpdatePayload struct {
 	HelmRepositoryURL *string `example:"https://charts.bitnami.com/bitnami"`
 	// Kubectl Shell Image
 	KubectlShellImage *string `example:"portainer/kubectl-shell:latest"`
+	// Image of remote browser sessions, already on the Docker host. Empty to use PORTAINER_BROWSER_IMAGE
+	RemoteBrowserImage *string `example:"jlesage/firefox-esr"`
 	// TrustOnFirstConnect makes Portainer accepting edge agent connection by default
 	TrustOnFirstConnect *bool `example:"false"`
 	// EnforceEdgeID makes Portainer store the Edge ID instead of accepting anyone
@@ -86,6 +89,13 @@ func (payload *settingsUpdatePayload) Validate(r *http.Request) error {
 	if payload.RuntimeResourcePolicy != nil {
 		if err := payload.RuntimeResourcePolicy.Validate(); err != nil {
 			return err
+		}
+	}
+	if payload.RemoteBrowserImage != nil {
+		if image := strings.TrimSpace(*payload.RemoteBrowserImage); image != "" {
+			if _, err := reference.ParseAnyReference(image); err != nil || len(image) > 512 {
+				return errors.New("Invalid remote browser image. Use a repository name with an optional tag or digest")
+			}
 		}
 	}
 	if payload.AuthenticationMethod != nil && *payload.AuthenticationMethod != 1 && *payload.AuthenticationMethod != 2 && *payload.AuthenticationMethod != 3 {
@@ -205,6 +215,10 @@ func (handler *Handler) updateSettingsAudit(tx dataservices.DataStoreTx, payload
 
 	if payload.AuthenticationMethod != nil {
 		settings.AuthenticationMethod = portainer.AuthenticationMethod(*payload.AuthenticationMethod)
+	}
+
+	if payload.RemoteBrowserImage != nil {
+		settings.RemoteBrowserImage = strings.TrimSpace(*payload.RemoteBrowserImage)
 	}
 
 	settings.LogoURL = *cmp.Or(payload.LogoURL, &settings.LogoURL)

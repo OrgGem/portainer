@@ -11,6 +11,7 @@ import { useSystemStatus } from '@/react/portainer/system/useSystemStatus';
 import { Alert } from '@@/Alert';
 import { Badge } from '@@/Badge';
 import { Button } from '@@/buttons';
+import { Link } from '@@/Link';
 import { PageHeader } from '@@/PageHeader';
 import { Widget } from '@@/Widget';
 import { FormError } from '@@/form-components/FormError';
@@ -47,9 +48,15 @@ export function BrowserView() {
   if (!status.data?.RemoteBrowserEnabled) {
     return (
       <Alert color="info">
-        Remote browser is disabled. Set PORTAINER_BROWSER_IMAGE on Portainer
-        Server to jlesage/firefox-esr or the browser-enabled Agent image, and
-        pull that image on the Docker host.
+        Remote browser is disabled. Choose its image in{' '}
+        <Link
+          to="portainer.settings"
+          params={{ '#': 'remote-browser' }}
+          data-cy="browser-settings"
+        >
+          Settings
+        </Link>
+        , then pull that image on the Docker host.
       </Alert>
     );
   }

@@ -20,6 +20,7 @@ import (
 	"github.com/portainer/portainer/api/docker"
 	"github.com/portainer/portainer/api/docker/resourcemetrics"
 	"github.com/portainer/portainer/api/http/security"
+	"github.com/portainer/portainer/api/internal/testhelpers"
 	"github.com/stretchr/testify/require"
 )
 
@@ -47,8 +48,8 @@ func TestBrowserDestination(t *testing.T) {
 }
 
 func TestBrowserAdminAndOriginBeforeDocker(t *testing.T) {
-	h := &Handler{}
-	t.Setenv("PORTAINER_BROWSER_IMAGE", "")
+	h := &Handler{DataStore: testhelpers.NewDatastore(testhelpers.WithSettingsService(&portainer.Settings{}))}
+	t.Setenv(portainer.RemoteBrowserImageEnvVar, "")
 	for _, tc := range []struct {
 		origin string
 		role   portainer.UserRole

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -96,7 +95,11 @@ func (h *Handler) websocketBrowser(w http.ResponseWriter, r *http.Request) *http
 	if err != nil || token.Role != portainer.AdministratorRole || !sameBrowserOrigin(r) {
 		return httperror.Forbidden("Only Portainer administrators can open remote browsers", err)
 	}
-	image := os.Getenv("PORTAINER_BROWSER_IMAGE")
+	settings, err := h.DataStore.Settings().Settings()
+	if err != nil {
+		return httperror.InternalServerError("Unable to read the remote browser settings", err)
+	}
+	image := settings.EffectiveRemoteBrowserImage()
 	if image == "" {
 		return httperror.NotFound("Remote browser is disabled", nil)
 	}

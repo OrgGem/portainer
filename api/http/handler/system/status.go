@@ -2,7 +2,6 @@ package system
 
 import (
 	"net/http"
-	"os"
 
 	portainer "github.com/portainer/portainer/api"
 	httperror "github.com/portainer/portainer/pkg/libhttp/error"
@@ -25,9 +24,14 @@ type status struct {
 // @success 200 {object} status "Success"
 // @router /system/status [get]
 func (handler *Handler) systemStatus(w http.ResponseWriter, r *http.Request) *httperror.HandlerError {
+	settings, err := handler.dataStore.Settings().Settings()
+	if err != nil {
+		return httperror.InternalServerError("Unable to read the settings", err)
+	}
+
 	return response.JSON(w, &status{
 		Status:               handler.status,
-		RemoteBrowserEnabled: os.Getenv("PORTAINER_BROWSER_IMAGE") != "",
+		RemoteBrowserEnabled: settings.EffectiveRemoteBrowserImage() != "",
 	})
 }
 

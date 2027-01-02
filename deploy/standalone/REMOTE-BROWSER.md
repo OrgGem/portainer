@@ -4,6 +4,8 @@ PoC dành cho **Portainer Administrator** trên Docker Standalone Linux. Mở **
 
 ## Chọn image
 
+Quản trị viên đặt image trong **Settings → Remote browser**. Thay đổi áp dụng cho phiên mở sau đó, không cần khởi động lại Server. Khi ô này để trống, Server dùng biến `PORTAINER_BROWSER_IMAGE` nếu có. Cả hai đều trống thì tính năng tắt. Portainer không tự pull, nên hãy pull cùng image trên từng Docker host.
+
 | Image | Cần build | Ghi chú |
 |---|---|---|
 | [`jlesage/firefox-esr`](https://hub.docker.com/r/jlesage/firefox-esr) | Không | Image công khai, dùng nguyên bản |
@@ -11,12 +13,10 @@ PoC dành cho **Portainer Administrator** trên Docker Standalone Linux. Mở **
 
 ### Dùng `jlesage/firefox-esr`
 
-Pull image trên **từng Docker host** muốn mở phiên, rồi đặt cùng tên trên Server và tạo lại service Server. Bản đã kiểm thử là `26.12.2`:
+Pull image trên **từng Docker host** muốn mở phiên (`docker pull`, hoặc **Images → Pull image**), rồi điền cùng tên vào **Settings → Remote browser**. Bản đã kiểm thử là `26.12.2`, và nút **Use the tested jlesage/firefox-esr image** điền sẵn tên này:
 
-```sh
-IMAGE=jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
-docker pull "$IMAGE"               # chạy trên Docker host
-export PORTAINER_BROWSER_IMAGE="$IMAGE"   # dành cho Server
+```text
+jlesage/firefox-esr@sha256:32c4fd822e87a9289f89f5b69447cf970c8f3a7d1a86b8c0e9b317aea6148fde
 ```
 
 - Server nhận ra image qua nhãn `org.label-schema.name` và `org.label-schema.vcs-url`, rồi truyền script khởi động vào worker. Không sửa hay build lại image. Giao diện web, cổng 5800/5900, đăng nhập và các biến `FF_*`, `WEB_*`, `VNC_*` của image **không được dùng**.
@@ -40,12 +40,12 @@ Build từ thư mục gốc của repo. Image Agent mặc định của quy trì
 ```sh
 docker build -f deploy/standalone/agent/Dockerfile --target browser-agent \
   -t portainer-agent:firefox-poc .
-export PORTAINER_BROWSER_IMAGE=portainer-agent:firefox-poc
+export PORTAINER_BROWSER_IMAGE=portainer-agent:firefox-poc   # hoặc điền tên này trong Settings
 docker compose -f deploy/standalone/compose.yaml config --quiet
 ```
 
-- Cài image đã build trên **từng Docker host** muốn mở phiên. Dùng cùng image cho service Agent, giữ nguyên socket, chứng thực, cấu hình mạng và các mount hiện có. Docker Local chỉ cần có image trên daemon. Nên dùng digest hoặc image ID tin cậy cho `PORTAINER_BROWSER_IMAGE`. Server tra image tại host, kiểm tra nhãn phiên bản và dùng image ID khi tạo container. Server không tự pull. Nhãn chỉ xác nhận tương thích, không xác thực nguồn image.
-- Cập nhật cả Server và giao diện từ nhánh này. Đặt `PORTAINER_BROWSER_IMAGE` trên **Server** và tạo lại service Server theo [hướng dẫn Compose](README.md). Compose đọc biến từ shell hoặc file môi trường. Bỏ biến và tạo lại Server để tắt. Tên image không xuất hiện trong API status công khai.
+- Cài image đã build trên **từng Docker host** muốn mở phiên. Dùng cùng image cho service Agent, giữ nguyên socket, chứng thực, cấu hình mạng và các mount hiện có. Docker Local chỉ cần có image trên daemon. Nên dùng digest hoặc image ID tin cậy. Server tra image tại host, kiểm tra nhãn phiên bản và dùng image ID khi tạo container. Server không tự pull. Nhãn chỉ xác nhận tương thích, không xác thực nguồn image.
+- Cập nhật cả Server và giao diện từ nhánh này. Điền image trong **Settings → Remote browser**. Cách cũ vẫn dùng được: đặt `PORTAINER_BROWSER_IMAGE` trên **Server** và tạo lại service Server theo [hướng dẫn Compose](README.md). Để tắt, xoá ô trong Settings và bỏ biến này. Tên image không xuất hiện trong API status công khai.
 - Cần Docker hỗ trợ giới hạn CPU, RAM, PID và số liệu RAM host mới. Compose Local đã cấu hình sẵn. Với Agent, dùng [cấu hình Monitoring](METRICS.md) hiện có. Riêng phần kiểm tra RAM chỉ cần `PORTAINER_METRICS_HOST_ROOT=/host` và bind mount `/proc/meminfo:/host/proc/meminfo:ro` trên Agent. Không gắn bất kỳ mount host nào vào Firefox.
 - Truy cập Portainer qua HTTPS. Reverse proxy phía trước Portainer phải giữ Host và chuyển tiếp WebSocket upgrade. Kiểm tra chứng chỉ của ứng dụng nếu dùng HTTPS qua `127.0.0.1`. PoC không tự bỏ xác minh chứng chỉ.
 
